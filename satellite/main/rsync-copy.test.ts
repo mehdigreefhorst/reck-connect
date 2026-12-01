@@ -184,7 +184,7 @@ const fakeWindow = {
 
 /** True iff the spawn call is the `ssh ... mkdir <path>` reservation. */
 function isReservationCall(call: SpawnCall): boolean {
-  return call.bin === "ssh" && call.args.some((a) => a.startsWith("mkdir "));
+  return call.bin === "ssh" && call.args.some((a) => a.startsWith("LC_ALL=C mkdir "));
 }
 
 /** True iff the spawn call is the `ssh ... rm -rf <path>` rollback. */
@@ -463,7 +463,7 @@ describe("rsync-copy", () => {
       // test from the audit task — if remotePath() ever drifts, this
       // catches it.
       const reservationCmd = observedReservation!.args[observedReservation!.args.length - 1];
-      expect(reservationCmd).toBe("mkdir '/Users/reck-connect/projects/alpha-project'");
+      expect(reservationCmd).toBe("LC_ALL=C mkdir '/Users/reck-connect/projects/alpha-project'");
 
       // Spawn order must be reservation first, then rsync. (No rollback
       // expected on the success path.)
