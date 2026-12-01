@@ -346,6 +346,13 @@ declare global {
           slug: string,
         ): Promise<{ ok: true } | { ok: false; error: string; code?: string }>;
         cancel(): Promise<{ ok: boolean; error?: string }>;
+        /** Read-only: what already sits at the slug's station path. */
+        inspectExisting(
+          slug: string,
+        ): Promise<
+          | { ok: true; kind: "repo" | "plain" | "not-a-directory"; origin: string | null }
+          | { ok: false; error: string }
+        >;
         /** Returns an unsubscribe — call it when the overlay goes away. */
         onProgress(cb: (p: { percent: number; phase: string }) => void): () => void;
       };

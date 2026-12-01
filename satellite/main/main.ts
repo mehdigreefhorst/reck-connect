@@ -19,6 +19,7 @@ import {
 import { pinPageZoom } from "./page-zoom";
 import { registerRsyncIpc } from "./rsync-copy";
 import { registerGitCloneIpc } from "./git-clone";
+import { registerStationFolderInspectIpc } from "./station-folder-inspect";
 import { registerTranscriptionIpc } from "./transcription/router";
 import { checkExternalUrl, resolveInsideMountPoint } from "./ipc-validation";
 import { planMigration } from "./settings-migration";
@@ -1237,6 +1238,9 @@ ipcMain.handle(
 registerRsyncIpc(() => mainWindow);
 // Clone-a-repo project creation (#162) — same station SSH transport as rsync.
 registerGitCloneIpc(() => mainWindow);
+// Read-only inspection of a folder already at a new project's path, so the
+// Add-Project flow can offer to import it rather than refuse.
+registerStationFolderInspectIpc();
 
 // --- IPC: voice dictation (Deepgram cloud streaming; issue #67) ---
 

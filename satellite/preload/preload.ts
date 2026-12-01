@@ -497,6 +497,13 @@ contextBridge.exposeInMainWorld("reckAPI", {
         { ok: true } | { ok: false; error: string; code?: string }
       >,
     cancel: () => ipcRenderer.invoke("git:cancel"),
+    // Read-only look at a folder already sitting at the slug's station path,
+    // so the Add-Project flow can offer to import it instead of refusing.
+    inspectExisting: (slug: string) =>
+      ipcRenderer.invoke("git:inspect-existing", slug) as Promise<
+        | { ok: true; kind: "repo" | "plain" | "not-a-directory"; origin: string | null }
+        | { ok: false; error: string }
+      >,
     // Returns an unsubscribe. The progress overlay is created once per
     // Add-Project flow, so a bare `ipcRenderer.on` would leave a live listener
     // — holding a detached overlay — behind on every run.

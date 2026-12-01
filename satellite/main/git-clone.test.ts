@@ -191,7 +191,7 @@ describe("git:clone", () => {
     const res = await clone("https://github.com/octocat/Hello-World", "hello-world");
     expect(res.ok).toBe(true);
     expect(spawned.length).toBe(2);
-    expect(remoteCmd(spawned[0])).toBe(`mkdir '${STATION_ROOT}/hello-world'`);
+    expect(remoteCmd(spawned[0])).toBe(`LC_ALL=C mkdir '${STATION_ROOT}/hello-world'`);
     expect(remoteCmd(spawned[1])).toContain(`git clone --progress -- `);
     expect(remoteCmd(spawned[1])).toContain(`'${STATION_ROOT}/hello-world'`);
   });
