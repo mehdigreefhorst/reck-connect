@@ -193,10 +193,10 @@ export function promptImportExisting(opts: {
     buttons.style.cssText =
       "margin-top:16px; display:flex; gap:8px; justify-content:flex-end; align-items:center;";
     const cancelBtn = button("ie-cancel", "Cancel", false);
-    const renameBtn = button("ie-rename", "Choose a different name", defaultChoice === "rename");
+    const renameBtn = button("ie-rename", "Change name", defaultChoice === "rename");
     buttons.append(cancelBtn, renameBtn);
     const importBtn = desc.canImport
-      ? button("ie-import", "Import existing folder", defaultChoice === "import")
+      ? button("ie-import", "Import folder", defaultChoice === "import")
       : null;
     if (importBtn) buttons.append(importBtn);
 
