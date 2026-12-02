@@ -38,6 +38,11 @@ type PaneState string
 
 const (
 	PaneStateRunning PaneState = "running"
+	// PaneStateHibernated: the pane keeps its id, session and scrollback
+	// but has no child process. The daemon stopped an idle Claude pane to
+	// free memory (or restored it without spawning at boot) and resumes
+	// it on the next user input.
+	PaneStateHibernated PaneState = "hibernated"
 	PaneStateExited  PaneState = "exited"
 )
 

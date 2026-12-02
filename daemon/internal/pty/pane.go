@@ -170,6 +170,22 @@ type Pane struct {
 	// can coordinate with the helper. Nil for direct-spawn panes (tests
 	// and the legacy path).
 	launcherHandle *launcher.PaneHandle
+
+	// Hibernation (see hibernate.go). hibernating is set by Hibernate
+	// while the child is being stopped, so finalizeExit parks the pane
+	// in PaneStateHibernated instead of tearing it down. readDone is
+	// closed when the current child's readLoop returns. lastInputAt and
+	// startedAt feed the idle policy; launchEnv is the extraEnv the pane
+	// was last started with, reused when it is woken.
+	hibernating bool
+	readDone    chan struct{}
+	lastInputAt time.Time
+	startedAt   time.Time
+	launchEnv   []string
+
+	// wake holds input queued while a hibernated pane is being woken.
+	// Owned by the Manager (manager_hibernate.go), guarded by mu.
+	wake wakeState
 }
 
 // Subscriber is a single WS connection listening to this pane.
@@ -429,9 +445,13 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 	p.Cmd = cmd
 	p.Tty = ttyF
 	p.launcherHandle = launcherHandle
+	p.startedAt = time.Now()
+	p.launchEnv = append([]string(nil), extraEnv...)
+	readDone := make(chan struct{})
+	p.readDone = readDone
 	p.mu.Unlock()
 
-	go p.readLoop()
+	go p.readLoop(ttyF, readDone)
 	go p.waitLoop()
 	return nil
 }
@@ -458,10 +478,11 @@ func (p *Pane) IsStarted() bool {
 	return p.Cmd != nil
 }
 
-func (p *Pane) readLoop() {
+func (p *Pane) readLoop(tty *os.File, done chan struct{}) {
+	defer close(done)
 	buf := make([]byte, 4096)
 	for {
-		n, err := p.Tty.Read(buf)
+		n, err := tty.Read(buf)
 		if n > 0 {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
@@ -525,6 +546,11 @@ func (p *Pane) waitLoop() {
 // sidecar-spawn path retired in phase 2.
 func (p *Pane) finalizeExit(code int) {
 	p.mu.Lock()
+	if p.hibernating {
+		p.mu.Unlock()
+		p.finalizeHibernate()
+		return
+	}
 	p.state = proto.PaneStateExited
 	p.exitCode = &code
 	subs := make([]*Subscriber, 0, len(p.subs))
@@ -748,7 +774,14 @@ func (p *Pane) UploadsCtx() context.Context {
 func (p *Pane) Write(data []byte) error {
 	p.mu.Lock()
 	tty := p.Tty
+	hibernated := p.state == proto.PaneStateHibernated
+	if !hibernated && tty != nil {
+		p.lastInputAt = time.Now()
+	}
 	p.mu.Unlock()
+	if hibernated {
+		return ErrPaneHibernated
+	}
 	if tty == nil {
 		return ErrPaneNotStarted
 	}
@@ -768,6 +801,12 @@ func (p *Pane) Write(data []byte) error {
 func (p *Pane) Resize(cols, rows int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.state == proto.PaneStateHibernated {
+		// No child to signal: remember the size so Restart spawns at it.
+		p.cols = cols
+		p.rows = rows
+		return nil
+	}
 	if p.Tty == nil {
 		// Registered but not started yet. As with Write, the satellite
 		// has no pane ID to resize until CreatePane returns, so this
@@ -809,6 +848,16 @@ func (p *Pane) Resize(cols, rows int) error {
 // All panes are now direct-spawn so this only handles the process-group
 // kill path. If a future spawn variant lands, gate it explicitly.
 func (p *Pane) Kill() {
+	p.mu.Lock()
+	// A kill always wins over a hibernation in flight: the pane must end
+	// up exited, with subscribers told, not parked.
+	p.hibernating = false
+	dormant := p.state == proto.PaneStateHibernated
+	p.mu.Unlock()
+	if dormant {
+		p.finishDormant(0, "")
+		return
+	}
 	if p.Cmd != nil && p.Cmd.Process != nil {
 		pid := p.Cmd.Process.Pid
 		// Resolve pgid SYNCHRONOUSLY here, before launching killGroupAsync

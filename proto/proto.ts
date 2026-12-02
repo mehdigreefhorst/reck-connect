@@ -2,7 +2,7 @@
 
 export type Stoplight = "gray" | "green" | "orange" | "red";
 export type PaneKind = "claude" | "shell" | "codex";
-export type PaneState = "running" | "exited";
+export type PaneState = "running" | "hibernated" | "exited";
 export type AgentState = "" | "working" | "idle" | "attention";
 
 // Higher = more severe. For project-level aggregation (red > orange > green > gray).

@@ -6,7 +6,7 @@ This document is the contract between `reck-stationd` (station daemon) and the S
 
 - `Stoplight`: `"gray" | "green" | "orange" | "red"`
 - `PaneKind`: `"claude" | "shell" | "codex"`
-- `PaneState`: `"running" | "exited"`
+- `PaneState`: `"running" | "hibernated" | "exited"`
 - `AgentState`: `"" | "working" | "idle" | "attention"` — hook-driven agent lifecycle state
 
 ## WebSocket messages
