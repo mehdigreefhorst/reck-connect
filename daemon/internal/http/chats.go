@@ -7,7 +7,6 @@ package http
 import (
 	"errors"
 	nethttp "net/http"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -69,68 +68,41 @@ func (s *Server) handleChats(w nethttp.ResponseWriter, r *nethttp.Request) {
 	writeJSON(w, proto.ChatsListResponse{Chats: list})
 }
 
-const (
-	defaultChatReadMessages = 20
-	maxChatReadMessages     = 100
-	chatTerminalTailBytes   = 8192
-)
-
-// ansiRe matches the escape sequences a terminal replay carries, so the
-// text handed to a model is the visible characters only.
-var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f]`)
-
-func stripTerminal(b []byte) string {
-	return strings.TrimSpace(ansiRe.ReplaceAllString(strings.ReplaceAll(string(b), "\r\n", "\n"), ""))
-}
-
-// findChat resolves ?chat= and writes the error response itself when the
-// id is malformed (400), names another machine (400) or is unknown (404).
-func (s *Server) findChat(w nethttp.ResponseWriter, chatID string) (proto.Chat, bool) {
-	c, err := s.chatLister().Find(chatID)
+// writeChatError maps a chat lookup or delivery error to a response: 404
+// unknown chat, 400 malformed id or another machine's chat, 409 for a
+// chat that cannot take the action in its current state.
+func writeChatError(w nethttp.ResponseWriter, err error) {
 	switch {
-	case err == nil:
-		return c, true
 	case errors.Is(err, chats.ErrNotFound):
 		nethttp.Error(w, "chat not found", nethttp.StatusNotFound)
 	case errors.Is(err, chats.ErrOtherMachine):
 		nethttp.Error(w, "chat belongs to another machine", nethttp.StatusBadRequest)
-	default:
+	case errors.Is(err, chats.ErrChatClosed), errors.Is(err, chats.ErrChatNeedsUser),
+		errors.Is(err, chats.ErrCodexBusy), errors.Is(err, chats.ErrChatNotReady):
+		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
+	case errors.Is(err, chats.ErrMalformedID):
 		nethttp.Error(w, "malformed chat id", nethttp.StatusBadRequest)
+	default:
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 	}
-	return proto.Chat{}, false
 }
 
 // handleChatRead serves GET /chats/read?chat=<id>&messages=<n>.
 func (s *Server) handleChatRead(w nethttp.ResponseWriter, r *nethttp.Request) {
 	q := r.URL.Query()
-	n := defaultChatReadMessages
+	n := chats.DefaultReadMessages
 	if raw := q.Get("messages"); raw != "" {
 		parsed, err := strconv.Atoi(raw)
 		if err != nil || parsed < 1 {
 			nethttp.Error(w, "messages must be a positive integer", nethttp.StatusBadRequest)
 			return
 		}
-		n = min(parsed, maxChatReadMessages)
+		n = min(parsed, chats.MaxReadMessages)
 	}
-	chat, ok := s.findChat(w, q.Get("chat"))
-	if !ok {
+	out, err := chats.Read(s.Manager, s.chatLister(), q.Get("chat"), n)
+	if err != nil {
+		writeChatError(w, err)
 		return
-	}
-	out := proto.ChatReadResponse{Chat: chat, Messages: []proto.ChatMessage{}}
-	if chat.Kind == proto.PaneKindClaude && chat.SessionID != "" {
-		if path, found := s.Manager.TranscriptPath(chat.ProjectID, chat.SessionID); found {
-			msgs, err := chats.ReadMessages(path, n)
-			if err != nil {
-				nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
-				return
-			}
-			out.Messages = msgs
-		}
-	}
-	if chat.State == proto.ChatStateRunning && chat.PaneID != "" {
-		if pane, found := s.Manager.PaneByID(chat.PaneID); found {
-			out.Terminal = stripTerminal(pane.ReplayTail(chatTerminalTailBytes))
-		}
 	}
 	writeJSON(w, out)
 }
@@ -192,4 +164,67 @@ func (s *Server) handlePaneReportBack(w nethttp.ResponseWriter, r *nethttp.Reque
 		return
 	}
 	writeJSON(w, proto.ReportBackRequest{ReportBack: req.ReportBack})
+}
+
+// handleChatSend serves POST /chats/send.
+func (s *Server) handleChatSend(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ChatSendRequest
+	if err := decodeJSONBody(w, r, maxPaneInputBytes, &req); err != nil {
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		nethttp.Error(w, "text is required", nethttp.StatusBadRequest)
+		return
+	}
+	queued, err := chats.Send(s.Manager, s.chatLister(), req.ChatID, req.Text, chats.SendOptions{})
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, proto.ChatSendResponse{Queued: queued})
+}
+
+// handleChatOpen serves POST /chats/open.
+func (s *Server) handleChatOpen(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ChatOpenRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if pty.IsHiddenProjectID(req.ProjectID) || !s.Manager.ProjectExists(req.ProjectID) {
+		nethttp.Error(w, "project not found", nethttp.StatusNotFound)
+		return
+	}
+	pane, err := s.Manager.OpenClaude(req.ProjectID)
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+		return
+	}
+	writeJSON(w, proto.CreatePaneResponse{PaneID: pane.ID})
+}
+
+// handleChatResume serves POST /chats/resume.
+func (s *Server) handleChatResume(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ChatResumeRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	chat, err := s.chatLister().Find(req.ChatID)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	if chat.State != proto.ChatStateClosed || chat.SessionID == "" {
+		nethttp.Error(w, "that chat is already open", nethttp.StatusConflict)
+		return
+	}
+	pane, err := s.Manager.ResumeSession(chat.ProjectID, chat.SessionID)
+	if err != nil {
+		status := nethttp.StatusBadRequest
+		if errors.Is(err, pty.ErrSessionAlreadyLive) || errors.Is(err, pty.ErrResumeWorktreeGone) {
+			status = nethttp.StatusConflict
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, proto.CreatePaneResponse{PaneID: pane.ID})
 }

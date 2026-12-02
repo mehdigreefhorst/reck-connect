@@ -715,3 +715,72 @@ type OrchReports struct {
 type OrchViewRemoveRequest struct {
 	ChatID string `json:"chat_id"`
 }
+
+// ChatSendRequest is the body of POST /chats/send and the argument of the
+// bridge operation "pane.input".
+type ChatSendRequest struct {
+	ChatID string `json:"chat_id"`
+	Text   string `json:"text"`
+}
+
+// ChatSendResponse: Queued is true when the chat was mid-turn, so the
+// message reaches it at its next pause.
+type ChatSendResponse struct {
+	Queued bool `json:"queued"`
+}
+
+// ChatOpenRequest is the body of POST /chats/open ("pane.create"): start a
+// new Claude chat in a project, launched like the project's last one.
+type ChatOpenRequest struct {
+	ProjectID string `json:"project_id"`
+}
+
+// ChatResumeRequest is the body of POST /chats/resume ("pane.resume").
+type ChatResumeRequest struct {
+	ChatID string `json:"chat_id"`
+}
+
+// Bridge operations: what the home daemon may ask a satellite to run on
+// its local daemon. The list is closed; a satellite refuses anything else.
+const (
+	OrchOpChatsList        = "chats.list"        // OrchChatsListArgs → ChatsListResponse
+	OrchOpChatsSearch      = "chats.search"      // OrchChatsSearchArgs → ChatSearchResponse
+	OrchOpChatsRead        = "chats.read"        // OrchChatsReadArgs → ChatReadResponse
+	OrchOpProjectsList     = "projects.list"     // {} → ProjectsListResponse
+	OrchOpPaneCreate       = "pane.create"       // ChatOpenRequest → CreatePaneResponse
+	OrchOpPaneResume       = "pane.resume"       // ChatResumeRequest → CreatePaneResponse
+	OrchOpPaneClose        = "pane.close"        // OrchPaneCloseArgs → {}
+	OrchOpPaneInput        = "pane.input"        // ChatSendRequest → ChatSendResponse
+	OrchOpPaneReportBack   = "pane.report_back"  // OrchPaneReportBackArgs → {}
+	OrchOpProjectUnarchive = "project.unarchive" // OrchProjectArgs → {}
+)
+
+type OrchChatsListArgs struct {
+	ProjectID string      `json:"project_id,omitempty"`
+	States    []ChatState `json:"states,omitempty"`
+	AwakeOnly bool        `json:"awake_only,omitempty"`
+}
+
+type OrchChatsSearchArgs struct {
+	Q     string `json:"q"`
+	Limit int    `json:"limit"`
+}
+
+type OrchChatsReadArgs struct {
+	ChatID   string `json:"chat_id"`
+	Messages int    `json:"messages"`
+}
+
+type OrchPaneCloseArgs struct {
+	ProjectID string `json:"project_id"`
+	PaneID    string `json:"pane_id"`
+}
+
+type OrchPaneReportBackArgs struct {
+	PaneID     string `json:"pane_id"`
+	ReportBack bool   `json:"report_back"`
+}
+
+type OrchProjectArgs struct {
+	ProjectID string `json:"project_id"`
+}

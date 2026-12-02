@@ -117,6 +117,9 @@ type Pane struct {
 	// agent-hook-driven state (for PaneKindClaude and future hooked agents).
 	// Updated via RecordEvent when a lifecycle hook forwards an event.
 	agentState proto.AgentState
+	// agentReady: the current process has reported session_start. See
+	// ReadyForInput.
+	agentReady bool
 	eventLog   *events.Log
 
 	// onExit callbacks fire exactly once when the child exits. Wired by
@@ -392,6 +395,10 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 	if alreadyStarted {
 		return errors.New("pane already started")
 	}
+	// A new process has to report its own session_start.
+	p.mu.Lock()
+	p.agentReady = false
+	p.mu.Unlock()
 
 	env := paneBaseEnv()
 	env = append(env,
@@ -1260,6 +1267,9 @@ func (p *Pane) RecordEvent(e events.Event) {
 		p.eventLog.Append(e)
 	}
 	if e.Kind == events.KindSessionStart {
+		p.mu.Lock()
+		p.agentReady = true
+		p.mu.Unlock()
 		// A pane being woken holds queued input until the agent is up.
 		p.signalWakeReady()
 	}
@@ -1361,4 +1371,18 @@ func (r *replayBuffer) tail(n int) []byte {
 	out := make([]byte, n)
 	copy(out, r.buf[len(r.buf)-n:])
 	return out
+}
+
+// ReadyForInput reports whether text typed into the pane now would reach
+// the agent's prompt: the pane is asleep (input wakes it and is held until
+// the agent is up), or its agent has reported session_start since the
+// process started and is not waiting on a question or permission prompt.
+// It keeps automated input out of start-up screens and dialogs.
+func (p *Pane) ReadyForInput() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state == proto.PaneStateHibernated {
+		return true
+	}
+	return p.state == proto.PaneStateRunning && p.agentReady && p.agentState != proto.AgentStateAttention
 }

@@ -252,7 +252,12 @@ func TestEnsure_Idempotent(t *testing.T) {
 // after the first message; a session without one is restarted fresh.
 func (e *env) writeTranscript(t *testing.T, c *Controller, sid string) string {
 	t.Helper()
-	dir := filepath.Join(e.home, ".claude", "projects", sessions.EncodeCwd(c.Folder()))
+	return e.writeTranscriptIn(t, c.Folder(), sid)
+}
+
+func (e *env) writeTranscriptIn(t *testing.T, cwd, sid string) string {
+	t.Helper()
+	dir := filepath.Join(e.home, ".claude", "projects", sessions.EncodeCwd(cwd))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

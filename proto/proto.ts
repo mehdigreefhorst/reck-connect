@@ -654,3 +654,72 @@ export interface OrchReports {
 export interface OrchViewRemoveRequest {
   chat_id: string;
 }
+
+/** Body of POST /chats/send; argument of bridge op "pane.input". */
+export interface ChatSendRequest {
+  chat_id: string;
+  text: string;
+}
+
+/** `queued`: the chat was mid-turn; the message reaches it at its next pause. */
+export interface ChatSendResponse {
+  queued: boolean;
+}
+
+/** Body of POST /chats/open; argument of bridge op "pane.create". */
+export interface ChatOpenRequest {
+  project_id: string;
+}
+
+/** Body of POST /chats/resume; argument of bridge op "pane.resume". */
+export interface ChatResumeRequest {
+  chat_id: string;
+}
+
+/**
+ * Bridge operations: what the home daemon may ask a satellite to run on
+ * its local daemon. The list is closed; a satellite refuses anything else.
+ */
+export const ORCH_BRIDGE_OPS = [
+  "chats.list",
+  "chats.search",
+  "chats.read",
+  "projects.list",
+  "pane.create",
+  "pane.resume",
+  "pane.close",
+  "pane.input",
+  "pane.report_back",
+  "project.unarchive",
+] as const;
+export type OrchBridgeOp = (typeof ORCH_BRIDGE_OPS)[number];
+
+export interface OrchChatsListArgs {
+  project_id?: string;
+  states?: ChatState[];
+  awake_only?: boolean;
+}
+
+export interface OrchChatsSearchArgs {
+  q: string;
+  limit: number;
+}
+
+export interface OrchChatsReadArgs {
+  chat_id: string;
+  messages: number;
+}
+
+export interface OrchPaneCloseArgs {
+  project_id: string;
+  pane_id: string;
+}
+
+export interface OrchPaneReportBackArgs {
+  pane_id: string;
+  report_back: boolean;
+}
+
+export interface OrchProjectArgs {
+  project_id: string;
+}

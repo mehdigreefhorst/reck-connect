@@ -184,10 +184,14 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/chats/read", s.handleChatRead)
 	r.Get("/chats/search", s.handleChatSearch)
 	r.Get("/chats/reports", s.handleChatReports)
+	r.Post("/chats/send", s.handleChatSend)
+	r.Post("/chats/open", s.handleChatOpen)
+	r.Post("/chats/resume", s.handleChatResume)
 	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
 	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
 	r.Post("/orchestrator/view/remove", s.handleOrchestratorViewRemove)
 	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
+	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
 	r.Post("/panes/{pane_id}/report-back", s.handlePaneReportBack)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
@@ -353,6 +357,14 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 		// secret now hit a 401 from the handler, which is the F4
 		// invariant.
 		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// The orchestrator pane's tools endpoint has a credential of its
+		// own, for the same reason: that pane is never given the daemon
+		// bearer. The handler accepts the orchestrator token and nothing
+		// else (see orchestrator.NewMCPHandler).
+		if r.URL.Path == orchestratorMCPPath {
 			next.ServeHTTP(w, r)
 			return
 		}

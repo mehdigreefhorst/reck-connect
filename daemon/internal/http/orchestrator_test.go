@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	nethttp "net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -176,5 +177,106 @@ func TestViewRoutes(t *testing.T) {
 	}
 	if got := readView(t, c); got.PaneID == "" {
 		t.Fatalf("the view must name the new pane: %+v", got)
+	}
+}
+
+func mcpPost(t *testing.T, base, token string) int {
+	t.Helper()
+	req, _ := nethttp.NewRequest("POST", base+"/orchestrator/mcp",
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// The tools endpoint takes the orchestrator pane's own credential and
+// nothing else: in particular not the daemon token, which that pane is
+// never given.
+func TestMCPRoute_OwnCredentialOnly(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	raw := httptest.NewServer(s.Router())
+	defer raw.Close()
+	if code := mcpPost(t, raw.URL, testDaemonToken); code != 503 {
+		t.Errorf("no controller: want 503, got %d", code)
+	}
+	withOrchestrator(t, s)
+	if code := mcpPost(t, raw.URL, ""); code != 401 {
+		t.Errorf("no token: want 401, got %d", code)
+	}
+	if code := mcpPost(t, raw.URL, testDaemonToken); code != 401 {
+		t.Errorf("daemon token: want 401, got %d", code)
+	}
+	if code := mcpPost(t, raw.URL, s.Orchestrator.Token()); code != 200 {
+		t.Errorf("orchestrator token: want 200, got %d", code)
+	}
+	// The orchestrator token opens nothing else.
+	req, _ := nethttp.NewRequest("GET", raw.URL+"/chats", nil)
+	req.Header.Set("Authorization", "Bearer "+s.Orchestrator.Token())
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Errorf("the orchestrator token must not work on other routes: got %d", resp.StatusCode)
+	}
+}
+
+func TestChatsSendOpenResumeRoutes(t *testing.T) {
+	s, pane := newServerWithReporting(t)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	sid, _ := pane.CurrentSession()
+	chatID := "station|p1|s:" + sid
+
+	// Not ready yet: the agent has not reported session_start. Answer it
+	// here so the test does not wait out the readiness timeout.
+	if code := postAgentEvent(t, srv.URL, pane, "?kind=session_start&agent=claude-code", []byte(`{"project_id":"p1"}`)); code != 200 {
+		t.Fatalf("session_start: %d", code)
+	}
+	code, body := postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"hello"}`)
+	if code != 200 || !strings.Contains(body, `"queued":false`) {
+		t.Fatalf("send: %d %s", code, body)
+	}
+	postAgentEvent(t, srv.URL, pane, "?kind=permission_request&agent=claude-code", []byte(`{"project_id":"p1"}`))
+	if code, body = postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"yes"}`); code != 409 || !strings.Contains(body, "permission prompt") {
+		t.Errorf("a chat waiting on the user: want 409 with the reason, got %d %s", code, body)
+	}
+	for body, want := range map[string]int{
+		`{"chat_id":"station|p1|s:33333333-3333-4333-8333-333333333333","text":"x"}`: 404,
+		`{"chat_id":"local:zz|p1|s:` + sid + `","text":"x"}`:                         400,
+		`{"chat_id":"garbage","text":"x"}`:                                           400,
+		`{"chat_id":"` + chatID + `","text":"  "}`:                                   400,
+	} {
+		if code, _ := postJSONStatus(t, srv.URL+"/chats/send", body); code != want {
+			t.Errorf("send %s: want %d, got %d", body, want, code)
+		}
+	}
+
+	code, body = postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"p1"}`)
+	var opened proto.CreatePaneResponse
+	if code != 200 || json.Unmarshal([]byte(body), &opened) != nil || opened.PaneID == "" || opened.PaneID == pane.ID {
+		t.Fatalf("open: %d %s", code, body)
+	}
+	t.Cleanup(func() { _ = s.Manager.DeletePane("p1", opened.PaneID) })
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"nope"}`); code != 404 {
+		t.Errorf("open in an unknown project: want 404, got %d", code)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"__reck_orchestrator__"}`); code != 404 {
+		t.Errorf("open in the hidden project: want 404, got %d", code)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"`+chatID+`"}`); code != 409 {
+		t.Errorf("resuming an open chat: want 409, got %d", code)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"station|p1|s:33333333-3333-4333-8333-333333333333"}`); code != 404 {
+		t.Errorf("resuming an unknown chat: want 404, got %d", code)
 	}
 }

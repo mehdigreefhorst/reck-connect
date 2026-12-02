@@ -1,0 +1,179 @@
+package chats_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+type sendEnv struct {
+	mgr    *pty.Manager
+	lister *chats.Lister
+	home   string
+}
+
+// newSendEnv: "claude" and "codex" are `cat -u` behind a marker line, so
+// whatever is typed into the pane is echoed back and can be asserted on.
+func newSendEnv(t *testing.T) *sendEnv {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg := filepath.Join(home, "projects.toml")
+	if err := os.WriteFile(cfg, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	storeDir, err := os.MkdirTemp("", "send-sessions-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(storeDir) })
+	store, err := sessions.NewStore(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentCmd := []string{"/bin/sh", "-c", "printf 'UP\\n'; exec cat -u", "--"}
+	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
+		Projects:   []config.Project{{ID: "p1", Name: "P1", Cwd: home, Shell: []string{"/bin/sh"}}},
+		ClaudeCmd:  agentCmd,
+		CodexCmd:   agentCmd,
+		ConfigPath: cfg,
+		Sessions:   store,
+	})
+	t.Cleanup(func() {
+		for _, p := range mgr.AllPanes() {
+			p.Kill()
+			p.WaitForExit(2 * time.Second)
+		}
+	})
+	return &sendEnv{mgr: mgr, lister: chats.NewManagerLister(mgr, "station"), home: home}
+}
+
+func (e *sendEnv) pane(t *testing.T, kind proto.PaneKind) (*pty.Pane, string) {
+	t.Helper()
+	p, err := e.mgr.CreatePane("p1", kind, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTail(t, p, "UP")
+	sid, _ := p.CurrentSession()
+	if kind == proto.PaneKindCodex {
+		return p, chats.MakeID("station", "p1", p.ID, "")
+	}
+	return p, chats.MakeID("station", "p1", "", sid)
+}
+
+func ev(kind events.Kind) events.Event { return events.Event{Kind: kind, At: time.Now()} }
+
+func waitTail(t *testing.T, p *pty.Pane, needle string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if out := string(p.ReplayTail(1 << 16)); strings.Contains(out, needle) {
+			return out
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("pane never showed %q: %q", needle, p.ReplayTail(1<<16))
+	return ""
+}
+
+func TestSend_TypesAndSubmits(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	queued, err := chats.Send(e.mgr, e.lister, id, "hello there", chats.SendOptions{})
+	if err != nil || queued {
+		t.Fatalf("send: queued=%v err=%v", queued, err)
+	}
+	out := waitTail(t, p, "hello there")
+	if !strings.Contains(out, "\x1b[200~hello there\x1b[201~") && !strings.Contains(out, "hello there") {
+		t.Fatalf("text not delivered: %q", out)
+	}
+}
+
+func TestSend_QueuedWhenWorking(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	p.RecordEvent(ev(events.KindUserPrompt))
+	queued, err := chats.Send(e.mgr, e.lister, id, "more", chats.SendOptions{})
+	if err != nil || !queued {
+		t.Fatalf("a working Claude chat takes the message as queued: queued=%v err=%v", queued, err)
+	}
+	waitTail(t, p, "more")
+}
+
+func TestSend_AttentionRefused(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	p.RecordEvent(ev(events.KindPermissionRequest))
+	_, err := chats.Send(e.mgr, e.lister, id, "yes", chats.SendOptions{})
+	if !errors.Is(err, chats.ErrChatNeedsUser) {
+		t.Fatalf("want ErrChatNeedsUser, got %v", err)
+	}
+	if strings.Contains(string(p.ReplayTail(1<<16)), "yes") {
+		t.Fatal("nothing may be typed into a permission prompt")
+	}
+}
+
+func TestSend_CodexBusyRefused(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindCodex)
+	p.RecordEvent(ev(events.KindSessionStart))
+	p.RecordEvent(ev(events.KindUserPrompt))
+	if _, err := chats.Send(e.mgr, e.lister, id, "x", chats.SendOptions{}); !errors.Is(err, chats.ErrCodexBusy) {
+		t.Fatalf("want ErrCodexBusy, got %v", err)
+	}
+	p.RecordEvent(ev(events.KindStop))
+	if _, err := chats.Send(e.mgr, e.lister, id, "now-ok", chats.SendOptions{}); err != nil {
+		t.Fatalf("an idle Codex chat takes input: %v", err)
+	}
+	waitTail(t, p, "now-ok")
+}
+
+func TestSend_WaitsUntilReady(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	// Not ready: no session_start yet (the agent is still starting, or is
+	// showing its folder-trust question).
+	_, err := chats.Send(e.mgr, e.lister, id, "too-early", chats.SendOptions{ReadyTimeout: 80 * time.Millisecond})
+	if !errors.Is(err, chats.ErrChatNotReady) {
+		t.Fatalf("want ErrChatNotReady, got %v", err)
+	}
+	if strings.Contains(string(p.ReplayTail(1<<16)), "too-early") {
+		t.Fatal("nothing may be typed before the agent is up")
+	}
+	go func() {
+		time.Sleep(60 * time.Millisecond)
+		p.RecordEvent(ev(events.KindSessionStart))
+	}()
+	if _, err := chats.Send(e.mgr, e.lister, id, "on-time", chats.SendOptions{ReadyTimeout: 3 * time.Second}); err != nil {
+		t.Fatalf("send must wait for a pane that becomes ready late: %v", err)
+	}
+	waitTail(t, p, "on-time")
+}
+
+func TestSend_ClosedUnknownAndEmpty(t *testing.T) {
+	e := newSendEnv(t)
+	_, id := e.pane(t, proto.PaneKindClaude)
+	if _, err := chats.Send(e.mgr, e.lister, id, "   ", chats.SendOptions{}); err == nil {
+		t.Error("empty text must be refused")
+	}
+	if _, err := chats.Send(e.mgr, e.lister, "station|p1|s:nope", "x", chats.SendOptions{}); !errors.Is(err, chats.ErrNotFound) {
+		t.Errorf("unknown chat: %v", err)
+	}
+	if _, err := chats.Send(e.mgr, e.lister, "local:x|p1|s:nope", "x", chats.SendOptions{}); !errors.Is(err, chats.ErrOtherMachine) {
+		t.Errorf("other machine: %v", err)
+	}
+}

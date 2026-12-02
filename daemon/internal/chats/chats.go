@@ -88,7 +88,7 @@ func MakeID(machine, projectID, paneID, sessionID string) string {
 func ParseID(id string) (machine, projectID, paneID, sessionID string, err error) {
 	parts := strings.Split(id, "|")
 	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
-		return "", "", "", "", errors.New("malformed chat id")
+		return "", "", "", "", ErrMalformedID
 	}
 	switch {
 	case strings.HasPrefix(parts[2], "s:") && len(parts[2]) > 2:
@@ -96,7 +96,7 @@ func ParseID(id string) (machine, projectID, paneID, sessionID string, err error
 	case strings.HasPrefix(parts[2], "p:") && len(parts[2]) > 2:
 		return parts[0], parts[1], parts[2][2:], "", nil
 	}
-	return "", "", "", "", errors.New("malformed chat id")
+	return "", "", "", "", ErrMalformedID
 }
 
 func projectLabel(p proto.Project) string {
@@ -227,6 +227,9 @@ func (l *Lister) List(f Filter) ([]proto.Chat, error) {
 	}
 	return chats, nil
 }
+
+// ErrMalformedID means the text is not a chat id.
+var ErrMalformedID = errors.New("malformed chat id")
 
 // ErrNotFound means no chat on this daemon has the given id.
 var ErrNotFound = errors.New("chat not found")

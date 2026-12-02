@@ -382,3 +382,44 @@ a satellite that does not answer. Unknown message types are ignored.
 
 `POST /orchestrator/view/remove` with `{"chat_id"}` → `{}` takes a chat
 out of the placed set (the user closed its tab in the Orchestrate view).
+
+### Acting on chats
+
+`POST /chats/send` with `{"chat_id", "text"}` → `{"queued": bool}`. Types
+the text into the chat and submits it. A sleeping chat is woken and gets
+the text once its agent is up; a starting chat is waited for (12 s). 409
+when the chat is closed, is showing a question or permission prompt, is a
+Codex chat mid-turn, or did not become ready. `queued` is true when a
+Claude chat was mid-turn: Claude Code holds the message until its next pause.
+
+`POST /chats/open` with `{"project_id"}` → `CreatePaneResponse`. Starts a
+new Claude chat, launched with the same extras as the project's last one.
+
+`POST /chats/resume` with `{"chat_id"}` → `CreatePaneResponse`. Brings a
+closed chat back as a pane, with the extras it was last launched with.
+
+### Bridge operations
+
+The home daemon reaches the other machine by asking a connected satellite
+(`bridge_request` on the orchestrator channel) to run one of exactly these
+operations against its local daemon:
+
+| Op | Args | Local route | Result |
+|---|---|---|---|
+| `chats.list` | `OrchChatsListArgs` | `GET /chats` | `ChatsListResponse` |
+| `chats.search` | `OrchChatsSearchArgs` | `GET /chats/search` | `ChatSearchResponse` |
+| `chats.read` | `OrchChatsReadArgs` | `GET /chats/read` | `ChatReadResponse` |
+| `projects.list` | `{}` | `GET /projects` | `ProjectsListResponse` |
+| `pane.create` | `ChatOpenRequest` | `POST /chats/open` | `CreatePaneResponse` |
+| `pane.resume` | `ChatResumeRequest` | `POST /chats/resume` | `CreatePaneResponse` |
+| `pane.close` | `OrchPaneCloseArgs` | `DELETE /projects/:id/panes/:pane_id` | `{}` |
+| `pane.input` | `ChatSendRequest` | `POST /chats/send` | `ChatSendResponse` |
+| `pane.report_back` | `OrchPaneReportBackArgs` | `POST /panes/:pane_id/report-back` | `{}` |
+| `project.unarchive` | `OrchProjectArgs` | `POST /projects/:id/unarchive` | `{}` |
+
+### Orchestrator tools
+
+`POST /orchestrator/mcp` is an MCP endpoint (streamable HTTP, stateless,
+JSON responses) serving the orchestrator pane's tools. It is exempt from
+the daemon bearer and accepts only `Authorization: Bearer <orchestrator
+token>`, the credential placed in that pane's `RECK_ORCH_TOKEN`.

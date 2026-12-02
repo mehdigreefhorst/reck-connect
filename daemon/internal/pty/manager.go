@@ -2632,3 +2632,41 @@ func (m *Manager) EnsureHiddenProject(id, name, cwd, preamble string) error {
 	m.projects[id] = p
 	return nil
 }
+
+// defaultAgentCols/Rows size a pane started without a terminal attached;
+// the first client to attach resizes it.
+const (
+	defaultAgentCols = 120
+	defaultAgentRows = 40
+)
+
+// OpenClaude starts a new Claude chat in a project, launched with the
+// extras the project's most recent Claude chat was launched with, so a
+// chat opened on the user's behalf behaves like the ones they open.
+func (m *Manager) OpenClaude(projectID string) (*Pane, error) {
+	if IsHiddenProjectID(projectID) {
+		return nil, errors.New("internal project")
+	}
+	opts := withLaunch(CreatePaneOptions{}, m.recordedLaunchFor(projectID, proto.PaneKindClaude, nil))
+	return m.CreatePaneWith(projectID, proto.PaneKindClaude, defaultAgentCols, defaultAgentRows, opts)
+}
+
+// ResumeSession brings a closed Claude session back as a pane, launched
+// with the extras it was last launched with.
+func (m *Manager) ResumeSession(projectID, sessionID string) (*Pane, error) {
+	if IsHiddenProjectID(projectID) {
+		return nil, errors.New("internal project")
+	}
+	if m.sessions == nil {
+		return nil, errors.New("session index unavailable")
+	}
+	e, ok, err := m.sessions.Get(projectID, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("sessions lookup: %w", err)
+	}
+	if !ok {
+		return nil, errors.New("unknown session for this project")
+	}
+	opts := withLaunch(CreatePaneOptions{ResumeSessionID: sessionID}, m.recordedLaunchFor(projectID, proto.PaneKindClaude, &e))
+	return m.CreatePaneWith(projectID, proto.PaneKindClaude, defaultAgentCols, defaultAgentRows, opts)
+}

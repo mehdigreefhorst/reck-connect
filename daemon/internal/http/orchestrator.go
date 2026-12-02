@@ -109,3 +109,16 @@ func (s *Server) handleOrchestratorViewRemove(w nethttp.ResponseWriter, r *netht
 	c.View().Remove(req.ChatID)
 	writeJSON(w, map[string]any{})
 }
+
+// orchestratorMCPPath is the orchestrator pane's tools endpoint. It is
+// exempt from the daemon bearer in authMiddleware and authenticated by
+// the orchestrator's own token instead.
+const orchestratorMCPPath = "/orchestrator/mcp"
+
+func (s *Server) handleOrchestratorMCP(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	c.MCPHandler().ServeHTTP(w, r)
+}

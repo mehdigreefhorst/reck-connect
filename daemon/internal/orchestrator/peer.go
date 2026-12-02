@@ -50,7 +50,8 @@ type Peers struct {
 	CallTimeout  time.Duration
 
 	mu        sync.Mutex
-	peers     []*peer // connection order
+	peers     []*peer  // connection order
+	known     []string // every machine id announced since the daemon started
 	onReports []func(machine string, reports []proto.ChatReport)
 }
 
@@ -76,6 +77,16 @@ func (p *Peers) Machines() []string {
 			out = append(out, pr.machine)
 		}
 	}
+	return out
+}
+
+// Known lists every machine id a satellite has announced since the daemon
+// started, connected now or not.
+func (p *Peers) Known() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]string, len(p.known))
+	copy(out, p.known)
 	return out
 }
 
@@ -204,6 +215,9 @@ func (p *Peers) handle(pr *peer, data []byte) {
 		if json.Unmarshal(data, &m) == nil {
 			p.mu.Lock()
 			pr.machine = m.Machine
+			if m.Machine != "" && !contains(p.known, m.Machine) {
+				p.known = append(p.known, m.Machine)
+			}
 			p.mu.Unlock()
 		}
 	case "bridge_response":

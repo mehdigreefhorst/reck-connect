@@ -8,12 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -45,6 +47,8 @@ type Controller struct {
 	token  string
 	view   *View
 	peers  *Peers
+	tools  *Tools
+	mcp    http.Handler
 	mu     sync.Mutex // serialises Ensure and Reset
 }
 
@@ -79,7 +83,37 @@ func New(cfg Config) (*Controller, error) {
 	c := &Controller{cfg: cfg, folder: folder, token: token, view: view}
 	c.peers = NewPeers(c.Snapshot)
 	view.OnChange(c.peers.Broadcast)
+	c.tools = &Tools{
+		Local:  NewLocalBackend(cfg.Manager, chats.NewManagerLister(cfg.Manager, cfg.Machine)),
+		View:   view,
+		Remote: c.remoteBackends,
+	}
+	c.mcp = NewMCPHandler(c.tools, c.Token)
 	return c, nil
+}
+
+// MCPHandler serves the tools to the orchestrator pane. It checks the
+// orchestrator token itself.
+func (c *Controller) MCPHandler() http.Handler { return c.mcp }
+
+// Tools are the orchestrator's abilities, wired to this daemon.
+func (c *Controller) Tools() *Tools { return c.tools }
+
+// remoteBackends lists the other machines reachable through a connected
+// satellite, and those seen earlier that are not connected now.
+func (c *Controller) remoteBackends() (live []Backend, missing []string) {
+	connected := c.peers.Machines()
+	for _, m := range connected {
+		if m != c.cfg.Machine {
+			live = append(live, NewPeerBackend(c.peers, m))
+		}
+	}
+	for _, m := range c.peers.Known() {
+		if m != c.cfg.Machine && !contains(connected, m) {
+			missing = append(missing, m)
+		}
+	}
+	return live, missing
 }
 
 // View is what the orchestrator has placed in the Orchestrate view.
