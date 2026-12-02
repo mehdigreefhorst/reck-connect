@@ -75,7 +75,8 @@ func TestLatestLaunch_picksMostRecentRecordedSameKind(t *testing.T) {
 	rows := []Entry{
 		{SessionID: NewUUID(), Cwd: "/x", LastActiveAt: base.Add(-3 * time.Hour), Launch: &LaunchSpec{ExtraArgs: []string{"--old"}}},
 		{SessionID: NewUUID(), Cwd: "/x", LastActiveAt: base.Add(-1 * time.Hour), Launch: &LaunchSpec{ExtraArgs: []string{"--new"}}},
-		{SessionID: NewUUID(), Cwd: "/x", LastActiveAt: base}, // legacy, no record
+		{SessionID: NewUUID(), Cwd: "/x", LastActiveAt: base},                        // legacy, no record
+		{SessionID: NewUUID(), Cwd: "/x", LastActiveAt: base, Launch: &LaunchSpec{}}, // recorded, but empty: skipped
 		{Kind: proto.PaneKindCodex, SlotID: NewUUID(), Cwd: "/x", LastActiveAt: base, Launch: &LaunchSpec{ExtraArgs: []string{"--codex"}}},
 	}
 	for _, r := range rows {

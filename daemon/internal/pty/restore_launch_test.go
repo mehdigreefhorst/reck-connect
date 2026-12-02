@@ -161,28 +161,91 @@ func TestRestoreOrphans_replaysRecordedLaunchFlags(t *testing.T) {
 	assertSatelliteLaunch(t, argv)
 }
 
-// The satellite's resume picker sends the global prompt but not the flags.
-// The daemon must fill the flags from the row instead of dropping them.
-func TestCreatePane_resumeWithoutFlagsUsesRecordedFlags(t *testing.T) {
+// A client-initiated resume runs with what the client sends and nothing
+// else: flags the user has since removed from Settings (here a permission
+// flag) must not come back from the record. The row then records the new,
+// flagless launch, so the next reboot does not bring them back either.
+func TestCreatePane_clientResumeDoesNotReplayRecordedFlags(t *testing.T) {
 	mgr, store, cwd := newLaunchTestManager(t)
 	id := sessions.NewUUID()
 	writeFakeTranscript(t, cwd, id)
-	row := orphanClaudeRow(id, cwd, &sessions.LaunchSpec{ExtraArgs: satelliteFlags, GlobalPreamble: "stale prompt"}, time.Now().UTC())
+	stale := &sessions.LaunchSpec{ExtraArgs: []string{"--dangerously-skip-permissions"}, GlobalPreamble: "stale prompt"}
+	row := orphanClaudeRow(id, cwd, stale, time.Now().UTC())
+	row.WasLive = false
+	if err := store.Upsert("p1", row); err != nil {
+		t.Fatal(err)
+	}
+	p, err := mgr.CreatePaneWith("p1", proto.PaneKindClaude, 80, 24, CreatePaneOptions{ResumeSessionID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argvOf(t, p), " ")
+	if strings.Contains(joined, "--dangerously-skip-permissions") || strings.Contains(joined, "stale prompt") {
+		t.Fatalf("client resume replayed recorded extras: %v", p.Cmd.Args)
+	}
+	got, _, _ := store.Get("p1", id)
+	if !got.Launch.IsEmpty() {
+		t.Errorf("row still records the removed extras after a flagless resume: %+v", got.Launch)
+	}
+
+	// And a reboot now restores the session without them.
+	done := make(chan struct{})
+	p.OnExit(func(string) { close(done) })
+	if err := mgr.DeletePane("p1", p.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if err := store.SetLive("p1", id, true); err != nil {
+		t.Fatal(err)
+	}
+	if r := mgr.RestoreOrphans(80, 24); r.Restored != 1 {
+		t.Fatalf("Restored = %d, want 1 (%+v)", r.Restored, r)
+	}
+	for _, lp := range mgr.PanesInProject("p1") {
+		if lp.ID != p.ID && hasFlag(argvOf(t, lp), "--dangerously-skip-permissions") {
+			t.Errorf("restore brought back a removed flag: %v", lp.Cmd.Args)
+		}
+	}
+}
+
+func TestCreatePane_clientResumeUsesAndRecordsItsOwnFlags(t *testing.T) {
+	mgr, store, cwd := newLaunchTestManager(t)
+	id := sessions.NewUUID()
+	writeFakeTranscript(t, cwd, id)
+	row := orphanClaudeRow(id, cwd, nil, time.Now().UTC())
 	row.WasLive = false
 	if err := store.Upsert("p1", row); err != nil {
 		t.Fatal(err)
 	}
 	p, err := mgr.CreatePaneWith("p1", proto.PaneKindClaude, 80, 24, CreatePaneOptions{
-		ResumeSessionID: id,
-		GlobalPreamble:  satellitePrompt,
+		ResumeSessionID: id, ExtraArgs: satelliteFlags, GlobalPreamble: satellitePrompt,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	argv := argvOf(t, p)
-	assertSatelliteLaunch(t, argv)
-	if strings.Contains(strings.Join(argv, " "), "stale prompt") {
-		t.Errorf("caller's prompt should win over the recorded one: %v", argv)
+	assertSatelliteLaunch(t, argvOf(t, p))
+	got, _, _ := store.Get("p1", id)
+	if got.Launch == nil || strings.Join(got.Launch.ExtraArgs, " ") != strings.Join(satelliteFlags, " ") {
+		t.Errorf("legacy row not recorded after a resume that supplied flags: %+v", got.Launch)
+	}
+}
+
+// A recorded flag that no longer validates must not cost the session its
+// auto-restore: the daemon retries without the recorded extras.
+func TestRestoreOrphans_invalidRecordedFlagsFallBackToBareRespawn(t *testing.T) {
+	mgr, store, cwd := newLaunchTestManager(t)
+	id := sessions.NewUUID()
+	writeFakeTranscript(t, cwd, id)
+	bad := &sessions.LaunchSpec{ExtraArgs: []string{"--add-dir", "/etc"}}
+	if err := store.Upsert("p1", orphanClaudeRow(id, cwd, bad, time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	if r := mgr.RestoreOrphans(80, 24); r.Restored != 1 || r.Failed != 0 {
+		t.Fatalf("result = %+v, want 1 restored", r)
+	}
+	live := mgr.PanesInProject("p1")
+	if len(live) != 1 || hasFlag(argvOf(t, live[0]), "--add-dir") {
+		t.Fatalf("want one bare resumed pane, got %d panes", len(live))
 	}
 }
 
@@ -195,6 +258,13 @@ func TestRestoreOrphans_legacyRowBorrowsLatestRecordedLaunch(t *testing.T) {
 	donor := orphanClaudeRow(sessions.NewUUID(), cwd, &sessions.LaunchSpec{ExtraArgs: satelliteFlags, GlobalPreamble: satellitePrompt}, now.Add(-time.Hour))
 	donor.WasLive = false
 	if err := store.Upsert("p1", donor); err != nil {
+		t.Fatal(err)
+	}
+	// A newer row from a spawn no client configured (e.g. a default
+	// starter pane) records no extras; it must not be borrowed.
+	blank := orphanClaudeRow(sessions.NewUUID(), cwd, &sessions.LaunchSpec{}, now.Add(-time.Minute))
+	blank.WasLive = false
+	if err := store.Upsert("p1", blank); err != nil {
 		t.Fatal(err)
 	}
 	legacyID := sessions.NewUUID()
@@ -249,6 +319,9 @@ func TestRestoreOrphans_messagelessSessionStartsFresh(t *testing.T) {
 	if !ok || old.WasLive {
 		t.Errorf("old empty row should stay but no longer be live: ok=%v row=%+v", ok, old)
 	}
+	if old.DisplayName != "" {
+		t.Errorf("old empty row kept its label %q; the picker would show it twice", old.DisplayName)
+	}
 	fresh, ok, _ := store.Get("p1", p.SessionID)
 	if !ok {
 		t.Fatal("fresh row missing")
@@ -264,8 +337,36 @@ func TestRestoreOrphans_messagelessSessionStartsFresh(t *testing.T) {
 	}
 }
 
-func TestCreatePane_codexRestoreReplaysRecordedPrompt(t *testing.T) {
-	mgr, _, _ := newCodexManager(t)
+// Resuming a message-less session from the picker must not produce the dead
+// pane either: it starts fresh with what the client sent.
+func TestCreatePane_resumeOfMessagelessSessionStartsFresh(t *testing.T) {
+	mgr, store, cwd := newLaunchTestManager(t)
+	id := sessions.NewUUID()
+	writeTranscriptBody(t, cwd, id, `{"type":"custom-title","customTitle":"p1/abc"}`+"\n")
+	row := orphanClaudeRow(id, cwd, nil, time.Now().UTC())
+	row.WasLive = false
+	row.DisplayName = "review bot"
+	if err := store.Upsert("p1", row); err != nil {
+		t.Fatal(err)
+	}
+	p, err := mgr.CreatePaneWith("p1", proto.PaneKindClaude, 80, 24, CreatePaneOptions{
+		ResumeSessionID: id, ExtraArgs: satelliteFlags, GlobalPreamble: satellitePrompt,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := argvOf(t, p)
+	if hasFlag(argv, "--resume") || p.SessionID == id {
+		t.Fatalf("message-less session was resumed: %v", argv)
+	}
+	assertSatelliteLaunch(t, argv)
+	if fresh, _, _ := store.Get("p1", p.SessionID); fresh.DisplayName != "review bot" {
+		t.Errorf("label not carried over: %q", fresh.DisplayName)
+	}
+}
+
+func TestRestoreOrphans_codexReplaysRecordedPrompt(t *testing.T) {
+	mgr, store, _ := newCodexManager(t)
 	first, err := mgr.CreatePaneWith("p1", proto.PaneKindCodex, 80, 24, CreatePaneOptions{GlobalPreamble: satellitePrompt})
 	if err != nil {
 		t.Fatalf("CreatePane: %v", err)
@@ -275,11 +376,22 @@ func TestCreatePane_codexRestoreReplaysRecordedPrompt(t *testing.T) {
 	if err := mgr.DeletePane("p1", first.ID); err != nil {
 		t.Fatal(err)
 	}
-	restored, err := mgr.CreatePaneWith("p1", proto.PaneKindCodex, 80, 24, CreatePaneOptions{RestoreSlotID: slot})
-	if err != nil {
-		t.Fatalf("restore: %v", err)
+	// Simulate a reboot: the row was live when the daemon went down.
+	if err := store.SetLive("p1", slot, true); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(strings.Join(argvOf(t, restored), " "), satellitePrompt) {
-		t.Errorf("codex restore dropped the recorded global prompt: %v", restored.Cmd.Args)
+	if r := mgr.RestoreOrphans(80, 24); r.Restored != 1 {
+		t.Fatalf("Restored = %d, want 1 (%+v)", r.Restored, r)
+	}
+	live := mgr.PanesInProject("p1")
+	if len(live) != 1 {
+		t.Fatalf("live panes = %d, want 1", len(live))
+	}
+	argv := argvOf(t, live[0])
+	if !strings.Contains(strings.Join(argv, " "), satellitePrompt) {
+		t.Errorf("codex restore dropped the recorded global prompt: %v", argv)
+	}
+	if last := argv[len(argv)-1]; last != "thread-abc" {
+		t.Errorf("argv ends with %q, want the thread UUID last", last)
 	}
 }

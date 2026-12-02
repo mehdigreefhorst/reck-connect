@@ -24,6 +24,11 @@ type LaunchSpec struct {
 	GlobalPreamble string   `json:"global_preamble,omitempty"`
 }
 
+// IsEmpty reports whether l is nil or carries no extras.
+func (l *LaunchSpec) IsEmpty() bool {
+	return l == nil || (len(l.ExtraArgs) == 0 && l.GlobalPreamble == "")
+}
+
 // Clone returns a deep copy so callers never share the ExtraArgs backing array.
 func (l *LaunchSpec) Clone() *LaunchSpec {
 	if l == nil {
@@ -36,10 +41,12 @@ func (l *LaunchSpec) Clone() *LaunchSpec {
 }
 
 // LatestLaunch returns the launch spec of the most recently active row of the
-// given kind in the project that has one recorded. It is the fallback for a
-// legacy row (Launch == nil): the satellite's launch flags are per-app
-// settings, so the newest recorded launch is the best available guess for
-// what that row was started with. ok is false when no row has a record.
+// given kind in the project whose record carries any extras. It is the
+// fallback for a legacy row (Launch == nil): the satellite's launch flags are
+// per-app settings, so the newest recorded launch is the best available guess
+// for what that row was started with. Empty records are skipped — they come
+// from spawns no client configured (e.g. a default starter pane) and say
+// nothing about the user's settings. ok is false when no such row exists.
 func (s *Store) LatestLaunch(projectID string, kind proto.PaneKind) (LaunchSpec, bool, error) {
 	s.mu.Lock()
 	entries, err := s.loadLocked(projectID)
@@ -50,7 +57,7 @@ func (s *Store) LatestLaunch(projectID string, kind proto.PaneKind) (LaunchSpec,
 	var best *Entry
 	for i := range entries {
 		e := &entries[i]
-		if e.Kind != kind || e.Launch == nil {
+		if e.Kind != kind || e.Launch.IsEmpty() {
 			continue
 		}
 		if best == nil || e.LastActiveAt.After(best.LastActiveAt) {
