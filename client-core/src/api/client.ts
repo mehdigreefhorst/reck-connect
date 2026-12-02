@@ -19,6 +19,7 @@ import type {
   PaneUploadResponse,
   RenameRequest,
   KeepAwakeRequest,
+  HibernationSettings,
   DictationProvidersResponse,
 } from "@proto/proto";
 
@@ -677,6 +678,27 @@ export class ApiClient {
       `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/keep-awake`,
       { method: "POST", body: JSON.stringify(body) },
     );
+  }
+
+  /** Start a sleeping Claude pane's process without sending it input. */
+  wakePane(projectId: string, paneId: string) {
+    return this.fetch<void>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/wake`,
+      { method: "POST" },
+    );
+  }
+
+  /** Whether this daemon hibernates idle Claude panes. */
+  getHibernationSettings(init?: RequestInit) {
+    return this.fetch<HibernationSettings>("/settings/hibernation", init);
+  }
+
+  /** Switch idle-pane hibernation on or off; applies without a restart. */
+  setHibernationEnabled(enabled: boolean) {
+    return this.fetch<HibernationSettings>("/settings/hibernation", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
   }
 
   archiveProject(projectId: string) {

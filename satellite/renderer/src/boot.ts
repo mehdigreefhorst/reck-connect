@@ -75,6 +75,7 @@ import {
 } from "./search/OverlayScrollbar";
 import { terminalScrollSurface } from "./search/scrollSurfaces";
 import { createTranscriptController } from "./transcript/TranscriptController";
+import { syncSleepOverlays } from "./layout/sleep-overlays";
 import type { TerminalPane } from "@client-core/terminal/terminal-pane";
 import {
   addTab,
@@ -1940,6 +1941,7 @@ export async function boot(splash?: StartupSplashController) {
       })();
     },
     // "History" (#51): toggle the transcript overlay for a Claude pane.
+    // (A sleeping pane already shows it; the controller ignores the toggle.)
     onHistoryPane: (paneId) => {
       void transcripts.toggle(paneId);
     },
@@ -1951,6 +1953,34 @@ export async function boot(splash?: StartupSplashController) {
   });
   // Background tab-title sync (issue #174). `selectProject` reconciles
   // titles once on entry; this keeps them current afterwards.
+  // A sleeping Claude pane shows its conversation instead of a dead
+  // terminal. Clicking it, or typing into it, continues the chat: the
+  // click asks the daemon to wake the pane; a keystroke reaches the daemon
+  // through the pane's own terminal input, which wakes it too.
+  function wakeSleepingPane(paneId: string): void {
+    const projectId = currentProjectId;
+    const rec = layout.getTerminalRecordByPane(paneId);
+    if (!projectId || !rec) return;
+    transcripts.markWaking(paneId);
+    rec.term.focus();
+    void apiForHost(rec.tab.host)
+      .wakePane(projectId, paneId)
+      .catch((e) => console.error("wakePane failed", e));
+  }
+  function syncSleepingPanes(): void {
+    const tree = layout.getTree();
+    if (!tree) return;
+    syncSleepOverlays({
+      panes: allLeaves(tree)
+        .flatMap((leaf) => leaf.tabs)
+        .filter((t) => typeof t.paneId === "string")
+        .map((t) => ({ paneId: t.paneId as string, kind: t.kind })),
+      isHibernated: (paneId) => paneSleep.get(paneId)?.hibernated === true,
+      controller: transcripts,
+      onWake: wakeSleepingPane,
+    });
+  }
+
   const paneTitleRefresher = createPaneTitleRefresher({
     getProjectId: () => currentProjectId,
     getTree: () => layout.getTree(),
@@ -1971,6 +2001,7 @@ export async function boot(splash?: StartupSplashController) {
           paneSleepDirty = false;
           layout.refresh();
         }
+        syncSleepingPanes();
       }
       return panes;
     },

@@ -878,7 +878,7 @@ func (s *Server) handlePaneKeepAwake(w nethttp.ResponseWriter, r *nethttp.Reques
 }
 
 // handlePaneWake starts a hibernated Claude pane's process without
-// sending it any input: the "continue this chat" action. It answers 202
+// sending it any input: the "continue this chat" action. It answers 204
 // at once; the wake itself runs in the background and a failure reaches
 // the pane's subscribers like any other failed wake. Waking a pane that
 // is already running does nothing.
@@ -895,7 +895,7 @@ func (s *Server) handlePaneWake(w nethttp.ResponseWriter, r *nethttp.Request) {
 			slog.Warn("wake pane failed", "pane", paneID, "project", projectID, "err", err)
 		}
 	}()
-	w.WriteHeader(nethttp.StatusAccepted)
+	w.WriteHeader(nethttp.StatusNoContent)
 }
 
 // handleHibernationSettings reports whether idle Claude panes are

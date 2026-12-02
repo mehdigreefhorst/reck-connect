@@ -4698,6 +4698,35 @@ textarea.file-viewer-merge-pane {
   font-size: 0.72rem;
   color: var(--app-text-dim);
 }
+/* A sleeping pane's stand-in: the conversation, plus a bar saying how to
+   continue it. Three rows: status, transcript, bar. */
+.transcript-view--sleeping {
+  grid-template-rows: auto 1fr auto;
+  cursor: pointer;
+}
+.transcript-view--sleeping .transcript-body {
+  cursor: text;
+}
+.transcript-sleep-bar {
+  padding: 8px 22px;
+  border-top: 1px solid var(--app-border);
+  background: var(--app-bg-raised);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  color: var(--app-text-dim);
+  text-align: center;
+}
+.transcript-sleep-bar--waking {
+  color: var(--claude-orange);
+  animation: transcript-sleep-pulse 1.2s ease-in-out infinite;
+}
+@keyframes transcript-sleep-pulse {
+  50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-sleep-bar--waking { animation: none; }
+}
 .transcript-status--error {
   color: var(--claude-orange);
 }

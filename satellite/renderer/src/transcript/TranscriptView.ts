@@ -58,6 +58,14 @@ export interface TranscriptViewOptions {
   /** True for a station-hosted pane: those files are served over SSH and
    *  `reck-img://` only implements the `local` host today. */
   imagesUnsupportedHost?: boolean;
+  /**
+   * Set when the overlay stands in for a sleeping (hibernated) pane rather
+   * than being the History view the user opened. It then shows a bar saying
+   * so, and asks to be woken on a click anywhere in the transcript or on a
+   * keystroke while this pane holds the focus. Scrolling never wakes it.
+   * Escape does not close it: there is no live terminal underneath.
+   */
+  sleeping?: { onWake(): void };
 }
 
 /** Visible overlay state. The overlay must never look silently dead:
@@ -81,6 +89,9 @@ export interface TranscriptViewHandle {
    *  The window's single TtsController returns this when the overlay is the
    *  focused surface — same MarkdownSurfaceAdapter the file viewer speaks. */
   getSpeakSurface(): SpeakSurfaceAdapter;
+  /** Sleeping overlays only: show that the pane is being woken and stop
+   *  asking for it. No-op otherwise. */
+  setWaking(): void;
   dispose(): void;
 }
 
@@ -98,6 +109,9 @@ interface TurnPaint {
   /** The collapsed tool group, when the turn has tool activity. */
   tools: HTMLElement | null;
 }
+
+const SLEEPING_TEXT = "Sleeping to save memory · click or type to continue this chat";
+const WAKING_TEXT = "Waking this chat…";
 
 /** Placeholder turns drawn while a transcript is loading. */
 const LOADING_SKELETON_TURNS = 4;
@@ -169,6 +183,31 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
 
   root.appendChild(status);
   root.appendChild(body);
+
+  // Sleeping-pane mode.
+  let sleepBar: HTMLElement | null = null;
+  let waking = false;
+  if (opts.sleeping) {
+    root.classList.add("transcript-view--sleeping");
+    sleepBar = document.createElement("div");
+    sleepBar.className = "transcript-sleep-bar";
+    sleepBar.textContent = SLEEPING_TEXT;
+    root.appendChild(sleepBar);
+  }
+  function requestWake(): void {
+    if (!opts.sleeping || waking) return;
+    opts.sleeping.onWake();
+  }
+  // Anywhere in the transcript counts, except controls that have a job of
+  // their own and the mouse-up that ends a text selection.
+  function onSleepClick(ev: MouseEvent): void {
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest?.("a, button, summary, input, textarea, select, [role='button']")) return;
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed && sel.toString() !== "") return;
+    requestWake();
+  }
+  if (opts.sleeping) root.addEventListener("click", onSleepClick);
   opts.host.appendChild(root);
 
   const md: MarkdownRenderer = createMarkdownRenderer({
@@ -190,6 +229,17 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
   let speakSurface: MarkdownSurfaceAdapter | null = null;
 
   function onKeyDown(e: KeyboardEvent): void {
+    if (opts.sleeping) {
+      // Only the pane the user is in: the listener is on the document and
+      // several sleeping panes can be on screen at once. The pane's own
+      // terminal input (which holds the focus) delivers the keystroke; this
+      // only starts the wake and shows it.
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.length !== 1 && e.key !== "Enter" && e.key !== "Backspace") return;
+      if (!opts.host.contains(document.activeElement)) return;
+      requestWake();
+      return;
+    }
     if (e.key !== "Escape") return;
     e.preventDefault();
     opts.onClose();
@@ -578,9 +628,16 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
       }
       return speakSurface;
     },
+    setWaking() {
+      if (!sleepBar) return;
+      waking = true;
+      sleepBar.textContent = WAKING_TEXT;
+      sleepBar.classList.add("transcript-sleep-bar--waking");
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      root.removeEventListener("click", onSleepClick);
       document.removeEventListener("keydown", onKeyDown);
       body.removeEventListener("click", onBodyClick);
       scrollbar.dispose();

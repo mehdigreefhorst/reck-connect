@@ -461,3 +461,79 @@ describe("TranscriptController", () => {
     });
   });
 });
+
+describe("TranscriptController on sleeping panes", () => {
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.useRealTimers();
+  });
+
+  it("opens the transcript with the sleep bar and reports a wake request", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const c = makeController(d);
+    const onWake = vi.fn();
+    await c.openSleeping("p_1", onWake);
+    await settle();
+    expect(overlay(d)).not.toBeNull();
+    expect(d.wrapper.querySelector(".transcript-sleep-bar")).not.toBeNull();
+    expect(c.isSleeping("p_1")).toBe(true);
+    (d.wrapper.querySelector(".transcript-body") as HTMLElement).click();
+    expect(onWake).toHaveBeenCalledTimes(1);
+  });
+
+  it("opening twice keeps one overlay", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const c = makeController(d);
+    await c.openSleeping("p_1", vi.fn());
+    await c.openSleeping("p_1", vi.fn());
+    expect(d.wrapper.querySelectorAll(".transcript-view")).toHaveLength(1);
+  });
+
+  it("the history button cannot close a sleeping pane's transcript", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const c = makeController(d);
+    await c.openSleeping("p_1", vi.fn());
+    await c.toggle("p_1");
+    expect(overlay(d)).not.toBeNull();
+  });
+
+  it("closeSleeping removes it once the pane is awake", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const c = makeController(d);
+    await c.openSleeping("p_1", vi.fn());
+    c.closeSleeping("p_1");
+    expect(overlay(d)).toBeNull();
+    expect(c.isSleeping("p_1")).toBe(false);
+  });
+
+  it("closeSleeping leaves a History overlay the user opened alone", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const c = makeController(d);
+    await c.toggle("p_1");
+    c.closeSleeping("p_1");
+    expect(overlay(d)).not.toBeNull();
+  });
+
+  it("a History overlay the user had open becomes the sleeping view", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const c = makeController(d);
+    await c.toggle("p_1");
+    await c.openSleeping("p_1", vi.fn());
+    expect(d.wrapper.querySelectorAll(".transcript-view")).toHaveLength(1);
+    expect(d.wrapper.querySelector(".transcript-sleep-bar")).not.toBeNull();
+  });
+
+  it("markWaking switches the bar to waking", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const c = makeController(d);
+    await c.openSleeping("p_1", vi.fn());
+    c.markWaking("p_1");
+    expect(d.wrapper.querySelector(".transcript-sleep-bar")?.textContent).toContain("Waking");
+  });
+});

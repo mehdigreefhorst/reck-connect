@@ -683,4 +683,40 @@ describe("ApiClient", () => {
       expect(res).toEqual({ keep_awake: true });
     });
   });
+
+  describe("hibernation", () => {
+    function capture(body: unknown, status = 200) {
+      const calls: { url: string; init?: RequestInit }[] = [];
+      global.fetch = vi.fn(async (u, init) => {
+        calls.push({ url: String(u), init });
+        return new Response(body === null ? null : JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      return calls;
+    }
+
+    it("reads the station's hibernation setting", async () => {
+      const calls = capture({ enabled: false, available: true, after_seconds: 4500 });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getHibernationSettings();
+      expect(calls[0].url).toBe("http://x:7315/settings/hibernation");
+      expect(res).toEqual({ enabled: false, available: true, after_seconds: 4500 });
+    });
+
+    it("switches hibernation on with a PUT", async () => {
+      const calls = capture({ enabled: true, available: true, after_seconds: 4500 });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).setHibernationEnabled(true);
+      expect(calls[0].init?.method).toBe("PUT");
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ enabled: true });
+      expect(res.enabled).toBe(true);
+    });
+
+    it("wakes a pane with a POST and no body", async () => {
+      const calls = capture(null, 204);
+      await new ApiClient({ baseUrl: "http://x:7315" }).wakePane("p 1", "p_1");
+      expect(calls[0].url).toBe("http://x:7315/projects/p%201/panes/p_1/wake");
+      expect(calls[0].init?.method).toBe("POST");
+    });
+  });
 });

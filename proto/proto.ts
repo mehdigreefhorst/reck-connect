@@ -253,6 +253,17 @@ export interface KeepAwakeRequest {
   keep_awake: boolean;
 }
 
+/**
+ * Body of GET and PUT /settings/hibernation. PUT reads only `enabled`.
+ * `available` is false when the daemon runs with --hibernate-after=0, in
+ * which case it cannot be switched on.
+ */
+export interface HibernationSettings {
+  enabled: boolean;
+  available: boolean;
+  after_seconds: number;
+}
+
 export interface ProjectsListResponse {
   projects: Project[];
 }

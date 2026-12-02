@@ -67,8 +67,21 @@ export interface TranscriptControllerDeps {
 }
 
 export interface TranscriptController {
-  /** Open the overlay for a pane, or close it if already open. */
+  /** Open the overlay for a pane, or close it if already open. Does
+   *  nothing while the pane's overlay is its sleeping view. */
   toggle(paneId: string): Promise<void>;
+  /**
+   * Show a sleeping pane's conversation in place of its (dead) terminal.
+   * `onWake` fires when the user clicks the transcript or types into the
+   * pane. Idempotent; replaces a History overlay the user had open.
+   */
+  openSleeping(paneId: string, onWake: () => void): Promise<void>;
+  /** Remove a pane's sleeping view (the pane woke up or went away). A
+   *  History overlay the user opened is left alone. */
+  closeSleeping(paneId: string): void;
+  isSleeping(paneId: string): boolean;
+  /** Show on a sleeping view that the wake has started. */
+  markWaking(paneId: string): void;
   isOpen(paneId: string): boolean;
   /** The open overlay's view (search subsystem wiring), or null. */
   get(paneId: string): { view: TranscriptViewHandle } | null;
@@ -81,6 +94,8 @@ interface OpenEntry {
   tail: TranscriptTail | null;
   /** Pane wrapper hosting the clock button — its lit state mirrors ours. */
   wrapper: HTMLElement;
+  /** True when this is a sleeping pane's stand-in, not user-opened History. */
+  sleeping: boolean;
 }
 
 export function createTranscriptController(
@@ -106,15 +121,28 @@ export function createTranscriptController(
     open.delete(paneId);
     entry.tail?.stop();
     entry.view.dispose();
-    setHistoryButtonActive(entry.wrapper, false);
+    if (!entry.sleeping) setHistoryButtonActive(entry.wrapper, false);
     log(`closed pane=${paneId} reason=${reason}`);
   }
 
   async function toggle(paneId: string): Promise<void> {
-    if (open.has(paneId)) {
+    const current = open.get(paneId);
+    if (current?.sleeping) return;
+    if (current) {
       close(paneId, "toggle");
       return;
     }
+    await openOverlay(paneId, null);
+  }
+
+  async function openSleeping(paneId: string, onWake: () => void): Promise<void> {
+    const current = open.get(paneId);
+    if (current?.sleeping) return;
+    if (current) close(paneId, "pane went to sleep");
+    await openOverlay(paneId, onWake);
+  }
+
+  async function openOverlay(paneId: string, onWake: (() => void) | null): Promise<void> {
     const pane = deps.resolvePane(paneId);
     if (!pane) {
       log(`open aborted pane=${paneId}: pane not found in layout`);
@@ -142,14 +170,15 @@ export function createTranscriptController(
       host: pane.wrapper,
       sessionId: pane.sessionId,
       onClose: () => close(paneId, "user"),
+      ...(onWake ? { sleeping: { onWake } } : {}),
       imageBaseDir: () => (deps.imageBaseDir ? deps.imageBaseDir(pane.host) : null),
       imagesUnsupportedHost: pane.host === "station",
       ...(deps.linkHandlers ? deps.linkHandlers(pane.host) : {}),
     });
     view.setStatus({ kind: "loading", message: "Loading transcript…" });
-    const entry: OpenEntry = { view, tail: null, wrapper: pane.wrapper };
+    const entry: OpenEntry = { view, tail: null, wrapper: pane.wrapper, sleeping: onWake !== null };
     open.set(paneId, entry);
-    setHistoryButtonActive(pane.wrapper, true);
+    if (!entry.sleeping) setHistoryButtonActive(pane.wrapper, true);
 
     const via = pane.sessionId ? "tab" : "list";
     const sessionId = await resolveTranscriptSession({
@@ -163,7 +192,9 @@ export function createTranscriptController(
       view.setStatus({
         kind: "empty",
         message:
-          "No transcript session found for this pane yet — send a message in the chat first, then reopen History.",
+          entry.sleeping
+            ? "This chat has no saved messages yet."
+            : "No transcript session found for this pane yet — send a message in the chat first, then reopen History.",
       });
       return;
     }
@@ -272,6 +303,15 @@ export function createTranscriptController(
 
   return {
     toggle,
+    openSleeping,
+    closeSleeping: (paneId) => {
+      if (open.get(paneId)?.sleeping) close(paneId, "pane woke");
+    },
+    isSleeping: (paneId) => open.get(paneId)?.sleeping === true,
+    markWaking: (paneId) => {
+      const entry = open.get(paneId);
+      if (entry?.sleeping) entry.view.setWaking();
+    },
     isOpen: (paneId) => open.has(paneId),
     get: (paneId) => {
       const entry = open.get(paneId);

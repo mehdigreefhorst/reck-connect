@@ -497,3 +497,109 @@ describe("TranscriptView", () => {
     expect(imgs[0].getAttribute("src")).toBe(`data:image/png;base64,${b.base64}`);
   });
 });
+
+describe("TranscriptView on a sleeping pane", () => {
+  let host: HTMLElement;
+  let onClose: ReturnType<typeof vi.fn>;
+  let onWake: ReturnType<typeof vi.fn>;
+  let view: TranscriptViewHandle;
+  const bar = () => view.root.querySelector(".transcript-sleep-bar") as HTMLElement | null;
+  const key = (k: string, init: KeyboardEventInit = {}) =>
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, ...init }));
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    host = document.createElement("div");
+    // Stand-in for the pane's terminal input, which holds focus when the
+    // pane is the active one.
+    const input = document.createElement("textarea");
+    host.appendChild(input);
+    document.body.appendChild(host);
+    onClose = vi.fn();
+    onWake = vi.fn();
+    view = createTranscriptView({ host, onClose, sleeping: { onWake } });
+    view.render([turn("user", "what is this chat about"), turn("assistant", "It is about **x**.")], 0);
+  });
+
+  it("says the chat is asleep and how to continue it", () => {
+    expect(bar()?.textContent).toContain("Sleeping");
+    expect(bar()?.textContent).toContain("click or type");
+    expect(view.root.classList.contains("transcript-view--sleeping")).toBe(true);
+  });
+
+  it("an ordinary overlay has no sleep bar", () => {
+    const other = document.createElement("div");
+    document.body.appendChild(other);
+    const plain = createTranscriptView({ host: other, onClose });
+    expect(plain.root.querySelector(".transcript-sleep-bar")).toBeNull();
+  });
+
+  it("a click anywhere on the transcript wakes the pane", () => {
+    (view.body.querySelector(".transcript-turn") as HTMLElement).click();
+    expect(onWake).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrolling does not wake the pane", () => {
+    view.body.dispatchEvent(new Event("scroll"));
+    view.body.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("a click on a link or a button does its own job and does not wake", () => {
+    const a = document.createElement("a");
+    a.setAttribute("href", "https://example.com");
+    const b = document.createElement("button");
+    view.body.append(a, b);
+    a.click();
+    b.click();
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("releasing the mouse after selecting text does not wake", () => {
+    const spy = vi.spyOn(window, "getSelection").mockReturnValue({
+      isCollapsed: false,
+      toString: () => "about",
+    } as unknown as Selection);
+    (view.body.querySelector(".transcript-turn") as HTMLElement).click();
+    spy.mockRestore();
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("typing wakes the pane when this pane holds the focus", () => {
+    (host.querySelector("textarea") as HTMLTextAreaElement).focus();
+    key("h");
+    expect(onWake).toHaveBeenCalledTimes(1);
+  });
+
+  it("typing in another pane does not wake this one", () => {
+    const elsewhere = document.createElement("textarea");
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    key("h");
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("shortcuts and bare modifier keys do not wake", () => {
+    (host.querySelector("textarea") as HTMLTextAreaElement).focus();
+    key("f", { metaKey: true });
+    key("c", { ctrlKey: true });
+    key("Shift");
+    key("Meta");
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("Escape does not close a sleeping pane's transcript", () => {
+    (host.querySelector("textarea") as HTMLTextAreaElement).focus();
+    key("Escape");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shows that it is waking and stops asking once woken", () => {
+    view.setWaking();
+    expect(bar()?.textContent).toContain("Waking");
+    (view.body.querySelector(".transcript-turn") as HTMLElement).click();
+    (host.querySelector("textarea") as HTMLTextAreaElement).focus();
+    key("h");
+    expect(onWake).not.toHaveBeenCalled();
+  });
+});

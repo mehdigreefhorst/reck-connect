@@ -2001,24 +2001,10 @@ func TestWakePaneEndpoint(t *testing.T) {
 	if code := post("other", pane.ID); code != nethttp.StatusNotFound {
 		t.Fatalf("wake pane via the wrong project = %d, want 404", code)
 	}
-	// Waking a pane that is already running is a harmless no-op.
-	if code := post("p1", pane.ID); code != nethttp.StatusAccepted {
-		t.Fatalf("wake running pane = %d, want 202", code)
-	}
-	if err := s.Manager.HibernatePane(pane.ID); err != nil {
-		t.Fatal(err)
-	}
-	if code := post("p1", pane.ID); code != nethttp.StatusAccepted {
-		t.Fatalf("wake hibernated pane = %d, want 202", code)
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	// The wake is what is under test: the pane leaves the hibernated
-	// state. This server's stand-in for claude does not survive being
-	// handed --resume, so the pane may end up exited rather than running.
-	for pane.State() == proto.PaneStateHibernated {
-		if time.Now().After(deadline) {
-			t.Fatal("pane was never woken")
-		}
-		time.Sleep(20 * time.Millisecond)
+	// A pane that is not asleep: accepted, and nothing happens. Waking a
+	// sleeping pane is covered where a long-lived fake claude exists
+	// (pty: TestWakePane_*); this server's stand-in exits at once.
+	if code := post("p1", pane.ID); code != nethttp.StatusNoContent {
+		t.Fatalf("wake pane = %d, want 204", code)
 	}
 }
