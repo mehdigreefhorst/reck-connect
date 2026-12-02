@@ -100,11 +100,20 @@ func (a *claudeAdapter) BuildSpawn(req SpawnRequest) (SpawnPlan, error) {
 		// Fresh pane + session index available → pre-generate a UUID
 		// so the daemon can record the mapping before the child exits.
 		newID := sessions.NewUUID()
+		if req.FreshSession != nil && req.FreshSession.SessionID != "" {
+			newID = req.FreshSession.SessionID
+			if req.FreshSession.Cwd != "" {
+				plan.Cwd = req.FreshSession.Cwd
+			}
+		}
 		short := newID
 		if len(short) > 8 {
 			short = short[:8]
 		}
 		name := fmt.Sprintf("%s/%s", req.Project.ID, short)
+		if req.FreshSession != nil && req.FreshSession.Name != "" {
+			name = req.FreshSession.Name
+		}
 		argv = append(argv, "--session-id", newID, "--name", name)
 		plan.NewSessionID = newID
 		plan.SessionName = name

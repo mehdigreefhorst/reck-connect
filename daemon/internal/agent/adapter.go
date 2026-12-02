@@ -74,6 +74,13 @@ type SpawnRequest struct {
 	// preambleSeparator. Empty string ⇒ no global layer (no extra
 	// separator emitted). Only the claude adapter consults this field.
 	GlobalPreamble string
+	// FreshSession, when non-nil, makes a fresh Claude spawn reuse an
+	// existing session's identity instead of generating one: same session
+	// id, name and cwd. Used to restart a session whose transcript holds no
+	// conversation (issue #194), so tabs and pins bound to the id keep
+	// working. The caller must have moved the old transcript aside, since
+	// Claude refuses a --session-id whose transcript already exists.
+	FreshSession *sessions.Entry
 }
 
 // SpawnPlan is the adapter's answer: the argv to exec, plus per-agent

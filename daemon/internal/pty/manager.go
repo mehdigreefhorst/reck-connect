@@ -1409,6 +1409,9 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 	// emptySession is set instead of resumeEntry when a Claude resume
 	// targets a message-less session; the spawn then starts fresh.
 	var emptySession *sessions.Entry
+	// undoSetAside puts an empty session's transcript back if the fresh
+	// spawn that replaces it fails to start.
+	undoSetAside := func() {}
 	if opts.ResumeSessionID != "" {
 		switch kind {
 		case proto.PaneKindClaude:
@@ -1553,9 +1556,21 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		Sessions:         m.sessions,
 		Preamble:         m.buildPreambleCtx(proj),
 		GlobalPreamble:   opts.GlobalPreamble,
+		FreshSession:     emptySession,
 	})
 	if err != nil {
 		return nil, err
+	}
+	// Issue #194: restart a message-less session under its own id. Claude
+	// won't take --session-id for an id whose transcript exists, so move the
+	// metadata-only transcript aside first, and put it back if the spawn
+	// never gets going.
+	if emptySession != nil {
+		undo, serr := sessions.SetAsideTranscript(m.claudeProjectsDirOrDefault(), emptySession.Cwd, emptySession.SessionID)
+		if serr != nil {
+			return nil, fmt.Errorf("set aside empty transcript: %w", serr)
+		}
+		undoSetAside = undo
 	}
 
 	// Cwd: the adapter's plan wins when it set one (shell restore uses
@@ -1647,6 +1662,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		m.mu.Lock()
 		delete(m.byID, pane.ID)
 		m.mu.Unlock()
+		undoSetAside()
 		// Mark the placeholder not-live rather than deleting it: the store
 		// has no row delete, and restore-orphans skips rows that aren't
 		// live, so this keeps a never-started pane from being resurrected on
@@ -1682,7 +1698,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				Kind:         proto.PaneKindClaude,
 				SessionID:    plan.NewSessionID,
 				Name:         plan.SessionName,
-				Cwd:          proj.Cwd,
+				Cwd:          spawnCwd,
 				CreatedAt:    now,
 				LastActiveAt: now,
 				LastPaneID:   pane.ID,
@@ -1692,7 +1708,8 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				slog.Warn("sessions: upsert on spawn failed", "err", err, "project", projectID, "session", shortSessionID(plan.NewSessionID))
 			}
 			if emptySession != nil {
-				m.retireEmptySession(projectID, *emptySession, plan.NewSessionID)
+				slog.Info("resume: session has no messages — restarted fresh under the same id",
+					"project", projectID, "session", shortSessionID(plan.NewSessionID))
 			}
 		}
 		sid := pane.SessionID

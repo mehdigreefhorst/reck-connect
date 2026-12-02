@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -127,4 +129,31 @@ func hasConversationRecord(r io.Reader) (bool, error) {
 			return false, err
 		}
 	}
+}
+
+// SetAsideTranscript renames sessionID's transcript (looked up the same way
+// as TranscriptHasNoConversation) to "<name>.empty-<unix-nanos>", so Claude
+// can start a fresh session under the same id (issue #194). The returned
+// undo renames it back; it is a no-op if a new transcript has appeared at
+// the original path in the meantime. A missing transcript is not an error.
+func SetAsideTranscript(claudeProjectsDir, cwd, sessionID string) (undo func(), err error) {
+	noop := func() {}
+	path := TranscriptPath(claudeProjectsDir, cwd, sessionID)
+	if st, statErr := os.Stat(path); statErr != nil || st.IsDir() {
+		p, ok := FindTranscriptUnderProject(claudeProjectsDir, cwd, sessionID)
+		if !ok {
+			return noop, nil
+		}
+		path = p
+	}
+	aside := fmt.Sprintf("%s.empty-%d", path, time.Now().UnixNano())
+	if err := os.Rename(path, aside); err != nil {
+		return noop, err
+	}
+	return func() {
+		if _, statErr := os.Stat(path); statErr == nil {
+			return
+		}
+		_ = os.Rename(aside, path)
+	}, nil
 }

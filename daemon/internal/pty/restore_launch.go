@@ -70,30 +70,3 @@ func (m *Manager) recordedLaunchFor(projectID string, kind proto.PaneKind, e *se
 func hasLaunchExtras(opts CreatePaneOptions) bool {
 	return len(opts.ExtraArgs) > 0 || opts.GlobalPreamble != ""
 }
-
-// retireEmptySession moves the user's label from a message-less session to
-// the fresh session that replaced it (issue #192) and takes the empty row out
-// of auto-restore. The label is cleared on the old row so the resume picker
-// doesn't offer two sessions under one name; the old transcript is left
-// alone.
-func (m *Manager) retireEmptySession(projectID string, empty sessions.Entry, freshSessionID string) {
-	slog.Info("resume: session has no messages — started fresh instead",
-		"project", projectID,
-		"empty_session", shortSessionID(empty.SessionID),
-		"new_session", shortSessionID(freshSessionID),
-	)
-	if empty.DisplayName != "" {
-		if err := m.sessions.SetDisplayName(projectID, freshSessionID, empty.DisplayName); err != nil {
-			slog.Warn("resume: carrying label to fresh session failed",
-				"err", err, "project", projectID, "session", shortSessionID(freshSessionID))
-		}
-		if err := m.sessions.SetDisplayName(projectID, empty.SessionID, ""); err != nil {
-			slog.Warn("resume: clearing label on empty session failed",
-				"err", err, "project", projectID, "session", shortSessionID(empty.SessionID))
-		}
-	}
-	if err := m.sessions.SetLive(projectID, empty.SessionID, false); err != nil {
-		slog.Warn("resume: retiring empty session failed",
-			"err", err, "project", projectID, "session", shortSessionID(empty.SessionID))
-	}
-}

@@ -283,7 +283,46 @@ func TestRestoreOrphans_legacyRowBorrowsLatestRecordedLaunch(t *testing.T) {
 	assertSatelliteLaunch(t, argvOf(t, live[0]))
 }
 
-func TestRestoreOrphans_messagelessSessionStartsFresh(t *testing.T) {
+// assertRestartedUnderSameID checks a message-less session came back as a
+// fresh Claude session under its own id (issue #194): --session-id, not
+// --resume, same row and label, old transcript moved aside.
+func assertRestartedUnderSameID(t *testing.T, store *sessions.Store, cwd, id string, p *Pane) {
+	t.Helper()
+	argv := argvOf(t, p)
+	if hasFlag(argv, "--resume") {
+		t.Errorf("message-less session was resumed; want a fresh start: %v", argv)
+	}
+	if p.SessionID != id {
+		t.Errorf("pane SessionID = %q, want the original %q so tabs stay bound", p.SessionID, id)
+	}
+	gotID := ""
+	for i, a := range argv {
+		if a == "--session-id" && i+1 < len(argv) {
+			gotID = argv[i+1]
+		}
+	}
+	if gotID != id {
+		t.Errorf("--session-id = %q, want %q: %v", gotID, id, argv)
+	}
+	row, ok, _ := store.Get("p1", id)
+	if !ok || !row.WasLive || row.LastPaneID != p.ID {
+		t.Errorf("row not rebound to the new pane: ok=%v row=%+v", ok, row)
+	}
+	if row.DisplayName != "review bot" {
+		t.Errorf("DisplayName = %q, want the label kept", row.DisplayName)
+	}
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".claude", "projects", sessions.EncodeCwd(cwd))
+	if _, err := os.Stat(filepath.Join(dir, id+".jsonl")); err == nil {
+		t.Error("empty transcript still at its path; Claude would refuse the --session-id")
+	}
+	aside, _ := filepath.Glob(filepath.Join(dir, id+".jsonl.empty-*"))
+	if len(aside) != 1 {
+		t.Errorf("want the empty transcript kept aside once, found %v", aside)
+	}
+}
+
+func TestRestoreOrphans_messagelessSessionRestartsUnderSameID(t *testing.T) {
 	mgr, store, cwd := newLaunchTestManager(t)
 	id := sessions.NewUUID()
 	writeTranscriptBody(t, cwd, id,
@@ -302,44 +341,13 @@ func TestRestoreOrphans_messagelessSessionStartsFresh(t *testing.T) {
 	if len(live) != 1 {
 		t.Fatalf("live panes = %d, want 1", len(live))
 	}
-	p := live[0]
-	argv := argvOf(t, p)
-	if hasFlag(argv, "--resume") {
-		t.Errorf("message-less session was resumed; want a fresh start: %v", argv)
-	}
-	if !hasFlag(argv, "--session-id") {
-		t.Errorf("fresh start missing --session-id: %v", argv)
-	}
-	assertSatelliteLaunch(t, argv)
-	if p.SessionID == id {
-		t.Errorf("fresh pane reused the empty session id")
-	}
-
-	old, ok, _ := store.Get("p1", id)
-	if !ok || old.WasLive {
-		t.Errorf("old empty row should stay but no longer be live: ok=%v row=%+v", ok, old)
-	}
-	if old.DisplayName != "" {
-		t.Errorf("old empty row kept its label %q; the picker would show it twice", old.DisplayName)
-	}
-	fresh, ok, _ := store.Get("p1", p.SessionID)
-	if !ok {
-		t.Fatal("fresh row missing")
-	}
-	if fresh.DisplayName != "review bot" {
-		t.Errorf("fresh row DisplayName = %q, want the empty session's label carried over", fresh.DisplayName)
-	}
-
-	// The next boot must not try the empty session again.
-	killAndSettle(t, p)
-	if again, _, _ := store.Get("p1", id); again.WasLive {
-		t.Error("empty row resurfaced as live")
-	}
+	assertRestartedUnderSameID(t, store, cwd, id, live[0])
+	assertSatelliteLaunch(t, argvOf(t, live[0]))
 }
 
-// Resuming a message-less session from the picker must not produce the dead
-// pane either: it starts fresh with what the client sent.
-func TestCreatePane_resumeOfMessagelessSessionStartsFresh(t *testing.T) {
+// Resuming a message-less session from a tab or the picker must not give a
+// dead pane either, and must keep the tab's session id.
+func TestCreatePane_resumeOfMessagelessSessionRestartsUnderSameID(t *testing.T) {
 	mgr, store, cwd := newLaunchTestManager(t)
 	id := sessions.NewUUID()
 	writeTranscriptBody(t, cwd, id, `{"type":"custom-title","customTitle":"p1/abc"}`+"\n")
@@ -355,14 +363,8 @@ func TestCreatePane_resumeOfMessagelessSessionStartsFresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	argv := argvOf(t, p)
-	if hasFlag(argv, "--resume") || p.SessionID == id {
-		t.Fatalf("message-less session was resumed: %v", argv)
-	}
-	assertSatelliteLaunch(t, argv)
-	if fresh, _, _ := store.Get("p1", p.SessionID); fresh.DisplayName != "review bot" {
-		t.Errorf("label not carried over: %q", fresh.DisplayName)
-	}
+	assertRestartedUnderSameID(t, store, cwd, id, p)
+	assertSatelliteLaunch(t, argvOf(t, p))
 }
 
 func TestRestoreOrphans_codexReplaysRecordedPrompt(t *testing.T) {
