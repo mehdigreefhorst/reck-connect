@@ -34,6 +34,10 @@ import type { ProjectDetail } from "@proto/proto";
 export class SelectSequence {
   private seq = 0;
   private ctrl: AbortController | null = null;
+  // The selection whose tree is mounted. Between next() and the first
+  // paint of the new project's tree the PREVIOUS project's tree is still
+  // on screen, so nothing mounted may be saved under the new key (#198).
+  private paintedSeq = 0;
 
   /** Cancel the currently in-flight fetch (if any) and reserve a new
    * sequence number. Returns the new sequence number. */
@@ -47,6 +51,17 @@ export class SelectSequence {
   /** The current (most recently issued) sequence number. */
   current(): number {
     return this.seq;
+  }
+
+  /** Record that selection `seq` has painted its own tree. A mark from a
+   * superseded selection is ignored. */
+  markPainted(seq: number): void {
+    if (seq === this.seq) this.paintedSeq = seq;
+  }
+
+  /** True when the mounted tree belongs to the current selection. */
+  isPainted(): boolean {
+    return this.paintedSeq === this.seq;
   }
 
   /** The current AbortSignal, or null when no selection is in flight. */

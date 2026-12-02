@@ -1584,6 +1584,10 @@ export async function boot(splash?: StartupSplashController) {
     },
     onTreeChange: (tree) => {
       if (!currentProjectId) return;
+      // The mounted tree still belongs to the previous project until the
+      // new selection paints its own; saving now would write that
+      // project's tabs under this one's key (issue #198).
+      if (!selectSeq.isPainted()) return;
       // Suppress persistence while the current selection is inside its
       // retry budget . The tree painted during retry is an
       // incomplete projection — daemon-side pane restore is still in
@@ -2820,6 +2824,8 @@ export async function boot(splash?: StartupSplashController) {
     // user edit, so it must not auto-persist and collapse saved
     // splits on restart.
     layout.setTree(reconciled, { persist: false });
+    // From here the mounted tree is this project's own (issue #198).
+    selectSeq.markPainted(mySeq);
     {
       const firstLeaf = reconciled ? allLeaves(reconciled)[0] : null;
       if (firstLeaf) layout.focusLeaf(firstLeaf.id);
