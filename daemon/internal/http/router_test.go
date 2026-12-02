@@ -1932,3 +1932,93 @@ func TestKeepAwakeEndpoint(t *testing.T) {
 		t.Fatalf("shell pane: status = %d, want 400", r.StatusCode)
 	}
 }
+
+func TestHibernationSettingsEndpoint(t *testing.T) {
+	s, _, _ := newServerWithSessions(t)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	do := func(method string, body any) (*nethttp.Response, proto.HibernationSettings) {
+		t.Helper()
+		var rd io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rd = bytes.NewReader(b)
+		}
+		req, _ := nethttp.NewRequest(method, srv.URL+"/settings/hibernation", rd)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := nethttp.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out proto.HibernationSettings
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp, out
+	}
+
+	// This test manager runs without a hibernate window, so the setting
+	// is reported unavailable and cannot be switched on.
+	resp, got := do("GET", nil)
+	if resp.StatusCode != 200 || got.Available || got.Enabled {
+		t.Fatalf("GET = %d %+v, want 200 unavailable+disabled", resp.StatusCode, got)
+	}
+	resp, _ = do("PUT", proto.HibernationSettings{Enabled: true})
+	if resp.StatusCode != nethttp.StatusConflict {
+		t.Fatalf("PUT enable on an unavailable daemon = %d, want 409", resp.StatusCode)
+	}
+	resp, got = do("PUT", proto.HibernationSettings{Enabled: false})
+	if resp.StatusCode != 200 || got.Enabled {
+		t.Fatalf("PUT disable = %d %+v, want 200 disabled", resp.StatusCode, got)
+	}
+}
+
+func TestWakePaneEndpoint(t *testing.T) {
+	s, _, _ := newServerWithSessions(t)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	pane, err := s.Manager.CreatePane("p1", proto.PaneKindClaude, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = s.Manager.DeletePane("p1", pane.ID)
+		time.Sleep(50 * time.Millisecond)
+	})
+	post := func(projectID, paneID string) int {
+		t.Helper()
+		req, _ := nethttp.NewRequest("POST", srv.URL+"/projects/"+projectID+"/panes/"+paneID+"/wake", nil)
+		resp, err := nethttp.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := post("p1", "p_nope"); code != nethttp.StatusNotFound {
+		t.Fatalf("wake unknown pane = %d, want 404", code)
+	}
+	if code := post("other", pane.ID); code != nethttp.StatusNotFound {
+		t.Fatalf("wake pane via the wrong project = %d, want 404", code)
+	}
+	// Waking a pane that is already running is a harmless no-op.
+	if code := post("p1", pane.ID); code != nethttp.StatusAccepted {
+		t.Fatalf("wake running pane = %d, want 202", code)
+	}
+	if err := s.Manager.HibernatePane(pane.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := post("p1", pane.ID); code != nethttp.StatusAccepted {
+		t.Fatalf("wake hibernated pane = %d, want 202", code)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	// The wake is what is under test: the pane leaves the hibernated
+	// state. This server's stand-in for claude does not survive being
+	// handed --resume, so the pane may end up exited rather than running.
+	for pane.State() == proto.PaneStateHibernated {
+		if time.Now().After(deadline) {
+			t.Fatal("pane was never woken")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

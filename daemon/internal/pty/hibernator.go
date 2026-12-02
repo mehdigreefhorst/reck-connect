@@ -21,10 +21,12 @@ const (
 )
 
 // RunHibernator checks every interval for Claude panes that have gone
-// idle and hibernates them. It returns when ctx is done, or at once when
-// hibernation is disabled.
+// idle and hibernates them while the hibernation setting is on. It
+// returns when ctx is done, or at once when the daemon was started with
+// --hibernate-after=0.
 func (m *Manager) RunHibernator(ctx context.Context, interval time.Duration) {
 	if m.hibernateAfter <= 0 {
+		// --hibernate-after=0: the setting can never turn it on.
 		return
 	}
 	if interval <= 0 {
@@ -46,7 +48,8 @@ func (m *Manager) RunHibernator(ctx context.Context, interval time.Duration) {
 // idle policy selects. It returns how many it hibernated. One pane
 // failing never stops the pass.
 func (m *Manager) hibernateSweep(now time.Time) int {
-	if m.hibernateAfter <= 0 {
+	after := m.hibernateWindow()
+	if after <= 0 {
 		return 0
 	}
 	var (
@@ -73,7 +76,7 @@ func (m *Manager) hibernateSweep(now time.Time) int {
 		}
 		// Everything but the child count is cheap; only list processes
 		// once a pane has passed the other rules.
-		if !ShouldHibernate(sig, now, m.hibernateAfter) {
+		if !ShouldHibernate(sig, now, after) {
 			continue
 		}
 		if !haveTbl {
@@ -86,7 +89,7 @@ func (m *Manager) hibernateSweep(now time.Time) int {
 				sig.ChildCount = n
 			}
 		}
-		if !ShouldHibernate(sig, now, m.hibernateAfter) {
+		if !ShouldHibernate(sig, now, after) {
 			continue
 		}
 		if err := m.hibernatePaneIfQuietSince(pane.ID, activity); err != nil {

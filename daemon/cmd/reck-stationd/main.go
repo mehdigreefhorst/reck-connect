@@ -50,7 +50,7 @@ func main() {
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
 
 		hibernateAfter = flag.Duration("hibernate-after", pty.DefaultHibernateAfter,
-			"stop a Claude pane's process after it has been idle this long and resume it on the next input; also restores Claude panes asleep at boot. 0 disables both")
+			"idle time after which a Claude pane's process is stopped (it resumes on the next input) when hibernation is switched on in Settings; hibernation is off until then. 0 makes it unavailable")
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
 	)
@@ -423,6 +423,8 @@ func main() {
 		Sessions:       sessStore,
 		Mode:           mode,
 		HibernateAfter: *hibernateAfter,
+		// The on/off choice lives beside projects.toml; absent means off.
+		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
 	})
 	wsH := &ws.Handler{Manager: mgr, Logger: logger}
 	srv := &httpsrv.Server{

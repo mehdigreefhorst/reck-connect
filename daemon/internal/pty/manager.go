@@ -126,6 +126,13 @@ type Manager struct {
 	// hibernateAfter: idle time before a Claude pane is hibernated.
 	// Zero = feature off. Set once at construction.
 	hibernateAfter time.Duration
+	// hibernateOff is the user's setting, inverted so the zero value
+	// means "on" for managers built without a settings file. Read via
+	// hibernateWindow, never directly.
+	hibernateOff atomic.Bool
+	// hibernateSettingsPath is where the setting is persisted; empty
+	// means it is not persisted.
+	hibernateSettingsPath string
 }
 
 // defaultRemoveProjectChildWaitTimeout is the upper bound on how long
@@ -206,6 +213,11 @@ type ManagerConfig struct {
 	// process is stopped (see hibernator.go). Zero disables hibernation
 	// and the lazy boot restore that goes with it.
 	HibernateAfter time.Duration
+	// HibernateSettingsPath is the file holding the user's on/off choice
+	// for hibernation. When set, hibernation is OFF unless that file says
+	// otherwise. When empty the choice is not persisted and hibernation
+	// follows HibernateAfter alone.
+	HibernateSettingsPath string
 }
 
 // NewManager. claudeCmd is the command to spawn for a claude pane; shell
@@ -290,6 +302,10 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		mode:                   normaliseDaemonMode(cfg.Mode),
 		permittedProjectPrefix: cfg.PermittedProjectPrefix,
 		hibernateAfter:         cfg.HibernateAfter,
+		hibernateSettingsPath:  cfg.HibernateSettingsPath,
+	}
+	if cfg.HibernateSettingsPath != "" {
+		m.hibernateOff.Store(!loadHibernationEnabled(cfg.HibernateSettingsPath))
 	}
 	for _, p := range cfg.Projects {
 		m.projects[p.ID] = p
@@ -2271,7 +2287,7 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 		// as a sleeping pane and only gets a process when the user types
 		// into it. Spawning every previously-live session at boot is what
 		// used to exhaust a small station's memory.
-		dormant := e.Kind == proto.PaneKindClaude && m.hibernateAfter > 0
+		dormant := e.Kind == proto.PaneKindClaude && m.hibernateWindow() > 0
 		var (
 			pane *Pane
 			err  error

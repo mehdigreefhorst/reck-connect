@@ -284,6 +284,15 @@ type KeepAwakeRequest struct {
 	KeepAwake bool `json:"keep_awake"`
 }
 
+// HibernationSettings is the body of GET and PUT /settings/hibernation.
+// PUT reads only Enabled. Available is false when the daemon was started
+// with --hibernate-after=0, in which case Enabled cannot be set.
+type HibernationSettings struct {
+	Enabled      bool `json:"enabled"`
+	Available    bool `json:"available"`
+	AfterSeconds int  `json:"after_seconds"`
+}
+
 type ProjectsListResponse struct {
 	Projects []Project `json:"projects"`
 }
