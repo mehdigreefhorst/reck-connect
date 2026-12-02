@@ -219,9 +219,10 @@ export interface Pane {
   usage?: PaneUsage;
   /**
    * Whether this chat reports to the orchestrator when a turn finishes,
-   * fails or needs the user. Always false for shell panes.
+   * fails or needs the user. Always false for shell panes. Absent from a
+   * daemon that predates the orchestrator.
    */
-  report_back: boolean;
+  report_back?: boolean;
 }
 
 /**
