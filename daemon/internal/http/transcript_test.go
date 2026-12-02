@@ -242,3 +242,90 @@ func TestTranscript_authRequired(t *testing.T) {
 		t.Fatalf("status = %d, want 401", r.StatusCode)
 	}
 }
+
+// line returns one JSONL record padded to exactly n bytes including its
+// trailing newline.
+func paddedLine(tag string, n int) string {
+	head := `{"type":"user","tag":"` + tag + `","pad":"`
+	tail := `"}` + "\n"
+	return head + strings.Repeat("x", n-len(head)-len(tail)) + tail
+}
+
+// Bottom-first loading: ?tail=1 serves the END of the transcript, cut at
+// a line boundary, and says where that window starts so the client can
+// ask for what comes before it.
+func TestTranscript_tailServesLastWindowOnLineBoundary(t *testing.T) {
+	half := transcriptMaxChunk / 2
+	a, b, c := paddedLine("a", half), paddedLine("b", half), paddedLine("c", half+100)
+	base := transcriptFixture(t, a+b+c)
+
+	r, body := getTranscript(t, base, "p1", testSessionID, "?tail=1")
+	if r.StatusCode != 200 {
+		t.Fatalf("status = %d", r.StatusCode)
+	}
+	// 1 MiB back from the end lands inside b; the window starts at c.
+	if body != c {
+		t.Fatalf("tail body is %d bytes, want exactly the last line (%d)", len(body), len(c))
+	}
+	if got := r.Header.Get(TranscriptStartHeader); got != strconv.Itoa(len(a)+len(b)) {
+		t.Fatalf("start header = %q, want %d", got, len(a)+len(b))
+	}
+	if got := r.Header.Get(TranscriptOffsetHeader); got != strconv.Itoa(len(a)+len(b)+len(c)) {
+		t.Fatalf("offset header = %q, want file size", got)
+	}
+}
+
+// ?before=N serves the window that ends at N: the next-older page.
+func TestTranscript_beforeServesThePrecedingWindow(t *testing.T) {
+	half := transcriptMaxChunk / 2
+	a, b, c := paddedLine("a", half), paddedLine("b", half), paddedLine("c", half+100)
+	base := transcriptFixture(t, a+b+c)
+
+	r, body := getTranscript(t, base, "p1", testSessionID, "?before="+strconv.Itoa(len(a)+len(b)))
+	if body != a+b {
+		t.Fatalf("before body is %d bytes, want a+b (%d)", len(body), len(a)+len(b))
+	}
+	if got := r.Header.Get(TranscriptStartHeader); got != "0" {
+		t.Fatalf("start header = %q, want 0 (reached the top)", got)
+	}
+}
+
+func TestTranscript_tailOfSmallFileIsTheWholeFile(t *testing.T) {
+	content := `{"type":"user","message":{"content":"hello"}}` + "\n"
+	base := transcriptFixture(t, content)
+	r, body := getTranscript(t, base, "p1", testSessionID, "?tail=1")
+	if body != content || r.Header.Get(TranscriptStartHeader) != "0" {
+		t.Fatalf("body=%q start=%q, want whole file from 0", body, r.Header.Get(TranscriptStartHeader))
+	}
+}
+
+// A single record bigger than the window must come back whole, never cut
+// in the middle: a torn JSON line is silently dropped by the parser.
+func TestTranscript_beforeNeverSplitsAnOversizedLine(t *testing.T) {
+	small := paddedLine("s", 200)
+	huge := paddedLine("h", transcriptMaxChunk+5000)
+	base := transcriptFixture(t, small+huge)
+	r, body := getTranscript(t, base, "p1", testSessionID, "?tail=1")
+	if body != huge {
+		t.Fatalf("tail body is %d bytes, want the whole oversized line (%d)", len(body), len(huge))
+	}
+	if got := r.Header.Get(TranscriptStartHeader); got != strconv.Itoa(len(small)) {
+		t.Fatalf("start header = %q, want %d", got, len(small))
+	}
+}
+
+func TestTranscript_beforeZeroOrInvalid(t *testing.T) {
+	base := transcriptFixture(t, paddedLine("a", 300))
+	r, body := getTranscript(t, base, "p1", testSessionID, "?before=0")
+	if r.StatusCode != 200 || body != "" || r.Header.Get(TranscriptStartHeader) != "0" {
+		t.Fatalf("before=0: status=%d body=%q start=%q", r.StatusCode, body, r.Header.Get(TranscriptStartHeader))
+	}
+	r, _ = getTranscript(t, base, "p1", testSessionID, "?before=-4")
+	if r.StatusCode != 400 {
+		t.Fatalf("before=-4 status = %d, want 400", r.StatusCode)
+	}
+	r, _ = getTranscript(t, base, "p1", testSessionID, "?before=abc")
+	if r.StatusCode != 400 {
+		t.Fatalf("before=abc status = %d, want 400", r.StatusCode)
+	}
+}

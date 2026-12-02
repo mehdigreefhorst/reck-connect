@@ -122,6 +122,17 @@ type Manager struct {
 	// completes, short enough that a stuck child doesn't hang the HTTP
 	// handler indefinitely. Test-overridable via setRemoveProjectWaitTimeout.
 	removeProjectChildWaitTimeout time.Duration
+
+	// hibernateAfter: idle time before a Claude pane is hibernated.
+	// Zero = feature off. Set once at construction.
+	hibernateAfter time.Duration
+	// hibernateOff is the user's setting, inverted so the zero value
+	// means "on" for managers built without a settings file. Read via
+	// hibernateWindow, never directly.
+	hibernateOff atomic.Bool
+	// hibernateSettingsPath is where the setting is persisted; empty
+	// means it is not persisted.
+	hibernateSettingsPath string
 }
 
 // defaultRemoveProjectChildWaitTimeout is the upper bound on how long
@@ -198,6 +209,15 @@ type ManagerConfig struct {
 	// daemons leave it empty so the default applies. The trailing
 	// separator is appended internally; callers don't need to include it.
 	PermittedProjectPrefix string
+	// HibernateAfter is how long a Claude pane must be idle before its
+	// process is stopped (see hibernator.go). Zero disables hibernation
+	// and the lazy boot restore that goes with it.
+	HibernateAfter time.Duration
+	// HibernateSettingsPath is the file holding the user's on/off choice
+	// for hibernation. When set, hibernation is OFF unless that file says
+	// otherwise. When empty the choice is not persisted and hibernation
+	// follows HibernateAfter alone.
+	HibernateSettingsPath string
 }
 
 // NewManager. claudeCmd is the command to spawn for a claude pane; shell
@@ -281,6 +301,11 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		autoNames:              agent.NewAutoNameCache(cfg.ClaudeProjectsDir),
 		mode:                   normaliseDaemonMode(cfg.Mode),
 		permittedProjectPrefix: cfg.PermittedProjectPrefix,
+		hibernateAfter:         cfg.HibernateAfter,
+		hibernateSettingsPath:  cfg.HibernateSettingsPath,
+	}
+	if cfg.HibernateSettingsPath != "" {
+		m.hibernateOff.Store(!loadHibernationEnabled(cfg.HibernateSettingsPath))
 	}
 	for _, p := range cfg.Projects {
 		m.projects[p.ID] = p
@@ -1077,7 +1102,7 @@ func (m *Manager) UnarchiveProject(id string, cols, rows int) error {
 
 	res := m.RestoreProjectOrphans(id, p.Cwd, cols, rows)
 	slog.Info("unarchive project restore", "id", id,
-		"restored", res.Restored, "skipped", res.Skipped, "failed", res.Failed, "read_only", res.ReadOnly)
+		"restored", res.Restored, "dormant", res.Dormant, "skipped", res.Skipped, "failed", res.Failed, "read_only", res.ReadOnly)
 	return nil
 }
 
@@ -1200,6 +1225,7 @@ func (m *Manager) ProjectDetail(id string) (proto.ProjectDetail, bool) {
 			if e, ok, err := m.sessions.Get(id, identity); err == nil && ok {
 				entry = e
 				info.DisplayName = e.DisplayName
+				info.KeepAwake = e.KeepAwake
 			}
 		}
 		// Claude panes: resolve the manual name against Claude's own
@@ -1456,17 +1482,17 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			// and the post-spawn Upsert (below) persists the correction. If the
 			// worktree is gone the transcript can't be located; refuse rather
 			// than resume in the wrong cwd.
-			realCwd, ok := m.resolveResumeCwd(proj.Cwd, e.Cwd, e.SessionID)
-			if !ok {
-				return nil, fmt.Errorf("%w: session %s", ErrResumeWorktreeGone, shortSessionID(e.SessionID))
+			resolved, empty, rerr := m.resolveClaudeResume(proj.Cwd, e)
+			if rerr != nil {
+				return nil, rerr
 			}
-			e.Cwd = realCwd
+			e = resolved
 			// Issue #192: a session with no user/assistant message (named,
 			// never used) can't be resumed into a working pane. Start a
 			// fresh session instead; the reservation above still guards
 			// against a concurrent duplicate, and the bookkeeping below
 			// moves the label over and retires the empty row.
-			if sessions.TranscriptHasNoConversation(m.claudeProjectsDirOrDefault(), e.Cwd, e.SessionID) {
+			if empty {
 				emptySession = &e
 				opts.ResumeSessionID = ""
 			} else {
@@ -1960,6 +1986,10 @@ type RestoreOrphansResult struct {
 	// was_live is cleared and the session is left read-only. Distinct from
 	// Failed (an actual respawn error) so the boot summary is honest.
 	ReadOnly int
+	// Dormant counts Claude sessions registered as hibernated panes
+	// instead of being spawned (lazy restore, when hibernation is on).
+	// They are not included in Restored.
+	Dormant int
 }
 
 // isWithinProject reports whether cwd is the project root itself or a directory
@@ -2034,6 +2064,7 @@ func (m *Manager) RestoreOrphans(cols, rows int) RestoreOrphansResult {
 		total.Skipped += r.Skipped
 		total.Failed += r.Failed
 		total.ReadOnly += r.ReadOnly
+		total.Dormant += r.Dormant
 	}
 	return total
 }
@@ -2252,8 +2283,21 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 		// path has moved), fall back to a bare respawn rather than drop
 		// the session from auto-restore.
 		opts = withLaunch(opts, m.recordedLaunchFor(projectID, e.Kind, &e))
-		pane, err := m.CreatePaneWith(projectID, e.Kind, cols, rows, opts)
-		if err != nil && hasLaunchExtras(opts) && !errors.Is(err, ErrResumeWorktreeGone) && !errors.Is(err, ErrSessionAlreadyLive) && !errors.Is(err, ErrSlotAlreadyLive) {
+		// Lazy restore: with hibernation on, a Claude session comes back
+		// as a sleeping pane and only gets a process when the user types
+		// into it. Spawning every previously-live session at boot is what
+		// used to exhaust a small station's memory.
+		dormant := e.Kind == proto.PaneKindClaude && m.hibernateWindow() > 0
+		var (
+			pane *Pane
+			err  error
+		)
+		if dormant {
+			pane, err = m.registerDormant(projectID, e)
+		} else {
+			pane, err = m.CreatePaneWith(projectID, e.Kind, cols, rows, opts)
+		}
+		if err != nil && !dormant && hasLaunchExtras(opts) && !errors.Is(err, ErrResumeWorktreeGone) && !errors.Is(err, ErrSessionAlreadyLive) && !errors.Is(err, ErrSlotAlreadyLive) {
 			slog.Warn("restore-orphans: respawn with recorded launch extras failed — retrying without them",
 				"err", err, "project", projectID, "kind", e.Kind, "identity", shortSessionID(identity))
 			opts = withLaunch(opts, &sessions.LaunchSpec{})
@@ -2321,6 +2365,10 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 				"err", gerr,
 			)
 			result.Failed++
+			continue
+		}
+		if dormant {
+			result.Dormant++
 			continue
 		}
 		result.Restored++

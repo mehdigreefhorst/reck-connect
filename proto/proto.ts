@@ -2,7 +2,7 @@
 
 export type Stoplight = "gray" | "green" | "orange" | "red";
 export type PaneKind = "claude" | "shell" | "codex";
-export type PaneState = "running" | "exited";
+export type PaneState = "running" | "hibernated" | "exited";
 export type AgentState = "" | "working" | "idle" | "attention";
 
 // Higher = more severe. For project-level aggregation (red > orange > green > gray).
@@ -182,6 +182,11 @@ export interface Pane {
    */
   display_name?: string;
   /**
+   * True when the user has opted this Claude pane out of idle
+   * hibernation. Absent when false.
+   */
+  keep_awake?: boolean;
+  /**
    * Daemon-derived fallback label for Claude panes without a user-set
    * `display_name` . Populated from the latest `custom-title`
    * record in the session's JSONL transcript under
@@ -238,6 +243,25 @@ export interface ProjectDetail {
  */
 export interface RenameRequest {
   display_name: string;
+}
+
+/**
+ * Body (and echoed response) for
+ * POST /projects/:id/panes/:pane_id/keep-awake. Claude panes only.
+ */
+export interface KeepAwakeRequest {
+  keep_awake: boolean;
+}
+
+/**
+ * Body of GET and PUT /settings/hibernation. PUT reads only `enabled`.
+ * `available` is false when the daemon runs with --hibernate-after=0, in
+ * which case it cannot be switched on.
+ */
+export interface HibernationSettings {
+  enabled: boolean;
+  available: boolean;
+  after_seconds: number;
 }
 
 export interface ProjectsListResponse {

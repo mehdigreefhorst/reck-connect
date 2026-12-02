@@ -129,3 +129,51 @@ export function setHistoryButtonActive(anchor: HTMLElement, active: boolean): vo
   btn.setAttribute("aria-pressed", active ? "true" : "false");
   btn.title = active ? HISTORY_TITLE_OPEN : btn.dataset.idleTitle ?? HISTORY_TITLE_IDLE;
 }
+
+export interface KeepAwakeButtonOptions {
+  /** Inner SVG markup for the icon. */
+  icon: string;
+  onToggle(): void;
+}
+
+const KEEP_AWAKE_TITLE_OFF =
+  "Keep awake — off. This pane goes to sleep after 75 minutes idle and resumes when you type";
+const KEEP_AWAKE_TITLE_ON =
+  "Keep awake — on. This pane stays running even when idle";
+
+/** Ensure a single keep-awake toggle lives in `anchor`'s control stack.
+ *  Idempotent — repeated calls return the existing button. The pressed
+ *  state is set separately via setKeepAwakeButtonActive. */
+export function ensureKeepAwakeButton(
+  anchor: HTMLElement,
+  opts: KeepAwakeButtonOptions,
+): HTMLButtonElement {
+  const stack = ensurePaneControls(anchor);
+  for (const child of Array.from(stack.children)) {
+    if (child.classList.contains("pane-controls-keep-awake")) {
+      return child as HTMLButtonElement;
+    }
+  }
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "icon-btn pane-controls-keep-awake";
+  btn.setAttribute("aria-pressed", "false");
+  btn.title = KEEP_AWAKE_TITLE_OFF;
+  btn.innerHTML = opts.icon;
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    opts.onToggle();
+  });
+  stack.appendChild(btn);
+  return btn;
+}
+
+/** Reflect the keep-awake flag on `anchor`'s toggle (no-op if absent). */
+export function setKeepAwakeButtonActive(anchor: HTMLElement, active: boolean): void {
+  const btn = anchor.querySelector<HTMLButtonElement>(
+    ":scope > .pane-controls > .pane-controls-keep-awake",
+  );
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", active ? "true" : "false");
+  btn.title = active ? KEEP_AWAKE_TITLE_ON : KEEP_AWAKE_TITLE_OFF;
+}

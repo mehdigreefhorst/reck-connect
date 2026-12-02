@@ -19,6 +19,7 @@ import {
   saveSettings,
   saveDragDropAllowlist,
   saveDropPromptTemplate,
+  primaryHost,
 } from "../config";
 import {
   SEEDED_EXTENSIONLESS_FILENAMES,
@@ -39,6 +40,8 @@ import { probeDaemonSpeechProviders } from "../transcription/daemonSpeech";
 import type { DictationProviderStatus } from "@proto/proto";
 import { setDictationFabsVisible } from "../transcription/micOverlay";
 import { confirmDialog } from "./new-pane-dialog";
+import { mountHibernationSetting } from "./hibernation-setting";
+import { apiForHost } from "../api-for-host";
 
 function escapeAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -191,6 +194,7 @@ export async function renderSettings(
         <p style="margin-top:0.25rem;margin-left:1.5rem;color:var(--text-secondary);font-size:0.85rem;">
           Move the cursor over a pane to focus it, no click needed. Suppresses during text selection, drags, and right after typing.
         </p>
+        <div id="s-hibernation-slot"></div>
         <label style="display:flex;align-items:center;gap:0.5rem;margin-top:1rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.95rem;color:var(--app-text);font-weight:500;">
           <input id="s-rail-wiggle" type="checkbox" ${savedRailWiggle.enabled ? "checked" : ""} style="width:auto;" />
           Wiggle the divider on project switch
@@ -410,6 +414,14 @@ export async function renderSettings(
       daemonProbeDone = true;
       syncSttFields();
     });
+
+  // Daemon-side setting, applied at once rather than on Save. It governs
+  // the primary host: the machine whose memory the panes use.
+  const hibernationSlot = root.querySelector("#s-hibernation-slot") as HTMLElement | null;
+  if (hibernationSlot) {
+    const hibernationHost = existing ? primaryHost(existing) : "local";
+    mountHibernationSetting(hibernationSlot, () => apiForHost(hibernationHost), hibernationHost);
+  }
 
   const btn = root.querySelector("#s-save") as HTMLButtonElement;
   const err = root.querySelector("#s-err") as HTMLDivElement;

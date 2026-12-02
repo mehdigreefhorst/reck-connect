@@ -662,4 +662,99 @@ describe("ApiClient", () => {
       expect(capturedInitKeys).toContain("signal");
     });
   });
+
+  describe("setPaneKeepAwake", () => {
+    it("posts the flag to the pane's keep-awake route", async () => {
+      const c = new ApiClient({ baseUrl: "http://x:7315" });
+      let capturedUrl = "";
+      let capturedInit: RequestInit | undefined;
+      global.fetch = vi.fn(async (u, init) => {
+        capturedUrl = String(u);
+        capturedInit = init;
+        return new Response(JSON.stringify({ keep_awake: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      const res = await c.setPaneKeepAwake("p 1", "p_1", true);
+      expect(capturedUrl).toBe("http://x:7315/projects/p%201/panes/p_1/keep-awake");
+      expect(capturedInit?.method).toBe("POST");
+      expect(JSON.parse(String(capturedInit?.body))).toEqual({ keep_awake: true });
+      expect(res).toEqual({ keep_awake: true });
+    });
+  });
+
+  describe("hibernation", () => {
+    function capture(body: unknown, status = 200) {
+      const calls: { url: string; init?: RequestInit }[] = [];
+      global.fetch = vi.fn(async (u, init) => {
+        calls.push({ url: String(u), init });
+        return new Response(body === null ? null : JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      return calls;
+    }
+
+    it("reads the station's hibernation setting", async () => {
+      const calls = capture({ enabled: false, available: true, after_seconds: 4500 });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getHibernationSettings();
+      expect(calls[0].url).toBe("http://x:7315/settings/hibernation");
+      expect(res).toEqual({ enabled: false, available: true, after_seconds: 4500 });
+    });
+
+    it("switches hibernation on with a PUT", async () => {
+      const calls = capture({ enabled: true, available: true, after_seconds: 4500 });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).setHibernationEnabled(true);
+      expect(calls[0].init?.method).toBe("PUT");
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ enabled: true });
+      expect(res.enabled).toBe(true);
+    });
+
+    it("wakes a pane with a POST and no body", async () => {
+      const calls = capture(null, 204);
+      await new ApiClient({ baseUrl: "http://x:7315" }).wakePane("p 1", "p_1");
+      expect(calls[0].url).toBe("http://x:7315/projects/p%201/panes/p_1/wake");
+      expect(calls[0].init?.method).toBe("POST");
+    });
+  });
+
+  describe("getTranscriptWindow", () => {
+    function respond(body: string, headers: Record<string, string>) {
+      const calls: string[] = [];
+      global.fetch = vi.fn(async (u) => {
+        calls.push(String(u));
+        return new Response(body, { status: 200, headers });
+      }) as unknown as typeof fetch;
+      return calls;
+    }
+
+    it("asks for the end of the transcript and reports where the window starts", async () => {
+      const calls = respond("line\n", {
+        "X-Reck-Transcript-Offset": "300",
+        "X-Reck-Transcript-Start": "200",
+      });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p 1", "sid");
+      expect(calls[0]).toBe("http://x:7315/projects/p%201/sessions/sid/transcript?tail=1");
+      expect(res).toEqual({ chunk: "line\n", start: 200, nextOffset: 300, hasMore: false });
+    });
+
+    it("asks for the window before an offset", async () => {
+      const calls = respond("older\n", {
+        "X-Reck-Transcript-Offset": "200",
+        "X-Reck-Transcript-Start": "0",
+        "X-Reck-Transcript-More": "1",
+      });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p", "sid", 200);
+      expect(calls[0]).toBe("http://x:7315/projects/p/sessions/sid/transcript?before=200");
+      expect(res).toEqual({ chunk: "older\n", start: 0, nextOffset: 200, hasMore: true });
+    });
+
+    it("treats an older daemon's answer as starting at the top", async () => {
+      respond("first\n", { "X-Reck-Transcript-Offset": "50", "X-Reck-Transcript-More": "1" });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p", "sid");
+      expect(res).toEqual({ chunk: "first\n", start: 0, nextOffset: 50, hasMore: true });
+    });
+  });
 });

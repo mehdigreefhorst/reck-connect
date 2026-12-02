@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -419,5 +420,54 @@ func TestStore_surviveReopen(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Name != "persists" {
 		t.Fatalf("expected entry to survive reopen, got %+v", got)
+	}
+}
+
+func TestSetKeepAwake_RoundTrips(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const sid = "11111111-2222-3333-4444-555555555555"
+	if err := store.Upsert("p1", Entry{SessionID: sid, Name: "n", Cwd: "/tmp"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetKeepAwake("p1", sid, true); err != nil {
+		t.Fatalf("SetKeepAwake(true): %v", err)
+	}
+	if e, ok, _ := store.Get("p1", sid); !ok || !e.KeepAwake {
+		t.Fatalf("KeepAwake not set: ok=%v entry=%+v", ok, e)
+	}
+
+	// Survives a reload from disk.
+	reloaded, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok, _ := reloaded.Get("p1", sid); !ok || !e.KeepAwake {
+		t.Fatalf("KeepAwake lost on reload: ok=%v entry=%+v", ok, e)
+	}
+
+	// Survives a later Upsert that does not mention it (a pane respawn).
+	if err := store.Upsert("p1", Entry{SessionID: sid, Name: "n", Cwd: "/tmp", WasLive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _, _ := store.Get("p1", sid); !e.KeepAwake {
+		t.Fatal("KeepAwake lost on Upsert")
+	}
+
+	if err := store.SetKeepAwake("p1", sid, false); err != nil {
+		t.Fatalf("SetKeepAwake(false): %v", err)
+	}
+	if e, _, _ := store.Get("p1", sid); e.KeepAwake {
+		t.Fatal("KeepAwake not cleared")
+	}
+	raw, err := os.ReadFile(store.pathFor("p1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "keep_awake") {
+		t.Fatalf("cleared flag should be omitted from JSON: %s", raw)
 	}
 }

@@ -403,6 +403,41 @@ describe("TerminalPane teardown races", () => {
     return pane;
   }
 
+  it("a hidden pane still shows the replay when the daemon reports no size (a pane restored asleep)", () => {
+    // A hibernated pane restored at daemon boot has never had a child,
+    // so its hello carries cols/rows 0 and a replay holding only the
+    // "Sleeping…" line. That line must still be written.
+    const sockets: Array<{ readyState: number; onopen: ((e: Event) => void) | null; onmessage: ((e: MessageEvent) => void) | null }> = [];
+    const Base = globalThis.WebSocket as unknown as new (u: string, p?: string | string[]) => (typeof sockets)[number];
+    (globalThis as { WebSocket: unknown }).WebSocket = class extends Base {
+      constructor(u: string, p?: string | string[]) {
+        super(u, p);
+        sockets.push(this);
+      }
+    };
+    const wrapper = document.createElement("div");
+    document.body.appendChild(wrapper);
+    const pane = mountPane(wrapper); // jsdom: zero-size container → "hidden"
+    expect(sockets.length).toBeGreaterThan(0);
+    const ws = sockets[sockets.length - 1];
+    ws.readyState = 1;
+    ws.onopen?.(new Event("open"));
+    const term = MockTerminal.instances[MockTerminal.instances.length - 1];
+    const before = term.writtenData.length;
+    ws.onmessage?.({
+      data: JSON.stringify({
+        type: "hello",
+        replay: btoa("Sleeping to save memory. Start typing to resume."),
+        cols: 0,
+        rows: 0,
+        stoplight: "gray",
+      }),
+    } as MessageEvent);
+    expect(term.writtenData.length).toBe(before + 1);
+    pane.dispose();
+    wrapper.remove();
+  });
+
   it("ResizeObserver fired after dispose is a safe no-op", () => {
     const wrapper = setupDom();
     const pane = mountPane(wrapper);

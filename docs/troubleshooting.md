@@ -28,6 +28,20 @@ Each entry: symptom, root cause, and where to look or what to do.
 
 ---
 
+## Pane says "Sleeping to save memory"
+
+**Symptom:** A Claude pane's tab shows a moon icon and a greyed name, and the pane shows the conversation with a bar reading *Sleeping to save memory · click or type to continue this chat*. The chat is also missing from the Claude app.
+
+**Cause:** Not a fault. The daemon hibernated the pane after 75 minutes idle, or restored it asleep after a daemon restart. The conversation is intact.
+
+**Fix:** Click the conversation or type into the pane; it resumes within a few seconds and reappears in the Claude app. To stop a specific pane from sleeping, turn on its *keep awake* (eye) button. To turn hibernation off for the whole station, untick *Sleep idle Claude chats* in Settings.
+
+A blank pane with a moon-less tab on a sleeping chat means the Satellite is older than the daemon; update the Satellite. See [Pane hibernation](operations.md#pane-hibernation).
+
+If typing produces `resume failed: …` and the pane ends, the session could not be resumed (for example its working directory was removed while it slept); the message names the reason.
+
+---
+
 ## Stoplight stuck gray
 
 **Symptom:** All panes show a gray stoplight indefinitely, even during active Claude Code sessions.

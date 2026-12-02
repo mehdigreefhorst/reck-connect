@@ -75,6 +75,7 @@ import {
 } from "./search/OverlayScrollbar";
 import { terminalScrollSurface } from "./search/scrollSurfaces";
 import { createTranscriptController } from "./transcript/TranscriptController";
+import { syncSleepOverlays } from "./layout/sleep-overlays";
 import type { TerminalPane } from "@client-core/terminal/terminal-pane";
 import {
   addTab,
@@ -102,6 +103,7 @@ import {
   reconcile,
 } from "./layout/reconcile";
 import { createPaneTitleRefresher } from "./layout/title-sync";
+import { PaneSleepStore } from "./layout/pane-sleep";
 import { sessionTabTitle, tabForNewPane, type NewPaneChoice } from "./layout/new-pane-tab";
 import { SelectSequence, fetchSequenced } from "./select-project";
 import {
@@ -696,6 +698,13 @@ export async function boot(splash?: StartupSplashController) {
   // single per-pane baseline and `trackPaneStoplightTransitions`
   // doesn't replay state changes the WS path already handled.
   const paneStoplight = new Map<string, Stoplight>();
+  // Per-pane hibernation state (sleeping / keep-awake), refreshed from the
+  // daemon's pane list on project select and on every background poll.
+  // Drives the tab's sleep icon + dimmed name and the keep-awake toggle.
+  const paneSleep = new PaneSleepStore();
+  // Set when paneSleep changed but the tab bar could not be repainted
+  // (the user was typing a tab name); the next poll repaints.
+  let paneSleepDirty = false;
   // Per-pane mirror of the project-level "unseen green" logic: a pane's
   // tab dot stays visibly green only until the user has focused it (tab
   // switch) or clicked inside its content area. Same acknowledgement
@@ -1237,6 +1246,9 @@ export async function boot(splash?: StartupSplashController) {
     },
     projectId: () => currentProjectId,
     api: (host) => apiForHost(host),
+    // Older history is only built for an overlay that is on screen: a
+    // hidden tab's overlay has no boxes.
+    canBackfill: (root) => root.getClientRects().length > 0,
     // Relative image paths in a transcript anchor to the active project's
     // cwd — the same anchor `resolveActivatePath` uses for ⌘+clicked paths
     // in `linkHandlers` below. Station panes get null: their files are
@@ -1906,7 +1918,33 @@ export async function boot(splash?: StartupSplashController) {
       // in-app reattach button take the exact same code path.
       void window.reckAPI.windows.reattachPane(paneId);
     },
+    getPaneSleep: (paneId) => paneSleep.get(paneId),
+    // Keep-awake toggle: opt a Claude pane out of idle hibernation. Applied
+    // locally first so the button responds at once; rolled back if the
+    // daemon refuses.
+    onKeepAwakeToggle: (paneId, next) => {
+      const projectId = currentProjectId;
+      const tree = layout.getTree();
+      if (!projectId || !tree) return;
+      const tab = allLeaves(tree)
+        .flatMap((leaf) => leaf.tabs)
+        .find((t) => t.paneId === paneId);
+      if (!tab) return;
+      const prev = paneSleep.get(paneId)?.keepAwake ?? false;
+      paneSleep.setKeepAwake(paneId, next);
+      layout.refresh();
+      void (async () => {
+        try {
+          await apiForHost(tab.host).setPaneKeepAwake(projectId, paneId, next);
+        } catch (e) {
+          console.error("setPaneKeepAwake failed", e);
+          paneSleep.setKeepAwake(paneId, prev);
+          layout.refresh();
+        }
+      })();
+    },
     // "History" (#51): toggle the transcript overlay for a Claude pane.
+    // (A sleeping pane already shows it; the controller ignores the toggle.)
     onHistoryPane: (paneId) => {
       void transcripts.toggle(paneId);
     },
@@ -1918,6 +1956,34 @@ export async function boot(splash?: StartupSplashController) {
   });
   // Background tab-title sync (issue #174). `selectProject` reconciles
   // titles once on entry; this keeps them current afterwards.
+  // A sleeping Claude pane shows its conversation instead of a dead
+  // terminal. Clicking it, or typing into it, continues the chat: the
+  // click asks the daemon to wake the pane; a keystroke reaches the daemon
+  // through the pane's own terminal input, which wakes it too.
+  function wakeSleepingPane(paneId: string): void {
+    const projectId = currentProjectId;
+    const rec = layout.getTerminalRecordByPane(paneId);
+    if (!projectId || !rec) return;
+    transcripts.markWaking(paneId);
+    rec.term.focus();
+    void apiForHost(rec.tab.host)
+      .wakePane(projectId, paneId)
+      .catch((e) => console.error("wakePane failed", e));
+  }
+  function syncSleepingPanes(): void {
+    const tree = layout.getTree();
+    if (!tree) return;
+    syncSleepOverlays({
+      panes: allLeaves(tree)
+        .flatMap((leaf) => leaf.tabs)
+        .filter((t) => typeof t.paneId === "string")
+        .map((t) => ({ paneId: t.paneId as string, kind: t.kind })),
+      isHibernated: (paneId) => paneSleep.get(paneId)?.hibernated === true,
+      controller: transcripts,
+      onWake: wakeSleepingPane,
+    });
+  }
+
   const paneTitleRefresher = createPaneTitleRefresher({
     getProjectId: () => currentProjectId,
     getTree: () => layout.getTree(),
@@ -1927,8 +1993,21 @@ export async function boot(splash?: StartupSplashController) {
     // that loss permanent. Titles are re-derived from the daemon on every
     // select, so nothing is lost by not saving them here.
     setTree: (tree) => layout.setTree(tree, { persist: false }),
-    fetchPanes: async (host, projectId) =>
-      (await apiForHost(host).getProject(projectId, { autoSpawn: false })).panes,
+    fetchPanes: async (host, projectId) => {
+      const panes = (await apiForHost(host).getProject(projectId, { autoSpawn: false })).panes;
+      // The same poll carries each pane's hibernation state. Repaint the
+      // tab bar when it changed — unless the user is typing a tab name
+      // inline, which a repaint would destroy; then the next poll does it.
+      if (projectId === currentProjectId) {
+        if (paneSleep.update(host, panes)) paneSleepDirty = true;
+        if (paneSleepDirty && document.querySelector(".tab-title-edit") === null) {
+          paneSleepDirty = false;
+          layout.refresh();
+        }
+        syncSleepingPanes();
+      }
+      return panes;
+    },
     // A restore-retry is rebuilding the layout, or the user is typing a
     // tab name inline (repainting the tab bar would destroy that input).
     isBlocked: () => isRetrying() || document.querySelector(".tab-title-edit") !== null,
@@ -2805,9 +2884,10 @@ export async function boot(splash?: StartupSplashController) {
       return fetchHostPanes(primary.panes);
     }
     let livePanesByHost = await fetchHostPanes(primaryPanes);
-    for (const panes of Object.values(livePanesByHost)) {
+    for (const [h, panes] of Object.entries(livePanesByHost)) {
       recordPaneCapabilitiesFromHost(panes);
       recordPaneUsageFromHost(panes);
+      paneSleep.update(h as HostRef, panes);
     }
 
     const saved = savedLayouts[projectId] ?? null;

@@ -49,6 +49,8 @@ func main() {
 		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
 
+		hibernateAfter = flag.Duration("hibernate-after", pty.DefaultHibernateAfter,
+			"idle time after which a Claude pane's process is stopped (it resumes on the next input) when hibernation is switched on in Settings; hibernation is off until then. 0 makes it unavailable")
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
 	)
@@ -413,13 +415,16 @@ func main() {
 	}
 
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
-		Projects:     reg.Projects,
-		ClaudeCmd:    []string{resolvedClaude},
-		CodexCmd:     codexCmd,
-		DefaultShell: defaultShellArgv,
-		ConfigPath:   *configPath,
-		Sessions:     sessStore,
-		Mode:         mode,
+		Projects:       reg.Projects,
+		ClaudeCmd:      []string{resolvedClaude},
+		CodexCmd:       codexCmd,
+		DefaultShell:   defaultShellArgv,
+		ConfigPath:     *configPath,
+		Sessions:       sessStore,
+		Mode:           mode,
+		HibernateAfter: *hibernateAfter,
+		// The on/off choice lives beside projects.toml; absent means off.
+		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
 	})
 	wsH := &ws.Handler{Manager: mgr, Logger: logger}
 	srv := &httpsrv.Server{
@@ -459,6 +464,7 @@ func main() {
 	// prompt has an accurate "running X seconds ago" label when the
 	// daemon subsequently crashes.
 	startBackground(func(ctx context.Context) { mgr.RunLivenessTicker(ctx, 15*time.Second) })
+	startBackground(func(ctx context.Context) { mgr.RunHibernator(ctx, pty.HibernateCheckInterval) })
 	// Flush any usage samples the change-gate withheld under the per-session
 	// rate cap. Writes nothing for idle sessions — no heartbeat rows.
 	startBackground(func(ctx context.Context) { usage.RunSampler(ctx, usageIngester, time.Minute) })
@@ -551,12 +557,13 @@ func main() {
 	//
 	// CreatePaneWith is goroutine-safe; the call is fast (no per-pane
 	// wait beyond the spawn syscall).
-	if r := mgr.RestoreOrphans(0, 0); r.Restored+r.Failed+r.ReadOnly > 0 {
+	if r := mgr.RestoreOrphans(0, 0); r.Restored+r.Dormant+r.Failed+r.ReadOnly > 0 {
 		logger.Info("restore-orphans complete",
 			"restored", r.Restored,
 			"failed", r.Failed,
 			"skipped", r.Skipped,
 			"read_only", r.ReadOnly,
+			"dormant", r.Dormant,
 		)
 	}
 

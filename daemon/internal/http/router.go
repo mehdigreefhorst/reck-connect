@@ -161,6 +161,10 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/projects/{id}/panes", s.handleCreatePane)
 	r.Delete("/projects/{id}/panes/{pane_id}", s.handleDeletePane)
 	r.Post("/projects/{id}/panes/{pane_id}/rename", s.handleRenamePane)
+	r.Post("/projects/{id}/panes/{pane_id}/keep-awake", s.handlePaneKeepAwake)
+	r.Post("/projects/{id}/panes/{pane_id}/wake", s.handlePaneWake)
+	r.Get("/settings/hibernation", s.handleHibernationSettings)
+	r.Put("/settings/hibernation", s.handleSetHibernationSettings)
 	r.Get("/projects/{id}/sessions", s.handleListSessions)
 	r.Get("/projects/{id}/sessions/{session_id}/transcript", s.handleTranscript)
 	r.Post("/projects/{id}/sessions/dismiss", s.handleDismissSessions)
@@ -852,6 +856,73 @@ func (s *Server) handleRenameProject(w nethttp.ResponseWriter, r *nethttp.Reques
 	writeJSON(w, proto.RenameRequest{DisplayName: req.DisplayName})
 }
 
+// handlePaneKeepAwake sets or clears a Claude pane's keep-awake flag,
+// which opts it out of idle hibernation. 404 for an unknown pane, 400
+// for a pane kind that never hibernates.
+func (s *Server) handlePaneKeepAwake(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projectID := chi.URLParam(r, "id")
+	paneID := chi.URLParam(r, "pane_id")
+	var req proto.KeepAwakeRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if err := s.Manager.SetPaneKeepAwake(projectID, paneID, req.KeepAwake); err != nil {
+		status := nethttp.StatusBadRequest
+		if errors.Is(err, pty.ErrPaneNotFound) {
+			status = nethttp.StatusNotFound
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, proto.KeepAwakeRequest{KeepAwake: req.KeepAwake})
+}
+
+// handlePaneWake starts a hibernated Claude pane's process without
+// sending it any input: the "continue this chat" action. It answers 204
+// at once; the wake itself runs in the background and a failure reaches
+// the pane's subscribers like any other failed wake. Waking a pane that
+// is already running does nothing.
+func (s *Server) handlePaneWake(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projectID := chi.URLParam(r, "id")
+	paneID := chi.URLParam(r, "pane_id")
+	pane, ok := s.Manager.PaneByID(paneID)
+	if !ok || pane.ProjectID != projectID {
+		nethttp.Error(w, "pane not found", nethttp.StatusNotFound)
+		return
+	}
+	go func() {
+		if err := s.Manager.WakePane(paneID); err != nil {
+			slog.Warn("wake pane failed", "pane", paneID, "project", projectID, "err", err)
+		}
+	}()
+	w.WriteHeader(nethttp.StatusNoContent)
+}
+
+// handleHibernationSettings reports whether idle Claude panes are
+// hibernated on this station.
+func (s *Server) handleHibernationSettings(w nethttp.ResponseWriter, _ *nethttp.Request) {
+	writeJSON(w, s.Manager.HibernationSettings())
+}
+
+// handleSetHibernationSettings switches hibernation on or off. Only
+// `enabled` is read. 409 when the daemon runs with --hibernate-after=0.
+func (s *Server) handleSetHibernationSettings(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.HibernationSettings
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	got, err := s.Manager.SetHibernationEnabled(req.Enabled)
+	if err != nil {
+		status := nethttp.StatusInternalServerError
+		if errors.Is(err, pty.ErrHibernationUnavailable) {
+			status = nethttp.StatusConflict
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, got)
+}
+
 // handleRenamePane sets (or clears) the user-given display_name override
 // for a single pane. Only claude panes (those with a session_id) are
 // renameable — shell panes have no persistent identity to key against,
@@ -1311,7 +1382,7 @@ func (s *Server) handlePaneInput(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if req.Submit {
 		payload += "\r"
 	}
-	if err := pane.Write([]byte(payload)); err != nil {
+	if err := s.Manager.DeliverInput(pane, []byte(payload)); err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
 	}

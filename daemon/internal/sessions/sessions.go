@@ -104,6 +104,10 @@ type Entry struct {
 	// global prompt) so a respawn without a fresh request can replay them.
 	// nil on rows written before this field existed. See LaunchSpec.
 	Launch *LaunchSpec `json:"launch,omitempty"`
+	// KeepAwake is the user's opt-out from idle hibernation for the pane
+	// bound to this session. Set via SetKeepAwake; Upsert preserves it,
+	// so it survives respawns and daemon restarts.
+	KeepAwake bool `json:"keep_awake,omitempty"`
 }
 
 // Identity returns the stable identity key for this entry: SlotID for
@@ -257,6 +261,11 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 			// a caller that sets Launch explicitly replaces it.
 			if entry.Launch == nil && e.Launch != nil {
 				entry.Launch = e.Launch.Clone()
+			}
+			// Only SetKeepAwake clears the flag; a respawn's Upsert
+			// knows nothing about it and must not drop it.
+			if e.KeepAwake {
+				entry.KeepAwake = true
 			}
 			entries[i] = entry
 			found = true
@@ -417,6 +426,18 @@ func (s *Store) ClearDisplayNameIfUnchanged(projectID, identity, expected string
 
 // mutateEntry applies fn to the entry matching identity and persists the
 // result when fn reports a change. Missing identity is a no-op.
+// SetKeepAwake sets or clears the keep-awake flag on the entry with the
+// given identity. Unknown identities are a no-op, like the other setters.
+func (s *Store) SetKeepAwake(projectID, identity string, keep bool) error {
+	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
+		if e.KeepAwake == keep {
+			return e, false
+		}
+		e.KeepAwake = keep
+		return e, true
+	})
+}
+
 func (s *Store) mutateEntry(projectID, identity string, fn func(Entry) (Entry, bool)) error {
 	_, err := s.mutateEntryReport(projectID, identity, fn)
 	return err
