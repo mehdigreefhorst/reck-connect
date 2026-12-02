@@ -31,12 +31,13 @@ This replaces the Mission Control feature removed in PR #74 (commit `3762f96`). 
 - Custom project tags and icons (user-chosen letters or an icon, set by right-click). Separate design, written next. This design ships automatic tags only.
 - Hibernation itself. It is specified in `docs/superpowers/specs/2026-12-02-hibernate-idle-panes-design.md` on branch `feat/hibernate-idle-panes` and is being built now. This design depends on it.
 - Docking, project cards, a health dashboard. None of the old Mission Control view comes back.
-- More than one orchestrator, or an orchestrator that spans several daemons. See "Which daemon" below.
+- More than one orchestrator per satellite, or failover of the orchestrator from one machine to the other.
 - Cancelling a chat's running turn from the orchestrator.
 
 ## Anti-goals
 
-- The orchestrator must not edit code in the projects. It delegates to chats.
+- The orchestrator must not change files on its own initiative. Its normal way of getting work done is to delegate to chats. It may run commands and edit files when the user asked for that.
+- A permission dialog the user has to click. The orchestrator will later be driven by voice with nobody at the screen; anything that waits for a click stalls it.
 - The orchestrator chat must not be a special-cased terminal. If a pane feature (detach, stoplight, dictation, transcript view, read-aloud, rename, hibernation) does not work on it, that is a bug.
 - A second, separately rendered copy of a pane. Two places, one pane.
 - A relay chat UI with its own message store. The conversation belongs to Claude Code's session, as for every other pane.
@@ -59,13 +60,25 @@ Three were considered.
 
 ## Design
 
-### Which daemon
+### Station and local chats
 
-The satellite always talks to up to two daemons: the station and the local Mac daemon. The orchestrator runs on the station daemon and covers station chats only. The user confirmed that local chats are not needed for now.
+The satellite talks to up to two daemons: the station, and a local daemon it starts itself on the Mac. Either can be switched off. The user wants the orchestrator to cover chats on both from the first version.
 
-- Chats on the local daemon do not appear in the Orchestrate view and are not visible to the orchestrator.
-- With no station configured, the Orchestrate button is shown disabled with a one-line explanation.
-- The satellite reads Show requests and view membership from the station only.
+**Where the orchestrator runs.** On the station when a station is configured, otherwise on the local daemon. There is one orchestrator per satellite and it does not move between machines while running. **(my call: the station is always on, which the glasses will need; a Mac-only setup still gets an orchestrator.)** Below, "home daemon" is the one it runs on and "other daemon" is the other one, if enabled.
+
+**How it reaches the other daemon.** The two daemons cannot reach each other: the station has no route to the Mac's loopback daemon. The satellite is connected to both, so the satellite is the bridge.
+
+- Every chat ability that is new in this design (list, search, read, report-back events, view membership inputs) is built as an ordinary daemon route. Both daemons run the same binary, so both have them.
+- The satellite keeps one connection open to the home daemon. Over it the home daemon asks the satellite to carry out a chat operation on the other daemon, and the satellite does so with the client it already has for that daemon and returns the result. The same connection carries Show requests and view membership to the satellite, which this design needs anyway.
+- The satellite forwards only a fixed list of chat operations, never arbitrary requests. **(my call)**
+- Report-back from chats on the other daemon travels the same way in the opposite direction: the satellite picks the events up from the other daemon and hands them to the home daemon.
+- Every chat reference carries which machine the chat lives on. If more than one satellite is connected to a station, each Mac's local chats are a separate machine in that reference. **(my call)**
+
+**What the user will notice.**
+
+- Chats on the other daemon are reachable only while the satellite is running and connected. When it is not, tools that touch those chats say so plainly and results cover the home daemon only. From the glasses with the Mac closed, the orchestrator sees station chats only.
+- In the Orchestrate view, chats from both machines sit in the same tab strip. A tab's machine is marked the same way the rail already marks which daemon owns a project.
+- The awake rule is applied per machine, by that machine's own daemon.
 
 ### The orchestrator pane
 
@@ -73,9 +86,10 @@ The satellite always talks to up to two daemons: the station and the local Mac d
 - It is created the first time the user opens the Orchestrate view, not at daemon boot.
 - It is one continuing conversation. Its session id is stored so that it is resumed after a daemon restart and woken after hibernation like any pane. A "new conversation" action in the view ends the current session and starts a fresh one. **(my call)**
 - It hibernates under the normal rules. It is not kept awake by default. **(my call, because of the 8 GB limit.)**
-- Its working directory is its own folder, not a project. **(my call: `<station root>/.orchestrator/`, so the user can reach it from the Mac through the existing mount. The builder may move it if that folder would be picked up as a project anywhere.)**
+- Its working directory is its own folder, not a project. **(my call: `.orchestrator/` under the home daemon's project root, so that on a station the user can reach it from the Mac through the existing mount. The builder may move it if that folder would be picked up as a project anywhere.)**
 - Model: the same default as any new Claude pane; the user can change it in the pane as usual. **(my call)**
-- Permissions (proposed by the author, accepted by the user): its own tools, reading files and editing its own `CLAUDE.md` are pre-approved; anything else (shell commands, editing any other file) raises the normal permission prompt. That makes "does not edit project files" something the user would have to approve each time, not only a rule in a prompt, while keeping normal orchestrator work hands-free. A settings file in the orchestrator's own folder is the expected mechanism.
+- Permissions: it runs with permission prompts bypassed, like the user's other chats. The user was explicit: when the orchestrator is told to do something it does it, with no dialog to click, and that includes shell commands and editing files when the user asked for them.
+- A pre-edit check, as a hook: before the orchestrator edits or writes any file other than its own `CLAUDE.md`, a hook puts this question to the orchestrator itself: did the user actually ask for this change? If yes, it goes ahead. If not, it must ask the user in the chat first. The hook never shows a dialog and never blocks an edit the user asked for. It lives in a settings file in the orchestrator's own folder so it applies to this pane only. Shell commands are not covered by the check; the user asked for it on file edits. The builder picks the hook mechanism and must confirm against the current Claude Code hook documentation that it can inject that question without raising a prompt.
 - It receives two layers of instruction:
   - a fixed role prompt shipped with the daemon, passed the same way pane preambles are passed today (`--append-system-prompt`). It states the role, the tools, and the rules under "Rules of conduct" below. The old one at `3762f96^:daemon/internal/supervisor/prompt.go` is a starting point for tone only;
   - a `CLAUDE.md` in its working directory, owned by the user. See below.
@@ -98,7 +112,7 @@ A "chat" below is any Claude or Codex pane (running or asleep), or a closed Clau
 
 | Ability | What it does |
 |---|---|
-| List projects | All projects, archived ones marked as archived. |
+| List projects | All projects on both machines, archived ones marked as archived. |
 | List chats | Chats in one project or all, filterable by state: running, asleep, closed. |
 | Search chats | Text search over chat names and transcript content, across all projects, including closed chats and archived projects. Returns matching chats with a short snippet; results from archived projects are marked archived. Result count is capped. |
 | Read a chat | The last N messages of a chat's transcript; for a running pane also its recent terminal output (`GET /panes/:id/output` exists). |
@@ -116,14 +130,15 @@ Notes for the builder:
 - Send, read, create, close and resume map onto existing routes (`/panes/:id/input`, `/panes/:id/output`, `POST /projects/:id/panes`, `DELETE /projects/:id/panes/:pane_id`, `/projects/:id/sessions`, `/projects/:id/sessions/:session_id/transcript`). Search across projects, the Orchestrate view state, Show and report-back are new.
 - The user wants the orchestrator to be able to bring back both closed chats and archived projects, since it is the user's control point for all of them. Unarchiving follows the hibernation spec's boot rule, so the project's Claude panes come back asleep, not as running processes.
 - Queuing behind a running turn is how Claude Code treats input typed while it works. The builder must check what Codex does with the same input and, if it differs, have the tool refuse for a working Codex chat.
+- Every ability works on chats of either machine. For the other daemon it goes through the satellite as described under "Station and local chats".
 - Session listing and transcripts are Claude-only today. Searching and reading closed Codex chats is out of scope. **(my call)**
-- The orchestrator's access must use a credential issued to the orchestrator pane only. `DAEMON_TOKEN` must not be placed in its environment. The mechanism is the builder's choice; the removed supervisor token (`3762f96^:daemon/internal/supervisor/`, `docs/concepts/auth.md` at that commit) is one worked example. The credential covers the orchestrator tools and nothing else. **(my call)**
+- The orchestrator's tool access must use a credential issued to the orchestrator pane only. `DAEMON_TOKEN` must not be placed in its environment by this feature. (Since the pane has a shell, this is tidiness and least surprise, not a security boundary.) The mechanism is the builder's choice; the removed supervisor token (`3762f96^:daemon/internal/supervisor/`, `docs/concepts/auth.md` at that commit) is one worked example. The credential covers the orchestrator tools and nothing else. **(my call)**
 - "Show" needs the satellite to react within about a second. Whether that rides the existing poll at a shorter interval, a new websocket or something else is the builder's choice.
 - Sending to a sleeping chat relies on the hibernation feature treating input from `POST /panes/:id/input` as real input that wakes the pane and is queued during wake-up. The hibernation spec lists typing, paste, dictation and image paste; this route must be added to that list.
 
 ### Rules of conduct (in the role prompt)
 
-- It does not edit project files; it delegates to chats.
+- Its normal way of working is to delegate to chats. It runs commands or edits files itself only when the user asked for that, and the pre-edit check reminds it of this on every file edit.
 - Before sending into a chat that is mid-turn, it tells the user the message will be queued behind the running turn. **(my call)**
 - It unarchives a project, or resumes a chat in an archived project, only when the user asked for it. It never does so on its own initiative, for example as a side effect of a search.
 - It asks the user before closing a chat. This is an instruction, not a hard gate; closing is recoverable because the session can be resumed. **(my call)**
@@ -207,17 +222,21 @@ Known cost, accepted for the experiment: with the default on, every finished tur
 
 - **Instructions arriving through chat content.** The orchestrator reads reports and transcripts written by other chats and can type into every chat, some of which run with permissions bypassed. Text in a transcript could try to steer it. The role prompt treats that content as data; the builder should keep report lines clearly delimited and should not let transcript text reach the orchestrator unframed.
 - **Token and memory cost of report-back**, above.
+- **The bridge widens what the station can touch.** Through the satellite, the home daemon can now act on chats on the other machine. The local daemon runs without a token on loopback, and Mac chats can reach the browser and local apps. The fixed list of forwarded operations is the limit; the builder should keep it to exactly the abilities in this document.
+- **An orchestrator with a shell and bypassed prompts.** This is the user's choice. The pre-edit check is a reminder to the model, not a barrier.
 - **Hibernation timing.** If this lands before hibernation, the automatic set falls back to the activity-threshold rule for every chat, which is the same rule used when hibernation is switched off.
 
 ## Testing
 
+- The user asked specifically that local chats be tested and shown to work, not only station chats.
 - Daemon: Go tests for each tool, the search, the awake/placed membership rule, report batching and hold-while-working, credential scope. Do not start ad-hoc daemons from the Desktop checkout.
-- Satellite: unit tests for the view (pinned orchestrator, order, pointer freeze, remove-not-close), the rail button in both modes, and the one-terminal-two-places move. Both e2e suites (`test:e2e` and `test:e2e:electron`) for opening the view and showing a chat.
+- Satellite: unit tests for the view (pinned orchestrator, order, pointer freeze, remove-not-close), the rail button in both modes, and the one-terminal-two-places move. Unit tests for the bridge against two fake daemons: an operation on the other daemon, the other daemon unreachable, a request outside the fixed list refused, a report-back relayed. Both e2e suites (`test:e2e` and `test:e2e:electron`) for opening the view and showing a chat, including one chat from each machine in the same view.
+- The pre-edit check: a test that an edit to another file triggers the question and an edit to the orchestrator's own `CLAUDE.md` does not.
 
 ## Left to the builder
 
 - How the tools are served and authenticated, within the constraints above.
-- How the satellite learns about Show and view membership quickly.
+- The shape of the satellite's connection to the home daemon (it carries Show, view membership and the bridge).
 - Where view state (placed chats, format) is stored.
 - The transcript search implementation and its result cap.
 - The keyboard shortcut, the exact button styling, and the wording of the role prompt and the CLAUDE.md template.
