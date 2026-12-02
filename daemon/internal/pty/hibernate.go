@@ -89,7 +89,7 @@ func (p *Pane) StartedAt() time.Time {
 // is already closed, so when the child does die the pane still lands in
 // hibernated rather than looking like a crash.
 func (p *Pane) Hibernate(timeout time.Duration) error {
-	return p.hibernate(timeout, false)
+	return p.hibernate(timeout, false, time.Time{})
 }
 
 // HibernateIfIdle is Hibernate with the safety checks done under the
@@ -97,10 +97,20 @@ func (p *Pane) Hibernate(timeout time.Duration) error {
 // it refuses a pane whose agent is working or waiting on a permission
 // prompt, and a pane that is in the middle of being woken.
 func (p *Pane) HibernateIfIdle(timeout time.Duration) error {
-	return p.hibernate(timeout, true)
+	return p.hibernate(timeout, true, time.Time{})
 }
 
-func (p *Pane) hibernate(timeout time.Duration, requireIdle bool) error {
+// HibernateIfQuietSince is HibernateIfIdle for a caller that measured
+// the pane's idleness at some earlier moment: it also refuses when the
+// pane received input, or was started, after that measurement. Deciding
+// and stopping are not atomic (the idle sweep lists processes in
+// between), and a prompt submitted in that gap has not yet flipped the
+// agent state to working.
+func (p *Pane) HibernateIfQuietSince(timeout time.Duration, measured time.Time) error {
+	return p.hibernate(timeout, true, measured)
+}
+
+func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince time.Time) error {
 	p.mu.Lock()
 	if p.state != proto.PaneStateRunning || p.Cmd == nil || p.hibernating {
 		state := p.state
@@ -117,6 +127,10 @@ func (p *Pane) hibernate(timeout time.Duration, requireIdle bool) error {
 			p.mu.Unlock()
 			return fmt.Errorf("cannot hibernate: agent is %q", agent)
 		}
+	}
+	if !quietSince.IsZero() && (p.lastInputAt.After(quietSince) || p.startedAt.After(quietSince)) {
+		p.mu.Unlock()
+		return errors.New("cannot hibernate: pane was used after it was measured idle")
 	}
 	p.hibernating = true
 	cmd, tty, exited := p.Cmd, p.Tty, p.exited

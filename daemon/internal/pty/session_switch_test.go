@@ -132,3 +132,31 @@ func TestRecordClaudeSession_ignoresBadInput(t *testing.T) {
 		t.Errorf("shell pane picked up a claude session %q", got)
 	}
 }
+
+// Review finding 4: keep-awake is the user's setting for the pane, so it
+// must follow the pane when /clear or /resume moves it to another session.
+func TestRecordClaudeSession_carriesKeepAwake(t *testing.T) {
+	mgr, store, cwd := newLaunchTestManager(t)
+	p, err := mgr.CreatePane("p1", proto.PaneKindClaude, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = mgr.DeletePane("p1", p.ID)
+		time.Sleep(50 * time.Millisecond)
+	})
+	if err := mgr.SetPaneKeepAwake("p1", p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	target := sessions.NewUUID()
+	mgr.RecordClaudeSession(p.ID, target, cwd)
+	if got, _ := p.CurrentSession(); got != target {
+		t.Fatalf("pane session = %q, want %q", got, target)
+	}
+	if !mgr.PaneKeepAwake(p) {
+		t.Fatal("keep-awake was dropped by the in-pane session switch")
+	}
+	if row, ok, _ := store.Get("p1", target); !ok || !row.KeepAwake {
+		t.Fatalf("new session row should carry keep_awake: ok=%v row=%+v", ok, row)
+	}
+}

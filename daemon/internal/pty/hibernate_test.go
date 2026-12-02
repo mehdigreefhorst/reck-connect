@@ -87,6 +87,11 @@ func TestHibernate_KeepsSubscribersAndSendsNoExit(t *testing.T) {
 	if !bytes.Contains(p.ReplayTail(4096), []byte(SleepingLine)) {
 		t.Fatal("replay buffer should hold the sleeping line")
 	}
+	select {
+	case msg := <-s.errCh:
+		t.Fatalf("hibernating must not surface a terminal error; got %q", msg)
+	default:
+	}
 	info := p.Info()
 	if info.Pid != nil {
 		t.Fatalf("Info().Pid = %d, want nil", *info.Pid)

@@ -16,6 +16,13 @@ import "bytes"
 // a keystroke.
 func IsUserInput(data []byte) bool {
 	const esc = 0x1b
+	// A frame that is exactly Ctrl+L is the client's own redraw nudge: it
+	// sends one shortly after attaching to a pane whose size differs from
+	// its own, which is always the case for a pane restored asleep. A
+	// sleeping pane has nothing to redraw, so this is not the user.
+	if len(data) == 1 && data[0] == 0x0c {
+		return false
+	}
 	i := 0
 	for i < len(data) {
 		if data[i] != esc {

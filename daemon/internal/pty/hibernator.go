@@ -89,7 +89,7 @@ func (m *Manager) hibernateSweep(now time.Time) int {
 		if !ShouldHibernate(sig, now, m.hibernateAfter) {
 			continue
 		}
-		if err := m.HibernatePane(pane.ID); err != nil {
+		if err := m.hibernatePaneIfQuietSince(pane.ID, activity); err != nil {
 			slog.Warn("hibernate pane failed", "pane", pane.ID, "project", pane.ProjectID, "err", err)
 			continue
 		}

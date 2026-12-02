@@ -33,6 +33,9 @@ func TestIsUserInput(t *testing.T) {
 		{"alt-letter", "\x1bb", true},
 		{"f5 key", "\x1b[15~", true},
 		{"unterminated osc", "\x1b]11;rgb", false},
+		// The client's own redraw nudge on (re)connect: a lone Ctrl+L.
+		{"lone form feed", "\x0c", false},
+		{"form feed with text", "\x0cls", true},
 	}
 	for _, c := range cases {
 		if got := IsUserInput([]byte(c.in)); got != c.want {

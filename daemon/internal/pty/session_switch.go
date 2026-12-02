@@ -103,6 +103,9 @@ func (m *Manager) RecordClaudeSession(paneID, sessionID, reportedCwd string) {
 	target.LastPaneID = pane.ID
 	target.WasLive = true
 	target.Launch = oldRow.Launch.Clone()
+	// Keep-awake is the user's setting for this pane, not for one
+	// conversation: it follows the pane across /clear and /resume.
+	target.KeepAwake = target.KeepAwake || oldRow.KeepAwake
 	if oldRow.DisplayName != "" {
 		// The tab's label follows the tab. Its auto-title baseline belonged
 		// to the old transcript, so drop it; the next read re-captures it.

@@ -91,6 +91,13 @@ func (m *Manager) DeliverInput(pane *Pane, data []byte) error {
 	case wakeStart:
 		go m.runWake(pane)
 		return nil
+	case wakeStartAfterPark:
+		parked := pane.exitedChan()
+		go func() {
+			<-parked
+			m.runWake(pane)
+		}()
+		return nil
 	case wakeQueued, wakeDropped:
 		return nil
 	case wakeFull:
@@ -373,4 +380,22 @@ func (m *Manager) registerDormant(projectID string, e sessions.Entry) (*Pane, er
 	slog.Info("restore pane dormant", "project", projectID, "pane", pane.ID, "session", shortSessionID(resolved.SessionID))
 	m.recomputeAggregate(projectID)
 	return pane, nil
+}
+
+// hibernatePaneIfQuietSince is HibernatePane for the idle sweep: it
+// also refuses when the pane was used after `measured`, the moment the
+// sweep judged it idle.
+func (m *Manager) hibernatePaneIfQuietSince(paneID string, measured time.Time) error {
+	pane, ok := m.PaneByID(paneID)
+	if !ok {
+		return errors.New("pane not found")
+	}
+	if pane.Kind != proto.PaneKindClaude {
+		return fmt.Errorf("only claude panes hibernate, not %s", pane.Kind)
+	}
+	if err := pane.HibernateIfQuietSince(hibernateKillTimeout, measured); err != nil {
+		return err
+	}
+	m.recomputeAggregate(pane.ProjectID)
+	return nil
 }

@@ -45,6 +45,9 @@ const (
 	wakeDropped
 	// wakeFull: the queue is at its limit; the input is refused.
 	wakeFull
+	// wakeStartAfterPark: the pane is in the middle of being hibernated.
+	// The input is kept and the wake starts as soon as the pane parks.
+	wakeStartAfterPark
 )
 
 // beginWakeLocked marks a wake as started. Caller holds p.mu.
@@ -74,6 +77,13 @@ func (p *Pane) wakeEnqueue(data []byte) wakeDecision {
 		p.wake.queue = append(p.wake.queue, data...)
 		return wakeQueued
 	}
+	if p.hibernating && user {
+		// The child is being stopped and its terminal is already closed:
+		// a write now would be lost. Hold the input and wake the pane the
+		// moment it has parked.
+		p.beginWakeLocked(data)
+		return wakeStartAfterPark
+	}
 	if p.state != proto.PaneStateHibernated {
 		return wakePassThrough
 	}
@@ -82,6 +92,14 @@ func (p *Pane) wakeEnqueue(data []byte) wakeDecision {
 	}
 	p.beginWakeLocked(data)
 	return wakeStart
+}
+
+// exitedChan returns the channel that closes when the current child has
+// gone and the pane has settled into its next state.
+func (p *Pane) exitedChan() chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exited
 }
 
 // wakeBegin starts a wake with no input (an explicit WakePane). It

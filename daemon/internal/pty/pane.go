@@ -507,7 +507,13 @@ func (p *Pane) readLoop(tty *os.File, done chan struct{}) {
 			}
 		}
 		if err != nil {
-			if err != io.EOF {
+			// Hibernate closes the PTY under this read on purpose; the
+			// resulting "file already closed" / EIO is not an error to
+			// show the user above the sleeping line.
+			p.mu.Lock()
+			stopping := p.hibernating
+			p.mu.Unlock()
+			if err != io.EOF && !stopping {
 				p.notifyErr(err.Error())
 			}
 			return

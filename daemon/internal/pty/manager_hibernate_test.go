@@ -388,3 +388,74 @@ func TestWakePane_KeepsLaunchExtras(t *testing.T) {
 		t.Fatalf("woken pane lost its launch extras; output %q", out)
 	}
 }
+
+// Review finding 1: the satellite sends a lone Ctrl+L shortly after it
+// attaches to a pane whose size differs (always true for a pane restored
+// asleep). That must not count as the user typing.
+func TestDeliverInput_RedrawNudgeDoesNotWake(t *testing.T) {
+	e := newHibEnv(t)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	if err := e.mgr.HibernatePane(pane.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mgr.DeliverInput(pane, []byte{0x0c}); err != nil {
+		t.Fatalf("DeliverInput: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if !pane.IsHibernated() {
+		t.Fatal("the client's redraw nudge must not wake a hibernated pane")
+	}
+	if e.startCount(t) != 1 {
+		t.Fatalf("fake claude starts = %d, want 1", e.startCount(t))
+	}
+}
+
+// Review finding 3a: the idle check and the stop are not atomic. Input
+// that lands after the sweep measured the pane must veto the stop.
+func TestHibernatePaneIfQuietSince_RefusesAfterNewInput(t *testing.T) {
+	e := newHibEnv(t)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	measured := time.Now()
+	time.Sleep(5 * time.Millisecond)
+	if err := e.mgr.DeliverInput(pane, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mgr.hibernatePaneIfQuietSince(pane.ID, measured); err == nil {
+		t.Fatal("a pane typed into after it was measured must not be hibernated")
+	}
+	if pane.State() != proto.PaneStateRunning {
+		t.Fatalf("state = %q, want running", pane.State())
+	}
+	// With nothing newer than the measurement it goes through.
+	if err := e.mgr.hibernatePaneIfQuietSince(pane.ID, time.Now()); err != nil {
+		t.Fatalf("quiet pane should hibernate: %v", err)
+	}
+}
+
+// Review finding 3b: input typed while the child is being stopped must
+// not vanish into the closed terminal; it wakes the pane once it parks.
+func TestDeliverInput_DuringStopIsKeptAndWakes(t *testing.T) {
+	setWakeFlushTimeout(t, 200*time.Millisecond)
+	// A fake claude that shrugs off SIGTERM/SIGHUP, so stopping it takes
+	// the full grace period (about 2 s) before SIGKILL.
+	e := newHibEnvWith(t, "")
+	slow := `trap '' TERM HUP; printf 'READY\n'; echo x >> '` + e.starts + `'; while :; do sleep 1; done`
+	e.mgr.claudeCmd = []string{"/bin/sh", "-c", slow, "--"}
+	pane, sub := e.claudePane(t, CreatePaneOptions{})
+
+	done := make(chan error, 1)
+	go func() { done <- e.mgr.HibernatePane(pane.ID) }()
+	time.Sleep(400 * time.Millisecond)
+	if pane.IsHibernated() {
+		t.Skip("child died too fast to exercise the stop window")
+	}
+	if err := e.mgr.DeliverInput(pane, []byte("zq")); err != nil {
+		t.Fatalf("DeliverInput during stop: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("HibernatePane: %v", err)
+	}
+	e.waitStarts(t, 2)
+	waitState(t, pane, proto.PaneStateRunning)
+	sub.waitOutput(t, "zq", 5*time.Second)
+}
