@@ -89,7 +89,11 @@ The satellite talks to up to two daemons: the station, and a local daemon it sta
 - Its working directory is its own folder, not a project. **(my call: `.orchestrator/` under the home daemon's project root, so that on a station the user can reach it from the Mac through the existing mount. The builder may move it if that folder would be picked up as a project anywhere.)**
 - Model: the same default as any new Claude pane; the user can change it in the pane as usual. **(my call)**
 - Permissions: it runs with permission prompts bypassed, like the user's other chats. The user was explicit: when the orchestrator is told to do something it does it, with no dialog to click, and that includes shell commands and editing files when the user asked for them.
-- A pre-edit check, as a hook: before the orchestrator edits or writes any file other than its own `CLAUDE.md`, a hook puts this question to the orchestrator itself: did the user actually ask for this change? If yes, it goes ahead. If not, it must ask the user in the chat first. The hook never shows a dialog and never blocks an edit the user asked for. It lives in a settings file in the orchestrator's own folder so it applies to this pane only. Shell commands are not covered by the check; the user asked for it on file edits. The builder picks the hook mechanism and must confirm against the current Claude Code hook documentation that it can inject that question without raising a prompt.
+- A pre-edit check, as a hook: before the orchestrator edits or writes any file other than its own `CLAUDE.md`, a hook puts this question to the orchestrator itself: did the user actually ask for this change? If yes, it goes ahead. If not, it must ask the user in the chat first. The hook never shows a dialog. Shell commands are not covered by the check; the user asked for it on file edits.
+  - How it works (checked against the Claude Code hook documentation on 2026-12-02): a hook that only adds a reminder is delivered to the model after the edit has already run, which is too late. So the hook refuses the first attempt at a given file with the question as its reason, and lets a retry of the same file through for the next 10 minutes. The orchestrator reads the question, and either retries (the user asked) or asks the user.
+  - It lives in a settings file in the orchestrator's own folder so it applies to this pane only.
+  - The documentation does not state that such hooks run when prompts are bypassed. The plan verifies this against real Claude Code before building on it.
+- First start: Claude Code asks once, inside the pane, whether the orchestrator's new folder is trusted. The user answers it there. The daemon does not pre-accept it by editing the user's Claude configuration. **(my call)**
 - It receives two layers of instruction:
   - a fixed role prompt shipped with the daemon, passed the same way pane preambles are passed today (`--append-system-prompt`). It states the role, the tools, and the rules under "Rules of conduct" below. The old one at `3762f96^:daemon/internal/supervisor/prompt.go` is a starting point for tone only;
   - a `CLAUDE.md` in its working directory, owned by the user. See below.
@@ -120,7 +124,7 @@ A "chat" below is any Claude or Codex pane (running or asleep), or a closed Clau
 | Resume a chat | Brings a closed session back as a pane in its project. If the project is archived it is unarchived first. |
 | Unarchive a project | Restores an archived project (`POST /projects/:id/unarchive` exists). |
 | Close a chat | Closes a pane. The conversation stays resumable. |
-| Send a message | Types text into a chat and submits it. Wakes the chat if it is asleep. If the chat is mid-turn the message is typed and submitted anyway, so the agent queues it behind the running turn; the tool result says it was queued. Nothing is cancelled. **(my call)** |
+| Send a message | Types text into a chat and submits it. Wakes the chat if it is asleep. If the chat is mid-turn the message is typed and submitted anyway. Claude Code queues it and hands it to the agent at the next pause in that turn (after the tool calls then running), or when the turn ends; the tool result says so. Nothing is cancelled. **(my call)** |
 | Place / remove | Adds a chat to, or removes it from, the Orchestrate view. |
 | Show | Places the chat, makes it the active tab on the right of the Orchestrate view, and brings the satellite to the Orchestrate view if it is elsewhere. It also raises and focuses the satellite window, because Show is always something the user asked for. If the chat is detached into its own window, that window is raised instead. Every satellite connected to the station reacts. This is what "open it on my computer" means. **(my call on the exact behaviour.)** |
 | Set report-back | Turns report-back on or off for a chat. |
@@ -129,7 +133,7 @@ Notes for the builder:
 
 - Send, read, create, close and resume map onto existing routes (`/panes/:id/input`, `/panes/:id/output`, `POST /projects/:id/panes`, `DELETE /projects/:id/panes/:pane_id`, `/projects/:id/sessions`, `/projects/:id/sessions/:session_id/transcript`). Search across projects, the Orchestrate view state, Show and report-back are new.
 - The user wants the orchestrator to be able to bring back both closed chats and archived projects, since it is the user's control point for all of them. Unarchiving follows the hibernation spec's boot rule, so the project's Claude panes come back asleep, not as running processes.
-- Queuing behind a running turn is how Claude Code treats input typed while it works. The builder must check what Codex does with the same input and, if it differs, have the tool refuse for a working Codex chat.
+- Queuing is how Claude Code treats input typed while it works. The builder must check what Codex does with the same input and, if it differs, have the tool refuse for a working Codex chat.
 - Every ability works on chats of either machine. For the other daemon it goes through the satellite as described under "Station and local chats".
 - Session listing and transcripts are Claude-only today. Searching and reading closed Codex chats is out of scope. **(my call)**
 - The orchestrator's tool access must use a credential issued to the orchestrator pane only. `DAEMON_TOKEN` must not be placed in its environment by this feature. (Since the pane has a shell, this is tidiness and least surprise, not a security boundary.) The mechanism is the builder's choice; the removed supervisor token (`3762f96^:daemon/internal/supervisor/`, `docs/concepts/auth.md` at that commit) is one worked example. The credential covers the orchestrator tools and nothing else. **(my call)**
@@ -139,7 +143,7 @@ Notes for the builder:
 ### Rules of conduct (in the role prompt)
 
 - Its normal way of working is to delegate to chats. It runs commands or edits files itself only when the user asked for that, and the pre-edit check reminds it of this on every file edit.
-- Before sending into a chat that is mid-turn, it tells the user the message will be queued behind the running turn. **(my call)**
+- When it sends into a chat that is mid-turn, it tells the user the message will reach that chat at its next pause. **(my call)**
 - It unarchives a project, or resumes a chat in an archived project, only when the user asked for it. It never does so on its own initiative, for example as a side effect of a search.
 - It asks the user before closing a chat. This is an instruction, not a hard gate; closing is recoverable because the session can be resumed. **(my call)**
 - It sends and submits messages on the user's instruction without a second confirmation. **(my call, proposed to the user and not objected to.)**
