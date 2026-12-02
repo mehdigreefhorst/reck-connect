@@ -110,6 +110,9 @@ func (p *Pane) HibernateIfQuietSince(timeout time.Duration, measured time.Time) 
 	return p.hibernate(timeout, true, measured)
 }
 
+// getpgid is syscall.Getpgid, replaceable in tests.
+var getpgid = syscall.Getpgid
+
 func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince time.Time) error {
 	p.mu.Lock()
 	if p.state != proto.PaneStateRunning || p.Cmd == nil || p.hibernating {
@@ -132,17 +135,31 @@ func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince tim
 		p.mu.Unlock()
 		return errors.New("cannot hibernate: pane was used after it was measured idle")
 	}
+	// Decide whether the child can be stopped before touching anything.
+	// killGroupAsync refuses a group it cannot signal safely; committing
+	// first would close the terminal of a process that then never dies,
+	// leaving a pane that is neither running nor asleep. Refuse instead
+	// and leave the pane exactly as it was.
+	cmd := p.Cmd
+	pid, pgid := 0, 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+		if g, err := getpgid(pid); err == nil {
+			pgid = g
+			if pgid != pid || pgid == 1 || pgid == syscall.Getpgrp() {
+				p.mu.Unlock()
+				return fmt.Errorf("cannot hibernate: process group %d of pid %d cannot be stopped safely", pgid, pid)
+			}
+		}
+	}
 	p.hibernating = true
-	cmd, tty, exited := p.Cmd, p.Tty, p.exited
+	tty, exited := p.Tty, p.exited
 	p.mu.Unlock()
 
 	// Same stop sequence as Kill (SIGTERM the group, SIGKILL after the
 	// grace period, close the PTY) minus runCleanup: the pane lives on.
-	if cmd.Process != nil {
-		pid := cmd.Process.Pid
-		if pgid, err := syscall.Getpgid(pid); err == nil {
-			go p.killGroupAsync(pid, pgid)
-		}
+	if pgid > 0 {
+		go p.killGroupAsync(pid, pgid)
 	}
 	if tty != nil {
 		tty.Close()
@@ -158,6 +175,13 @@ func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince tim
 	case <-exited:
 		return nil
 	case <-timer:
+		// Past SIGTERM and the group SIGKILL and still here: kill the
+		// leader directly as a last resort. The pane stays marked as
+		// going to sleep, so input typed meanwhile is kept and wakes it
+		// once the process is gone.
+		if pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
 		return fmt.Errorf("pane child did not exit within %s", timeout)
 	}
 }

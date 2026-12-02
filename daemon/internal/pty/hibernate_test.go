@@ -278,3 +278,29 @@ func TestWrite_UpdatesLastInputAt(t *testing.T) {
 		t.Fatalf("LastInputAt %v not updated", p.LastInputAt())
 	}
 }
+
+// A pane whose process group cannot be signalled safely must be left
+// running and usable, not half-stopped: the stop is refused before the
+// terminal is closed or the pane is marked as going to sleep.
+func TestHibernate_RefusesBeforeTouchingPaneWhenGroupCannotBeKilled(t *testing.T) {
+	p := spawnShForTest(t, "cat")
+	s := subscribeForTest(p)
+	orig := getpgid
+	getpgid = func(pid int) (int, error) { return pid + 1, nil }
+	err := p.Hibernate(2 * time.Second)
+	getpgid = orig
+	if err == nil {
+		t.Fatal("Hibernate should refuse a pane whose group cannot be killed")
+	}
+	if got := p.State(); got != proto.PaneStateRunning {
+		t.Fatalf("state = %q, want running", got)
+	}
+	if werr := p.Write([]byte("still-alive\n")); werr != nil {
+		t.Fatalf("pane should still take input: %v", werr)
+	}
+	s.waitOutput(t, "still-alive", 3*time.Second)
+	// And it can be hibernated normally afterwards.
+	if err := p.Hibernate(5 * time.Second); err != nil {
+		t.Fatalf("later Hibernate: %v", err)
+	}
+}
