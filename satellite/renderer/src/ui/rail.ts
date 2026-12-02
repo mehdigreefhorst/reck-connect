@@ -6,10 +6,29 @@ import { computeReorder } from "./reorder";
 import { createOverlayScrollbar, type OverlayScrollbar } from "../search/OverlayScrollbar";
 import { domScrollSurface } from "../search/scrollSurfaces";
 
+/** What the Orchestrate button shows; see Rail.setOrchestrate. */
+export interface RailOrchestrateState {
+  /** False when the orchestrator cannot be opened right now. */
+  enabled: boolean;
+  /** The Orchestrate view is the one on screen. */
+  active: boolean;
+  /** The orchestrator pane's stoplight; "gray" shows no dot. */
+  stoplight: Stoplight;
+  /** Tooltip while disabled. */
+  disabledReason?: string;
+}
+
+const ORCHESTRATE_LABEL = "Orchestrate";
+
 export interface RailProps {
   root: HTMLElement;
   onSelect: (projectId: string) => void;
   onAddProject: () => void;
+  /**
+   * Open the Orchestrate view. When wired, the header gets an Orchestrate
+   * button and, in mini mode, the brand mark becomes that button.
+   */
+  onOrchestrate?: () => void;
   onRename?: (projectId: string, newName: string) => void;
   onReorder?: (newIds: string[]) => void;
   onRequestDelete?: (projectId: string, projectName: string) => void;
@@ -221,6 +240,9 @@ export class Rail {
   // the terminal / markdown / transcript panes use — so the sidebar's projects
   // list and Archive folder scroll with the app-consistent affordance instead
   // of the OS-native gutter.
+  private markEl!: HTMLElement;
+  private orchestrateEl: HTMLButtonElement | null = null;
+  private orchestrate: RailOrchestrateState = { enabled: true, active: false, stoplight: "gray" };
   private listScrollbar: OverlayScrollbar;
   private archiveScrollbar: OverlayScrollbar;
 
@@ -229,7 +251,12 @@ export class Rail {
     this.props.root.innerHTML = `
       <div class="rail-header">
         <span class="rail-header-text">Projects</span>
-        <span class="rail-header-mark" aria-hidden="true"></span>
+        ${
+          this.props.onOrchestrate
+            ? `<button class="rail-orchestrate" type="button" aria-pressed="false" data-stoplight="gray" title="${ORCHESTRATE_LABEL}"><span class="rail-orchestrate-dot"></span>${ORCHESTRATE_LABEL}</button>`
+            : ""
+        }
+        <span class="rail-header-mark" aria-hidden="true" data-stoplight="gray"><span class="rail-orchestrate-dot"></span></span>
       </div>
       <div class="rail-divider"></div>
       <div class="rail-list-scroll">
@@ -259,6 +286,9 @@ export class Rail {
     (this.props.root.querySelector("#rail-add") as HTMLElement).addEventListener("click", () =>
       this.props.onAddProject(),
     );
+    this.markEl = this.props.root.querySelector(".rail-header-mark") as HTMLElement;
+    this.orchestrateEl = this.props.root.querySelector(".rail-orchestrate");
+    if (this.props.onOrchestrate) this.wireOrchestrate();
     (this.props.root.querySelector("#rail-collapse-chip") as HTMLElement).addEventListener(
       "click",
       () => this.props.onExpand?.(),
@@ -379,9 +409,72 @@ export class Rail {
   setMode(mode: RailMode) {
     const mini = mode === "mini";
     this.props.root.classList.toggle("rail-mini", mini);
+    this.syncOrchestrate();
     this.archiveSectionEl.inert = mini;
     if (mini) this.archiveSectionEl.setAttribute("aria-hidden", "true");
     else this.archiveSectionEl.removeAttribute("aria-hidden");
+  }
+
+  /**
+   * The header's Orchestrate button, and the brand mark that stands in
+   * for it in mini mode. The mark is visible only in mini, so it is a
+   * button only there; expanded, it is inert.
+   */
+  private wireOrchestrate() {
+    const fire = () => {
+      if (this.orchestrate.enabled) this.props.onOrchestrate?.();
+    };
+    this.orchestrateEl?.addEventListener("click", fire);
+    // The mark is not a <button>, so the rail's own click handler would
+    // read a click on it as "empty area" and toggle the rail's mode.
+    this.markEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (this.props.root.classList.contains("rail-mini")) fire();
+    });
+    this.markEl.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      if (!this.props.root.classList.contains("rail-mini")) return;
+      e.preventDefault();
+      fire();
+    });
+    this.syncOrchestrate();
+  }
+
+  /** Update what the Orchestrate button and the mini-mode mark show. */
+  setOrchestrate(state: RailOrchestrateState) {
+    this.orchestrate = state;
+    this.syncOrchestrate();
+  }
+
+  private syncOrchestrate() {
+    if (!this.props.onOrchestrate) return;
+    const { enabled, active, stoplight, disabledReason } = this.orchestrate;
+    const title = enabled ? ORCHESTRATE_LABEL : (disabledReason ?? ORCHESTRATE_LABEL);
+    this.props.root.classList.toggle("rail-orchestrate-active", active);
+    const btn = this.orchestrateEl;
+    if (btn) {
+      btn.disabled = !enabled;
+      btn.title = title;
+      btn.setAttribute("aria-pressed", String(active));
+      btn.setAttribute("data-stoplight", stoplight);
+    }
+    const mark = this.markEl;
+    mark.setAttribute("data-stoplight", stoplight);
+    mark.title = title;
+    if (this.props.root.classList.contains("rail-mini")) {
+      mark.removeAttribute("aria-hidden");
+      mark.setAttribute("role", "button");
+      mark.setAttribute("tabindex", "0");
+      mark.setAttribute("aria-label", ORCHESTRATE_LABEL);
+      mark.setAttribute("aria-pressed", String(active));
+      if (enabled) mark.removeAttribute("aria-disabled");
+      else mark.setAttribute("aria-disabled", "true");
+    } else {
+      mark.setAttribute("aria-hidden", "true");
+      for (const a of ["role", "tabindex", "aria-label", "aria-pressed", "aria-disabled"]) {
+        mark.removeAttribute(a);
+      }
+    }
   }
 
   /**
