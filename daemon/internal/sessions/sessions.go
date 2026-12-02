@@ -100,6 +100,10 @@ type Entry struct {
 	// project config can drift between create-time and restore-time,
 	// and the stored argv is the invariant. Empty for Claude entries.
 	ShellArgv []string `json:"shell_argv,omitempty"`
+	// Launch records the caller-supplied launch extras (satellite flags +
+	// global prompt) so a respawn without a fresh request can replay them.
+	// nil on rows written before this field existed. See LaunchSpec.
+	Launch *LaunchSpec `json:"launch,omitempty"`
 }
 
 // Identity returns the stable identity key for this entry: SlotID for
@@ -247,6 +251,12 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 			// ticker, a restore) must not blank it back out.
 			if entry.ThreadID == "" && e.ThreadID != "" {
 				entry.ThreadID = e.ThreadID
+			}
+			// Preserve a recorded launch spec. Bookkeeping re-upserts
+			// (liveness ticker, resume) build the Entry without it; only
+			// a caller that sets Launch explicitly replaces it.
+			if entry.Launch == nil && e.Launch != nil {
+				entry.Launch = e.Launch.Clone()
 			}
 			entries[i] = entry
 			found = true

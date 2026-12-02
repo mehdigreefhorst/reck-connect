@@ -1,0 +1,123 @@
+package sessions
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+// LaunchSpec is the caller-supplied part of a pane's launch: the extra CLI
+// flags and the global "Reck Connect prompt" the satellite sent with the
+// create request. Neither can be rebuilt by the daemon on its own, so it is
+// recorded on the session row and replayed whenever the session is respawned
+// without a fresh request — restore-orphans after a reboot, or a satellite
+// resume (which sends the prompt but not the flags). Issue #191.
+//
+// Entry.Launch == nil means "never recorded" (a row from before this field
+// existed); a non-nil empty spec means "launched with no extras".
+type LaunchSpec struct {
+	ExtraArgs      []string `json:"extra_args,omitempty"`
+	GlobalPreamble string   `json:"global_preamble,omitempty"`
+}
+
+// Clone returns a deep copy so callers never share the ExtraArgs backing array.
+func (l *LaunchSpec) Clone() *LaunchSpec {
+	if l == nil {
+		return nil
+	}
+	return &LaunchSpec{
+		ExtraArgs:      append([]string(nil), l.ExtraArgs...),
+		GlobalPreamble: l.GlobalPreamble,
+	}
+}
+
+// LatestLaunch returns the launch spec of the most recently active row of the
+// given kind in the project that has one recorded. It is the fallback for a
+// legacy row (Launch == nil): the satellite's launch flags are per-app
+// settings, so the newest recorded launch is the best available guess for
+// what that row was started with. ok is false when no row has a record.
+func (s *Store) LatestLaunch(projectID string, kind proto.PaneKind) (LaunchSpec, bool, error) {
+	s.mu.Lock()
+	entries, err := s.loadLocked(projectID)
+	s.mu.Unlock()
+	if err != nil {
+		return LaunchSpec{}, false, err
+	}
+	var best *Entry
+	for i := range entries {
+		e := &entries[i]
+		if e.Kind != kind || e.Launch == nil {
+			continue
+		}
+		if best == nil || e.LastActiveAt.After(best.LastActiveAt) {
+			best = e
+		}
+	}
+	if best == nil {
+		return LaunchSpec{}, false, nil
+	}
+	return *best.Launch.Clone(), true, nil
+}
+
+// conversationTypes are the transcript record types that make a Claude
+// session resumable. Metadata-only records (custom-title, agent-name,
+// summary, file-history-snapshot, …) do not.
+var conversationTypes = map[string]bool{"user": true, "assistant": true}
+
+// TranscriptHasNoConversation reports whether sessionID's transcript exists
+// but holds no user or assistant message — e.g. a pane that was only named
+// and never used. `claude --resume` on such a session does not come back as
+// a working pane (issue #192), so the caller should start a fresh session
+// instead.
+//
+// Returns false whenever the answer is unknown (transcript missing or
+// unreadable): callers then keep their existing resume behaviour.
+func TranscriptHasNoConversation(claudeProjectsDir, cwd, sessionID string) bool {
+	path := TranscriptPath(claudeProjectsDir, cwd, sessionID)
+	if st, err := os.Stat(path); err != nil || st.IsDir() {
+		p, ok := FindTranscriptUnderProject(claudeProjectsDir, cwd, sessionID)
+		if !ok {
+			return false
+		}
+		path = p
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	has, err := hasConversationRecord(f)
+	if err != nil {
+		return false
+	}
+	return !has
+}
+
+// hasConversationRecord reads JSONL records from r line by line and reports
+// whether any is a user/assistant message, stopping at the first one. It
+// uses bufio.Reader.ReadBytes rather than a Scanner so arbitrarily long
+// tool-result lines need no buffer limit. Malformed lines are skipped.
+func hasConversationRecord(r io.Reader) (bool, error) {
+	br := bufio.NewReader(r)
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			var rec struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(line, &rec) == nil && conversationTypes[rec.Type] {
+				return true, nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+}
