@@ -308,3 +308,69 @@ func (m *Manager) PaneKeepAwake(pane *Pane) bool {
 	e, ok, err := m.sessions.Get(pane.ProjectID, sid)
 	return err == nil && ok && e.KeepAwake
 }
+
+// registerDormant brings a previously-live Claude session back as a
+// hibernated pane: it gets a pane id, its place in the project and its
+// session binding, but no process. The first user input wakes it.
+//
+// It applies the checks a real resume would, so a session that cannot be
+// resumed is reported now (and handled by the caller exactly like a
+// failed respawn) rather than when the user first types into it.
+func (m *Manager) registerDormant(projectID string, e sessions.Entry) (*Pane, error) {
+	if m.sessions == nil {
+		return nil, errors.New("session index unavailable")
+	}
+	if e.Kind != proto.PaneKindClaude || e.SessionID == "" {
+		return nil, errors.New("only claude sessions can be restored dormant")
+	}
+	m.mu.RLock()
+	proj, ok := m.projects[projectID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, errors.New("project not found")
+	}
+	resolved, _, err := m.resolveClaudeResume(proj.Cwd, e)
+	if err != nil {
+		return nil, err
+	}
+
+	pane := NewDormant(projectID, proto.PaneKindClaude)
+	pane.Cwd = resolved.Cwd
+	pane.setSession(resolved.SessionID, resolved.Name)
+
+	reservation := "session:" + e.SessionID
+	m.mu.Lock()
+	if m.reservedSlots[reservation] || m.isSessionLiveLocked(e.SessionID) {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("%w: %s", ErrSessionAlreadyLive, shortSessionID(e.SessionID))
+	}
+	m.byID[pane.ID] = pane
+	m.byProj[projectID] = append(m.byProj[projectID], pane)
+	m.mu.Unlock()
+
+	// The same exit bookkeeping CreatePaneWith wires for a spawned pane.
+	pid := pane.ID
+	pane.OnExit(func(string) {
+		sid, _ := pane.CurrentSession()
+		if terr := m.sessions.Touch(projectID, sid, pid, time.Now().UTC()); terr != nil {
+			slog.Warn("sessions: touch on exit failed", "err", terr, "project", projectID, "session", shortSessionID(sid))
+		}
+	})
+	pane.OnStoplightChange(func(proto.Stoplight) {
+		m.recomputeAggregate(projectID)
+	})
+	pane.OnExit(func(paneID string) {
+		if m.autoNames != nil {
+			m.autoNames.Forget(paneID)
+		}
+	})
+
+	resolved.LastPaneID = pane.ID
+	resolved.WasLive = true
+	if uerr := m.sessions.Upsert(projectID, resolved); uerr != nil {
+		slog.Warn("sessions: upsert on dormant restore failed", "err", uerr, "project", projectID, "session", shortSessionID(resolved.SessionID))
+	}
+	slog.Info("restore pane dormant", "project", projectID, "pane", pane.ID, "session", shortSessionID(resolved.SessionID))
+	m.recomputeAggregate(projectID)
+	return pane, nil
+}

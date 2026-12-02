@@ -1086,7 +1086,7 @@ func (m *Manager) UnarchiveProject(id string, cols, rows int) error {
 
 	res := m.RestoreProjectOrphans(id, p.Cwd, cols, rows)
 	slog.Info("unarchive project restore", "id", id,
-		"restored", res.Restored, "skipped", res.Skipped, "failed", res.Failed, "read_only", res.ReadOnly)
+		"restored", res.Restored, "dormant", res.Dormant, "skipped", res.Skipped, "failed", res.Failed, "read_only", res.ReadOnly)
 	return nil
 }
 
@@ -1970,6 +1970,10 @@ type RestoreOrphansResult struct {
 	// was_live is cleared and the session is left read-only. Distinct from
 	// Failed (an actual respawn error) so the boot summary is honest.
 	ReadOnly int
+	// Dormant counts Claude sessions registered as hibernated panes
+	// instead of being spawned (lazy restore, when hibernation is on).
+	// They are not included in Restored.
+	Dormant int
 }
 
 // isWithinProject reports whether cwd is the project root itself or a directory
@@ -2044,6 +2048,7 @@ func (m *Manager) RestoreOrphans(cols, rows int) RestoreOrphansResult {
 		total.Skipped += r.Skipped
 		total.Failed += r.Failed
 		total.ReadOnly += r.ReadOnly
+		total.Dormant += r.Dormant
 	}
 	return total
 }
@@ -2262,8 +2267,21 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 		// path has moved), fall back to a bare respawn rather than drop
 		// the session from auto-restore.
 		opts = withLaunch(opts, m.recordedLaunchFor(projectID, e.Kind, &e))
-		pane, err := m.CreatePaneWith(projectID, e.Kind, cols, rows, opts)
-		if err != nil && hasLaunchExtras(opts) && !errors.Is(err, ErrResumeWorktreeGone) && !errors.Is(err, ErrSessionAlreadyLive) && !errors.Is(err, ErrSlotAlreadyLive) {
+		// Lazy restore: with hibernation on, a Claude session comes back
+		// as a sleeping pane and only gets a process when the user types
+		// into it. Spawning every previously-live session at boot is what
+		// used to exhaust a small station's memory.
+		dormant := e.Kind == proto.PaneKindClaude && m.hibernateAfter > 0
+		var (
+			pane *Pane
+			err  error
+		)
+		if dormant {
+			pane, err = m.registerDormant(projectID, e)
+		} else {
+			pane, err = m.CreatePaneWith(projectID, e.Kind, cols, rows, opts)
+		}
+		if err != nil && !dormant && hasLaunchExtras(opts) && !errors.Is(err, ErrResumeWorktreeGone) && !errors.Is(err, ErrSessionAlreadyLive) && !errors.Is(err, ErrSlotAlreadyLive) {
 			slog.Warn("restore-orphans: respawn with recorded launch extras failed — retrying without them",
 				"err", err, "project", projectID, "kind", e.Kind, "identity", shortSessionID(identity))
 			opts = withLaunch(opts, &sessions.LaunchSpec{})
@@ -2331,6 +2349,10 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 				"err", gerr,
 			)
 			result.Failed++
+			continue
+		}
+		if dormant {
+			result.Dormant++
 			continue
 		}
 		result.Restored++
