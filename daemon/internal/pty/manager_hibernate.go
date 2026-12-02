@@ -267,3 +267,44 @@ func (m *Manager) restartClaude(pane *Pane) error {
 	}
 	return nil
 }
+
+// ErrPaneNotFound is returned when a pane id does not name a pane in the
+// given project. Exported so the HTTP layer can map it to 404.
+var ErrPaneNotFound = errors.New("pane not found")
+
+// SetPaneKeepAwake sets or clears the user's opt-out from hibernation
+// for a Claude pane. The flag is stored with the pane's session, so it
+// survives a daemon restart.
+func (m *Manager) SetPaneKeepAwake(projectID, paneID string, keep bool) error {
+	pane, ok := m.GetPane(projectID, paneID)
+	if !ok {
+		return ErrPaneNotFound
+	}
+	if pane.Kind != proto.PaneKindClaude {
+		return fmt.Errorf("keep-awake applies to claude panes only, not %s", pane.Kind)
+	}
+	if m.sessions == nil {
+		return errors.New("session persistence disabled")
+	}
+	sid, _ := pane.CurrentSession()
+	if sid == "" {
+		return errors.New("pane has no session to store the flag against")
+	}
+	if err := m.sessions.SetKeepAwake(projectID, sid, keep); err != nil {
+		return fmt.Errorf("persist keep_awake: %w", err)
+	}
+	return nil
+}
+
+// PaneKeepAwake reports whether the pane is opted out of hibernation.
+func (m *Manager) PaneKeepAwake(pane *Pane) bool {
+	if m.sessions == nil {
+		return false
+	}
+	sid, _ := pane.CurrentSession()
+	if sid == "" {
+		return false
+	}
+	e, ok, err := m.sessions.Get(pane.ProjectID, sid)
+	return err == nil && ok && e.KeepAwake
+}

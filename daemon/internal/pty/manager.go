@@ -1200,6 +1200,7 @@ func (m *Manager) ProjectDetail(id string) (proto.ProjectDetail, bool) {
 			if e, ok, err := m.sessions.Get(id, identity); err == nil && ok {
 				entry = e
 				info.DisplayName = e.DisplayName
+				info.KeepAwake = e.KeepAwake
 			}
 		}
 		// Claude panes: resolve the manual name against Claude's own

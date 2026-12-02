@@ -161,6 +161,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/projects/{id}/panes", s.handleCreatePane)
 	r.Delete("/projects/{id}/panes/{pane_id}", s.handleDeletePane)
 	r.Post("/projects/{id}/panes/{pane_id}/rename", s.handleRenamePane)
+	r.Post("/projects/{id}/panes/{pane_id}/keep-awake", s.handlePaneKeepAwake)
 	r.Get("/projects/{id}/sessions", s.handleListSessions)
 	r.Get("/projects/{id}/sessions/{session_id}/transcript", s.handleTranscript)
 	r.Post("/projects/{id}/sessions/dismiss", s.handleDismissSessions)
@@ -850,6 +851,27 @@ func (s *Server) handleRenameProject(w nethttp.ResponseWriter, r *nethttp.Reques
 		return
 	}
 	writeJSON(w, proto.RenameRequest{DisplayName: req.DisplayName})
+}
+
+// handlePaneKeepAwake sets or clears a Claude pane's keep-awake flag,
+// which opts it out of idle hibernation. 404 for an unknown pane, 400
+// for a pane kind that never hibernates.
+func (s *Server) handlePaneKeepAwake(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projectID := chi.URLParam(r, "id")
+	paneID := chi.URLParam(r, "pane_id")
+	var req proto.KeepAwakeRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if err := s.Manager.SetPaneKeepAwake(projectID, paneID, req.KeepAwake); err != nil {
+		status := nethttp.StatusBadRequest
+		if errors.Is(err, pty.ErrPaneNotFound) {
+			status = nethttp.StatusNotFound
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, proto.KeepAwakeRequest{KeepAwake: req.KeepAwake})
 }
 
 // handleRenamePane sets (or clears) the user-given display_name override

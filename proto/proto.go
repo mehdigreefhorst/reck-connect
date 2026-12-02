@@ -222,6 +222,9 @@ type Pane struct {
 	// (SessionID for Claude, SlotID for shell), so the label survives
 	// pane respawn and kickstart.
 	DisplayName string `json:"display_name,omitempty"`
+	// KeepAwake is true when the user has opted this Claude pane out of
+	// idle hibernation. Omitted when false.
+	KeepAwake bool `json:"keep_awake,omitempty"`
 	// AutoName is the daemon-derived label for Claude panes without a
 	// user-set DisplayName . Populated from the latest
 	// {"type":"custom-title","customTitle":"…"} record in the session's
@@ -273,6 +276,12 @@ type ProjectDetail struct {
 // the override (restore the canonical name / kind-based default).
 type RenameRequest struct {
 	DisplayName string `json:"display_name"`
+}
+
+// KeepAwakeRequest is the body (and the echoed response) for
+// POST /projects/:id/panes/:pane_id/keep-awake. Claude panes only.
+type KeepAwakeRequest struct {
+	KeepAwake bool `json:"keep_awake"`
 }
 
 type ProjectsListResponse struct {

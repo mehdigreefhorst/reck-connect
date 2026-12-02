@@ -93,6 +93,7 @@ interface Pane {
   session_id?: string;   // Claude-only stable identity
   session_name?: string;
   display_name?: string; // user-set override
+  keep_awake?: boolean;  // Claude-only: user opted this pane out of idle hibernation
   auto_name?: string;    // Claude-only daemon-derived fallback — latest custom-title from the session's JSONL transcript; empty when display_name is set or no title exists yet
   slot_id?: string;      // Shell-only stable identity (Scope B)
   capabilities?: PaneCapabilities; // newer daemons always emit; older daemons omit (treat undefined as all-caps-off)
@@ -139,6 +140,7 @@ interface AddProjectRequest {
 }
 interface AddProjectResponse { project: Project }
 interface RenameRequest { display_name: string }
+interface KeepAwakeRequest { keep_awake: boolean } // POST /projects/:id/panes/:pane_id/keep-awake (body and response)
 
 // --- Hybrid mode phase 8 + 9: local-daemon project-list push ---
 // Only valid against a `--mode=local` daemon; station returns 409.

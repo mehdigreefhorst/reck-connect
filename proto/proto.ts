@@ -182,6 +182,11 @@ export interface Pane {
    */
   display_name?: string;
   /**
+   * True when the user has opted this Claude pane out of idle
+   * hibernation. Absent when false.
+   */
+  keep_awake?: boolean;
+  /**
    * Daemon-derived fallback label for Claude panes without a user-set
    * `display_name` . Populated from the latest `custom-title`
    * record in the session's JSONL transcript under
@@ -238,6 +243,14 @@ export interface ProjectDetail {
  */
 export interface RenameRequest {
   display_name: string;
+}
+
+/**
+ * Body (and echoed response) for
+ * POST /projects/:id/panes/:pane_id/keep-awake. Claude panes only.
+ */
+export interface KeepAwakeRequest {
+  keep_awake: boolean;
 }
 
 export interface ProjectsListResponse {

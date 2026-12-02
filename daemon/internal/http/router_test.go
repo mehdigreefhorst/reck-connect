@@ -1854,3 +1854,81 @@ func TestCreatePane_globalPreamble_flowsThroughHandler(t *testing.T) {
 	}
 	t.Fatalf("expected %s in --append-system-prompt argv; tail=%q", marker, string(pane.ReplayTail(2048)))
 }
+
+func postKeepAwake(t *testing.T, base, projectID, paneID string, keep bool) *nethttp.Response {
+	t.Helper()
+	body, _ := json.Marshal(proto.KeepAwakeRequest{KeepAwake: keep})
+	r, err := nethttp.Post(base+"/projects/"+projectID+"/panes/"+paneID+"/keep-awake", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestKeepAwakeEndpoint(t *testing.T) {
+	s, _, _ := newServerWithSessions(t)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	pane, err := s.Manager.CreatePane("p1", proto.PaneKindClaude, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shell, err := s.Manager.CreatePane("p1", proto.PaneKindShell, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = s.Manager.DeletePane("p1", pane.ID)
+		_ = s.Manager.DeletePane("p1", shell.ID)
+		time.Sleep(50 * time.Millisecond)
+	})
+
+	r := postKeepAwake(t, srv.URL, "p1", pane.ID, true)
+	if r.StatusCode != 200 {
+		buf, _ := io.ReadAll(r.Body)
+		t.Fatalf("status = %d, body=%q", r.StatusCode, string(buf))
+	}
+	var echo proto.KeepAwakeRequest
+	if err := json.NewDecoder(r.Body).Decode(&echo); err != nil || !echo.KeepAwake {
+		t.Fatalf("response should echo keep_awake=true; got %+v err=%v", echo, err)
+	}
+
+	keepAwakeOf := func(paneID string) bool {
+		r2, err := nethttp.Get(srv.URL + "/projects/p1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var detail proto.ProjectDetail
+		if err := json.NewDecoder(r2.Body).Decode(&detail); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range detail.Panes {
+			if p.ID == paneID {
+				return p.KeepAwake
+			}
+		}
+		t.Fatalf("pane %s missing from project detail", paneID)
+		return false
+	}
+	if !keepAwakeOf(pane.ID) {
+		t.Fatal("project detail should show keep_awake on the pane")
+	}
+	if !s.Manager.PaneKeepAwake(pane) {
+		t.Fatal("Manager.PaneKeepAwake should report true")
+	}
+
+	if r := postKeepAwake(t, srv.URL, "p1", pane.ID, false); r.StatusCode != 200 {
+		t.Fatalf("clearing: status = %d", r.StatusCode)
+	}
+	if keepAwakeOf(pane.ID) {
+		t.Fatal("keep_awake should be cleared")
+	}
+
+	if r := postKeepAwake(t, srv.URL, "p1", "p_doesnotexist", true); r.StatusCode != 404 {
+		t.Fatalf("unknown pane: status = %d, want 404", r.StatusCode)
+	}
+	if r := postKeepAwake(t, srv.URL, "p1", shell.ID, true); r.StatusCode != 400 {
+		t.Fatalf("shell pane: status = %d, want 400", r.StatusCode)
+	}
+}
