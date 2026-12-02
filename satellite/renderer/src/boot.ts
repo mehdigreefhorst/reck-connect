@@ -2097,8 +2097,10 @@ export async function boot(splash?: StartupSplashController) {
     if (!currentProjectId) return;
     const choice = await pickNewPane();
     if (!choice) return;
+    // Claude launch args go with resumes too: the daemon runs a resumed
+    // session with exactly the args sent here (issue #191).
     const extras =
-      choice.kind === "claude" && !choice.resumeSessionId
+      choice.kind === "claude"
         ? await resolveClaudeExtras(currentProjectId)
         : null;
     // Reck Connect prompt — sent for every Claude pane (including resumes)
@@ -2154,8 +2156,10 @@ export async function boot(splash?: StartupSplashController) {
     if (!tree) return createFirstPane();
     const choice = await pickNewPane();
     if (!choice) return;
+    // Claude launch args go with resumes too: the daemon runs a resumed
+    // session with exactly the args sent here (issue #191).
     const extras =
-      choice.kind === "claude" && !choice.resumeSessionId
+      choice.kind === "claude"
         ? await resolveClaudeExtras(currentProjectId)
         : null;
     // Reck Connect prompt — sent for every Claude pane (including resumes)
@@ -2198,8 +2202,10 @@ export async function boot(splash?: StartupSplashController) {
     if (!currentProjectId) return;
     const choice = await pickNewPane();
     if (!choice) return;
+    // Claude launch args go with resumes too: the daemon runs a resumed
+    // session with exactly the args sent here (issue #191).
     const extras =
-      choice.kind === "claude" && !choice.resumeSessionId
+      choice.kind === "claude"
         ? await resolveClaudeExtras(currentProjectId)
         : null;
     // Reck Connect prompt — sent for every Claude pane (including resumes)
@@ -2274,6 +2280,9 @@ export async function boot(splash?: StartupSplashController) {
         (await findLivePaneForSession(host, projectId, sessionId)) ??
         (await createPaneOrToast(host, projectId, "claude", {
           resumeSessionId: sessionId,
+          // Current launch args: the daemon resumes with exactly these
+          // (issue #191).
+          extraArgs: (await resolveClaudeExtras(projectId)).tokens,
           globalPreamble: await resolveEffectiveReckConnectPrompt(),
         }));
       if (!paneId) return;
