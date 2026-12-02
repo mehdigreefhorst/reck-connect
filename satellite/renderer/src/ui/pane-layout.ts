@@ -14,12 +14,15 @@ import {
   iconMic,
   iconSleep,
   iconNewConversation,
+  iconReportBack,
   iconKeepAwake,
 } from "./icons";
 import {
   ensureHistoryButton,
   ensureKeepAwakeButton,
   setKeepAwakeButtonActive,
+  ensureReportBackButton,
+  setReportBackButtonActive,
 } from "./paneControls";
 import type { PaneSleepInfo } from "../layout/pane-sleep";
 import { ensureDictationFab } from "../transcription/micOverlay";
@@ -227,6 +230,12 @@ export interface PaneLayoutCallbacks {
    * the user wants.
    */
   onKeepAwakeToggle?: (paneId: string, next: boolean) => void;
+  /**
+   * The user flipped a chat's "report to orchestrator" toggle. When
+   * present, the toggle is mounted on Claude and Codex panes, except the
+   * orchestrator's own. `next` is the value the user wants.
+   */
+  onReportBackToggle?: (paneId: string, next: boolean) => void;
 }
 
 /**
@@ -847,6 +856,18 @@ export class PaneLayout {
         });
         setKeepAwakeButtonActive(wrapper, this.cb.getPaneSleep?.(t.paneId)?.keepAwake ?? false);
       }
+      // Report-back toggle — every Claude and Codex chat except the
+      // orchestrator itself. Unknown counts as on, the daemon's default.
+      if (this.cb.onReportBackToggle && t.kind !== "shell" && !t.pinned) {
+        ensureReportBackButton(wrapper, {
+          icon: iconReportBack,
+          onToggle: () => {
+            const current = this.cb.getPaneSleep?.(t.paneId)?.reportBack ?? true;
+            this.cb.onReportBackToggle?.(t.paneId, !current);
+          },
+        });
+        setReportBackButtonActive(wrapper, this.cb.getPaneSleep?.(t.paneId)?.reportBack ?? true);
+      }
       // Voice-dictation mic (issue #67) — Claude panes only: the floating
       // draggable button anchored to the pane's bottom-left (the chosen
       // design), not the top-right stack. Focuses the pane, then toggles
@@ -1036,6 +1057,7 @@ export class PaneLayout {
       const entry = view.terminals.get(t.id);
       if (entry?.kind === "terminal") {
         setKeepAwakeButtonActive(entry.wrapper, sleep?.keepAwake ?? false);
+        setReportBackButtonActive(entry.wrapper, sleep?.reportBack ?? true);
       }
       const dotEl = document.createElement("span");
       const sl = this.cb.getStoplight(t.paneId);

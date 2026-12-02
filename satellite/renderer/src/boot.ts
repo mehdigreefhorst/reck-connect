@@ -1975,6 +1975,24 @@ export async function boot(splash?: StartupSplashController) {
     // Keep-awake toggle: opt a Claude pane out of idle hibernation. Applied
     // locally first so the button responds at once; rolled back if the
     // daemon refuses.
+    // Report-back toggle: whether this chat tells the orchestrator when a
+    // turn ends. Applied locally first; rolled back, with a note, if the
+    // daemon refuses.
+    onReportBackToggle: (paneId, next) => {
+      const rec = layout.getTerminalRecordByPane(paneId);
+      if (!rec) return;
+      const prev = paneSleep.get(paneId)?.reportBack ?? true;
+      paneSleep.setReportBack(paneId, next);
+      layout.refresh();
+      void apiForHost(rec.tab.host)
+        .setPaneReportBack(paneId, next)
+        .catch((e) => {
+          console.error("setPaneReportBack failed", e);
+          paneSleep.setReportBack(paneId, prev);
+          layout.refresh();
+          showToast(document.body, "Could not change report-back for this chat.", { kind: "error" });
+        });
+    },
     onKeepAwakeToggle: (paneId, next) => {
       const projectId = paneProjectId(paneId);
       const tree = layout.getTree();

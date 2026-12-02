@@ -177,3 +177,50 @@ export function setKeepAwakeButtonActive(anchor: HTMLElement, active: boolean): 
   btn.setAttribute("aria-pressed", active ? "true" : "false");
   btn.title = active ? KEEP_AWAKE_TITLE_ON : KEEP_AWAKE_TITLE_OFF;
 }
+
+export interface ReportBackButtonOptions {
+  /** Inner SVG markup for the icon. */
+  icon: string;
+  onToggle(): void;
+}
+
+const REPORT_BACK_TITLE_ON =
+  "Report to orchestrator — on. The orchestrator hears when this chat finishes a turn, fails or needs you";
+const REPORT_BACK_TITLE_OFF =
+  "Report to orchestrator — off. This chat does not tell the orchestrator when it finishes";
+
+/** Ensure a single report-back toggle lives in `anchor`'s control stack.
+ *  Idempotent. The pressed state is set via setReportBackButtonActive. */
+export function ensureReportBackButton(
+  anchor: HTMLElement,
+  opts: ReportBackButtonOptions,
+): HTMLButtonElement {
+  const stack = ensurePaneControls(anchor);
+  for (const child of Array.from(stack.children)) {
+    if (child.classList.contains("pane-controls-report-back")) {
+      return child as HTMLButtonElement;
+    }
+  }
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "icon-btn pane-controls-report-back";
+  btn.setAttribute("aria-pressed", "true");
+  btn.title = REPORT_BACK_TITLE_ON;
+  btn.innerHTML = opts.icon;
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    opts.onToggle();
+  });
+  stack.appendChild(btn);
+  return btn;
+}
+
+/** Reflect the report-back flag on `anchor`'s toggle (no-op if absent). */
+export function setReportBackButtonActive(anchor: HTMLElement, active: boolean): void {
+  const btn = anchor.querySelector<HTMLButtonElement>(
+    ":scope > .pane-controls > .pane-controls-report-back",
+  );
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", active ? "true" : "false");
+  btn.title = active ? REPORT_BACK_TITLE_ON : REPORT_BACK_TITLE_OFF;
+}

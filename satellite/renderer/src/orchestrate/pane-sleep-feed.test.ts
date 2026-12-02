@@ -12,13 +12,13 @@ describe("chatsToPanes", () => {
   it("turns each chat that has a pane into what the sleep store reads", () => {
     const panes = chatsToPanes([
       chat({ pane_id: "a", state: "asleep" }),
-      chat({ pane_id: "b", keep_awake: true }),
+      chat({ pane_id: "b", keep_awake: true, report_back: true }),
       chat({ state: "closed" }),
     ]);
     const store = new PaneSleepStore();
     store.update("station", panes);
-    expect(store.get("a")).toEqual({ hibernated: true, keepAwake: false });
-    expect(store.get("b")).toEqual({ hibernated: false, keepAwake: true });
+    expect(store.get("a")).toEqual({ hibernated: true, keepAwake: false, reportBack: false });
+    expect(store.get("b")).toEqual({ hibernated: false, keepAwake: true, reportBack: true });
     expect(panes).toHaveLength(2);
   });
 

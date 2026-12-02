@@ -6,6 +6,8 @@ import {
   setHistoryButtonActive,
   ensureKeepAwakeButton,
   setKeepAwakeButtonActive,
+  ensureReportBackButton,
+  setReportBackButtonActive,
 } from "./paneControls";
 
 describe("paneControls", () => {
@@ -97,5 +99,34 @@ describe("keep-awake control", () => {
   it("is a no-op on an anchor without the button", () => {
     const anchor = document.createElement("div");
     expect(() => setKeepAwakeButtonActive(anchor, true)).not.toThrow();
+  });
+});
+
+describe("report-back control", () => {
+  it("adds a single report-back button in the stack, idempotently, firing onToggle", () => {
+    const anchor = document.createElement("div");
+    const onToggle = vi.fn();
+    const btn = ensureReportBackButton(anchor, { icon: "<svg></svg>", onToggle });
+    expect(btn.classList.contains("pane-controls-report-back")).toBe(true);
+    expect(ensurePaneControls(anchor).contains(btn)).toBe(true);
+    expect(ensureReportBackButton(anchor, { icon: "<svg></svg>", onToggle })).toBe(btn);
+    expect(anchor.querySelectorAll(".pane-controls-report-back")).toHaveLength(1);
+    btn.click();
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("reflects the flag via aria-pressed and names itself", () => {
+    const anchor = document.createElement("div");
+    const btn = ensureReportBackButton(anchor, { icon: "<svg></svg>", onToggle: () => {} });
+    setReportBackButtonActive(anchor, true);
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.title).toMatch(/^Report to orchestrator — on/);
+    setReportBackButtonActive(anchor, false);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.title).toMatch(/^Report to orchestrator — off/);
+  });
+
+  it("is a no-op on an anchor without the button", () => {
+    expect(() => setReportBackButtonActive(document.createElement("div"), true)).not.toThrow();
   });
 });
