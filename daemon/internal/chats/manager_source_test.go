@@ -31,7 +31,15 @@ func TestManagerSource_ListsShellAsNothingAndClosedSession(t *testing.T) {
 	if err := os.WriteFile(cfg, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store, err := sessions.NewStore(filepath.Join(dir, "sessions"))
+	// The store lives outside t.TempDir: a pane's exit handler writes to it
+	// asynchronously, and TempDir's strict cleanup fails the test when a
+	// write lands mid-removal.
+	storeDir, err := os.MkdirTemp("", "chats-sessions-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(storeDir) })
+	store, err := sessions.NewStore(storeDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +49,7 @@ func TestManagerSource_ListsShellAsNothingAndClosedSession(t *testing.T) {
 	t.Cleanup(func() {
 		for _, p := range mgr.AllPanes() {
 			p.Kill()
+			p.WaitForExit(2 * time.Second)
 		}
 	})
 	if _, err := mgr.CreatePane("p1", proto.PaneKindShell, 80, 24); err != nil {
