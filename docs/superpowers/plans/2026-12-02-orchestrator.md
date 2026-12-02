@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Branch `feat/orchestrator`, worktree `.claude/worktrees/orchestrator`. Rebase onto `main` after `feat/hibernate-idle-panes` has merged; Task 1 Step 1 checks its symbols exist. Commit messages: `<type>: <description>`.
+- Branch `feat/orchestrator`, worktree `.claude/worktrees/orchestrator`, stacked on `feat/hibernate-idle-panes` (PR #203) until that merges. Commit messages: `<type>: <description>`.
 - Hidden project id, exact: `__reck_orchestrator__`. Orchestrator folder: `.orchestrator/` under the home daemon's project root (`Manager.PermittedProjectPrefix()`).
 - Home daemon: station when `settings.station.enabled`, otherwise local. One orchestrator per satellite; no failover.
 - The orchestrator's tools must not be a child process of its `claude` (a child blocks hibernation). They are an HTTP MCP endpoint in the daemon, server name `reck`.
@@ -21,7 +21,7 @@
 - Report-back: default **on**, held in one place (daemon flag `--report-back-default`, default `true`). Batch window 10 s. Composing window 60 s.
 - Report line, exact: `[reck report] <project> / <chat name>: <finished|needs you|failed> — "<last message, shortened to 300 chars>"`
 - Awake rule: a Claude chat is awake unless `PaneStateHibernated`. A Codex chat, or any chat when `--hibernate-after 0`, is awake when its last activity is within the hibernate threshold (75 min when the flag is 0). Shell panes are never awake for this purpose.
-- The bridge forwards only these operations, exact names: `chats.list`, `chats.search`, `chats.read`, `pane.create`, `pane.resume`, `pane.close`, `pane.input`, `pane.report_back`, `project.unarchive`.
+- The bridge forwards only these operations, exact names: `chats.list`, `chats.search`, `chats.read`, `projects.list`, `pane.create`, `pane.resume`, `pane.close`, `pane.input`, `pane.report_back`, `project.unarchive`.
 - Colour for everything Orchestrate: `var(--wes-rose)`. No new colour variables.
 - Rail changes keep `docs/reference/sidebar-spec.md` invariants (branch `docs/sidebar-rail-spec`): no layout box changes between expanded and mini, x = 24 centre line, crossfade timings.
 - Wire types live in `proto/proto.go`, `proto/proto.ts` and `proto/proto.md` together (`proto_contract_test.go` checks the pair).
@@ -39,6 +39,82 @@
 
 ---
 
+## Amendments from the plan review (2026-12-02)
+
+A reviewer checked this plan against the code. Where an amendment and a task below disagree, **the amendment wins**. Each names the task it changes.
+
+**Base branch.** `feat/orchestrator` is stacked on `feat/hibernate-idle-panes` (PR #203, built, not yet merged), not on `main`. Rebase when #203 merges. Task 1 Step 1's check is: `grep -c "func (m \*Manager) DeliverInput" daemon/internal/pty/manager_hibernate.go` prints `1`.
+
+**A1 — Awake rule follows the live hibernation setting (Task 1).** Hibernation is a runtime setting, off by default. `Lister.AwakeWithin` is replaced by `Lister.Awake func() (byState bool, within time.Duration)`, evaluated on every `List`: when `Manager.HibernationSettings().Enabled`, a Claude chat is awake unless hibernated; otherwise (and always for Codex) a chat is awake when its last activity is within `within` (`AfterSeconds`, or 75 min when that is 0). Export `func (m *Manager) LastActivity(p *Pane) time.Time` (today `lastActivity`). Add `TestList_AwakeWhenHibernationOff`: setting off, running Claude pane quiet for 3 h → `Awake` false.
+
+**A2 — Chat ids survive restarts (Tasks 1, 5, 9).** A Claude chat's id is always `<machine>|<project>|s:<session_id>`, live or closed. Only Codex chats use `p:<pane_id>`. `Chat.PaneID` still carries the current pane. Placed and Show ids therefore survive a daemon restart. Satellite tab ids become `o_<chatId>`.
+
+**A3 — `Lister` needs `ClaudeProjectsDir string`** (Task 1), from `Manager`'s existing resolution, for `FindTranscriptUnderProject`.
+
+**A4 — Search includes archived projects (Task 2).** Drop `includeArchived` everywhere (route, `Backend`, tool). Hits in archived projects are always returned and marked. `TestSearch_ArchivedOnlyWhenAsked` becomes `TestSearch_ArchivedHitsMarked`.
+
+**A5 — Report wiring is testable (Task 3).** The event-to-report wiring is `func chats.NewEventReporter(m *pty.Manager, log *ReportLog, l *Lister) func(p *pty.Pane, e events.Event)`, registered with `OnPaneEvent` from both `main.go` and the http test server helper. `GET /chats/reports` returns `{"epoch": "<random per process>", "reports": [...]}`; a client whose stored epoch differs resets its cursor to 0 (Task 13 `ReportRelay` test: "resets its cursor when the epoch changes").
+
+**A6 — The controller runs on every daemon (Tasks 4, 5).** A daemon cannot know it is "home"; the satellite decides. `orchestrator.New` and the `/orchestrator/*` routes exist on station and local daemons alike; the pane starts only when a satellite calls `/orchestrator/open`.
+- Folder root: `config.ManagedProjectsRoot` in station mode; `<user config dir>/reck/orchestrator-root` in local mode. Not `PermittedProjectPrefix()`.
+- Machine id: `"station"` in station mode; in local mode `"local:" + <id>` where `<id>` is a random 8-hex id persisted beside `projects.toml`. `/health` gains `"machine"`. The satellite reads it for `hello`. Not `os.Hostname()`.
+
+**A7 — The hidden project is protected (Task 4).** `EnsureDefaultPane`, `RemoveProject`, `ArchiveProject` and `AddProject` refuse an id for which `IsHiddenProjectID` is true (`GET /projects/__reck_orchestrator__` must not autospawn a plain pane; `DELETE` must not remove the folder). Tests: `TestHiddenProject_NoAutospawn`, `TestHiddenProject_CannotBeRemovedOrArchived`. The tools refuse any chat or project id in a hidden project.
+
+**A8 — Nothing is typed into a terminal that is not ready (Tasks 6, 7).** Add `func (p *pty.Pane) ReadyForInput() bool`: true when the pane is hibernated, or when it has recorded a `session_start` event since its last (re)start and its agent state is not `attention`.
+- Reporter delivers only when `ReadyForInput()` and the agent state is not `working`. This keeps a report out of the folder-trust question and out of a permission prompt. Tests: `TestReporter_HoldsBeforeSessionStart`, `TestReporter_HoldsOnAttention`.
+- `send_message` to a chat in `attention` is refused with: "That chat is waiting on a question or permission prompt. Answer it there, or tell me exactly what to reply." Test: `TestSendMessage_AttentionRefused`.
+- `open_chat` with a first message creates the pane, waits for its `session_start` (15 s limit), then sends. Test with a fake backend that records order and a pane that becomes ready late.
+- The bracketed paste and the `"\r"` are two separate writes.
+
+**A9 — Sending has one route with full semantics (Tasks 3, 6, 13).** New `POST /chats/send {chat_id, text}` → `{queued: bool}` implementing the rules above and the Codex-busy refusal. `LocalBackend.SendInput` and the bridge op `pane.input` both use it, so a peer send behaves the same as a local one.
+
+**A10 — The bridge has ten operations (Global Constraints, Task 13).** Add `projects.list`. `list_projects` merges both machines, deduplicated by project id, preferring the station's name (the local daemon mirrors projects with name = id).
+
+**A11 — The channel carries the orchestrator's stoplight and detects a dead peer (Task 5).** `OrchViewMessage` gains `Stoplight Stoplight \`json:"stoplight"\`` and `Machine string \`json:"machine"\`` (the daemon's own machine id); a change of stoplight pushes a view message. The daemon pings each peer every 10 s and drops one that misses a pong, failing its in-flight calls with `ErrPeerUnavailable`. Test: `TestPeer_DroppedAfterMissedPing`. The satellite never fetches `GET /projects/__reck_orchestrator__` for the stoplight.
+
+**A12 — MCP transport (Task 6).** Use the SDK's stateless JSON-response mode, not SSE: the server's 45 s `WriteTimeout` would cut a stream. Task 4 Step 5 additionally verifies that `${RECK_ORCH_TOKEN}` is expanded in a `--mcp-config` file (start `claude -p` against a throwaway HTTP server that logs the `Authorization` header).
+
+**A13 — Satellite corrections (Tasks 9–12).**
+- No `Tab.sleeping`: reuse the hibernation branch's `getPaneSleep(paneId)` for the sleeping tab style.
+- `buildOrchTabs` takes `hidden: Map<string, number>` (chat id → time hidden).
+- Extend `primaryHost` in `config.ts` (line ~438) for the home host; do not add `homeHost`.
+- A Show for a chat whose machine is neither the home daemon's nor this satellite's local machine is ignored (two Macs on one station).
+- With no other daemon enabled, the bridge answers every request "machine not connected" and the relay does not run.
+- The rail mark loses `aria-hidden` in mini mode and gets a 24×24 hit area (a transparent `::before`); the visible diamond stays 11 px.
+- The orchestrator's stoplight on the button is the standard stoplight dot with a 2 px `var(--app-bg)` ring, so a red dot stays visible on the rose button.
+- Layout assertions (`offsetHeight`, sticky position) are meaningless in jsdom: the Task 10 "sticky" check and the Task 11 "identical layout box" check move to the browser e2e in Task 15. The vitest versions assert classes and attributes only.
+
+**A14 — Every `currentProjectId` site in `boot.ts` (Task 12 Step 4).** In addition to the sites listed there, while the view is open:
+- `ProjectRefresher.onResult` (line ~3273): do not auto-select the first project when `currentProjectId` is null.
+- These guard on `currentProjectId` and return early; each must resolve the project with `orch.projectIdForPane(paneId) ?? currentProjectId` instead: seen-ack (~341, ~348), `onTreeChange` (~1586, so the split ratio persists to the orchestrate settings), rename (~1659), detach (~1875, ~2445), the title refresher (~1922), transcript and image project ids (~1238, ~1427).
+- Before wiring, run `grep -n "currentProjectId" satellite/renderer/src/boot.ts` and classify every hit as "project view only" or "needs the fallback"; record the list in the commit message.
+- Add to `controller.test.ts`: "a project refresh while the view is open does not select a project".
+
+**A15 — "One pane, two places" is a re-attach, not a move (Task 12).** The satellite has one `PaneLayout`; switching views disposes the outgoing terminals and attaches new ones, replaying scrollback, exactly as a project switch does today. So a pane never has two terminals at once, which is the property the spec needs. The spec is updated to say this.
+
+**A16 — New Task 15a before Task 15: browser e2e mocks.** `satellite/e2e/` has no daemon mocks (`smoke.spec.ts` only checks settings). Create `satellite/e2e/mock-daemons.ts`: `startMockDaemon(opts: { machine: string; projects: Project[]; chats: Chat[] }): Promise<{ url: string; requests: Recorded[]; pushView(v): void; close(): Promise<void> }>` serving `/health`, `/projects`, `/projects/:id`, `/chats`, `/orchestrator/open`, `/orchestrator/view/remove`, `/ws/orchestrator` and a pane websocket that sends `hello` then idles. Its own test: the satellite boots against two mocks and shows both hosts connected. Commit `test(e2e): mock daemons for two hosts`.
+
+**A17 — Docs corrections (Task 15 Step 4).** The spec's constraint line about a "loopback exemption" and its risk line saying the local daemon "runs without a token" are wrong: the exemption was removed and the local daemon uses a per-spawn token. Correct both in the spec and write `docs/concepts/auth.md` accordingly.
+
+**A18 — New final Task 16: verify in the real app with computer use.** After Task 15, on a satellite built with `pnpm package` and pointed at the real station:
+- [ ] Build and install per the satellite macOS install notes (`pnpm package`, not `pnpm dist`), with the station daemon rebuilt from this branch.
+- [ ] Using computer use on the Reck Connect Satellite app, take a screenshot after each step and compare with the expected result:
+  1. Click "Orchestrate" in the rail → the view opens, the orchestrator tab is pinned at the far left in rose, no project row is selected.
+  2. Collapse the rail; click the diamond → the view opens and the rail stays collapsed.
+  3. Ask the orchestrator: "Which chats are open right now?" → it lists chats from the station (and the Mac, if a local chat exists) by project and name.
+  4. Ask it to find a closed chat by a phrase from its content and show it → a new tab appears right of the orchestrator and becomes active.
+  5. Ask it to send a short message to that chat → the text appears in that chat's terminal and the chat responds.
+  6. Open the same chat from its project in the rail → same scrollback and input; go back to Orchestrate → still there.
+  7. Click × on that chat's tab in Orchestrate → it leaves the view; the chat is still open under its project.
+  8. Let a chat with "Report to orchestrator" on finish a turn → within about 15 s a `[reck report]` line reaches the orchestrator and it replies.
+  9. Switch the split button → format changes between split and single; the orchestrator tab stays visible while the strip scrolls.
+  10. Ask it to edit a file in a project without having asked for that change → it asks first; then confirm → it edits.
+  11. Detach the orchestrator pane into its own window and re-attach it → both work.
+- [ ] Record every step's outcome, including failures, in the PR description. A failed step is a bug to fix (back through systematic debugging), not a note.
+
+---
+
 ## File map
 
 | File | Responsibility |
@@ -51,7 +127,7 @@
 | `daemon/internal/orchestrator/files.go` (new) | CLAUDE.md template, role prompt, settings + pre-edit hook, MCP config |
 | `daemon/internal/orchestrator/view.go` (new) | Placed set, Show sequence, persistence |
 | `daemon/internal/orchestrator/peer.go` (new) | Satellite websocket: view pushes, bridge request/response |
-| `daemon/internal/orchestrator/tools.go` (new) | The eleven abilities over a `Backend` (local or peer) |
+| `daemon/internal/orchestrator/tools.go` (new) | The thirteen tools over a `Backend` (local or peer) |
 | `daemon/internal/orchestrator/mcp.go` (new) | MCP endpoint wiring the tools |
 | `daemon/internal/orchestrator/reporter.go` (new) | Hold, batch and deliver report lines |
 | `daemon/internal/http/orchestrator.go` (new) | `/orchestrator/*` routes and `/ws/orchestrator` |

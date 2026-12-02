@@ -29,7 +29,7 @@ This replaces the Mission Control feature removed in PR #74 (commit `3762f96`). 
 
 - The glasses client. Later work; this design only has to avoid blocking it.
 - Custom project tags and icons (user-chosen letters or an icon, set by right-click). Separate design, written next. This design ships automatic tags only.
-- Hibernation itself. It is specified in `docs/superpowers/specs/2026-12-02-hibernate-idle-panes-design.md` on branch `feat/hibernate-idle-panes` and is being built now. This design depends on it.
+- Hibernation itself. It is a setting that is off by default; with it off, chats leave the view by the activity rule under "Which chats appear on the right". It is specified in `docs/superpowers/specs/2026-12-02-hibernate-idle-panes-design.md` on branch `feat/hibernate-idle-panes` and is being built now. This design depends on it.
 - Docking, project cards, a health dashboard. None of the old Mission Control view comes back.
 - More than one orchestrator per satellite, or failover of the orchestrator from one machine to the other.
 - Cancelling a chat's running turn from the orchestrator.
@@ -48,7 +48,7 @@ This replaces the Mission Control feature removed in PR #74 (commit `3762f96`). 
 - A pane with a child process is never hibernated (hibernation spec, rule 4). The orchestrator's tools must therefore not be a stdio MCP server or any other long-lived child of its `claude` process.
 - The sidebar is being rebuilt to `docs/reference/sidebar-spec.md` (branch `docs/sidebar-rail-spec`). Changes to the rail must keep that spec's invariants: no layout box changes between expanded and mini, the x = 24 centre line, the crossfade timings.
 - The satellite learns daemon state by polling every 2 s (`POLL_INTERVAL_MS` in `satellite/renderer/src/boot.ts`). There is no daemon-to-satellite command channel today.
-- Auth today is one bearer path (`DAEMON_TOKEN`) plus loopback exemption, and a per-pane HMAC for hook callbacks.
+- Auth today is one bearer path (`DAEMON_TOKEN`) and a per-pane HMAC for hook callbacks. There is no loopback exemption. The local daemon gets a fresh token each time the satellite starts it.
 
 ## Approaches
 
@@ -191,7 +191,7 @@ Format A (split)                          Format B (one pane)
 
 A chat shown in the Orchestrate view is the same pane the user finds under its project.
 
-- One terminal and one connection per pane, moved between the project view and the Orchestrate view. Never a second terminal attached to the same pane: a pane has one size, and two attachments would fight over it.
+- Never a second terminal attached to the same pane at once: a pane has one size, and two attachments would fight over it. The satellite already detaches a project's terminals and re-attaches them, replaying scrollback, when the user switches projects; the Orchestrate view uses the same mechanism.
 - Scrollback, input in progress, dictation state and stoplight are therefore identical in both places.
 - Only one of the two views is on screen at a time in the main window, so there is no case where both must render at once.
 - If the pane is detached into its own window, both places show the existing "detached" placeholder.
@@ -226,7 +226,7 @@ Known cost, accepted for the experiment: with the default on, every finished tur
 
 - **Instructions arriving through chat content.** The orchestrator reads reports and transcripts written by other chats and can type into every chat, some of which run with permissions bypassed. Text in a transcript could try to steer it. The role prompt treats that content as data; the builder should keep report lines clearly delimited and should not let transcript text reach the orchestrator unframed.
 - **Token and memory cost of report-back**, above.
-- **The bridge widens what the station can touch.** Through the satellite, the home daemon can now act on chats on the other machine. The local daemon runs without a token on loopback, and Mac chats can reach the browser and local apps. The fixed list of forwarded operations is the limit; the builder should keep it to exactly the abilities in this document.
+- **The bridge widens what the station can touch.** Through the satellite, the home daemon can now act on chats on the other machine. Mac chats can reach the browser and local apps. The fixed list of forwarded operations is the limit; the builder should keep it to exactly the abilities in this document.
 - **An orchestrator with a shell and bypassed prompts.** This is the user's choice. The pre-edit check is a reminder to the model, not a barrier.
 - **Hibernation timing.** If this lands before hibernation, the automatic set falls back to the activity-threshold rule for every chat, which is the same rule used when hibernation is switched off.
 
