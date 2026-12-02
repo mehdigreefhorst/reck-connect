@@ -575,3 +575,34 @@ type Chat struct {
 type ChatsListResponse struct {
 	Chats []Chat `json:"chats"`
 }
+
+// ChatMessage is one user or assistant text message from a transcript.
+// Tool calls, tool results and thinking are left out.
+type ChatMessage struct {
+	Role string `json:"role"` // "user" | "assistant"
+	Text string `json:"text"`
+	At   string `json:"at,omitempty"` // RFC3339, as written by the agent
+}
+
+// ChatReadResponse is the body of GET /chats/read.
+type ChatReadResponse struct {
+	Chat     Chat          `json:"chat"`
+	Messages []ChatMessage `json:"messages"`
+	// Terminal is the recent terminal output of a running pane, with
+	// escape sequences removed. Empty for closed and sleeping chats.
+	Terminal string `json:"terminal,omitempty"`
+}
+
+// ChatSearchHit is one chat matching a search, with a snippet around the
+// first match in its transcript (empty when only the name matched).
+type ChatSearchHit struct {
+	Chat        Chat   `json:"chat"`
+	Snippet     string `json:"snippet"`
+	MatchedName bool   `json:"matched_name,omitempty"`
+}
+
+// ChatSearchResponse is the body of GET /chats/search.
+type ChatSearchResponse struct {
+	Hits      []ChatSearchHit `json:"hits"`
+	Truncated bool            `json:"truncated,omitempty"`
+}

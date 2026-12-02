@@ -175,6 +175,8 @@ func (s *Server) Router() *chi.Mux {
 	// Chats: every Claude/Codex conversation on this daemon, live,
 	// sleeping or closed. See chats.go.
 	r.Get("/chats", s.handleChats)
+	r.Get("/chats/read", s.handleChatRead)
+	r.Get("/chats/search", s.handleChatSearch)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the

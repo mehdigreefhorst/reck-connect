@@ -129,3 +129,29 @@ func (m *Manager) lastActivity(p *Pane) time.Time {
 // LastActivity is the latest moment a pane was demonstrably in use. See
 // lastActivity. Exported for the chat list, which orders and filters by it.
 func (m *Manager) LastActivity(p *Pane) time.Time { return m.lastActivity(p) }
+
+// TranscriptPath locates the transcript of a Claude session in a project,
+// looking under the cwd the session ran in and then under the project
+// root (a session may have run in a worktree below it).
+func (m *Manager) TranscriptPath(projectID, sessionID string) (string, bool) {
+	m.mu.RLock()
+	p, ok := m.projects[projectID]
+	m.mu.RUnlock()
+	if !ok || sessionID == "" {
+		return "", false
+	}
+	dir := m.claudeProjectsDirOrDefault()
+	if dir == "" {
+		return "", false
+	}
+	cwd := p.Cwd
+	if m.sessions != nil {
+		if e, found, err := m.sessions.Get(projectID, sessionID); err == nil && found {
+			cwd = transcriptCwd(e, p.Cwd)
+		}
+	}
+	if path, ok := sessions.FindTranscript(dir, cwd, sessionID); ok {
+		return path, true
+	}
+	return sessions.FindTranscriptUnderProject(dir, p.Cwd, sessionID)
+}

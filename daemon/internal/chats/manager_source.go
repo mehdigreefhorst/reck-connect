@@ -81,3 +81,7 @@ func (s ManagerSource) Sessions(projectID string) ([]sessions.Entry, error) {
 func (s ManagerSource) SessionLabel(projectID string, e sessions.Entry) string {
 	return s.M.SessionLabel(projectID, e)
 }
+
+func (s ManagerSource) TranscriptPath(projectID, sessionID string) (string, bool) {
+	return s.M.TranscriptPath(projectID, sessionID)
+}

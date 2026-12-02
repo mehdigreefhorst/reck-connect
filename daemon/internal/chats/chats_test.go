@@ -12,6 +12,13 @@ type fakeSource struct {
 	projects []proto.Project
 	panes    map[string][]PaneView
 	sessions map[string][]sessions.Entry
+	// transcripts maps "<project>/<session>" to a file path.
+	transcripts map[string]string
+}
+
+func (f *fakeSource) TranscriptPath(projectID, sessionID string) (string, bool) {
+	p, ok := f.transcripts[projectID+"/"+sessionID]
+	return p, ok
 }
 
 func (f *fakeSource) Projects() []proto.Project         { return f.projects }

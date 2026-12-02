@@ -322,3 +322,14 @@ panes are not chats, and the hidden orchestrator project is never listed.
 | `awake` | Shown in the Orchestrate view. With hibernation on: a Claude chat that is not asleep. Otherwise, and always for Codex: active within the hibernate threshold |
 | `last_active_at` | RFC3339; latest transcript write, user input, or start |
 | `archived` | The chat's project is archived |
+
+`GET /chats/read?chat=<id>&messages=<n>` → `ChatReadResponse`. The last
+`n` (default 20, max 100) user and assistant text messages of a Claude
+chat, plus recent terminal output when the chat is running. 404 for an
+unknown chat, 400 for a chat id that names another machine.
+
+`GET /chats/search?q=<text>&limit=<n>` → `ChatSearchResponse`.
+Case-insensitive search over chat names and over user and assistant
+message text, across every project including archived ones. One hit per
+chat, name matches first, then newest activity first. `limit` defaults to
+20 and is capped at 50; `truncated` is set when more chats matched.

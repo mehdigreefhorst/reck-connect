@@ -40,6 +40,8 @@ type Source interface {
 	Panes(projectID string) []PaneView
 	Sessions(projectID string) ([]sessions.Entry, error)
 	SessionLabel(projectID string, e sessions.Entry) string
+	// TranscriptPath locates a Claude session's transcript file.
+	TranscriptPath(projectID, sessionID string) (string, bool)
 }
 
 // Lister builds chat lists for one daemon.
@@ -224,4 +226,31 @@ func (l *Lister) List(f Filter) ([]proto.Chat, error) {
 		chats[i] = t.chat
 	}
 	return chats, nil
+}
+
+// ErrNotFound means no chat on this daemon has the given id.
+var ErrNotFound = errors.New("chat not found")
+
+// ErrOtherMachine means the chat id names a different daemon.
+var ErrOtherMachine = errors.New("chat belongs to another machine")
+
+// Find returns the chat with the given id.
+func (l *Lister) Find(chatID string) (proto.Chat, error) {
+	machine, projectID, _, _, err := ParseID(chatID)
+	if err != nil {
+		return proto.Chat{}, err
+	}
+	if machine != l.Machine {
+		return proto.Chat{}, ErrOtherMachine
+	}
+	list, err := l.List(Filter{ProjectID: projectID})
+	if err != nil {
+		return proto.Chat{}, err
+	}
+	for _, c := range list {
+		if c.ID == chatID {
+			return c, nil
+		}
+	}
+	return proto.Chat{}, ErrNotFound
 }

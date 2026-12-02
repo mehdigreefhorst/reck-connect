@@ -5,7 +5,10 @@ package http
 // the satellite's Orchestrate view read them.
 
 import (
+	"errors"
 	nethttp "net/http"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
@@ -61,4 +64,94 @@ func (s *Server) handleChats(w nethttp.ResponseWriter, r *nethttp.Request) {
 		list = []proto.Chat{}
 	}
 	writeJSON(w, proto.ChatsListResponse{Chats: list})
+}
+
+const (
+	defaultChatReadMessages = 20
+	maxChatReadMessages     = 100
+	chatTerminalTailBytes   = 8192
+)
+
+// ansiRe matches the escape sequences a terminal replay carries, so the
+// text handed to a model is the visible characters only.
+var ansiRe = regexp.MustCompile(`\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[\x00-\x08\x0b\x0c\x0e-\x1f]`)
+
+func stripTerminal(b []byte) string {
+	return strings.TrimSpace(ansiRe.ReplaceAllString(strings.ReplaceAll(string(b), "\r\n", "\n"), ""))
+}
+
+// findChat resolves ?chat= and writes the error response itself when the
+// id is malformed (400), names another machine (400) or is unknown (404).
+func (s *Server) findChat(w nethttp.ResponseWriter, chatID string) (proto.Chat, bool) {
+	c, err := s.chatLister().Find(chatID)
+	switch {
+	case err == nil:
+		return c, true
+	case errors.Is(err, chats.ErrNotFound):
+		nethttp.Error(w, "chat not found", nethttp.StatusNotFound)
+	case errors.Is(err, chats.ErrOtherMachine):
+		nethttp.Error(w, "chat belongs to another machine", nethttp.StatusBadRequest)
+	default:
+		nethttp.Error(w, "malformed chat id", nethttp.StatusBadRequest)
+	}
+	return proto.Chat{}, false
+}
+
+// handleChatRead serves GET /chats/read?chat=<id>&messages=<n>.
+func (s *Server) handleChatRead(w nethttp.ResponseWriter, r *nethttp.Request) {
+	q := r.URL.Query()
+	n := defaultChatReadMessages
+	if raw := q.Get("messages"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			nethttp.Error(w, "messages must be a positive integer", nethttp.StatusBadRequest)
+			return
+		}
+		n = min(parsed, maxChatReadMessages)
+	}
+	chat, ok := s.findChat(w, q.Get("chat"))
+	if !ok {
+		return
+	}
+	out := proto.ChatReadResponse{Chat: chat, Messages: []proto.ChatMessage{}}
+	if chat.Kind == proto.PaneKindClaude && chat.SessionID != "" {
+		if path, found := s.Manager.TranscriptPath(chat.ProjectID, chat.SessionID); found {
+			msgs, err := chats.ReadMessages(path, n)
+			if err != nil {
+				nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+				return
+			}
+			out.Messages = msgs
+		}
+	}
+	if chat.State == proto.ChatStateRunning && chat.PaneID != "" {
+		if pane, found := s.Manager.PaneByID(chat.PaneID); found {
+			out.Terminal = stripTerminal(pane.ReplayTail(chatTerminalTailBytes))
+		}
+	}
+	writeJSON(w, out)
+}
+
+// handleChatSearch serves GET /chats/search?q=<text>&limit=<n>.
+func (s *Server) handleChatSearch(w nethttp.ResponseWriter, r *nethttp.Request) {
+	q := r.URL.Query()
+	limit := 0
+	if raw := q.Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			nethttp.Error(w, "limit must be a positive integer", nethttp.StatusBadRequest)
+			return
+		}
+		limit = parsed
+	}
+	if strings.TrimSpace(q.Get("q")) == "" {
+		nethttp.Error(w, "q is required", nethttp.StatusBadRequest)
+		return
+	}
+	hits, truncated, err := s.chatLister().Search(q.Get("q"), limit)
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, proto.ChatSearchResponse{Hits: hits, Truncated: truncated})
 }

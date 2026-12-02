@@ -527,3 +527,32 @@ export interface Chat {
 export interface ChatsListResponse {
   chats: Chat[];
 }
+
+/** One user or assistant text message; tool calls and thinking are left out. */
+export interface ChatMessage {
+  role: "user" | "assistant";
+  text: string;
+  /** RFC3339 */
+  at?: string;
+}
+
+/** Body of GET /chats/read. */
+export interface ChatReadResponse {
+  chat: Chat;
+  messages: ChatMessage[];
+  /** Recent terminal output of a running pane, escape sequences removed. */
+  terminal?: string;
+}
+
+/** One chat matching a search. `snippet` is empty when only the name matched. */
+export interface ChatSearchHit {
+  chat: Chat;
+  snippet: string;
+  matched_name?: boolean;
+}
+
+/** Body of GET /chats/search. */
+export interface ChatSearchResponse {
+  hits: ChatSearchHit[];
+  truncated?: boolean;
+}
