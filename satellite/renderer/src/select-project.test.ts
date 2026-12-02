@@ -165,3 +165,35 @@ describe("fetchSequenced", () => {
     }
   });
 });
+
+// Issue #198: between next() and the first paint of the new project's tree,
+// the previous project's tree is still mounted. Saving in that window writes
+// the previous project's layout under the new project's key.
+describe("SelectSequence painted tracking", () => {
+  it("reports painted before any selection", () => {
+    expect(new SelectSequence().isPainted()).toBe(true);
+  });
+
+  it("is not painted between next() and markPainted()", () => {
+    const s = new SelectSequence();
+    const seq = s.next();
+    expect(s.isPainted()).toBe(false);
+    s.markPainted(seq);
+    expect(s.isPainted()).toBe(true);
+  });
+
+  it("a newer selection un-paints until its own tree is painted", () => {
+    const s = new SelectSequence();
+    s.markPainted(s.next());
+    s.next();
+    expect(s.isPainted()).toBe(false);
+  });
+
+  it("ignores a paint mark from a superseded selection", () => {
+    const s = new SelectSequence();
+    const stale = s.next();
+    s.next();
+    s.markPainted(stale);
+    expect(s.isPainted()).toBe(false);
+  });
+});
