@@ -1406,6 +1406,9 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 	//
 	// Shell never resumes; its adapter has no equivalent.
 	var resumeEntry *sessions.Entry
+	// emptySession is set instead of resumeEntry when a Claude resume
+	// targets a message-less session; the spawn then starts fresh.
+	var emptySession *sessions.Entry
 	if opts.ResumeSessionID != "" {
 		switch kind {
 		case proto.PaneKindClaude:
@@ -1455,7 +1458,17 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				return nil, fmt.Errorf("%w: session %s", ErrResumeWorktreeGone, shortSessionID(e.SessionID))
 			}
 			e.Cwd = realCwd
-			resumeEntry = &e
+			// Issue #192: a session with no user/assistant message (named,
+			// never used) can't be resumed into a working pane. Start a
+			// fresh session instead; the reservation above still guards
+			// against a concurrent duplicate, and the bookkeeping below
+			// moves the label over and retires the empty row.
+			if sessions.TranscriptHasNoConversation(m.claudeProjectsDirOrDefault(), e.Cwd, e.SessionID) {
+				emptySession = &e
+				opts.ResumeSessionID = ""
+			} else {
+				resumeEntry = &e
+			}
 		case proto.PaneKindCodex:
 			// Deliberately not pre-validated; see above.
 		default:
@@ -1658,6 +1671,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			resumeEntry.LastActiveAt = now
 			resumeEntry.LastPaneID = pane.ID
 			resumeEntry.WasLive = true
+			resumeEntry.Launch = launchFromOptions(opts)
 			if err := m.sessions.Upsert(projectID, *resumeEntry); err != nil {
 				slog.Warn("sessions: upsert on resume failed", "err", err, "project", projectID, "session", shortSessionID(resumeEntry.SessionID))
 			}
@@ -1673,8 +1687,12 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				LastActiveAt: now,
 				LastPaneID:   pane.ID,
 				WasLive:      true,
+				Launch:       launchFromOptions(opts),
 			}); err != nil {
 				slog.Warn("sessions: upsert on spawn failed", "err", err, "project", projectID, "session", shortSessionID(plan.NewSessionID))
+			}
+			if emptySession != nil {
+				m.retireEmptySession(projectID, *emptySession, plan.NewSessionID)
 			}
 		}
 		sid := pane.SessionID
@@ -1704,6 +1722,9 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			restoreEntry.LastActiveAt = now
 			restoreEntry.LastPaneID = pane.ID
 			restoreEntry.WasLive = true
+			if kind == proto.PaneKindCodex {
+				restoreEntry.Launch = launchFromOptions(opts)
+			}
 			if err := m.sessions.Upsert(projectID, *restoreEntry); err != nil {
 				slog.Warn("sessions: upsert on slot restore failed", "kind", kind, "err", err, "project", projectID, "slot", shortSessionID(restoreEntry.SlotID))
 			}
@@ -1715,6 +1736,10 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			// spec. spawnCwd (== proj.Cwd on fresh shells) is what the
 			// child actually ran in, so it's the honest record.
 			argv := append([]string(nil), plan.Argv...)
+			var launch *sessions.LaunchSpec
+			if kind == proto.PaneKindCodex {
+				launch = launchFromOptions(opts)
+			}
 			if err := m.sessions.Upsert(projectID, sessions.Entry{
 				Kind:         kind,
 				SlotID:       pane.SlotID,
@@ -1724,6 +1749,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				LastActiveAt: now,
 				LastPaneID:   pane.ID,
 				WasLive:      true,
+				Launch:       launch,
 			}); err != nil {
 				slog.Warn("sessions: upsert on slot spawn failed", "kind", kind, "err", err, "project", projectID, "slot", shortSessionID(pane.SlotID))
 			}
@@ -2205,7 +2231,18 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 			result.Skipped++
 			continue
 		}
+		// Issue #191: bring the pane back with the launch extras it ran
+		// with. If those no longer validate (e.g. a recorded --add-dir
+		// path has moved), fall back to a bare respawn rather than drop
+		// the session from auto-restore.
+		opts = withLaunch(opts, m.recordedLaunchFor(projectID, e.Kind, &e))
 		pane, err := m.CreatePaneWith(projectID, e.Kind, cols, rows, opts)
+		if err != nil && hasLaunchExtras(opts) && !errors.Is(err, ErrResumeWorktreeGone) && !errors.Is(err, ErrSessionAlreadyLive) && !errors.Is(err, ErrSlotAlreadyLive) {
+			slog.Warn("restore-orphans: respawn with recorded launch extras failed — retrying without them",
+				"err", err, "project", projectID, "kind", e.Kind, "identity", shortSessionID(identity))
+			opts = withLaunch(opts, &sessions.LaunchSpec{})
+			pane, err = m.CreatePaneWith(projectID, e.Kind, cols, rows, opts)
+		}
 		if err != nil {
 			// #56: the session's git worktree is gone, so it can't be
 			// resumed in the right cwd. This is expected, not a failure —
@@ -2251,7 +2288,13 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 		// only updates a row that already matches identity, and
 		// in either case "the row no longer points at the old
 		// orphan" is what we want to verify.
-		refreshed, ok, gerr := m.sessions.Get(projectID, identity)
+		// A message-less Claude session comes back as a fresh session
+		// (issue #192); its bookkeeping lives on the new row.
+		checkID := identity
+		if e.Kind == proto.PaneKindClaude && pane.SessionID != "" {
+			checkID = pane.SessionID
+		}
+		refreshed, ok, gerr := m.sessions.Get(projectID, checkID)
 		if gerr != nil || !ok || refreshed.LastPaneID != pane.ID {
 			slog.Warn("restore-orphans: bookkeeping incomplete after respawn",
 				"project", projectID,
