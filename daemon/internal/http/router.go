@@ -22,6 +22,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/dictation"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/httpx"
@@ -85,6 +86,8 @@ type Server struct {
 	Machine string
 	// Reports is the log of chat reports for the orchestrator. Nil: none.
 	Reports *chats.ReportLog
+	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
+	Orchestrator *orchestrator.Controller
 	WS        *ws.Handler
 	StartedAt time.Time
 	Version   string
@@ -181,6 +184,8 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/chats/read", s.handleChatRead)
 	r.Get("/chats/search", s.handleChatSearch)
 	r.Get("/chats/reports", s.handleChatReports)
+	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
+	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
 	r.Post("/panes/{pane_id}/report-back", s.handlePaneReportBack)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
@@ -441,6 +446,7 @@ func (s *Server) handleHealth(w nethttp.ResponseWriter, r *nethttp.Request) {
 		Version:        s.Version,
 		UptimeSec:      int64(time.Since(s.StartedAt).Seconds()),
 		CodexAvailable: s.CodexAvailable,
+		Machine:        s.machineID(),
 	})
 }
 

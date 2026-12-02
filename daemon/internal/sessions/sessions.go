@@ -447,6 +447,18 @@ func (s *Store) SetKeepAwake(projectID, identity string, keep bool) error {
 	})
 }
 
+// RemoveAll forgets every entry of a project. Transcripts on disk are
+// not touched.
+func (s *Store) RemoveAll(projectID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := s.loadLocked(projectID)
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	return s.saveLocked(projectID, []Entry{})
+}
+
 // SetReportBack sets the report-back override on the entry with the given
 // identity; nil clears it. Unknown identities are a no-op.
 func (s *Store) SetReportBack(projectID, identity string, v *bool) error {

@@ -25,6 +25,7 @@ import (
 	httpsrv "github.com/rudie-verweij/reck-connect/daemon/internal/http"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/launcher"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/mountprobe"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/stoplight"
@@ -57,6 +58,12 @@ func main() {
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
 	)
+	// The orchestrator's pre-edit hook runs this same binary; it must
+	// start fast and touch nothing else, so it is handled before flags.
+	if len(os.Args) == 3 && os.Args[1] == orchestrator.HookSubcommand {
+		orchestrator.RunPreEditHook(os.Stdin, os.Stdout, os.Args[2], time.Now())
+		return
+	}
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -444,9 +451,6 @@ func main() {
 		UsageQuotaPoller: usageQuotaPoller,
 	}
 
-	srv.Reports = chats.NewReportLog()
-	mgr.OnPaneEvent(chats.NewEventReporter(mgr, srv.Reports, chats.NewManagerLister(mgr, "station")))
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -546,6 +550,25 @@ func main() {
 	// Bound to the actual listening address so it works even when --addr=:0.
 	daemonURL := daemonURLFromAddr(ln.Addr().String())
 	os.Setenv("RECK_DAEMON_URL", daemonURL)
+
+	// Chats and the orchestrator. The machine id names this daemon in chat
+	// ids; the orchestrator controller exists on every daemon and starts
+	// its pane only when a satellite asks for it.
+	machine, err := orchestrator.MachineID(mode == agent.ModeStation, filepath.Dir(*configPath))
+	if err != nil {
+		logger.Warn("machine id unavailable; using a fixed name", "err", err)
+		machine = "local:00000000"
+	}
+	srv.Machine = machine
+	srv.Reports = chats.NewReportLog()
+	mgr.OnPaneEvent(chats.NewEventReporter(mgr, srv.Reports, chats.NewManagerLister(mgr, machine)))
+	if root, rerr := orchestratorRoot(mode); rerr != nil {
+		logger.Warn("orchestrator unavailable", "err", rerr)
+	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL}); cerr != nil {
+		logger.Warn("orchestrator unavailable", "err", cerr)
+	} else {
+		srv.Orchestrator = ctl
+	}
 
 	// Auto-restore orphaned panes from the previous daemon run (issue
 	// #228). Walks the sessions store for entries the prior daemon
@@ -754,6 +777,24 @@ func parseDaemonMode(s string) (agent.DaemonMode, error) {
 //     case and the hook shim's curl would get connection-refused. A Linux
 //     station bound to its Tailscale interface would otherwise silently
 //     drop every agent-event POST, leaving the stoplight stuck on gray.
+//
+// orchestratorRoot is the directory the orchestrator's folder lives in:
+// the managed projects root on a station (so the user reaches it from the
+// Mac through the existing mount), a private directory on a local daemon.
+func orchestratorRoot(mode agent.DaemonMode) (string, error) {
+	if mode == agent.ModeStation {
+		if config.ManagedProjectsRoot == "" {
+			return "", fmt.Errorf("no managed projects root")
+		}
+		return config.ManagedProjectsRoot, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "reck", "orchestrator-root"), nil
+}
+
 func daemonURLFromAddr(a string) string {
 	host, port, err := net.SplitHostPort(a)
 	if err != nil {

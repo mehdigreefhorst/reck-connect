@@ -346,3 +346,18 @@ sequence number above `after`, oldest first, from a ring of the last 256.
 A report is logged when a chat with report-back on finishes a turn
 (`finished`), fails one (`failed`) or asks for permission or input
 (`needs you`). `last` is at most 300 characters.
+
+## Orchestrator
+
+Every daemon can host the orchestrator chat: one Claude pane in the hidden
+project `__reck_orchestrator__`, which is never listed, persisted, archived
+or removed. The satellite chooses which daemon hosts it.
+
+`POST /orchestrator/open` with optional `{"cols", "rows"}` →
+`OrchestratorOpenResponse`. Starts the pane if needed (resuming its stored
+conversation) and returns it; repeated calls return the same pane.
+
+`POST /orchestrator/reset` → `{}`. Closes the pane and forgets its
+conversation; the next open starts a fresh one. Transcripts are kept.
+
+`GET /health` carries `machine`: `station`, or `local:<id>`.

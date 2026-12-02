@@ -453,6 +453,9 @@ func (m *Manager) Sessions() *sessions.Store { return m.sessions }
 // directory name are the collision-resolved slug, so the id matches the
 // on-disk directory exactly.
 func (m *Manager) AddProject(req proto.AddProjectRequest) (config.Project, error) {
+	if IsHiddenProjectID(req.ID) {
+		return config.Project{}, errors.New("project ids starting with \"__\" are reserved")
+	}
 	m.mu.RLock()
 	existingIDs := make([]string, 0, len(m.projects))
 	for id := range m.projects {
@@ -570,6 +573,9 @@ func (m *Manager) AddProject(req proto.AddProjectRequest) (config.Project, error
 //     a manual-cleanup note — the cwd stays on disk but the daemon
 //     no longer tracks it, so subsequent operations route around it.
 func (m *Manager) RemoveProject(id string) error {
+	if IsHiddenProjectID(id) {
+		return errors.New("internal project cannot be removed")
+	}
 	m.mu.Lock()
 	proj, ok := m.projects[id]
 	if !ok {
@@ -1025,6 +1031,9 @@ func (m *Manager) Projects() []proto.Project {
 // Ordering mirrors RemoveProject: persist the flag to disk FIRST so a crash
 // mid-teardown leaves disk authoritative, then tear down the live panes.
 func (m *Manager) ArchiveProject(id string) error {
+	if IsHiddenProjectID(id) {
+		return errors.New("internal project cannot be archived")
+	}
 	m.mu.RLock()
 	p, ok := m.projects[id]
 	m.mu.RUnlock()
@@ -2435,6 +2444,11 @@ func (m *Manager) DefaultPaneKind(id string) proto.PaneKind {
 // the first caller proceeds; the second sees the flag (or, if the spawn
 // already finished, a non-empty pane list) and returns false.
 func (m *Manager) EnsureDefaultPane(projectID string, cols, rows int) (*Pane, bool, error) {
+	// A hidden project's panes are started by its owner, with the launch
+	// options it needs; a plain default pane there would be wrong.
+	if IsHiddenProjectID(projectID) {
+		return nil, false, nil
+	}
 	m.mu.Lock()
 	if _, exists := m.projects[projectID]; !exists {
 		m.mu.Unlock()
@@ -2596,5 +2610,25 @@ func (m *Manager) SetPaneReportBack(paneID string, v bool) error {
 	if err := m.sessions.SetReportBack(p.ProjectID, id, &v); err != nil {
 		return fmt.Errorf("persist report_back: %w", err)
 	}
+	return nil
+}
+
+// EnsureHiddenProject registers an internal project that lives only in
+// memory: it is never listed, never written to projects.toml and cannot
+// be removed or archived. Calling it again updates name, cwd and preamble.
+func (m *Manager) EnsureHiddenProject(id, name, cwd, preamble string) error {
+	if !IsHiddenProjectID(id) {
+		return fmt.Errorf("%q is not an internal project id", id)
+	}
+	if cwd == "" {
+		return errors.New("internal project needs a cwd")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.projects[id]
+	p.ID, p.Name, p.Cwd, p.Preamble = id, name, cwd, preamble
+	p.DefaultPane = string(proto.PaneKindClaude)
+	p.Available = true
+	m.projects[id] = p
 	return nil
 }

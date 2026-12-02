@@ -80,6 +80,8 @@ export interface HealthResponse {
   /** True when the station resolved a codex binary at startup; gates the
    *  "Codex" new-pane button. Absent on older daemons ⇒ treat as false. */
   codex_available?: boolean;
+  /** Names this daemon in chat ids: "station" or "local:<id>". Absent on older daemons. */
+  machine?: string;
 }
 
 export interface Project {
@@ -582,4 +584,16 @@ export interface ChatReportsResponse {
 /** Body and echoed response of POST /panes/:pane_id/report-back. */
 export interface ReportBackRequest {
   report_back: boolean;
+}
+
+/** Optional body of POST /orchestrator/open. */
+export interface OrchestratorOpenRequest {
+  cols?: number;
+  rows?: number;
+}
+
+/** The orchestrator pane; attach to it like any pane of `project_id`. */
+export interface OrchestratorOpenResponse {
+  project_id: string;
+  pane_id: string;
 }

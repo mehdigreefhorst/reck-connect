@@ -1,0 +1,66 @@
+package http
+
+// Orchestrator routes: start, find and reset the orchestrator chat. See
+// daemon/internal/orchestrator.
+
+import (
+	"encoding/json"
+	"io"
+	nethttp "net/http"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+const maxPaneDimension = 1000
+
+func (s *Server) orchestratorOr503(w nethttp.ResponseWriter) (*orchestrator.Controller, bool) {
+	if s.Orchestrator == nil {
+		nethttp.Error(w, "orchestrator unavailable on this daemon", nethttp.StatusServiceUnavailable)
+		return nil, false
+	}
+	return s.Orchestrator, true
+}
+
+// handleOrchestratorOpen serves POST /orchestrator/open.
+func (s *Server) handleOrchestratorOpen(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	var req proto.OrchestratorOpenRequest
+	raw, err := io.ReadAll(nethttp.MaxBytesReader(w, r.Body, maxJSONBody))
+	if err != nil {
+		nethttp.Error(w, "body too large", nethttp.StatusRequestEntityTooLarge)
+		return
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &req); err != nil {
+			nethttp.Error(w, "body must be JSON", nethttp.StatusBadRequest)
+			return
+		}
+	}
+	if req.Cols < 0 || req.Rows < 0 || req.Cols > maxPaneDimension || req.Rows > maxPaneDimension {
+		nethttp.Error(w, "cols and rows must be between 0 and 1000", nethttp.StatusBadRequest)
+		return
+	}
+	pane, err := c.Ensure(req.Cols, req.Rows)
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, proto.OrchestratorOpenResponse{ProjectID: orchestrator.ProjectID, PaneID: pane.ID})
+}
+
+// handleOrchestratorReset serves POST /orchestrator/reset.
+func (s *Server) handleOrchestratorReset(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	if err := c.Reset(); err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{})
+}

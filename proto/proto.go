@@ -122,6 +122,9 @@ type HealthResponse struct {
 	// spawn. Omitted/false ⇒ hide it (older daemons that don't send the
 	// field decode to false, which is the safe default).
 	CodexAvailable bool `json:"codex_available"`
+	// Machine names this daemon in chat ids: "station", or "local:<id>"
+	// for a satellite's local daemon.
+	Machine string `json:"machine,omitempty"`
 }
 
 type Project struct {
@@ -631,4 +634,18 @@ type ChatReportsResponse struct {
 // POST /panes/:pane_id/report-back.
 type ReportBackRequest struct {
 	ReportBack bool `json:"report_back"`
+}
+
+// OrchestratorOpenRequest is the optional body of POST /orchestrator/open:
+// the terminal size to start the pane with.
+type OrchestratorOpenRequest struct {
+	Cols int `json:"cols,omitempty"`
+	Rows int `json:"rows,omitempty"`
+}
+
+// OrchestratorOpenResponse names the orchestrator pane. The satellite
+// attaches to it like any pane of ProjectID.
+type OrchestratorOpenResponse struct {
+	ProjectID string `json:"project_id"`
+	PaneID    string `json:"pane_id"`
 }
