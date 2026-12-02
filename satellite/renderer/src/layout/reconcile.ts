@@ -361,6 +361,24 @@ function reconcileImpl(
       boundTabIds.add(tb.id);
       consumedHostPaneKeys.add(key);
     });
+
+    // Pass 1c (issue #196): a Claude tab whose session id matches no live
+    // pane, but whose own pane is still live and unclaimed. The pane
+    // switched session in place (`/resume` or `/clear` typed inside it), so
+    // the tab adopts the pane's new session id instead of ending while the
+    // pane reappears as a new tab at the end of the strip. Runs after the
+    // identity pass, so a tab that owns the pane's session id always wins.
+    forEachTab(t, (_leaf, tb) => {
+      if (boundTabIds.has(tb.id) || tb.ended) return;
+      if (tb.kind !== "claude" || !tb.sessionId) return;
+      const key = hostKey(tb.host, tb.paneId);
+      if (consumedHostPaneKeys.has(key)) return;
+      const live = paneByHostId.get(tb.host)?.get(tb.paneId);
+      if (!live || live.kind !== "claude" || !live.session_id) return;
+      tb.sessionId = live.session_id;
+      boundTabIds.add(tb.id);
+      consumedHostPaneKeys.add(key);
+    });
   }
 
   // --- Pass 2: drop stale (or keep as an ended placeholder, #176). ---

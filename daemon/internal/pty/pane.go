@@ -67,8 +67,14 @@ type Pane struct {
 	// --name. Empty for shell panes. Wired into the session index so a
 	// daemon restart / pane close doesn't sever the user from the
 	// conversation on disk.
+	//
+	// These start as the launch values and follow in-pane session switches
+	// (`/resume`, `/clear`; see session_switch.go). After the pane is
+	// published, read them through CurrentSession and write them through
+	// setSession — both guarded by sessMu.
 	SessionID   string
 	SessionName string
+	sessMu      sync.RWMutex
 	// Shell-only: the stable slot id this pane belongs to (an earlier release
 	// Scope B). Generated once on fresh create, preserved across respawn
 	// under the same SlotID via RestoreSlotID. Empty for Claude panes.
@@ -961,6 +967,7 @@ func (p *Pane) Unsubscribe(id int) {
 
 // Info returns a snapshot for HTTP responses.
 func (p *Pane) Info() proto.Pane {
+	sessID, sessName := p.CurrentSession()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := proto.Pane{
@@ -968,8 +975,8 @@ func (p *Pane) Info() proto.Pane {
 		Kind:        p.Kind,
 		State:       p.state,
 		Stoplight:   p.effectiveStoplightLocked(),
-		SessionID:   p.SessionID,
-		SessionName: p.SessionName,
+		SessionID:   sessID,
+		SessionName: sessName,
 		SlotID:      p.SlotID,
 		Capabilities: proto.PaneCapabilities{
 			// phase 2: clipboard-image gated on (a) the pane being
