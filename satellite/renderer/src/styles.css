@@ -1288,6 +1288,49 @@ html, body, #app {
   opacity: 0.6;
   font-style: italic;
 }
+/* Orchestrate view. The orchestrator's tab is pinned: rose, and stuck to
+   the left of its strip so the other tabs scroll underneath it and it is
+   always one click away. */
+.tab.tab-pinned {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  color: var(--wes-rose);
+  background: color-mix(in srgb, var(--wes-rose) 9%, var(--app-bg));
+  border-bottom-color: var(--wes-rose);
+  border-right: 1px solid var(--app-border-strong);
+  box-shadow: 5px 0 6px -4px rgba(0, 0, 0, 0.22);
+}
+.tab.tab-pinned:hover,
+.tab.tab-pinned.active {
+  color: var(--wes-rose);
+  background: color-mix(in srgb, var(--wes-rose) 14%, var(--app-bg));
+}
+.tab .tab-reset {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.55;
+  border-radius: 3px;
+  padding: 1px;
+}
+.tab .tab-reset:hover { opacity: 1; background: color-mix(in srgb, var(--wes-rose) 18%, transparent); }
+.tab .tab-reset svg { width: 11px; height: 11px; pointer-events: none; }
+/* Which project a chat belongs to: the same initials the mini rail shows. */
+.tab .tab-project-tag {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  line-height: 1;
+  padding: 2px 4px;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 4px;
+  color: var(--app-text-dim);
+  flex-shrink: 0;
+}
+.tab .tab-project-tag[data-host="local"] { border-color: var(--claude-orange); }
+
 /* Hibernated pane: the daemon stopped its process to save memory. The
    name is drawn greyer than a running pane's and a small moon sits before
    it, so sleeping panes are easy to pick out in the tab strip. Stays

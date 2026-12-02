@@ -14,9 +14,15 @@ export const ORCH_SPLIT = "s_orch";
 export const ORCH_TAB_TITLE = "Orchestrator";
 export const ORCH_DEFAULT_RATIO = 0.42;
 
-/** Stable across rebuilds, so focus and the active tab survive them. */
-export function orchTabId(host: HostRef, paneId: string): string {
-  return `o_${host}_${paneId}`;
+/** The orchestrator's own tab. */
+export const ORCH_TAB_ID = "o_orchestrator";
+
+/**
+ * A chat's tab id. It follows the chat, not the pane: a chat that is
+ * resumed gets a new pane but keeps its tab, focus and active state.
+ */
+export function orchTabId(chatId: string): string {
+  return `o_${chatId}`;
 }
 
 export interface OrchTreeInput {
@@ -33,7 +39,7 @@ export interface OrchTreeInput {
 
 function chatTab(t: OrchTab): Tab {
   return {
-    id: orchTabId(t.host, t.paneId),
+    id: orchTabId(t.chatId),
     paneId: t.paneId,
     title: t.title,
     kind: t.kind,
@@ -58,7 +64,7 @@ function pick(tabs: Tab[], wanted: string | undefined, fallback: string): string
 
 export function buildOrchTree(input: OrchTreeInput): TreeNode {
   const orch: Tab = {
-    id: orchTabId(input.home, input.orchestratorPaneId),
+    id: ORCH_TAB_ID,
     paneId: input.orchestratorPaneId,
     title: ORCH_TAB_TITLE,
     kind: "claude",

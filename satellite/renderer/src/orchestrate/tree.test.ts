@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { allTabs, isValidTreeNode, type LeafNode, type SplitNode } from "../layout/split-tree";
-import { buildOrchTree, orchTabId, ORCH_LEAF_LEFT, ORCH_LEAF_RIGHT, ORCH_SPLIT } from "./tree";
+import { buildOrchTree, orchTabId, ORCH_LEAF_LEFT, ORCH_LEAF_RIGHT, ORCH_SPLIT, ORCH_TAB_ID } from "./tree";
 import type { OrchTab } from "./view-model";
 
 function ot(id: string, over: Partial<OrchTab> = {}): OrchTab {
@@ -40,18 +40,18 @@ describe("buildOrchTree", () => {
 
   it("keeps the previously active tab active when it is still present", () => {
     const first = buildOrchTree({ ...base, tabs: [ot("a"), ot("b")], format: "split" }) as SplitNode;
-    const chosen = { ...first, b: { ...(first.b as LeafNode), activeTabId: orchTabId("station", "p_b") } };
+    const chosen = { ...first, b: { ...(first.b as LeafNode), activeTabId: orchTabId("b") } };
     const next = buildOrchTree({ ...base, tabs: [ot("c"), ot("b"), ot("a")], format: "split", previous: chosen }) as SplitNode;
-    expect((next.b as LeafNode).activeTabId).toBe(orchTabId("station", "p_b"));
+    expect((next.b as LeafNode).activeTabId).toBe(orchTabId("b"));
     const gone = buildOrchTree({ ...base, tabs: [ot("c"), ot("a")], format: "split", previous: chosen }) as SplitNode;
-    expect((gone.b as LeafNode).activeTabId).toBe(orchTabId("station", "p_c"));
+    expect((gone.b as LeafNode).activeTabId).toBe(orchTabId("c"));
 
     const single = buildOrchTree({ ...base, tabs: [ot("a"), ot("b")], format: "single" }) as LeafNode;
-    const onB = { ...single, activeTabId: orchTabId("station", "p_b") };
+    const onB = { ...single, activeTabId: orchTabId("b") };
     expect((buildOrchTree({ ...base, tabs: [ot("b"), ot("a")], format: "single", previous: onB }) as LeafNode).activeTabId)
-      .toBe(orchTabId("station", "p_b"));
+      .toBe(orchTabId("b"));
     expect((buildOrchTree({ ...base, tabs: [ot("a")], format: "single", previous: onB }) as LeafNode).activeTabId)
-      .toBe(orchTabId("station", "p_orch"));
+      .toBe(ORCH_TAB_ID);
   });
 
   it("keeps the user's split position", () => {
@@ -67,9 +67,9 @@ describe("buildOrchTree", () => {
     expect(tree.tabs.map((t) => t.paneId)).toEqual(["p_orch"]);
   });
 
-  it("tab ids are stable: o_<host>_<paneId>", () => {
-    const tree = buildOrchTree({ ...base, tabs: [ot("a", { host: "local" })], format: "single" });
-    expect(allTabs(tree).map((t) => t.id)).toEqual(["o_station_p_orch", "o_local_p_a"]);
+  it("tab ids follow the chat, not the pane, so a resumed chat keeps its tab", () => {
+    const tree = buildOrchTree({ ...base, tabs: [ot("station|web|s:abc", { host: "local", paneId: "p_new" })], format: "single" });
+    expect(allTabs(tree).map((t) => t.id)).toEqual(["o_orchestrator", "o_station|web|s:abc"]);
   });
 
   it("carries the chat's session id and marks nothing as ended", () => {

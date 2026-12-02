@@ -67,6 +67,11 @@ export const iconSleep = base(
   `<path d="M13 9.6A5.5 5.5 0 1 1 6.4 3a4.4 4.4 0 0 0 6.6 6.6z"/>`,
 );
 
+// Circular arrow: "New conversation" on the pinned orchestrator tab.
+export const iconNewConversation = base(
+  `<path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.4v3.1H9.9"/>`,
+);
+
 // Open eye: the per-pane "keep awake" toggle.
 export const iconKeepAwake = base(
   `<path d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8s-2.4 4.2-6.5 4.2S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>`,
