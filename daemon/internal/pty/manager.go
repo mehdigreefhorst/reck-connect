@@ -1530,6 +1530,16 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		}()
 	}
 
+	// Respawns replay the launch extras recorded for the row (issue #191).
+	// replayLaunch is non-nil only when a record (the row's own, or the
+	// project's latest for a legacy row) was found; the bookkeeping below
+	// then re-records the effective extras on the row.
+	var replayLaunch *sessions.LaunchSpec
+	if respawned := firstNonNilEntry(resumeEntry, restoreEntry); respawned != nil {
+		replayLaunch = m.recordedLaunchFor(projectID, kind, respawned)
+		opts = withRecordedLaunch(opts, replayLaunch)
+	}
+
 	plan, err := adapter.BuildSpawn(agent.SpawnRequest{
 		Project:          proj,
 		ResumeSessionID:  opts.ResumeSessionID,
@@ -1658,6 +1668,9 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			resumeEntry.LastActiveAt = now
 			resumeEntry.LastPaneID = pane.ID
 			resumeEntry.WasLive = true
+			if replayLaunch != nil {
+				resumeEntry.Launch = launchFromOptions(opts)
+			}
 			if err := m.sessions.Upsert(projectID, *resumeEntry); err != nil {
 				slog.Warn("sessions: upsert on resume failed", "err", err, "project", projectID, "session", shortSessionID(resumeEntry.SessionID))
 			}
@@ -1673,6 +1686,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				LastActiveAt: now,
 				LastPaneID:   pane.ID,
 				WasLive:      true,
+				Launch:       launchFromOptions(opts),
 			}); err != nil {
 				slog.Warn("sessions: upsert on spawn failed", "err", err, "project", projectID, "session", shortSessionID(plan.NewSessionID))
 			}
@@ -1704,6 +1718,9 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			restoreEntry.LastActiveAt = now
 			restoreEntry.LastPaneID = pane.ID
 			restoreEntry.WasLive = true
+			if replayLaunch != nil {
+				restoreEntry.Launch = launchFromOptions(opts)
+			}
 			if err := m.sessions.Upsert(projectID, *restoreEntry); err != nil {
 				slog.Warn("sessions: upsert on slot restore failed", "kind", kind, "err", err, "project", projectID, "slot", shortSessionID(restoreEntry.SlotID))
 			}
@@ -1715,6 +1732,10 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			// spec. spawnCwd (== proj.Cwd on fresh shells) is what the
 			// child actually ran in, so it's the honest record.
 			argv := append([]string(nil), plan.Argv...)
+			var launch *sessions.LaunchSpec
+			if kind == proto.PaneKindCodex {
+				launch = launchFromOptions(opts)
+			}
 			if err := m.sessions.Upsert(projectID, sessions.Entry{
 				Kind:         kind,
 				SlotID:       pane.SlotID,
@@ -1724,6 +1745,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				LastActiveAt: now,
 				LastPaneID:   pane.ID,
 				WasLive:      true,
+				Launch:       launch,
 			}); err != nil {
 				slog.Warn("sessions: upsert on slot spawn failed", "kind", kind, "err", err, "project", projectID, "slot", shortSessionID(pane.SlotID))
 			}
@@ -2192,6 +2214,23 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 			slog.Warn("restore-orphans: skipping row with no identity",
 				"project", projectID, "kind", e.Kind, "last_pane_id", e.LastPaneID)
 			result.Skipped++
+			continue
+		}
+		// Issue #192: a session with no messages can't be resumed into a
+		// working pane — start it fresh instead.
+		if e.Kind == proto.PaneKindClaude &&
+			sessions.TranscriptHasNoConversation(m.claudeProjectsDirOrDefault(), e.Cwd, e.SessionID) {
+			if err := m.restoreMessagelessClaude(projectID, e, cols, rows); err != nil {
+				slog.Warn("restore-orphans: fresh start for empty session failed",
+					"err", err, "project", projectID, "identity", shortSessionID(identity))
+				if cerr := m.sessions.SetLive(projectID, identity, false); cerr != nil {
+					slog.Warn("restore-orphans: clear was_live failed",
+						"err", cerr, "project", projectID, "identity", shortSessionID(identity))
+				}
+				result.Failed++
+				continue
+			}
+			result.Restored++
 			continue
 		}
 		opts := CreatePaneOptions{}
