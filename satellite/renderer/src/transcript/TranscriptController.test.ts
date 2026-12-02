@@ -537,3 +537,132 @@ describe("TranscriptController on sleeping panes", () => {
     expect(d.wrapper.querySelector(".transcript-sleep-bar")?.textContent).toContain("Waking");
   });
 });
+
+describe("TranscriptController bottom-first loading", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.useRealTimers();
+  });
+
+  const texts = (d: FakeDeps) =>
+    Array.from(d.wrapper.querySelectorAll(".transcript-turn")).map((el) =>
+      (el.textContent ?? "").replace(/^(You|Claude)/, "").trim(),
+    );
+
+  // A three-window transcript: [0,100) oldest, [100,200), [200,300) newest.
+  function windowed(d: FakeDeps, canBackfill?: () => boolean) {
+    const getTranscriptWindow = vi.fn(async (_p: string, _s: string, before?: number) => {
+      if (before === undefined) return { chunk: userLine("newest"), start: 200, nextOffset: 300, hasMore: false };
+      if (before === 200) return { chunk: userLine("middle"), start: 100, nextOffset: 200, hasMore: true };
+      if (before === 100) return { chunk: userLine("oldest"), start: 0, nextOffset: 100, hasMore: true };
+      throw new Error(`unexpected before=${before}`);
+    });
+    const c = createTranscriptController({
+      resolvePane: (paneId) =>
+        paneId === "p_1"
+          ? { wrapper: d.wrapper, kind: d.kind, host: "station", title: "p", sessionId: d.sessionId }
+          : null,
+      projectId: () => "proj",
+      api: () => ({ listSessions: d.listSessions, getTranscript: d.getTranscript, getTranscriptWindow }),
+      intervalMs: 1000,
+      log: d.log,
+      ...(canBackfill ? { canBackfill } : {}),
+    });
+    return { c, getTranscriptWindow };
+  }
+
+  it("shows the newest messages first, before anything older is fetched", async () => {
+    const d = makeDeps({ sessionId: SID });
+    let release: () => void = () => {};
+    const { c, getTranscriptWindow } = windowed(d);
+    getTranscriptWindow.mockImplementationOnce(async () => ({
+      chunk: userLine("newest"),
+      start: 200,
+      nextOffset: 300,
+      hasMore: false,
+    }));
+    getTranscriptWindow.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ chunk: userLine("middle"), start: 100, nextOffset: 200, hasMore: true });
+        }),
+    );
+    await c.toggle("p_1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(texts(d)).toEqual(["newest"]);
+    // The top of the chat is not on screen yet, so it must not claim to be.
+    expect(
+      d.wrapper.querySelector(".transcript-session-start")?.classList.contains("transcript-session-start--hidden"),
+    ).toBe(true);
+    expect(d.wrapper.querySelector(".transcript-earlier")).not.toBeNull();
+    release();
+    await vi.advanceTimersByTimeAsync(50);
+  });
+
+  it("then fills in older messages above, in order, up to the start", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const { c, getTranscriptWindow } = windowed(d);
+    await c.toggle("p_1");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(texts(d)).toEqual(["oldest", "middle", "newest"]);
+    expect(getTranscriptWindow.mock.calls.map((a) => a[2])).toEqual([undefined, 200, 100]);
+    expect(
+      d.wrapper.querySelector(".transcript-session-start")?.classList.contains("transcript-session-start--hidden"),
+    ).toBe(false);
+    expect(d.wrapper.querySelector(".transcript-earlier")).toBeNull();
+  });
+
+  it("keeps following new messages from where the first window ended", async () => {
+    const d = makeDeps({
+      sessionId: SID,
+      getTranscript: vi.fn(async (_p: string, _s: string, offset: number) =>
+        offset === 300 ? chunk(assistantLine("fresh reply"), 400) : chunk("", offset),
+      ),
+    });
+    const { c } = windowed(d);
+    await c.toggle("p_1");
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(d.getTranscript).toHaveBeenCalledWith("proj", SID, 300);
+    expect(texts(d)).toEqual(["oldest", "middle", "newest", "fresh reply"]);
+  });
+
+  it("does not build history for a pane that is not on screen", async () => {
+    const d = makeDeps({ sessionId: SID });
+    let visible = false;
+    const { c, getTranscriptWindow } = windowed(d, () => visible);
+    await c.toggle("p_1");
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(texts(d)).toEqual(["newest"]);
+    expect(getTranscriptWindow).toHaveBeenCalledTimes(1);
+    visible = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(texts(d)).toEqual(["oldest", "middle", "newest"]);
+  });
+
+  it("stops filling in when the overlay is closed", async () => {
+    const d = makeDeps({ sessionId: SID });
+    const { c, getTranscriptWindow } = windowed(d, () => false);
+    await c.toggle("p_1");
+    await vi.advanceTimersByTimeAsync(10);
+    await c.toggle("p_1");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(getTranscriptWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("a daemon without backward reads still loads the chat from the top", async () => {
+    const d = makeDeps({
+      sessionId: SID,
+      getTranscript: vi.fn(async (_p: string, _s: string, offset: number) =>
+        offset === 0 ? chunk(userLine("only"), 50) : chunk("", offset),
+      ),
+    });
+    const c = makeController(d); // api has no getTranscriptWindow
+    await c.toggle("p_1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(texts(d)).toEqual(["only"]);
+    expect(d.wrapper.querySelector(".transcript-earlier")).toBeNull();
+  });
+});

@@ -719,4 +719,42 @@ describe("ApiClient", () => {
       expect(calls[0].init?.method).toBe("POST");
     });
   });
+
+  describe("getTranscriptWindow", () => {
+    function respond(body: string, headers: Record<string, string>) {
+      const calls: string[] = [];
+      global.fetch = vi.fn(async (u) => {
+        calls.push(String(u));
+        return new Response(body, { status: 200, headers });
+      }) as unknown as typeof fetch;
+      return calls;
+    }
+
+    it("asks for the end of the transcript and reports where the window starts", async () => {
+      const calls = respond("line\n", {
+        "X-Reck-Transcript-Offset": "300",
+        "X-Reck-Transcript-Start": "200",
+      });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p 1", "sid");
+      expect(calls[0]).toBe("http://x:7315/projects/p%201/sessions/sid/transcript?tail=1");
+      expect(res).toEqual({ chunk: "line\n", start: 200, nextOffset: 300, hasMore: false });
+    });
+
+    it("asks for the window before an offset", async () => {
+      const calls = respond("older\n", {
+        "X-Reck-Transcript-Offset": "200",
+        "X-Reck-Transcript-Start": "0",
+        "X-Reck-Transcript-More": "1",
+      });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p", "sid", 200);
+      expect(calls[0]).toBe("http://x:7315/projects/p/sessions/sid/transcript?before=200");
+      expect(res).toEqual({ chunk: "older\n", start: 0, nextOffset: 200, hasMore: true });
+    });
+
+    it("treats an older daemon's answer as starting at the top", async () => {
+      respond("first\n", { "X-Reck-Transcript-Offset": "50", "X-Reck-Transcript-More": "1" });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p", "sid");
+      expect(res).toEqual({ chunk: "first\n", start: 0, nextOffset: 50, hasMore: true });
+    });
+  });
 });

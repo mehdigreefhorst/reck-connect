@@ -603,3 +603,77 @@ describe("TranscriptView on a sleeping pane", () => {
     expect(onWake).not.toHaveBeenCalled();
   });
 });
+
+describe("TranscriptView bottom-first", () => {
+  let host: HTMLElement;
+  let view: TranscriptViewHandle;
+  const texts = () =>
+    Array.from(view.body.querySelectorAll(".transcript-turn")).map((el) =>
+      (el.textContent ?? "").replace(/^(You|Claude)/, "").trim(),
+    );
+  // jsdom has no layout: give the body a height and a growing content size.
+  function fakeLayout(clientHeight: number, heightPerTurn: number) {
+    Object.defineProperty(view.body, "clientHeight", { configurable: true, get: () => clientHeight });
+    Object.defineProperty(view.body, "scrollHeight", {
+      configurable: true,
+      get: () => view.body.querySelectorAll(".transcript-turn").length * heightPerTurn,
+    });
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createTranscriptView({ host, onClose: vi.fn() });
+  });
+
+  it("opens scrolled to the last message", () => {
+    fakeLayout(100, 80);
+    view.render([turn("user", "a"), turn("assistant", "b"), turn("user", "c")], 0);
+    expect(view.body.scrollTop).toBe(240);
+  });
+
+  it("prepend puts older turns above the ones already shown", () => {
+    view.render([turn("user", "c")], 0);
+    view.prepend([turn("user", "a"), turn("assistant", "b")]);
+    expect(texts()).toEqual(["a", "b", "c"]);
+  });
+
+  it("stays at the bottom while older turns are built above", () => {
+    fakeLayout(100, 80);
+    view.render([turn("user", "c")], 0);
+    view.prepend([turn("user", "a"), turn("assistant", "b")]);
+    expect(view.body.scrollTop).toBe(240);
+  });
+
+  it("keeps the reader's place when they have scrolled up", () => {
+    fakeLayout(100, 80);
+    view.render([turn("user", "c"), turn("user", "d"), turn("user", "e"), turn("user", "f")], 0);
+    view.body.scrollTop = 40; // reading near the top
+    view.body.dispatchEvent(new Event("scroll"));
+    view.prepend([turn("user", "a"), turn("assistant", "b")]);
+    // Two turns (160px) were added above; what they were reading must not move.
+    expect(view.body.scrollTop).toBe(200);
+  });
+
+  it("a later render still updates the right turn after a prepend", () => {
+    view.render([turn("assistant", "c")], 0);
+    view.prepend([turn("user", "a")]);
+    view.render([turn("user", "a"), turn("assistant", "c and more")], 1);
+    expect(texts()).toEqual(["a", "c and more"]);
+  });
+
+  it("says earlier messages are still loading instead of claiming the start", () => {
+    view.setHasEarlier(true);
+    view.render([turn("user", "c")], 0);
+    expect(view.body.querySelector(".transcript-earlier")).not.toBeNull();
+    expect(
+      view.body.querySelector(".transcript-session-start")?.classList.contains("transcript-session-start--hidden"),
+    ).toBe(true);
+    view.setHasEarlier(false);
+    expect(view.body.querySelector(".transcript-earlier")).toBeNull();
+    expect(
+      view.body.querySelector(".transcript-session-start")?.classList.contains("transcript-session-start--hidden"),
+    ).toBe(false);
+  });
+});

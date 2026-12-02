@@ -1246,6 +1246,9 @@ export async function boot(splash?: StartupSplashController) {
     },
     projectId: () => currentProjectId,
     api: (host) => apiForHost(host),
+    // Older history is only built for an overlay that is on screen: a
+    // hidden tab's overlay has no boxes.
+    canBackfill: (root) => root.getClientRects().length > 0,
     // Relative image paths in a transcript anchor to the active project's
     // cwd — the same anchor `resolveActivatePath` uses for ⌘+clicked paths
     // in `linkHandlers` below. Station panes get null: their files are

@@ -55,6 +55,13 @@ export interface TranscriptChunk {
   hasMore: boolean;
 }
 
+/** A slice of a transcript read backwards from its end (or from `before`),
+ *  cut at line boundaries. `start` is where the slice begins; 0 means it
+ *  reaches the top of the conversation. `nextOffset` is where it ends. */
+export interface TranscriptWindow extends TranscriptChunk {
+  start: number;
+}
+
 /** Bin width for `GET /usage/histogram`. Grammar: fixed widths
  * `"<N>m" | "<N>h" | "<N>d"` (e.g. "1m", "30m", "4h", "1d"), calendar
  * `"month"`, plus legacy aliases `"hour"`/`"day"`. The daemon rejects
@@ -536,6 +543,54 @@ export class ApiClient {
     }
     return {
       chunk: await res.text(),
+      nextOffset,
+      hasMore: res.headers.get("X-Reck-Transcript-More") === "1",
+    };
+  }
+
+  /**
+   * The last window of a transcript, or (with `before`) the window that
+   * ends at that byte offset. Lets a long conversation be shown from its
+   * newest message without downloading everything above it first. A daemon
+   * that predates backward reads answers with the top of the file and no
+   * start header; that is reported as `start: 0`, so the caller simply
+   * carries on forwards from `nextOffset`.
+   */
+  async getTranscriptWindow(
+    projectId: string,
+    sessionId: string,
+    before?: number,
+    timeoutMs = 60000,
+  ): Promise<TranscriptWindow> {
+    const headers: Record<string, string> = {};
+    if (this.config.token) {
+      headers["Authorization"] = "Bearer " + this.config.token;
+    }
+    const path =
+      `/projects/${encodeURIComponent(projectId)}` +
+      `/sessions/${encodeURIComponent(sessionId)}/transcript?` +
+      (before === undefined ? "tail=1" : `before=${before}`);
+    const res = await fetch(this.config.baseUrl + path, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      throw new HttpError(res.status, res.statusText, await res.text());
+    }
+    const rawOffset = res.headers.get("X-Reck-Transcript-Offset");
+    const nextOffset = rawOffset === null ? NaN : Number(rawOffset);
+    if (!Number.isFinite(nextOffset)) {
+      throw new HttpContentTypeError(
+        res.status,
+        res.headers.get("content-type"),
+        await res.text(),
+      );
+    }
+    const rawStart = res.headers.get("X-Reck-Transcript-Start");
+    const start = rawStart === null ? 0 : Number(rawStart);
+    return {
+      chunk: await res.text(),
+      start: Number.isFinite(start) && start > 0 ? start : 0,
       nextOffset,
       hasMore: res.headers.get("X-Reck-Transcript-More") === "1",
     };

@@ -4698,6 +4698,14 @@ textarea.file-viewer-merge-pane {
   font-size: 0.72rem;
   color: var(--app-text-dim);
 }
+.transcript-earlier {
+  padding: 4px 0 14px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  color: var(--app-text-dim);
+}
 /* A sleeping pane's stand-in: the conversation, plus a bar saying how to
    continue it. Three rows: status, transcript, bar. */
 .transcript-view--sleeping {

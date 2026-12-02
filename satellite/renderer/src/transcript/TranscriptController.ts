@@ -10,7 +10,8 @@
 // `localStorage["reck-transcript-debug"] = "1"` for verbose per-poll
 // and per-render logging.
 
-import { HttpError, type TranscriptChunk } from "@client-core/api/client";
+import { HttpError, type TranscriptChunk, type TranscriptWindow } from "@client-core/api/client";
+import type { TranscriptTurn } from "./parseTranscript";
 import type { SessionsListResponse } from "@proto/proto";
 import type { HostRef } from "../host";
 import { setHistoryButtonActive } from "../ui/paneControls";
@@ -33,6 +34,12 @@ export interface TranscriptPaneRef {
 export interface TranscriptApi {
   listSessions(projectId: string): Promise<SessionsListResponse>;
   getTranscript(projectId: string, sessionId: string, offset: number): Promise<TranscriptChunk>;
+  /**
+   * The last window of the transcript, or the one ending at `before`.
+   * When present the overlay loads bottom-first: newest messages at once,
+   * older ones filled in above. Absent, it loads from the top as before.
+   */
+  getTranscriptWindow?(projectId: string, sessionId: string, before?: number): Promise<TranscriptWindow>;
 }
 
 /** ⌘+click handlers for path links inside a transcript, built per host by the
@@ -60,6 +67,13 @@ export interface TranscriptControllerDeps {
    * cannot drift from the anchor `linkHandlers` resolves at click time.
    */
   imageBaseDir?(host: HostRef): string | null;
+  /**
+   * Whether an overlay may go on building its older history right now.
+   * The owner returns false for an overlay that is not on screen, so a
+   * project full of sleeping chats does not pull every transcript in full.
+   * Checked before each older window; default always true.
+   */
+  canBackfill?(root: HTMLElement): boolean;
   /** Tail poll interval; default 1500ms. */
   intervalMs?: number;
   /** Log sink; defaults to console.info with a `[transcript]` prefix. */
@@ -96,7 +110,15 @@ interface OpenEntry {
   wrapper: HTMLElement;
   /** True when this is a sleeping pane's stand-in, not user-opened History. */
   sleeping: boolean;
+  /** Turns loaded backwards, oldest first; shown above the tailed ones. */
+  older: TranscriptTurn[];
 }
+
+/** Pause between checks while an overlay is not allowed to backfill. */
+const BACKFILL_WAIT_MS = 1000;
+/** Give up on older history after this many failed fetches in a row. */
+const BACKFILL_MAX_ERRORS = 3;
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 export function createTranscriptController(
   deps: TranscriptControllerDeps,
@@ -176,7 +198,13 @@ export function createTranscriptController(
       ...(deps.linkHandlers ? deps.linkHandlers(pane.host) : {}),
     });
     view.setStatus({ kind: "loading", message: "Loading transcript…" });
-    const entry: OpenEntry = { view, tail: null, wrapper: pane.wrapper, sleeping: onWake !== null };
+    const entry: OpenEntry = {
+      view,
+      tail: null,
+      wrapper: pane.wrapper,
+      sleeping: onWake !== null,
+      older: [],
+    };
     open.set(paneId, entry);
     if (!entry.sleeping) setHistoryButtonActive(pane.wrapper, true);
 
@@ -221,9 +249,14 @@ export function createTranscriptController(
     let sawTurns = false;
     let showedError = false;
 
+    // Bottom-first: the tail's very first fetch is the END of the
+    // transcript; from there it follows new lines as usual, while the
+    // older windows are filled in above by backfill().
+    let needWindow = typeof api.getTranscriptWindow === "function";
+
     const tail = createTranscriptTail({
       intervalMs: deps.intervalMs,
-      fetchChunk: (offset) => {
+      fetchChunk: async (offset) => {
         // Layout rebuilds (project switch, pane close) replace the
         // wrapper; a disconnected root means the overlay is a ghost.
         if (!entry.view.root.isConnected) {
@@ -231,6 +264,15 @@ export function createTranscriptController(
           return Promise.resolve({ chunk: "", nextOffset: offset, hasMore: false });
         }
         if (debug()) log(`poll pane=${paneId} offset=${offset}`);
+        if (needWindow && api.getTranscriptWindow) {
+          const win = await api.getTranscriptWindow(projectId, sessionId);
+          needWindow = false;
+          if (win.start > 0) {
+            entry.view.setHasEarlier(true);
+            void backfill(paneId, entry, api, projectId, sessionId, win.start);
+          }
+          return win;
+        }
         return api.getTranscript(projectId, sessionId, offset);
       },
       onChunk: (chunk) => {
@@ -250,7 +292,10 @@ export function createTranscriptController(
             sawTurns = true;
             entry.view.setStatus({ kind: "live" });
           }
-          entry.view.render(parser.turns, update.firstChanged);
+          entry.view.render(
+            entry.older.length === 0 ? parser.turns : entry.older.concat(parser.turns),
+            entry.older.length + update.firstChanged,
+          );
           if (debug()) {
             const b = entry.view.body;
             log(
@@ -299,6 +344,57 @@ export function createTranscriptController(
     });
     entry.tail = tail;
     tail.start();
+  }
+
+  /**
+   * Fill in the conversation above what is shown, newest window first,
+   * until the top is reached. Stops when the overlay closes; waits while
+   * the owner says the overlay is not on screen.
+   */
+  async function backfill(
+    paneId: string,
+    entry: OpenEntry,
+    api: TranscriptApi,
+    projectId: string,
+    sessionId: string,
+    from: number,
+  ): Promise<void> {
+    let start = from;
+    let errors = 0;
+    const alive = (): boolean => open.get(paneId) === entry && entry.view.root.isConnected;
+    while (start > 0 && alive() && api.getTranscriptWindow) {
+      if (deps.canBackfill && !deps.canBackfill(entry.view.root)) {
+        await sleep(BACKFILL_WAIT_MS);
+        continue;
+      }
+      let win: TranscriptWindow;
+      try {
+        win = await api.getTranscriptWindow(projectId, sessionId, start);
+        errors = 0;
+      } catch (err) {
+        errors += 1;
+        log(`backfill error pane=${paneId} before=${start} (${errors}/${BACKFILL_MAX_ERRORS}): ${String(err)}`);
+        if (errors >= BACKFILL_MAX_ERRORS) break;
+        await sleep(BACKFILL_WAIT_MS);
+        continue;
+      }
+      if (!alive()) return;
+      if (win.start >= start) {
+        log(`backfill made no progress pane=${paneId} before=${start} start=${win.start}`);
+        break;
+      }
+      const parser = new TranscriptParser();
+      parser.push(win.chunk.endsWith("\n") ? win.chunk : win.chunk + "\n");
+      if (parser.turns.length > 0) {
+        entry.older = parser.turns.concat(entry.older);
+        entry.view.prepend(parser.turns);
+      }
+      start = win.start;
+      // Yield so a long history never blocks input or painting.
+      await sleep(0);
+    }
+    if (alive() && start === 0) entry.view.setHasEarlier(false);
+    if (start === 0) log(`backfill complete pane=${paneId} olderTurns=${entry.older.length}`);
   }
 
   return {
