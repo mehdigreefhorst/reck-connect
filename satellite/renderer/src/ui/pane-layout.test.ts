@@ -1568,3 +1568,92 @@ describe("PaneLayout ended tabs", () => {
     expect(MockTerminalPane.instances).toHaveLength(2);
   });
 });
+
+describe("PaneLayout hibernated panes", () => {
+  let root: HTMLElement;
+
+  beforeEach(() => {
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    MockTerminalPane.instances.length = 0;
+  });
+
+  afterEach(() => {
+    root.remove();
+  });
+
+  function claudeLeaf(): LeafNode {
+    const leaf = makeLeaf("leafA", ["t1", "t2"]);
+    return { ...leaf, tabs: leaf.tabs.map((t) => ({ ...t, kind: "claude" as const })) };
+  }
+
+  it("marks a hibernated pane's tab with a class and a sleep icon; running tabs get neither", () => {
+    const callbacks = makeCallbacks(root, makeController());
+    callbacks.getPaneSleep = (paneId) =>
+      paneId === "pane-t1"
+        ? { hibernated: true, keepAwake: false }
+        : { hibernated: false, keepAwake: false };
+    const layout = new PaneLayout(callbacks);
+    layout.setTree(claudeLeaf());
+
+    const sleeping = root.querySelector<HTMLElement>('.tab[data-tab-id="t1"]')!;
+    const running = root.querySelector<HTMLElement>('.tab[data-tab-id="t2"]')!;
+    expect(sleeping.classList.contains("tab-hibernated")).toBe(true);
+    expect(sleeping.querySelector(".tab-sleep")).not.toBeNull();
+    expect(sleeping.querySelector(".tab-sleep svg")).not.toBeNull();
+    expect(running.classList.contains("tab-hibernated")).toBe(false);
+    expect(running.querySelector(".tab-sleep")).toBeNull();
+    layout.dispose();
+  });
+
+  it("drops the sleeping mark on refresh once the pane is awake again", () => {
+    const callbacks = makeCallbacks(root, makeController());
+    let hibernated = true;
+    callbacks.getPaneSleep = () => ({ hibernated, keepAwake: false });
+    const layout = new PaneLayout(callbacks);
+    layout.setTree(claudeLeaf());
+    expect(root.querySelector('.tab[data-tab-id="t1"]')!.classList.contains("tab-hibernated")).toBe(true);
+    hibernated = false;
+    layout.refresh();
+    expect(root.querySelector('.tab[data-tab-id="t1"]')!.classList.contains("tab-hibernated")).toBe(false);
+    layout.dispose();
+  });
+
+  it("mounts a keep-awake toggle on Claude panes that reflects and flips the flag", () => {
+    const callbacks = makeCallbacks(root, makeController());
+    let keepAwake = false;
+    callbacks.getPaneSleep = () => ({ hibernated: false, keepAwake });
+    const toggles: Array<[string, boolean]> = [];
+    callbacks.onKeepAwakeToggle = (paneId, next) => {
+      toggles.push([paneId, next]);
+      keepAwake = next;
+    };
+    const layout = new PaneLayout(callbacks);
+    layout.setTree(claudeLeaf());
+
+    const btn = root.querySelector<HTMLButtonElement>(".pane-controls-keep-awake")!;
+    expect(btn).not.toBeNull();
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    btn.click();
+    expect(toggles).toEqual([["pane-t1", true]]);
+    layout.refresh();
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    btn.click();
+    expect(toggles[1]).toEqual(["pane-t1", false]);
+    layout.dispose();
+  });
+
+  it("does not mount the keep-awake toggle on shell panes or when unwired", () => {
+    const wired = makeCallbacks(root, makeController());
+    wired.onKeepAwakeToggle = () => {};
+    const shellLayout = new PaneLayout(wired);
+    shellLayout.setTree(makeLeaf("leafA", ["t1"])); // makeLeaf builds shell tabs
+    expect(root.querySelector(".pane-controls-keep-awake")).toBeNull();
+    shellLayout.dispose();
+
+    const unwired = new PaneLayout(makeCallbacks(root, makeController()));
+    unwired.setTree(claudeLeaf());
+    expect(root.querySelector(".pane-controls-keep-awake")).toBeNull();
+    unwired.dispose();
+  });
+});

@@ -662,4 +662,25 @@ describe("ApiClient", () => {
       expect(capturedInitKeys).toContain("signal");
     });
   });
+
+  describe("setPaneKeepAwake", () => {
+    it("posts the flag to the pane's keep-awake route", async () => {
+      const c = new ApiClient({ baseUrl: "http://x:7315" });
+      let capturedUrl = "";
+      let capturedInit: RequestInit | undefined;
+      global.fetch = vi.fn(async (u, init) => {
+        capturedUrl = String(u);
+        capturedInit = init;
+        return new Response(JSON.stringify({ keep_awake: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      const res = await c.setPaneKeepAwake("p 1", "p_1", true);
+      expect(capturedUrl).toBe("http://x:7315/projects/p%201/panes/p_1/keep-awake");
+      expect(capturedInit?.method).toBe("POST");
+      expect(JSON.parse(String(capturedInit?.body))).toEqual({ keep_awake: true });
+      expect(res).toEqual({ keep_awake: true });
+    });
+  });
 });

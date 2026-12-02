@@ -5,8 +5,22 @@ import type { PasteUploadResult } from "@client-core/terminal/terminal-pane";
 import type { PaneWSCloseInfo } from "@client-core/api/ws";
 import type { PaneUsage, Stoplight } from "@proto/proto";
 import type { HostRef } from "../host";
-import { iconClose, iconSplitDown, iconSplitRight, iconDetach, iconHistory, iconMic } from "./icons";
-import { ensureHistoryButton } from "./paneControls";
+import {
+  iconClose,
+  iconSplitDown,
+  iconSplitRight,
+  iconDetach,
+  iconHistory,
+  iconMic,
+  iconSleep,
+  iconKeepAwake,
+} from "./icons";
+import {
+  ensureHistoryButton,
+  ensureKeepAwakeButton,
+  setKeepAwakeButtonActive,
+} from "./paneControls";
+import type { PaneSleepInfo } from "../layout/pane-sleep";
 import { ensureDictationFab } from "../transcription/micOverlay";
 import { installVoiceErrorHint } from "../transcription/voiceErrorHint";
 import { computeReorder } from "./reorder";
@@ -188,6 +202,19 @@ export interface PaneLayoutCallbacks {
    * when the dictation feature isn't wired.
    */
   onDictationToggle?: (paneId: string, leafId: string) => void;
+  /**
+   * Hibernation state for a pane: whether the daemon has put it to sleep
+   * (tab gets a sleep icon and a dimmer name) and whether the user marked
+   * it keep-awake. Undefined when unknown. Optional — omitted by tests and
+   * consumers that don't surface hibernation.
+   */
+  getPaneSleep?: (paneId: string) => PaneSleepInfo | undefined;
+  /**
+   * The user flipped a Claude pane's keep-awake toggle. When present, the
+   * toggle is mounted in the pane's control stack. `next` is the value
+   * the user wants.
+   */
+  onKeepAwakeToggle?: (paneId: string, next: boolean) => void;
 }
 
 /**
@@ -793,6 +820,19 @@ export class PaneLayout {
           },
         });
       }
+      // Keep-awake toggle — Claude panes only, same control stack. Its
+      // pressed state follows getPaneSleep and is synced on every tab-bar
+      // render (see renderTabBar).
+      if (this.cb.onKeepAwakeToggle && t.kind === "claude") {
+        ensureKeepAwakeButton(wrapper, {
+          icon: iconKeepAwake,
+          onToggle: () => {
+            const current = this.cb.getPaneSleep?.(t.paneId)?.keepAwake ?? false;
+            this.cb.onKeepAwakeToggle?.(t.paneId, !current);
+          },
+        });
+        setKeepAwakeButtonActive(wrapper, this.cb.getPaneSleep?.(t.paneId)?.keepAwake ?? false);
+      }
       // Voice-dictation mic (issue #67) — Claude panes only: the floating
       // draggable button anchored to the pane's bottom-left (the chosen
       // design), not the top-right stack. Focuses the pane, then toggles
@@ -954,6 +994,24 @@ export class PaneLayout {
       tabEl.className =
         "tab" + (t.id === leaf.activeTabId ? " active" : "") + (t.ended ? " tab-ended" : "");
       tabEl.setAttribute("data-tab-id", t.id);
+      // Hibernated pane: the daemon stopped its process to save memory.
+      // The tab stays, with a sleep icon and a dimmer name, so sleeping
+      // panes are easy to tell from running ones. An ended tab's paneId
+      // is stale, so it never shows as sleeping.
+      const sleep = t.ended ? undefined : this.cb.getPaneSleep?.(t.paneId);
+      let sleepEl: HTMLElement | null = null;
+      if (sleep?.hibernated) {
+        tabEl.classList.add("tab-hibernated");
+        sleepEl = document.createElement("span");
+        sleepEl.className = "tab-sleep";
+        sleepEl.innerHTML = iconSleep;
+        sleepEl.title = "Sleeping to save memory — type in the pane to resume";
+      }
+      // Keep the pane's keep-awake toggle in step with the latest state.
+      const entry = view.terminals.get(t.id);
+      if (entry?.kind === "terminal") {
+        setKeepAwakeButtonActive(entry.wrapper, sleep?.keepAwake ?? false);
+      }
       const dotEl = document.createElement("span");
       const sl = this.cb.getStoplight(t.paneId);
       dotEl.className = `tab-dot ${sl}`;
@@ -990,6 +1048,7 @@ export class PaneLayout {
         this.cb.onCloseTab(leaf.id, t.id);
       });
       tabEl.appendChild(dotEl);
+      if (sleepEl) tabEl.appendChild(sleepEl);
       if (hostBadgeEl) tabEl.appendChild(hostBadgeEl);
       tabEl.appendChild(titleEl);
       // (Per-tab usage badge removed — it cluttered every tab and repeated

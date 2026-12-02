@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { ensurePaneControls, ensureHistoryButton, setHistoryButtonActive } from "./paneControls";
+import {
+  ensurePaneControls,
+  ensureHistoryButton,
+  setHistoryButtonActive,
+  ensureKeepAwakeButton,
+  setKeepAwakeButtonActive,
+} from "./paneControls";
 
 describe("paneControls", () => {
   it("creates one .pane-controls child, idempotently", () => {
@@ -57,5 +63,39 @@ describe("paneControls", () => {
     // No button under the overlay anchor — a silent no-op, never a throw.
     expect(() => setHistoryButtonActive(overlayRoot, false)).not.toThrow();
     expect(btn.getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("keep-awake control", () => {
+  it("adds a single keep-awake button in the stack, idempotently, firing onToggle", () => {
+    const anchor = document.createElement("div");
+    const onToggle = vi.fn();
+    const btn = ensureKeepAwakeButton(anchor, { icon: "<svg></svg>", onToggle });
+    expect(btn.classList.contains("pane-controls-keep-awake")).toBe(true);
+    expect(ensurePaneControls(anchor).contains(btn)).toBe(true);
+    expect(ensureKeepAwakeButton(anchor, { icon: "<svg></svg>", onToggle })).toBe(btn);
+    expect(anchor.querySelectorAll(".pane-controls-keep-awake")).toHaveLength(1);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    btn.click();
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("reflects the flag via aria-pressed and explains itself in the tooltip", () => {
+    const anchor = document.createElement("div");
+    const btn = ensureKeepAwakeButton(anchor, { icon: "<svg></svg>", onToggle: () => {} });
+    const off = btn.title;
+    expect(off).toMatch(/sleep/i);
+    setKeepAwakeButtonActive(anchor, true);
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.title).not.toBe(off);
+    expect(btn.title).toMatch(/awake/i);
+    setKeepAwakeButtonActive(anchor, false);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.title).toBe(off);
+  });
+
+  it("is a no-op on an anchor without the button", () => {
+    const anchor = document.createElement("div");
+    expect(() => setKeepAwakeButtonActive(anchor, true)).not.toThrow();
   });
 });

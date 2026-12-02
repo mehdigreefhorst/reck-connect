@@ -62,6 +62,16 @@ export const iconDetach = base(
 
 // Clock glyph for the per-pane "History" action (#51) — opens the
 // Claude transcript overlay.
+// Crescent moon: marks a hibernated pane's tab.
+export const iconSleep = base(
+  `<path d="M13 9.6A5.5 5.5 0 1 1 6.4 3a4.4 4.4 0 0 0 6.6 6.6z"/>`,
+);
+
+// Open eye: the per-pane "keep awake" toggle.
+export const iconKeepAwake = base(
+  `<path d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8s-2.4 4.2-6.5 4.2S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>`,
+);
+
 export const iconHistory = base(
   `<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2.2 1.6"/>`,
 );

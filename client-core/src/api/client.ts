@@ -18,6 +18,7 @@ import type {
   ArchiveProjectResponse,
   PaneUploadResponse,
   RenameRequest,
+  KeepAwakeRequest,
   DictationProvidersResponse,
 } from "@proto/proto";
 
@@ -665,6 +666,15 @@ export class ApiClient {
     const body: RenameRequest = { display_name: displayName };
     return this.fetch<RenameRequest>(
       `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/rename`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  }
+
+  /** Opt a Claude pane in or out of idle hibernation. */
+  setPaneKeepAwake(projectId: string, paneId: string, keepAwake: boolean) {
+    const body: KeepAwakeRequest = { keep_awake: keepAwake };
+    return this.fetch<KeepAwakeRequest>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/keep-awake`,
       { method: "POST", body: JSON.stringify(body) },
     );
   }
