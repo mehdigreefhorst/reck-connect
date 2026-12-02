@@ -145,3 +145,39 @@ func TestTranscriptHasNoConversation(t *testing.T) {
 		}
 	})
 }
+
+func TestSetAsideTranscript_movesAndUndoes(t *testing.T) {
+	claudeDir := t.TempDir()
+	cwd := "/work/proj"
+	sid := NewUUID()
+	writeTranscript(t, claudeDir, cwd, sid, `{"type":"custom-title"}`+"\n")
+	orig := TranscriptPath(claudeDir, cwd, sid)
+
+	undo, err := SetAsideTranscript(claudeDir, cwd, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(orig); err == nil {
+		t.Fatal("transcript still at its path after set-aside")
+	}
+	undo()
+	if _, err := os.Stat(orig); err != nil {
+		t.Fatalf("undo did not restore the transcript: %v", err)
+	}
+
+	// Undo must not clobber a transcript Claude has written in the meantime.
+	undo, err = SetAsideTranscript(claudeDir, cwd, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTranscript(t, claudeDir, cwd, sid, `{"type":"user"}`+"\n")
+	undo()
+	if TranscriptHasNoConversation(claudeDir, cwd, sid) {
+		t.Fatal("undo overwrote the new transcript")
+	}
+
+	// A missing transcript is not an error.
+	if _, err := SetAsideTranscript(claudeDir, cwd, NewUUID()); err != nil {
+		t.Fatalf("missing transcript: %v", err)
+	}
+}
