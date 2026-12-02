@@ -670,3 +670,18 @@ describe("ended tabs (issue #176)", () => {
     expect(isValidTreeNode(bad)).toBe(false);
   });
 });
+
+describe("isValidTreeNode: Orchestrate view fields", () => {
+  const leaf = (extra: Record<string, unknown>) => ({
+    kind: "leaf", id: "l", activeTabId: "t",
+    tabs: [{ id: "t", paneId: "p", kind: "claude", title: "x", host: "station", ...extra }],
+  });
+  it("accepts pinned, projectId and projectTag", () => {
+    expect(isValidTreeNode(leaf({ pinned: true, projectId: "web", projectTag: "ws" }))).toBe(true);
+  });
+  it("rejects them with the wrong type", () => {
+    expect(isValidTreeNode(leaf({ pinned: "yes" }))).toBe(false);
+    expect(isValidTreeNode(leaf({ projectId: 3 }))).toBe(false);
+    expect(isValidTreeNode(leaf({ projectTag: {} }))).toBe(false);
+  });
+});
