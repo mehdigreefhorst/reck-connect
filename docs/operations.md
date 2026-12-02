@@ -55,6 +55,47 @@ The Electron app writes to the standard macOS location:
 
 Access via Console.app or `tail -f ~/Library/Logs/reck-satellite/main.log`.
 
+## Pane hibernation
+
+Every Claude pane is a `claude` process of roughly 170–380 MB. To keep that
+from adding up on a small station, the daemon stops the process of a Claude
+pane that is not being used and starts it again when you type into it.
+
+**When a pane goes to sleep.** Once a minute the daemon checks each Claude
+pane. It hibernates one only when all of these hold:
+
+- Claude is not mid-turn and has no permission prompt open.
+- The `claude` process has no child processes (no background shell, dev
+  server, monitor or stdio MCP server).
+- Nothing has happened for 75 minutes: no transcript write, no input, and
+  the process was not started or woken in that time.
+- The pane is not marked *keep awake*.
+
+75 minutes is longer than the one-hour prompt cache Claude Code uses, so a
+pane that qualifies has no warm cache left to lose.
+
+**What you see.** The tab keeps its place, shows a moon icon and a greyer
+name, and the terminal shows `Sleeping to save memory. Start typing to
+resume.` Typing (or pasting, or dictating) resumes the session with
+`claude --resume`; what you typed is delivered once Claude is up. Clicking
+or focusing the pane does not wake it.
+
+**After a daemon restart.** Claude panes that were live come back asleep
+instead of all being started at once. Shell and Codex panes start as before.
+
+**Keep awake.** The eye button in a Claude pane's top-right controls opts
+that pane out. Use it for a pane that is waiting on an in-session timer
+(`/loop`, a scheduled wakeup): such a pane looks idle to the daemon, and
+hibernating it cancels the timer.
+
+**What is lost when a pane hibernates.** Text typed into Claude's input box
+but not sent, and in-session timers.
+
+**Configuration.** `reck-stationd --hibernate-after=<duration>` (default
+`75m`). `--hibernate-after=0` turns the feature off entirely: panes are never
+stopped and a restart spawns every previously-live pane again. The daemon
+logs `hibernate pane`, `wake pane` and `restore pane dormant`.
+
 ## Cross-cutting concerns
 
 ### Reboot-mount not hardware-tested
