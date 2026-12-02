@@ -195,3 +195,16 @@ func TestIDRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestList_CarriesKeepAwake(t *testing.T) {
+	src := baseSource()
+	src.projects = append(src.projects, proto.Project{ID: "p2", Name: "Two"})
+	src.panes["p2"] = []PaneView{
+		{ID: "pk", SessionID: "s-k", Name: "kept", Kind: proto.PaneKindClaude, State: proto.PaneStateRunning, LastActivity: t0, KeepAwake: true},
+		{ID: "pn", SessionID: "s-n", Name: "normal", Kind: proto.PaneKindClaude, State: proto.PaneStateRunning, LastActivity: t0},
+	}
+	cs, _ := listerWith(src, true).List(Filter{ProjectID: "p2"})
+	if !find(t, cs, "kept").KeepAwake || find(t, cs, "normal").KeepAwake {
+		t.Fatalf("keep-awake must follow the pane: %+v", cs)
+	}
+}

@@ -1,0 +1,285 @@
+import { describe, it, expect, vi } from "vitest";
+import type { Chat, OrchViewMessage } from "@proto/proto";
+import type { HostRef } from "../host";
+import { allTabs, findTab, type LeafNode, type SplitNode, type TreeNode } from "../layout/split-tree";
+import { OrchestrateController, type OrchDeps } from "./controller";
+import { ORCH_LEAF_RIGHT, ORCH_SPLIT, ORCH_TAB_ID, orchTabId } from "./tree";
+
+const T0 = Date.parse("2026-12-02T10:00:00Z");
+
+function chat(id: string, over: Partial<Chat> = {}): Chat {
+  return {
+    id, machine: id.split("|")[0], project_id: "web", project_name: "Web Shop", name: id.split(":").pop()!,
+    kind: "claude", state: "running", awake: true, last_active_at: new Date(T0).toISOString(), pane_id: "p_" + id.split(":").pop(), ...over,
+  };
+}
+const A = "station|web|s:a";
+const B = "station|web|s:b";
+const L = "local:mbp|notes|s:l";
+
+function setup(over: Partial<OrchDeps> = {}) {
+  const chats: Record<HostRef, Chat[]> = { station: [chat(A), chat(B, { last_active_at: new Date(T0 - 60_000).toISOString() })], local: [chat(L, { project_id: "notes", project_name: "Notes", last_active_at: new Date(T0 - 120_000).toISOString() })] };
+  let tree: TreeNode | null = null;
+  let paneN = 0;
+  const station = {
+    openOrchestrator: vi.fn(async () => ({ project_id: "__reck_orchestrator__", pane_id: `p_orch${paneN++ || ""}` })),
+    resetOrchestrator: vi.fn(async () => ({})),
+    removeFromOrchestrateView: vi.fn(async () => ({})),
+    listChats: vi.fn(async () => ({ chats: chats.station })),
+    deletePane: vi.fn(),
+  };
+  const local = { ...station, openOrchestrator: vi.fn(), resetOrchestrator: vi.fn(), removeFromOrchestrateView: vi.fn(), listChats: vi.fn(async () => ({ chats: chats.local })), deletePane: vi.fn() };
+  const deps: OrchDeps = {
+    home: "station",
+    hosts: () => ["station", "local"],
+    api: (h) => (h === "station" ? station : local) as unknown as ReturnType<OrchDeps["api"]>,
+    setTree: vi.fn((t: TreeNode) => { tree = t; }),
+    getTree: () => tree,
+    raiseWindow: vi.fn(),
+    requestOpen: vi.fn(async () => { await c.open(); }),
+    confirmReset: vi.fn(async () => true),
+    persist: vi.fn(),
+    initial: { format: "split", ratio: 0.42 },
+    localMachine: () => "local:mbp",
+    now: () => now,
+    ...over,
+  };
+  let now = T0 + 1000;
+  const c = new OrchestrateController(deps);
+  const view = (v: Partial<OrchViewMessage> = {}, first = false) =>
+    c.onView({ type: "view", machine: "station", pane_id: "p_orch", stoplight: "gray", placed: [], ...v }, first);
+  const right = () => ((tree as SplitNode).b as LeafNode);
+  const chatIds = () => allTabs(tree).filter((t) => !t.pinned).map((t) => t.id.slice(2));
+  return { c, deps, station, local, chats, view, right, chatIds, tree: () => tree, setNow: (n: number) => { now = n; }, setTree: (t: TreeNode) => { tree = t; } };
+}
+
+describe("OrchestrateController", () => {
+  it("open() starts the orchestrator on the home host and shows it pinned, with the awake chats", async () => {
+    const s = setup();
+    expect(s.c.isOpen()).toBe(false);
+    await s.c.open();
+    expect(s.station.openOrchestrator).toHaveBeenCalledTimes(1);
+    expect(s.local.openOrchestrator).not.toHaveBeenCalled();
+    expect(s.c.isOpen()).toBe(true);
+    const tabs = allTabs(s.tree());
+    expect(tabs[0]).toMatchObject({ id: ORCH_TAB_ID, pinned: true, paneId: "p_orch", host: "station" });
+    expect(s.chatIds()).toEqual([A, B, L]);
+    expect(findTab(s.tree(), orchTabId(L))!.tab).toMatchObject({ host: "local", projectId: "notes" });
+  });
+
+  it("does not take the split position from a project's layout it replaces", async () => {
+    const s = setup();
+    s.setTree({ kind: "split", id: "s_project", dir: "vertical", ratio: 0.9, a: { kind: "leaf", id: "x", tabs: [], activeTabId: "" }, b: { kind: "leaf", id: "y", tabs: [], activeTabId: "" } });
+    await s.c.open();
+    expect((s.tree() as SplitNode).ratio).toBe(0.42);
+  });
+
+  it("re-renders when chats or the placed list change, keeping the active tab", async () => {
+    const s = setup();
+    await s.c.open();
+    s.setTree({ ...(s.tree() as SplitNode), b: { ...s.right(), activeTabId: orchTabId(B) } });
+    s.chats.station.push(chat("station|web|s:c", { last_active_at: new Date(T0 + 500).toISOString() }));
+    await s.c.refresh();
+    expect(s.chatIds()[0]).toBe("station|web|s:c");
+    expect(s.right().activeTabId).toBe(orchTabId(B));
+
+    const asleep = "station|web|s:z";
+    s.chats.station.push(chat(asleep, { state: "asleep", awake: false }));
+    await s.c.refresh();
+    expect(s.chatIds()).not.toContain(asleep);
+    s.view({ placed: [asleep] });
+    expect(s.chatIds()).toContain(asleep);
+  });
+
+  it("does not call setTree when nothing changed", async () => {
+    const s = setup();
+    await s.c.open();
+    const n = (s.deps.setTree as ReturnType<typeof vi.fn>).mock.calls.length;
+    await s.c.refresh();
+    s.view();
+    expect((s.deps.setTree as ReturnType<typeof vi.fn>).mock.calls.length).toBe(n);
+  });
+
+  it("does not reorder while the strip is hovered, and catches up on leave", async () => {
+    const s = setup();
+    await s.c.open();
+    s.c.setStripHover(true);
+    s.chats.station[1] = chat(B, { last_active_at: new Date(T0 + 5000).toISOString() });
+    await s.c.refresh();
+    expect(s.chatIds()).toEqual([A, B, L]);
+    s.c.setStripHover(false);
+    expect(s.chatIds()).toEqual([B, A, L]);
+  });
+
+  it("removeTab hides an awake chat until its next activity, and never closes the chat", async () => {
+    const s = setup();
+    await s.c.open();
+    s.c.removeTab(orchTabId(A));
+    expect(s.chatIds()).toEqual([B, L]);
+    expect(s.station.removeFromOrchestrateView).not.toHaveBeenCalled();
+    await s.c.refresh();
+    expect(s.chatIds()).toEqual([B, L]);
+    s.chats.station[0] = chat(A, { last_active_at: new Date(T0 + 60_000).toISOString() });
+    await s.c.refresh();
+    expect(s.chatIds()).toContain(A);
+    expect(s.station.deletePane).not.toHaveBeenCalled();
+  });
+
+  it("removeTab takes a placed chat out of the view on the daemon", async () => {
+    const s = setup();
+    await s.c.open();
+    s.view({ placed: [B] });
+    s.c.removeTab(orchTabId(B));
+    expect(s.station.removeFromOrchestrateView).toHaveBeenCalledWith(B);
+    expect(s.chatIds()).toEqual([A, L]);
+  });
+
+  it("removeTab ignores the orchestrator's own tab", async () => {
+    const s = setup();
+    await s.c.open();
+    s.c.removeTab(ORCH_TAB_ID);
+    expect(allTabs(s.tree())[0].id).toBe(ORCH_TAB_ID);
+  });
+
+  it("Show: activates the chat's tab and raises the window", async () => {
+    const s = setup();
+    s.view({ show: { chat_id: A, seq: 3 } }, true); // baseline: a replayed Show is not acted on
+    await s.c.open();
+    expect(s.deps.raiseWindow).not.toHaveBeenCalled();
+    s.view({ placed: [B], show: { chat_id: B, seq: 4 } });
+    await vi.waitFor(() => expect(s.deps.raiseWindow).toHaveBeenCalledWith("p_b"));
+    expect(s.right().activeTabId).toBe(orchTabId(B));
+  });
+
+  it("Show opens the view when it is closed", async () => {
+    const s = setup();
+    s.view({}, true);
+    s.view({ placed: [L], show: { chat_id: L, seq: 1 } });
+    await vi.waitFor(() => expect(s.deps.raiseWindow).toHaveBeenCalledWith("p_l"));
+    expect(s.deps.requestOpen).toHaveBeenCalledTimes(1);
+    expect(s.c.isOpen()).toBe(true);
+    expect(s.right().activeTabId).toBe(orchTabId(L));
+  });
+
+  it("Show brings back a chat the user had closed here", async () => {
+    const s = setup();
+    s.view({}, true);
+    await s.c.open();
+    s.c.removeTab(orchTabId(A));
+    s.view({ placed: [A], show: { chat_id: A, seq: 1 } });
+    await vi.waitFor(() => expect(s.deps.raiseWindow).toHaveBeenCalledWith("p_a"));
+    expect(s.chatIds()).toContain(A);
+  });
+
+  it("the same Show seq is applied once, and a reconnect does not replay it", async () => {
+    const s = setup();
+    s.view({}, true);
+    await s.c.open();
+    s.view({ show: { chat_id: B, seq: 2 } });
+    await vi.waitFor(() => expect(s.deps.raiseWindow).toHaveBeenCalledTimes(1));
+    s.view({ show: { chat_id: B, seq: 2 } });
+    s.view({ show: { chat_id: B, seq: 2 } }, true);
+    await s.c.refresh();
+    expect(s.deps.raiseWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a Show for a chat on a machine this satellite cannot reach", async () => {
+    const s = setup();
+    s.view({}, true);
+    s.view({ show: { chat_id: "local:other|x|s:q", seq: 1 } });
+    await Promise.resolve();
+    expect(s.deps.requestOpen).not.toHaveBeenCalled();
+    expect(s.deps.raiseWindow).not.toHaveBeenCalled();
+  });
+
+  it("toggleFormat switches split/single and persists", async () => {
+    const s = setup();
+    await s.c.open();
+    expect(s.tree()!.kind).toBe("split");
+    s.c.toggleFormat();
+    expect(s.tree()!.kind).toBe("leaf");
+    expect(s.deps.persist).toHaveBeenLastCalledWith({ format: "single", ratio: 0.42 });
+    s.c.toggleFormat();
+    expect(s.tree()!.id).toBe(ORCH_SPLIT);
+    expect(s.deps.persist).toHaveBeenLastCalledWith({ format: "split", ratio: 0.42 });
+  });
+
+  it("remembers a dragged split position", async () => {
+    const s = setup();
+    await s.c.open();
+    const dragged = { ...(s.tree() as SplitNode), ratio: 0.6 };
+    s.setTree(dragged);
+    s.c.noteTree(dragged);
+    expect(s.deps.persist).toHaveBeenLastCalledWith({ format: "split", ratio: 0.6 });
+    s.c.toggleFormat();
+    s.c.toggleFormat();
+    expect((s.tree() as SplitNode).ratio).toBe(0.6);
+  });
+
+  it("reset asks for confirmation, starts a new conversation and shows the new pane", async () => {
+    const s = setup();
+    await s.c.open();
+    (s.deps.confirmReset as ReturnType<typeof vi.fn>).mockResolvedValueOnce(false);
+    await s.c.reset();
+    expect(s.station.resetOrchestrator).not.toHaveBeenCalled();
+    await s.c.reset();
+    expect(s.station.resetOrchestrator).toHaveBeenCalledTimes(1);
+    expect(allTabs(s.tree())[0]).toMatchObject({ id: ORCH_TAB_ID, paneId: "p_orch1" });
+  });
+
+  it("follows the orchestrator pane when the daemon replaces it", async () => {
+    const s = setup();
+    await s.c.open();
+    s.view({ pane_id: "p_other" });
+    expect(allTabs(s.tree())[0].paneId).toBe("p_other");
+  });
+
+  it("close() stops rendering; a late answer does not repaint over a project", async () => {
+    const s = setup();
+    await s.c.open();
+    const pending = s.c.refresh();
+    s.c.close();
+    const marker: TreeNode = { kind: "leaf", id: "project", tabs: [], activeTabId: "" };
+    s.setTree(marker);
+    await pending;
+    s.view({ placed: [A] });
+    expect(s.c.isOpen()).toBe(false);
+    expect(s.tree()).toBe(marker);
+  });
+
+  it("projectIdForPane resolves the orchestrator and tabs of other projects", async () => {
+    const s = setup();
+    await s.c.open();
+    expect(s.c.projectIdForPane("p_orch")).toBe("__reck_orchestrator__");
+    expect(s.c.projectIdForPane("p_l")).toBe("notes");
+    expect(s.c.projectIdForPane("p_a")).toBe("web");
+    expect(s.c.projectIdForPane("nope")).toBeNull();
+  });
+
+  it("reports its state: open, and the orchestrator's stoplight", async () => {
+    const onState = vi.fn();
+    const s = setup({ onState });
+    s.view({ stoplight: "orange" }, true);
+    expect(onState).toHaveBeenLastCalledWith({ open: false, stoplight: "orange" });
+    await s.c.open();
+    expect(onState).toHaveBeenLastCalledWith({ open: true, stoplight: "orange" });
+    s.c.close();
+    expect(onState).toHaveBeenLastCalledWith({ open: false, stoplight: "orange" });
+  });
+
+  it("a host that fails to answer contributes no chats, and the rest still show", async () => {
+    const s = setup();
+    s.local.listChats.mockRejectedValue(new Error("down"));
+    await s.c.open();
+    expect(s.chatIds()).toEqual([A, B]);
+  });
+
+  it("hands each host's chats to the caller", async () => {
+    const onChats = vi.fn();
+    const s = setup({ onChats });
+    await s.c.open();
+    expect(onChats).toHaveBeenCalledWith("station", s.chats.station);
+    expect(onChats).toHaveBeenCalledWith("local", s.chats.local);
+    expect(s.station.listChats).toHaveBeenCalledWith({ states: ["running", "asleep"] });
+  });
+});

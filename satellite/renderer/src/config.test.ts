@@ -23,6 +23,8 @@ import {
   DEFAULT_RECK_CONNECT_PROMPT,
   DEFAULT_RAIL_WIGGLE,
   loadRailMode,
+  loadOrchestrateSettings,
+  saveOrchestrateSettings,
   saveRailMode,
   loadRailWiggle,
   saveRailWiggle,
@@ -544,6 +546,24 @@ describe("rail mode + wiggle persistence", () => {
         },
       },
     };
+  });
+
+  it("orchestrate view settings default to split at 42%", async () => {
+    expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.42 });
+  });
+
+  it("orchestrate view settings round-trip", async () => {
+    await saveOrchestrateSettings({ format: "single", ratio: 0.6 });
+    expect(await loadOrchestrateSettings()).toEqual({ format: "single", ratio: 0.6 });
+  });
+
+  it("orchestrate view settings coerce malformed values field by field", async () => {
+    store.set("orchestrate", { format: "grid", ratio: 0.5 });
+    expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.5 });
+    store.set("orchestrate", { format: "single", ratio: 7 });
+    expect(await loadOrchestrateSettings()).toEqual({ format: "single", ratio: 0.42 });
+    store.set("orchestrate", "nonsense");
+    expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.42 });
   });
 
   it("railMode defaults to expanded on fresh install", async () => {

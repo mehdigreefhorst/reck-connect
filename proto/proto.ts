@@ -524,6 +524,8 @@ export interface Chat {
   pane_id?: string;
   session_id?: string;
   report_back?: boolean;
+  /** The user opted this chat's pane out of idle hibernation. */
+  keep_awake?: boolean;
 }
 
 /** Body of GET /chats. */

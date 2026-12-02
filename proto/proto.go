@@ -574,6 +574,8 @@ type Chat struct {
 	PaneID       string     `json:"pane_id,omitempty"`
 	SessionID    string     `json:"session_id,omitempty"`
 	ReportBack   bool       `json:"report_back,omitempty"`
+	// KeepAwake mirrors Pane.KeepAwake for a chat that has a pane.
+	KeepAwake bool `json:"keep_awake,omitempty"`
 }
 
 // ChatsListResponse is the body of GET /chats.

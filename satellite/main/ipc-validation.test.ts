@@ -7,6 +7,7 @@ import {
   ALLOWED_EXTERNAL_SCHEMES,
   validateGitCloneUrl,
   redactGitCloneUrl,
+  checkRaisePaneId,
 } from "./ipc-validation";
 
 describe("resolveInsideMountPoint", () => {
@@ -344,6 +345,19 @@ describe("redactGitCloneUrl", () => {
       "ssh://git@github.com/o/r.git",
     ]) {
       expect(redactGitCloneUrl(u), u).not.toContain("s3cret");
+    }
+  });
+});
+
+describe("checkRaisePaneId", () => {
+  it("accepts no pane (raise the main window) and a plain pane id", () => {
+    expect(checkRaisePaneId(undefined)).toEqual({ ok: true, paneId: undefined });
+    expect(checkRaisePaneId(null)).toEqual({ ok: true, paneId: undefined });
+    expect(checkRaisePaneId("p_3fa9c2")).toEqual({ ok: true, paneId: "p_3fa9c2" });
+  });
+  it("rejects anything else", () => {
+    for (const bad of ["", 7, {}, [], "x".repeat(200), "a b", "p/../x"]) {
+      expect(checkRaisePaneId(bad).ok).toBe(false);
     }
   });
 });

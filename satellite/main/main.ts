@@ -21,7 +21,7 @@ import { registerRsyncIpc } from "./rsync-copy";
 import { registerGitCloneIpc } from "./git-clone";
 import { registerStationFolderInspectIpc } from "./station-folder-inspect";
 import { registerTranscriptionIpc } from "./transcription/router";
-import { checkExternalUrl, resolveInsideMountPoint } from "./ipc-validation";
+import { checkExternalUrl, checkRaisePaneId, resolveInsideMountPoint } from "./ipc-validation";
 import { planMigration } from "./settings-migration";
 import { planBootstrapImport } from "./bootstrap-import";
 import {
@@ -1232,6 +1232,26 @@ ipcMain.handle(
     return { ok: true };
   },
 );
+
+// `window:raise` brings the app in front of whatever the user is looking
+// at. The orchestrator's "show this chat" uses it: Show is always
+// something the user asked for, possibly from another device. A pane
+// that lives in its own popout raises that window instead.
+ipcMain.handle("window:raise", (_e, args: { paneId?: unknown }): { ok: boolean } => {
+  const check = checkRaisePaneId(args?.paneId);
+  if (!check.ok) {
+    console.warn(`[satellite] rejected window:raise for invalid paneId: ${JSON.stringify(args?.paneId)}`);
+    return { ok: false };
+  }
+  const popout = check.paneId ? paneWindows.get(check.paneId) : undefined;
+  const win = popout && !popout.isDestroyed() ? popout : mainWindow;
+  if (!win || win.isDestroyed()) return { ok: false };
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  app.focus({ steal: true });
+  return { ok: true };
+});
 
 // --- IPC: rsync copy-to-station for "From existing folder…" flow ---
 

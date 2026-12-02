@@ -31,6 +31,7 @@ type PaneView struct {
 	AgentState   proto.AgentState
 	LastActivity time.Time
 	ReportBack   bool
+	KeepAwake    bool
 }
 
 // Source is the daemon state the lister reads. ManagerSource adapts a
@@ -191,6 +192,7 @@ func (l *Lister) List(f Filter) ([]proto.Chat, error) {
 				PaneID:      v.ID,
 				SessionID:   v.SessionID,
 				ReportBack:  v.ReportBack,
+				KeepAwake:   v.KeepAwake,
 			}, v.LastActivity)
 		}
 
