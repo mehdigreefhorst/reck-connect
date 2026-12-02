@@ -17,11 +17,20 @@ import (
 // a Linux station and a macOS one. It runs once a minute per candidate
 // pane, so the cost is irrelevant.
 func childCount(pid int) (int, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=").Output()
+	out, err := processTable()
 	if err != nil {
-		return 0, fmt.Errorf("ps: %w", err)
+		return 0, err
 	}
 	return countDescendants(out, pid)
+}
+
+// processTable returns `ps` output listing every process as "pid ppid".
+func processTable() ([]byte, error) {
+	out, err := exec.Command("ps", "-axo", "pid=,ppid=").Output()
+	if err != nil {
+		return nil, fmt.Errorf("ps: %w", err)
+	}
+	return out, nil
 }
 
 // countDescendants parses `ps -o pid=,ppid=` output.

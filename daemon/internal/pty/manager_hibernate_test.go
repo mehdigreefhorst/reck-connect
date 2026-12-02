@@ -26,6 +26,13 @@ type hibEnv struct {
 
 func newHibEnv(t *testing.T) *hibEnv {
 	t.Helper()
+	return newHibEnvWith(t, "")
+}
+
+// newHibEnvWith lets a test run extra shell (e.g. a background child)
+// inside the fake claude before it settles into `cat`.
+func newHibEnvWith(t *testing.T, preamble string) *hibEnv {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	configPath := filepath.Join(dir, "projects.toml")
@@ -41,7 +48,7 @@ func newHibEnv(t *testing.T) *hibEnv {
 		t.Fatal(err)
 	}
 	starts := filepath.Join(dir, "starts")
-	script := `printf 'ARGS:%s\n' "$*"; echo x >> '` + starts + `'; printf 'READY\n'; exec cat`
+	script := preamble + `printf 'ARGS:%s\n' "$*"; echo x >> '` + starts + `'; printf 'READY\n'; exec cat`
 	mgr := NewManager(
 		[]config.Project{{ID: "p1", Name: "P1", Cwd: projCwd, Shell: []string{"/bin/sh"}}},
 		[]string{"/bin/sh", "-c", script, "--"},

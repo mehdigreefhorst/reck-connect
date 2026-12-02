@@ -122,6 +122,10 @@ type Manager struct {
 	// completes, short enough that a stuck child doesn't hang the HTTP
 	// handler indefinitely. Test-overridable via setRemoveProjectWaitTimeout.
 	removeProjectChildWaitTimeout time.Duration
+
+	// hibernateAfter: idle time before a Claude pane is hibernated.
+	// Zero = feature off. Set once at construction.
+	hibernateAfter time.Duration
 }
 
 // defaultRemoveProjectChildWaitTimeout is the upper bound on how long
@@ -198,6 +202,10 @@ type ManagerConfig struct {
 	// daemons leave it empty so the default applies. The trailing
 	// separator is appended internally; callers don't need to include it.
 	PermittedProjectPrefix string
+	// HibernateAfter is how long a Claude pane must be idle before its
+	// process is stopped (see hibernator.go). Zero disables hibernation
+	// and the lazy boot restore that goes with it.
+	HibernateAfter time.Duration
 }
 
 // NewManager. claudeCmd is the command to spawn for a claude pane; shell
@@ -281,6 +289,7 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		autoNames:              agent.NewAutoNameCache(cfg.ClaudeProjectsDir),
 		mode:                   normaliseDaemonMode(cfg.Mode),
 		permittedProjectPrefix: cfg.PermittedProjectPrefix,
+		hibernateAfter:         cfg.HibernateAfter,
 	}
 	for _, p := range cfg.Projects {
 		m.projects[p.ID] = p
