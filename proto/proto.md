@@ -333,3 +333,16 @@ Case-insensitive search over chat names and over user and assistant
 message text, across every project including archived ones. One hit per
 chat, name matches first, then newest activity first. `limit` defaults to
 20 and is capped at 50; `truncated` is set when more chats matched.
+
+### Report-back
+
+`POST /panes/:pane_id/report-back` with `{"report_back": bool}` sets a
+Claude or Codex chat's override and echoes it. 404 unknown pane, 400 for a
+shell pane. Without an override a chat follows the daemon's
+`--report-back-default` (on). `Pane.report_back` carries the resolved value.
+
+`GET /chats/reports?after=<seq>` → `ChatReportsResponse`: reports with a
+sequence number above `after`, oldest first, from a ring of the last 256.
+A report is logged when a chat with report-back on finishes a turn
+(`finished`), fails one (`failed`) or asks for permission or input
+(`needs you`). `last` is at most 300 characters.

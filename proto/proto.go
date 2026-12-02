@@ -606,3 +606,29 @@ type ChatSearchResponse struct {
 	Hits      []ChatSearchHit `json:"hits"`
 	Truncated bool            `json:"truncated,omitempty"`
 }
+
+// ChatReport is one "this chat needs the orchestrator's attention" entry:
+// a turn finished or failed, or the chat is waiting on the user.
+type ChatReport struct {
+	Seq      uint64 `json:"seq"`
+	ChatID   string `json:"chat_id"`
+	Project  string `json:"project"`
+	ChatName string `json:"chat_name"`
+	Outcome  string `json:"outcome"` // "finished" | "needs you" | "failed"
+	Last     string `json:"last"`    // the chat's latest assistant text, cut short
+	At       string `json:"at"`      // RFC3339
+}
+
+// ChatReportsResponse is the body of GET /chats/reports. Epoch changes
+// whenever the daemon restarts; a reader holding a different epoch must
+// reset its cursor to 0.
+type ChatReportsResponse struct {
+	Epoch   string       `json:"epoch"`
+	Reports []ChatReport `json:"reports"`
+}
+
+// ReportBackRequest is the body (and the echoed response) of
+// POST /panes/:pane_id/report-back.
+type ReportBackRequest struct {
+	ReportBack bool `json:"report_back"`
+}

@@ -556,3 +556,30 @@ export interface ChatSearchResponse {
   hits: ChatSearchHit[];
   truncated?: boolean;
 }
+
+/** A chat finished or failed a turn, or is waiting on the user. */
+export interface ChatReport {
+  seq: number;
+  chat_id: string;
+  project: string;
+  chat_name: string;
+  outcome: "finished" | "needs you" | "failed";
+  /** The chat's latest assistant text, cut short. */
+  last: string;
+  /** RFC3339 */
+  at: string;
+}
+
+/**
+ * Body of GET /chats/reports. `epoch` changes when the daemon restarts; a
+ * reader holding a different epoch must reset its cursor to 0.
+ */
+export interface ChatReportsResponse {
+  epoch: string;
+  reports: ChatReport[];
+}
+
+/** Body and echoed response of POST /panes/:pane_id/report-back. */
+export interface ReportBackRequest {
+  report_back: boolean;
+}

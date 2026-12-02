@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/codexhooks"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
@@ -49,6 +50,8 @@ func main() {
 		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
 
+		reportBackDefault = flag.Bool("report-back-default", true,
+			"chats report to the orchestrator when a turn ends, unless switched off per chat")
 		hibernateAfter = flag.Duration("hibernate-after", pty.DefaultHibernateAfter,
 			"idle time after which a Claude pane's process is stopped (it resumes on the next input) when hibernation is switched on in Settings; hibernation is off until then. 0 makes it unavailable")
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
@@ -415,14 +418,15 @@ func main() {
 	}
 
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
-		Projects:       reg.Projects,
-		ClaudeCmd:      []string{resolvedClaude},
-		CodexCmd:       codexCmd,
-		DefaultShell:   defaultShellArgv,
-		ConfigPath:     *configPath,
-		Sessions:       sessStore,
-		Mode:           mode,
-		HibernateAfter: *hibernateAfter,
+		Projects:          reg.Projects,
+		ClaudeCmd:         []string{resolvedClaude},
+		CodexCmd:          codexCmd,
+		DefaultShell:      defaultShellArgv,
+		ConfigPath:        *configPath,
+		Sessions:          sessStore,
+		Mode:              mode,
+		HibernateAfter:    *hibernateAfter,
+		ReportBackDefault: *reportBackDefault,
 		// The on/off choice lives beside projects.toml; absent means off.
 		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
 	})
@@ -439,6 +443,9 @@ func main() {
 		// interval takes effect without a restart.
 		UsageQuotaPoller: usageQuotaPoller,
 	}
+
+	srv.Reports = chats.NewReportLog()
+	mgr.OnPaneEvent(chats.NewEventReporter(mgr, srv.Reports, chats.NewManagerLister(mgr, "station")))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

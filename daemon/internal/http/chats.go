@@ -11,7 +11,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -154,4 +157,39 @@ func (s *Server) handleChatSearch(w nethttp.ResponseWriter, r *nethttp.Request) 
 		return
 	}
 	writeJSON(w, proto.ChatSearchResponse{Hits: hits, Truncated: truncated})
+}
+
+// handleChatReports serves GET /chats/reports?after=<seq>.
+func (s *Server) handleChatReports(w nethttp.ResponseWriter, r *nethttp.Request) {
+	after := uint64(0)
+	if raw := r.URL.Query().Get("after"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			nethttp.Error(w, "after must be a non-negative integer", nethttp.StatusBadRequest)
+			return
+		}
+		after = n
+	}
+	if s.Reports == nil {
+		writeJSON(w, proto.ChatReportsResponse{Reports: []proto.ChatReport{}})
+		return
+	}
+	writeJSON(w, proto.ChatReportsResponse{Epoch: s.Reports.Epoch(), Reports: s.Reports.After(after)})
+}
+
+// handlePaneReportBack serves POST /panes/{pane_id}/report-back.
+func (s *Server) handlePaneReportBack(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ReportBackRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if err := s.Manager.SetPaneReportBack(chi.URLParam(r, "pane_id"), req.ReportBack); err != nil {
+		status := nethttp.StatusBadRequest
+		if errors.Is(err, pty.ErrPaneNotFound) {
+			status = nethttp.StatusNotFound
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, proto.ReportBackRequest{ReportBack: req.ReportBack})
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
@@ -67,6 +69,11 @@ type Manager struct {
 	// index Upsert / Touch on exit. Nil-safe: the Manager falls back to
 	// plain claude invocations without any persistence.
 	sessions *sessions.Store
+	// reportBackDefault: see ManagerConfig.ReportBackDefault.
+	reportBackDefault bool
+	// paneEventCb, when set, is told of every agent hook event after the
+	// pane has recorded it. See OnPaneEvent.
+	paneEventCb atomic.Pointer[func(*Pane, events.Event)]
 	// claudeProjectsDir is the root Claude Code writes per-session JSONL
 	// under (~/.claude/projects by default). Stored so the resume path can
 	// recover a git-worktree session's real runtime cwd (issue #56). Empty
@@ -213,6 +220,9 @@ type ManagerConfig struct {
 	// process is stopped (see hibernator.go). Zero disables hibernation
 	// and the lazy boot restore that goes with it.
 	HibernateAfter time.Duration
+	// ReportBackDefault is whether a chat reports to the orchestrator
+	// when it has no per-chat override.
+	ReportBackDefault bool
 	// HibernateSettingsPath is the file holding the user's on/off choice
 	// for hibernation. When set, hibernation is OFF unless that file says
 	// otherwise. When empty the choice is not persisted and hibernation
@@ -302,6 +312,7 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		mode:                   normaliseDaemonMode(cfg.Mode),
 		permittedProjectPrefix: cfg.PermittedProjectPrefix,
 		hibernateAfter:         cfg.HibernateAfter,
+		reportBackDefault:      cfg.ReportBackDefault,
 		hibernateSettingsPath:  cfg.HibernateSettingsPath,
 	}
 	if cfg.HibernateSettingsPath != "" {
@@ -1228,6 +1239,7 @@ func (m *Manager) ProjectDetail(id string) (proto.ProjectDetail, bool) {
 				info.KeepAwake = e.KeepAwake
 			}
 		}
+		info.ReportBack = m.reportBackFor(info.Kind, id, entry)
 		// Claude panes: resolve the manual name against Claude's own
 		// session title. A /rename made after a manual rename supersedes
 		// it (issue #174); otherwise the manual name wins and AutoName
@@ -2512,4 +2524,77 @@ func (m *Manager) recomputeAggregate(projectID string) {
 		}
 	}
 	m.projStoplight[projectID] = agg
+}
+
+// OnPaneEvent registers the one callback told of every agent hook event,
+// after the pane has recorded it. A later call replaces the earlier.
+func (m *Manager) OnPaneEvent(cb func(p *Pane, e events.Event)) {
+	m.paneEventCb.Store(&cb)
+}
+
+// NotifyPaneEvent hands an event to the OnPaneEvent callback, if any.
+func (m *Manager) NotifyPaneEvent(p *Pane, e events.Event) {
+	if cb := m.paneEventCb.Load(); cb != nil && *cb != nil {
+		(*cb)(p, e)
+	}
+}
+
+// reportBackFor resolves the report-back flag: never for shell panes or
+// hidden projects, else the session's override, else the daemon default.
+func (m *Manager) reportBackFor(kind proto.PaneKind, projectID string, entry sessions.Entry) bool {
+	if (kind != proto.PaneKindClaude && kind != proto.PaneKindCodex) || IsHiddenProjectID(projectID) {
+		return false
+	}
+	if entry.ReportBack != nil {
+		return *entry.ReportBack
+	}
+	return m.reportBackDefault
+}
+
+// paneIdentity is the key a pane's session row is stored under: the
+// Claude session id, else the restore slot id.
+func paneIdentity(p *Pane) string {
+	info := p.Info()
+	if info.SessionID != "" {
+		return info.SessionID
+	}
+	return info.SlotID
+}
+
+// PaneReportBack reports whether the chat in this pane reports to the
+// orchestrator when a turn finishes, fails or needs the user.
+func (m *Manager) PaneReportBack(p *Pane) bool {
+	var entry sessions.Entry
+	if id := paneIdentity(p); id != "" && m.sessions != nil {
+		if e, ok, err := m.sessions.Get(p.ProjectID, id); err == nil && ok {
+			entry = e
+		}
+	}
+	return m.reportBackFor(p.Kind, p.ProjectID, entry)
+}
+
+// SetPaneReportBack stores the per-chat report-back override with the
+// pane's session, so it survives restarts and hibernation.
+func (m *Manager) SetPaneReportBack(paneID string, v bool) error {
+	p, ok := m.PaneByID(paneID)
+	if !ok {
+		return ErrPaneNotFound
+	}
+	if p.Kind != proto.PaneKindClaude && p.Kind != proto.PaneKindCodex {
+		return fmt.Errorf("report-back applies to claude and codex panes only, not %s", p.Kind)
+	}
+	if IsHiddenProjectID(p.ProjectID) {
+		return errors.New("the orchestrator's own pane does not report back")
+	}
+	if m.sessions == nil {
+		return errors.New("session persistence disabled")
+	}
+	id := paneIdentity(p)
+	if id == "" {
+		return errors.New("pane has no session to store the flag against")
+	}
+	if err := m.sessions.SetReportBack(p.ProjectID, id, &v); err != nil {
+		return fmt.Errorf("persist report_back: %w", err)
+	}
+	return nil
 }
