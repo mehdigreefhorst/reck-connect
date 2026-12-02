@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createTranscriptView, type TranscriptViewHandle } from "./TranscriptView";
 import type { TranscriptTurn } from "./parseTranscript";
 
@@ -176,6 +176,7 @@ describe("TranscriptView", () => {
     expect(view.body.scrollTop).toBe(1000);
 
     view.body.scrollTop = 100; // reader scrolled up — do not yank
+    view.body.dispatchEvent(new Event("scroll"));
     view.render([turn("user", "new"), turn("assistant", "later")], 1);
     expect(view.body.scrollTop).toBe(100);
   });
@@ -675,5 +676,75 @@ describe("TranscriptView bottom-first", () => {
     expect(
       view.body.querySelector(".transcript-session-start")?.classList.contains("transcript-session-start--hidden"),
     ).toBe(false);
+  });
+});
+
+describe("TranscriptView stays on the last message while content settles", () => {
+  let host: HTMLElement;
+  let view: TranscriptViewHandle;
+  let height = 0;
+  let resized: (() => void)[] = [];
+  let origRO: unknown;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    resized = [];
+    origRO = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver = class {
+      constructor(cb: () => void) {
+        resized.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createTranscriptView({ host, onClose: vi.fn() });
+    height = 0;
+    Object.defineProperty(view.body, "clientHeight", { configurable: true, get: () => 100 });
+    Object.defineProperty(view.body, "scrollHeight", { configurable: true, get: () => height });
+  });
+  afterEach(() => {
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver = origRO;
+  });
+  const settle = () => resized.forEach((cb) => cb());
+
+  it("follows when the last message grows after it was drawn (markdown, images)", () => {
+    height = 300;
+    view.render([turn("assistant", "a very long last message")], 0);
+    expect(view.body.scrollTop).toBe(300);
+    height = 2400; // the message finished laying out: several pages tall
+    settle();
+    expect(view.body.scrollTop).toBe(2400);
+  });
+
+  it("is still at the bottom when older messages arrive after that growth", () => {
+    height = 300;
+    view.render([turn("assistant", "long")], 0);
+    height = 2400; // grew, and no resize notice has been delivered yet
+    view.prepend([turn("user", "older")]);
+    height = 3000;
+    settle();
+    expect(view.body.scrollTop).toBe(3000);
+  });
+
+  it("goes to the bottom when a pane that was hidden while loading is shown", () => {
+    height = 0; // hidden: no layout at all
+    view.render([turn("assistant", "long")], 0);
+    expect(view.body.scrollTop).toBe(0);
+    height = 1800; // tab selected, layout appears
+    settle();
+    expect(view.body.scrollTop).toBe(1800);
+  });
+
+  it("leaves a reader who scrolled up where they are", () => {
+    height = 2400;
+    view.render([turn("assistant", "long")], 0);
+    view.body.scrollTop = 500;
+    view.body.dispatchEvent(new Event("scroll"));
+    height = 3000;
+    settle();
+    expect(view.body.scrollTop).toBe(500);
   });
 });

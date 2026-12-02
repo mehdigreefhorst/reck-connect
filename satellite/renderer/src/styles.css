@@ -4744,6 +4744,9 @@ textarea.file-viewer-merge-pane {
 .transcript-body {
   position: relative;
   overflow: auto;
+  /* The view keeps its own place when older messages are added above;
+     the browser's scroll anchoring would fight it. */
+  overflow-anchor: none;
   padding: 16px 22px 24px;
   line-height: 1.55;
   /* Hide the native scrollbar — the themed OverlayScrollbar is the only

@@ -194,16 +194,37 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
   // this row stands where the start-of-session divider will be.
   let hasEarlier = false;
   let earlier: HTMLElement | null = null;
-  // Whether the view is following the bottom: decided at each render from
-  // where the reader is, and dropped as soon as they scroll away. Used to
-  // keep following while content settles after a render.
+  // Whether the view is following the bottom. It starts true, so a chat
+  // opens on the end of its last message, and only the reader scrolling
+  // away turns it off. It deliberately does NOT depend on where the
+  // scroll position happens to be at any instant: a long last message
+  // keeps growing for a while after it is drawn (markdown, images,
+  // diagrams), and a pane loaded while its tab was hidden has no layout at
+  // all, so "is it near the bottom right now" is the wrong question.
   let pinned = true;
+  // The position we last scrolled to ourselves, so the scroll event that
+  // follows is not mistaken for the reader moving.
+  let autoTop = -1;
   const nearBottom = (): boolean =>
     body.scrollTop + body.clientHeight >= body.scrollHeight - FOLLOW_THRESHOLD_PX;
+  function stick(): void {
+    body.scrollTop = body.scrollHeight;
+    autoTop = body.scrollTop;
+  }
   function onBodyScroll(): void {
+    if (body.scrollTop === autoTop) return;
     pinned = nearBottom();
   }
   body.addEventListener("scroll", onBodyScroll);
+  // Any change in the size of the body or of a turn (content settling, or
+  // the pane becoming visible) while following: go back to the bottom.
+  const resizeObserver: ResizeObserver | null =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => {
+          if (!disposed && pinned) stick();
+        })
+      : null;
+  resizeObserver?.observe(body);
   function syncTop(): void {
     const started = turnEls.length > 0;
     sessionStart.classList.toggle("transcript-session-start--hidden", !started || hasEarlier);
@@ -222,7 +243,7 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
   function repinSoon(): void {
     if (!pinned) return;
     const again = (): void => {
-      if (!disposed && pinned) body.scrollTop = body.scrollHeight;
+      if (!disposed && pinned) stick();
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(again);
     setTimeout(again, 250);
@@ -601,7 +622,7 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
     // Capture follow intent BEFORE mutating: were we reading the tail?
     // A chat always opens on its last message, whatever the skeleton did
     // to the scroll position while loading.
-    const wasNearBottom = turnEls.length === 0 || nearBottom();
+    const wasNearBottom = turnEls.length === 0 || pinned;
     if (turns.length > 0) setSkeleton(false);
     for (let i = firstChanged; i < turns.length; i++) {
       let el = turnEls[i];
@@ -609,6 +630,7 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
         el = document.createElement("div");
         turnEls[i] = el;
         body.appendChild(el);
+        resizeObserver?.observe(el);
       }
       renderTurn(el, turns[i], i);
     }
@@ -622,14 +644,14 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
     scrollbar.update();
     pinned = wasNearBottom;
     if (wasNearBottom) {
-      body.scrollTop = body.scrollHeight;
+      stick();
       repinSoon();
     }
   }
 
   function prepend(turns: readonly TranscriptTurn[]): void {
     if (disposed || turns.length === 0) return;
-    const follow = nearBottom();
+    const follow = pinned;
     const heightBefore = body.scrollHeight;
     const topBefore = body.scrollTop;
     const anchor = turnEls[0] ?? null;
@@ -639,20 +661,20 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
     paints.unshift(...turns.map(() => undefined));
     for (let i = 0; i < turns.length; i++) {
       body.insertBefore(els[i], anchor);
+      resizeObserver?.observe(els[i]);
       renderTurn(els[i], turns[i], i);
     }
     setSkeleton(false);
     syncTop();
     scrollbar.update();
     if (follow) {
-      body.scrollTop = body.scrollHeight;
-      pinned = true;
+      stick();
       repinSoon();
     } else {
       // Keep the reader's place: everything they see moved down by exactly
       // the height that was added above it.
       body.scrollTop = topBefore + (body.scrollHeight - heightBefore);
-      pinned = false;
+      autoTop = body.scrollTop;
     }
   }
 
@@ -724,6 +746,7 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
       disposed = true;
       root.removeEventListener("click", onSleepClick);
       body.removeEventListener("scroll", onBodyScroll);
+      resizeObserver?.disconnect();
       document.removeEventListener("keydown", onKeyDown);
       body.removeEventListener("click", onBodyClick);
       scrollbar.dispose();
