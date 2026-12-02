@@ -226,7 +226,9 @@ func (h *Handler) readPump(ctx context.Context, conn *websocket.Conn, pane *pty.
 			if err != nil {
 				continue
 			}
-			_ = pane.Write(bytes)
+			// DeliverInput, not pane.Write: a hibernated pane is woken by
+			// real input, and terminal chatter for it is dropped.
+			_ = h.Manager.DeliverInput(pane, bytes)
 			// A lone ESC byte sent to a "working" pane is almost always
 			// a user interrupt (Escape cancels the current turn in both
 			// Claude Code and Codex). xterm.js sends arrow keys as

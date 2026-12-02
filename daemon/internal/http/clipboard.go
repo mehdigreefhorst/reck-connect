@@ -121,7 +121,7 @@ func (s *Server) handleClipboardImage(w nethttp.ResponseWriter, r *nethttp.Reque
 		nethttp.Error(w, "clipboard write: "+err.Error(), nethttp.StatusInternalServerError)
 		return
 	}
-	if err := pane.Write(ctrlVByte); err != nil {
+	if err := s.Manager.DeliverInput(pane, ctrlVByte); err != nil {
 		pasteSerializer.Unlock()
 		slog.Warn("clipboard_image_failed", "pane", pane.ID, "stage", "ctrl_v_write", "err", err.Error())
 		nethttp.Error(w, "pty write: "+err.Error(), nethttp.StatusInternalServerError)

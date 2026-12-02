@@ -1456,17 +1456,17 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			// and the post-spawn Upsert (below) persists the correction. If the
 			// worktree is gone the transcript can't be located; refuse rather
 			// than resume in the wrong cwd.
-			realCwd, ok := m.resolveResumeCwd(proj.Cwd, e.Cwd, e.SessionID)
-			if !ok {
-				return nil, fmt.Errorf("%w: session %s", ErrResumeWorktreeGone, shortSessionID(e.SessionID))
+			resolved, empty, rerr := m.resolveClaudeResume(proj.Cwd, e)
+			if rerr != nil {
+				return nil, rerr
 			}
-			e.Cwd = realCwd
+			e = resolved
 			// Issue #192: a session with no user/assistant message (named,
 			// never used) can't be resumed into a working pane. Start a
 			// fresh session instead; the reservation above still guards
 			// against a concurrent duplicate, and the bookkeeping below
 			// moves the label over and retires the empty row.
-			if sessions.TranscriptHasNoConversation(m.claudeProjectsDirOrDefault(), e.Cwd, e.SessionID) {
+			if empty {
 				emptySession = &e
 				opts.ResumeSessionID = ""
 			} else {

@@ -1233,6 +1233,10 @@ func (p *Pane) RecordEvent(e events.Event) {
 	if p.eventLog != nil {
 		p.eventLog.Append(e)
 	}
+	if e.Kind == events.KindSessionStart {
+		// A pane being woken holds queued input until the agent is up.
+		p.signalWakeReady()
+	}
 	var next proto.AgentState
 	switch e.Kind {
 	case events.KindUserPrompt, events.KindPreTool, events.KindPostTool,

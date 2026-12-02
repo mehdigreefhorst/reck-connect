@@ -89,11 +89,34 @@ func (p *Pane) StartedAt() time.Time {
 // is already closed, so when the child does die the pane still lands in
 // hibernated rather than looking like a crash.
 func (p *Pane) Hibernate(timeout time.Duration) error {
+	return p.hibernate(timeout, false)
+}
+
+// HibernateIfIdle is Hibernate with the safety checks done under the
+// pane lock, so nothing can slip in between "looks idle" and "stopped":
+// it refuses a pane whose agent is working or waiting on a permission
+// prompt, and a pane that is in the middle of being woken.
+func (p *Pane) HibernateIfIdle(timeout time.Duration) error {
+	return p.hibernate(timeout, true)
+}
+
+func (p *Pane) hibernate(timeout time.Duration, requireIdle bool) error {
 	p.mu.Lock()
 	if p.state != proto.PaneStateRunning || p.Cmd == nil || p.hibernating {
 		state := p.state
 		p.mu.Unlock()
 		return fmt.Errorf("cannot hibernate pane in state %q", state)
+	}
+	if requireIdle {
+		if p.wake.inFlight {
+			p.mu.Unlock()
+			return errors.New("cannot hibernate: pane is being woken")
+		}
+		if p.agentState == proto.AgentStateWorking || p.agentState == proto.AgentStateAttention {
+			agent := p.agentState
+			p.mu.Unlock()
+			return fmt.Errorf("cannot hibernate: agent is %q", agent)
+		}
 	}
 	p.hibernating = true
 	cmd, tty, exited := p.Cmd, p.Tty, p.exited

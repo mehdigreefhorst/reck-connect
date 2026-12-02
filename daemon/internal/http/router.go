@@ -1311,7 +1311,7 @@ func (s *Server) handlePaneInput(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if req.Submit {
 		payload += "\r"
 	}
-	if err := pane.Write([]byte(payload)); err != nil {
+	if err := s.Manager.DeliverInput(pane, []byte(payload)); err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
 	}

@@ -1,0 +1,269 @@
+package pty
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+// Hibernation, manager side: when to stop an idle Claude pane's process
+// and how to bring it back. The pane-level mechanics are in hibernate.go.
+
+// hibernateKillTimeout bounds how long HibernatePane waits for the child
+// to exit after it has been signalled.
+const hibernateKillTimeout = 10 * time.Second
+
+// wakeFlushTimeoutNanos is how long queued input waits for the agent's
+// session-start signal before it is delivered anyway (10 s). Atomic so
+// tests can shorten it while a flush goroutine from an earlier test is
+// still winding down.
+var wakeFlushTimeoutNanos atomic.Int64
+
+func init() { wakeFlushTimeoutNanos.Store(int64(10 * time.Second)) }
+
+func wakeFlushTimeout() time.Duration { return time.Duration(wakeFlushTimeoutNanos.Load()) }
+
+// resolveClaudeResume works out where and how a recorded Claude session
+// can be resumed: the cwd its transcript really lives under, and whether
+// the transcript holds no conversation (in which case the caller starts
+// a fresh session under the same id instead of `--resume`).
+func (m *Manager) resolveClaudeResume(projectRoot string, e sessions.Entry) (sessions.Entry, bool, error) {
+	realCwd, ok := m.resolveResumeCwd(projectRoot, e.Cwd, e.SessionID)
+	if !ok {
+		return e, false, fmt.Errorf("%w: session %s", ErrResumeWorktreeGone, shortSessionID(e.SessionID))
+	}
+	e.Cwd = realCwd
+	empty := sessions.TranscriptHasNoConversation(m.claudeProjectsDirOrDefault(), e.Cwd, e.SessionID)
+	return e, empty, nil
+}
+
+// HibernatePane stops an idle Claude pane's process and parks the pane.
+// It refuses non-Claude panes, and panes that are working, waiting on a
+// permission prompt, or being woken.
+func (m *Manager) HibernatePane(paneID string) error {
+	pane, ok := m.PaneByID(paneID)
+	if !ok {
+		return errors.New("pane not found")
+	}
+	if pane.Kind != proto.PaneKindClaude {
+		return fmt.Errorf("only claude panes hibernate, not %s", pane.Kind)
+	}
+	if err := pane.HibernateIfIdle(hibernateKillTimeout); err != nil {
+		return err
+	}
+	m.recomputeAggregate(pane.ProjectID)
+	return nil
+}
+
+// WakePane resumes a hibernated pane's session in a new process. It
+// returns once the process has been started (or failed to). Waking a
+// pane that is already running is a no-op; concurrent calls share one
+// wake.
+func (m *Manager) WakePane(paneID string) error {
+	pane, ok := m.PaneByID(paneID)
+	if !ok {
+		return errors.New("pane not found")
+	}
+	owner, done := pane.wakeBegin()
+	if owner {
+		m.runWake(pane)
+	}
+	if done == nil {
+		return nil
+	}
+	<-done
+	return pane.wakeErr()
+}
+
+// DeliverInput is the single entry point for input bound for a pane's
+// child. For a running pane it is Pane.Write. For a hibernated pane it
+// wakes the pane and holds the input until the agent is ready; terminal
+// chatter (focus reports, mouse reports, query replies) is dropped
+// instead, so looking at a sleeping pane does not wake it.
+func (m *Manager) DeliverInput(pane *Pane, data []byte) error {
+	switch pane.wakeEnqueue(data) {
+	case wakeStart:
+		go m.runWake(pane)
+		return nil
+	case wakeQueued, wakeDropped:
+		return nil
+	case wakeFull:
+		return ErrWakeQueueFull
+	}
+	err := pane.Write(data)
+	if errors.Is(err, ErrPaneHibernated) {
+		// Chatter that raced with the pane going to sleep.
+		return nil
+	}
+	return err
+}
+
+// runWake performs the restart phase and hands over to the flush phase.
+// The caller must own the wake (wakeEnqueue returned wakeStart, or
+// wakeBegin returned owner).
+func (m *Manager) runWake(pane *Pane) {
+	err := m.restartClaude(pane)
+	pane.wakeRestartDone(err)
+	if err != nil {
+		slog.Warn("wake pane failed", "pane", pane.ID, "project", pane.ProjectID, "err", err)
+		pane.FailWake("resume failed: " + err.Error())
+		m.recomputeAggregate(pane.ProjectID)
+		return
+	}
+	slog.Info("woke pane", "pane", pane.ID, "project", pane.ProjectID)
+	go m.flushWake(pane)
+}
+
+// flushWake delivers queued input once the agent has started, or after
+// the flush timeout if it never says so.
+func (m *Manager) flushWake(pane *Pane) {
+	pane.mu.Lock()
+	ready, exited := pane.wake.ready, pane.exited
+	pane.mu.Unlock()
+
+	timer := time.NewTimer(wakeFlushTimeout())
+	defer timer.Stop()
+	select {
+	case <-ready:
+	case <-timer.C:
+	case <-exited:
+		pane.wakeAbort()
+		return
+	}
+	for {
+		data, ok := pane.wakeTakeQueue()
+		if !ok {
+			return
+		}
+		if err := pane.Write(data); err != nil {
+			slog.Warn("wake pane: delivering queued input failed", "pane", pane.ID, "err", err)
+			pane.wakeAbort()
+			return
+		}
+	}
+}
+
+// restartClaude starts `claude --resume <session>` inside a hibernated
+// pane, with the cwd and launch extras the session last ran with.
+func (m *Manager) restartClaude(pane *Pane) error {
+	if pane.Kind != proto.PaneKindClaude {
+		return fmt.Errorf("only claude panes can be woken, not %s", pane.Kind)
+	}
+	if m.sessions == nil {
+		return errors.New("session index unavailable")
+	}
+	projectID := pane.ProjectID
+	m.mu.RLock()
+	proj, ok := m.projects[projectID]
+	m.mu.RUnlock()
+	if !ok {
+		return errors.New("project not found")
+	}
+	sid, _ := pane.CurrentSession()
+	if sid == "" {
+		return errors.New("pane has no session to resume")
+	}
+	entry, found, err := m.sessions.Get(projectID, sid)
+	if err != nil {
+		return fmt.Errorf("sessions lookup: %w", err)
+	}
+	if !found {
+		return fmt.Errorf("session %s is no longer in the index", shortSessionID(sid))
+	}
+	entry, empty, err := m.resolveClaudeResume(proj.Cwd, entry)
+	if err != nil {
+		return err
+	}
+	adapter, err := m.adapters.Lookup(proto.PaneKindClaude)
+	if err != nil {
+		return err
+	}
+
+	launch := m.recordedLaunchFor(projectID, proto.PaneKindClaude, &entry)
+	build := func(l *sessions.LaunchSpec) (agent.SpawnPlan, error) {
+		req := agent.SpawnRequest{
+			Project:          proj,
+			DefaultClaudeCmd: m.claudeCmd,
+			Sessions:         m.sessions,
+			Preamble:         m.buildPreambleCtx(proj),
+		}
+		if l != nil {
+			req.ExtraArgs = append([]string(nil), l.ExtraArgs...)
+			req.GlobalPreamble = l.GlobalPreamble
+		}
+		if empty {
+			req.FreshSession = &entry
+		} else {
+			req.ResumeSessionID = entry.SessionID
+			req.ResumeEntry = &entry
+		}
+		return adapter.BuildSpawn(req)
+	}
+	plan, err := build(launch)
+	if err != nil && !launch.IsEmpty() {
+		// Same fallback as the boot restore (issue #191): extras that no
+		// longer validate must not cost the user the session.
+		slog.Warn("wake pane: recorded launch extras rejected — retrying without them",
+			"pane", pane.ID, "err", err)
+		launch = &sessions.LaunchSpec{}
+		plan, err = build(launch)
+	}
+	if err != nil {
+		return err
+	}
+
+	undoSetAside := func() {}
+	if empty {
+		undo, serr := sessions.SetAsideTranscript(m.claudeProjectsDirOrDefault(), entry.Cwd, entry.SessionID)
+		if serr != nil {
+			return fmt.Errorf("set aside empty transcript: %w", serr)
+		}
+		undoSetAside = undo
+	}
+	cwd := plan.Cwd
+	if cwd == "" {
+		cwd = proj.Cwd
+	}
+	slog.Info("wake pane",
+		"pane", pane.ID,
+		"project", projectID,
+		"argv", redactArgv(plan.Argv),
+		"cwd", cwd)
+	if err := pane.Restart(plan.Argv, cwd, pane.launchEnvCopy()); err != nil {
+		undoSetAside()
+		return err
+	}
+
+	now := time.Now().UTC()
+	switch {
+	case plan.NewSessionID != "":
+		pane.setSession(plan.NewSessionID, plan.SessionName)
+		if uerr := m.sessions.Upsert(projectID, sessions.Entry{
+			Kind:         proto.PaneKindClaude,
+			SessionID:    plan.NewSessionID,
+			Name:         plan.SessionName,
+			Cwd:          cwd,
+			CreatedAt:    now,
+			LastActiveAt: now,
+			LastPaneID:   pane.ID,
+			WasLive:      true,
+			Launch:       launch,
+		}); uerr != nil {
+			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(plan.NewSessionID))
+		}
+	default:
+		entry.LastActiveAt = now
+		entry.LastPaneID = pane.ID
+		entry.WasLive = true
+		if uerr := m.sessions.Upsert(projectID, entry); uerr != nil {
+			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(entry.SessionID))
+		}
+	}
+	return nil
+}
