@@ -361,3 +361,24 @@ conversation) and returns it; repeated calls return the same pane.
 conversation; the next open starts a fresh one. Transcripts are kept.
 
 `GET /health` carries `machine`: `station`, or `local:<id>`.
+
+### Orchestrator channel
+
+`GET /ws/orchestrator` (websocket, same `reck-bearer.<token>` subprotocol
+as pane sockets). JSON messages discriminated by `type`:
+
+| Type | Direction | Meaning |
+|---|---|---|
+| `view` | daemon → satellite | Whole view state: `machine`, `pane_id`, `stoplight`, `placed`, `show`. Sent on connect and on every change |
+| `hello` | satellite → daemon | `machine`: the satellite's local daemon id, `""` if none |
+| `bridge_request` | daemon → satellite | `id`, `op`, `args`: run one operation on the local daemon |
+| `bridge_response` | satellite → daemon | `id`, `ok`, `result` or `error` |
+| `reports` | satellite → daemon | `reports`: chat reports from the local daemon |
+
+A `show` is acted on only when its `seq` exceeds the last one seen on the
+same connection; the first `view` of a connection sets the baseline, so a
+reconnect never replays an old show. The daemon pings every 10 s and drops
+a satellite that does not answer. Unknown message types are ignored.
+
+`POST /orchestrator/view/remove` with `{"chat_id"}` → `{}` takes a chat
+out of the placed set (the user closed its tab in the Orchestrate view).

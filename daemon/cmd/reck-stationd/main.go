@@ -564,10 +564,11 @@ func main() {
 	mgr.OnPaneEvent(chats.NewEventReporter(mgr, srv.Reports, chats.NewManagerLister(mgr, machine)))
 	if root, rerr := orchestratorRoot(mode); rerr != nil {
 		logger.Warn("orchestrator unavailable", "err", rerr)
-	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL}); cerr != nil {
+	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL, Machine: machine}); cerr != nil {
 		logger.Warn("orchestrator unavailable", "err", cerr)
 	} else {
 		srv.Orchestrator = ctl
+		startBackground(ctl.Run)
 	}
 
 	// Auto-restore orphaned panes from the previous daemon run (issue

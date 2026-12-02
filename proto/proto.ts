@@ -597,3 +597,60 @@ export interface OrchestratorOpenResponse {
   project_id: string;
   pane_id: string;
 }
+
+/** Daemon → satellite on /ws/orchestrator: the whole Orchestrate view state. */
+export interface OrchViewMessage {
+  type: "view";
+  /** The daemon's own machine id. */
+  machine: string;
+  /** The orchestrator pane; absent while none is running. */
+  pane_id?: string;
+  stoplight: Stoplight;
+  /** Chat ids the orchestrator put in the view. */
+  placed: string[];
+  /**
+   * Latest "show this chat" request. Act on it only when `seq` is higher
+   * than the last one seen on this connection; the first message of a
+   * connection sets that baseline.
+   */
+  show?: OrchShow;
+}
+
+export interface OrchShow {
+  chat_id: string;
+  seq: number;
+}
+
+/** Satellite → daemon: names the satellite's local daemon ("" if none). */
+export interface OrchHello {
+  type: "hello";
+  machine: string;
+}
+
+/** Daemon → satellite: run one operation against the local daemon. */
+export interface OrchBridgeRequest {
+  type: "bridge_request";
+  id: string;
+  op: string;
+  args?: unknown;
+}
+
+/** Satellite → daemon. */
+export interface OrchBridgeResponse {
+  type: "bridge_response";
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}
+
+/** Satellite → daemon: chat reports from the satellite's local daemon. */
+export interface OrchReports {
+  type: "reports";
+  reports: ChatReport[];
+}
+
+/** Body of POST /orchestrator/view/remove. */
+export interface OrchViewRemoveRequest {
+  chat_id: string;
+}

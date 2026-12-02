@@ -2,6 +2,8 @@
 // Keep in sync with proto.ts and proto.md.
 package proto
 
+import "encoding/json"
+
 type Stoplight string
 
 const (
@@ -43,7 +45,7 @@ const (
 	// free memory (or restored it without spawning at boot) and resumes
 	// it on the next user input.
 	PaneStateHibernated PaneState = "hibernated"
-	PaneStateExited  PaneState = "exited"
+	PaneStateExited     PaneState = "exited"
 )
 
 // AgentState is the canonical state of an AI-agent pane (e.g. Claude Code,
@@ -648,4 +650,68 @@ type OrchestratorOpenRequest struct {
 type OrchestratorOpenResponse struct {
 	ProjectID string `json:"project_id"`
 	PaneID    string `json:"pane_id"`
+}
+
+// Messages on the orchestrator channel, GET /ws/orchestrator. Every
+// message is a JSON object discriminated by "type".
+
+// OrchViewMessage (daemon → satellite, type "view") is the whole state of
+// the Orchestrate view: sent on connect and whenever it changes.
+type OrchViewMessage struct {
+	Type string `json:"type"`
+	// Machine is the daemon's own machine id.
+	Machine string `json:"machine"`
+	// PaneID is the orchestrator pane, "" while none is running.
+	PaneID    string    `json:"pane_id,omitempty"`
+	Stoplight Stoplight `json:"stoplight"`
+	// Placed are the chat ids the orchestrator put in the view.
+	Placed []string `json:"placed"`
+	// Show is the latest "show this chat" request. A satellite acts on it
+	// only when Seq is higher than the last one it saw on this
+	// connection; the first message of a connection sets that baseline.
+	Show *OrchShow `json:"show,omitempty"`
+}
+
+// OrchShow asks satellites to bring one chat in front of the user.
+type OrchShow struct {
+	ChatID string `json:"chat_id"`
+	Seq    uint64 `json:"seq"`
+}
+
+// OrchHello (satellite → daemon, type "hello") names the satellite's own
+// local daemon, "" when it has none. It makes that machine reachable
+// through this satellite.
+type OrchHello struct {
+	Type    string `json:"type"`
+	Machine string `json:"machine"`
+}
+
+// OrchBridgeRequest (daemon → satellite, type "bridge_request") asks the
+// satellite to run one operation against its local daemon.
+type OrchBridgeRequest struct {
+	Type string          `json:"type"`
+	ID   string          `json:"id"`
+	Op   string          `json:"op"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+// OrchBridgeResponse (satellite → daemon, type "bridge_response").
+type OrchBridgeResponse struct {
+	Type   string          `json:"type"`
+	ID     string          `json:"id"`
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// OrchReports (satellite → daemon, type "reports") relays chat reports
+// from the satellite's local daemon.
+type OrchReports struct {
+	Type    string       `json:"type"`
+	Reports []ChatReport `json:"reports"`
+}
+
+// OrchViewRemoveRequest is the body of POST /orchestrator/view/remove.
+type OrchViewRemoveRequest struct {
+	ChatID string `json:"chat_id"`
 }

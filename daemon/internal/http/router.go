@@ -186,6 +186,8 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/chats/reports", s.handleChatReports)
 	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
 	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
+	r.Post("/orchestrator/view/remove", s.handleOrchestratorViewRemove)
+	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
 	r.Post("/panes/{pane_id}/report-back", s.handlePaneReportBack)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like

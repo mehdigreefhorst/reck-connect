@@ -74,7 +74,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) newController(t *testing.T) *Controller {
 	t.Helper()
-	c, err := New(Config{Manager: e.mgr, Root: e.root, DaemonURL: "http://127.0.0.1:7315", HookCommand: "/opt/reck/reck-stationd"})
+	c, err := New(Config{Manager: e.mgr, Root: e.root, DaemonURL: "http://127.0.0.1:7315", HookCommand: "/opt/reck/reck-stationd", Machine: "station"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,5 +397,30 @@ func TestMachineID(t *testing.T) {
 	}
 	if c, _ := MachineID(false, t.TempDir()); c == a {
 		t.Fatal("two machines must get different ids")
+	}
+}
+
+func TestController_SnapshotFollowsPaneAndView(t *testing.T) {
+	e := newEnv(t)
+	snap := e.ctl.Snapshot()
+	if snap.Type != "view" || snap.Machine != "station" || snap.PaneID != "" || snap.Stoplight != proto.StoplightGray || snap.Placed == nil || len(snap.Placed) != 0 {
+		t.Fatalf("before the pane exists: %+v", snap)
+	}
+	pane, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ctl.View().Place("station|p1|s:abc")
+	snap = e.ctl.Snapshot()
+	if snap.PaneID != pane.ID || len(snap.Placed) != 1 {
+		t.Fatalf("with a pane: %+v", snap)
+	}
+	pane.SetStoplight(proto.StoplightOrange)
+	if got := e.ctl.Snapshot().Stoplight; got != proto.StoplightOrange {
+		t.Fatalf("stoplight = %q, want orange", got)
+	}
+	// The placed set survives a daemon restart.
+	if got := e.newController(t).View().Placed(); len(got) != 1 {
+		t.Fatalf("placed after restart: %v", got)
 	}
 }

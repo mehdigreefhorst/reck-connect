@@ -8,6 +8,8 @@ import (
 	"io"
 	nethttp "net/http"
 
+	"nhooyr.io/websocket"
+
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -62,5 +64,48 @@ func (s *Server) handleOrchestratorReset(w nethttp.ResponseWriter, r *nethttp.Re
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
 	}
+	writeJSON(w, map[string]any{})
+}
+
+// handleOrchestratorWS serves GET /ws/orchestrator: the channel a
+// satellite keeps open to follow the Orchestrate view and to lend the
+// daemon its reach to the other machine.
+func (s *Server) handleOrchestratorWS(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	if !originAllowed(r) {
+		nethttp.Error(w, "forbidden origin", nethttp.StatusForbidden)
+		return
+	}
+	// The origin was checked above and the bearer by the auth middleware,
+	// which requires the reck-bearer subprotocol on /ws/ paths; echo it.
+	accept := &websocket.AcceptOptions{InsecureSkipVerify: true}
+	if sp := WSSubprotocolFromRequest(r); sp != "" {
+		accept.Subprotocols = []string{sp}
+	}
+	conn, err := websocket.Accept(w, r, accept)
+	if err != nil {
+		return
+	}
+	_ = c.Peers().Serve(r.Context(), conn)
+}
+
+// handleOrchestratorViewRemove serves POST /orchestrator/view/remove.
+func (s *Server) handleOrchestratorViewRemove(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	var req proto.OrchViewRemoveRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if req.ChatID == "" {
+		nethttp.Error(w, "chat_id is required", nethttp.StatusBadRequest)
+		return
+	}
+	c.View().Remove(req.ChatID)
 	writeJSON(w, map[string]any{})
 }

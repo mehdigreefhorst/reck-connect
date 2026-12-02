@@ -5,6 +5,7 @@
 package orchestrator
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -33,6 +34,8 @@ type Config struct {
 	// HookCommand is the daemon executable that runs the pre-edit hook.
 	// Empty means this process's own executable.
 	HookCommand string
+	// Machine is this daemon's machine id, as it appears in chat ids.
+	Machine string
 }
 
 // Controller starts, finds and resets the orchestrator pane.
@@ -40,6 +43,8 @@ type Controller struct {
 	cfg    Config
 	folder string
 	token  string
+	view   *View
+	peers  *Peers
 	mu     sync.Mutex // serialises Ensure and Reset
 }
 
@@ -67,7 +72,56 @@ func New(cfg Config) (*Controller, error) {
 	if err := cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", folder, rolePrompt); err != nil {
 		return nil, err
 	}
-	return &Controller{cfg: cfg, folder: folder, token: token}, nil
+	view, err := NewView(filepath.Join(folder, "view.json"))
+	if err != nil {
+		return nil, fmt.Errorf("orchestrator: view state: %w", err)
+	}
+	c := &Controller{cfg: cfg, folder: folder, token: token, view: view}
+	c.peers = NewPeers(c.Snapshot)
+	view.OnChange(c.peers.Broadcast)
+	return c, nil
+}
+
+// View is what the orchestrator has placed in the Orchestrate view.
+func (c *Controller) View() *View { return c.view }
+
+// Peers are the satellites connected to the orchestrator channel.
+func (c *Controller) Peers() *Peers { return c.peers }
+
+// Snapshot is the current view message for satellites.
+func (c *Controller) Snapshot() proto.OrchViewMessage {
+	m := proto.OrchViewMessage{
+		Type:      "view",
+		Machine:   c.cfg.Machine,
+		Stoplight: proto.StoplightGray,
+		Placed:    c.view.Placed(),
+		Show:      c.view.LastShow(),
+	}
+	if p, ok := c.Pane(); ok {
+		m.PaneID = p.ID
+		m.Stoplight = p.Info().Stoplight
+	}
+	return m
+}
+
+// stoplightRefresh is how often connected satellites are checked against
+// the pane's stoplight, which has no change notification of its own.
+const stoplightRefresh = time.Second
+
+// Run keeps connected satellites current until ctx ends.
+func (c *Controller) Run(ctx context.Context) {
+	tick := time.NewTicker(stoplightRefresh)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if c.peers.Count() > 0 {
+				c.peers.Broadcast()
+			}
+		}
+	}
 }
 
 // Folder is the orchestrator's working directory.
@@ -129,6 +183,7 @@ func (c *Controller) removeDead() {
 func (c *Controller) Ensure(cols, rows int) (*pty.Pane, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer c.peers.Broadcast()
 	if p, ok := c.Pane(); ok {
 		return p, nil
 	}
@@ -160,6 +215,7 @@ func (c *Controller) Ensure(cols, rows int) (*pty.Pane, error) {
 func (c *Controller) Reset() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer c.peers.Broadcast()
 	for _, p := range c.cfg.Manager.PanesInProject(ProjectID) {
 		if err := c.cfg.Manager.DeletePane(ProjectID, p.ID); err != nil {
 			return fmt.Errorf("orchestrator: close pane: %w", err)
