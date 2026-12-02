@@ -305,3 +305,20 @@ Derived from PTY output activity:
 - `red` — best-effort; trailing `?`/`>`/`:` + stable for > 2s. May be unimplemented in step 1 if unreliable.
 
 Project-level stoplight (in `/projects` rows): max severity across panes, ordering `red > orange > green > gray`. Zero panes → `gray`.
+
+## Chats
+
+`GET /chats?project_id=&state=running,asleep,closed&awake=1` → `ChatsListResponse`.
+
+A chat is a Claude or Codex conversation: a running pane, a sleeping
+(hibernated) pane, or a closed Claude session that can be resumed. Shell
+panes are not chats, and the hidden orchestrator project is never listed.
+
+| Field | Meaning |
+|---|---|
+| `id` | `<machine>|<project_id>|s:<session_id>` for Claude (stable across restarts), `…|p:<pane_id>` for Codex |
+| `machine` | `station`, or `local:<id>` for a satellite's local daemon |
+| `state` | `running`, `asleep`, `closed` |
+| `awake` | Shown in the Orchestrate view. With hibernation on: a Claude chat that is not asleep. Otherwise, and always for Codex: active within the hibernate threshold |
+| `last_active_at` | RFC3339; latest transcript write, user input, or start |
+| `archived` | The chat's project is archived |

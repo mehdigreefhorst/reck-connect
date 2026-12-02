@@ -79,6 +79,9 @@ func ApplyTimeouts(srv *nethttp.Server) {
 // Server is the composed HTTP + WS surface.
 type Server struct {
 	Manager   *pty.Manager
+	// Machine names this daemon in chat ids: "station", or "local:<id>"
+	// for a satellite's local daemon. Empty means "station".
+	Machine string
 	WS        *ws.Handler
 	StartedAt time.Time
 	Version   string
@@ -169,6 +172,9 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/projects/{id}/sessions/{session_id}/transcript", s.handleTranscript)
 	r.Post("/projects/{id}/sessions/dismiss", s.handleDismissSessions)
 	r.Get("/restore-candidates", s.handleRestoreCandidates)
+	// Chats: every Claude/Codex conversation on this daemon, live,
+	// sleeping or closed. See chats.go.
+	r.Get("/chats", s.handleChats)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the

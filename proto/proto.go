@@ -252,6 +252,9 @@ type Pane struct {
 	// ignore it. The full history lives in the usage SQLite store; this is
 	// only the live glance value.
 	Usage *PaneUsage `json:"usage,omitempty"`
+	// ReportBack is whether this chat reports to the orchestrator when a
+	// turn finishes, fails or needs the user. Always false for shell panes.
+	ReportBack bool `json:"report_back"`
 }
 
 // PaneUsage is the live usage glance for a pane. All fields are optional:
@@ -535,3 +538,40 @@ const (
 	DictationEventError   = "error"
 	DictationEventDebug   = "debug"
 )
+
+// ChatState is where a chat is in its life, as the orchestrator sees it.
+type ChatState string
+
+const (
+	ChatStateRunning ChatState = "running"
+	ChatStateAsleep  ChatState = "asleep" // pane hibernated
+	ChatStateClosed  ChatState = "closed" // no pane; a resumable Claude session
+)
+
+// Chat is one Claude or Codex conversation on a daemon: a live or
+// sleeping pane, or a closed Claude session. Shell panes are not chats.
+//
+// ID is stable across daemon restarts for Claude chats
+// ("<machine>|<project_id>|s:<session_id>"); Codex chats, which have no
+// resumable session id here, use "<machine>|<project_id>|p:<pane_id>".
+type Chat struct {
+	ID           string     `json:"id"`
+	Machine      string     `json:"machine"`
+	ProjectID    string     `json:"project_id"`
+	ProjectName  string     `json:"project_name"`
+	Archived     bool       `json:"archived,omitempty"`
+	Name         string     `json:"name"`
+	Kind         PaneKind   `json:"kind"`
+	State        ChatState  `json:"state"`
+	AgentState   AgentState `json:"agent_state,omitempty"`
+	Awake        bool       `json:"awake,omitempty"`
+	LastActiveAt string     `json:"last_active_at"` // RFC3339
+	PaneID       string     `json:"pane_id,omitempty"`
+	SessionID    string     `json:"session_id,omitempty"`
+	ReportBack   bool       `json:"report_back,omitempty"`
+}
+
+// ChatsListResponse is the body of GET /chats.
+type ChatsListResponse struct {
+	Chats []Chat `json:"chats"`
+}

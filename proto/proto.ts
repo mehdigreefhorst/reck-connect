@@ -215,6 +215,11 @@ export interface Pane {
    * the latest value. Additive on the wire — old clients ignore it.
    */
   usage?: PaneUsage;
+  /**
+   * Whether this chat reports to the orchestrator when a turn finishes,
+   * fails or needs the user. Always false for shell panes.
+   */
+  report_back: boolean;
 }
 
 /**
@@ -487,4 +492,38 @@ export interface DictationProvidersResponse {
 export interface DictationStreamEvent {
   kind: "ready" | "partial" | "final" | "error" | "debug";
   text?: string;
+}
+
+/** Where a chat is in its life, as the orchestrator sees it. */
+export type ChatState = "running" | "asleep" | "closed";
+
+/**
+ * One Claude or Codex conversation on a daemon: a live or sleeping pane,
+ * or a closed Claude session. Shell panes are not chats.
+ *
+ * `id` is stable across daemon restarts for Claude chats
+ * (`<machine>|<project_id>|s:<session_id>`); Codex chats use
+ * `<machine>|<project_id>|p:<pane_id>`.
+ */
+export interface Chat {
+  id: string;
+  machine: string;
+  project_id: string;
+  project_name: string;
+  archived?: boolean;
+  name: string;
+  kind: PaneKind;
+  state: ChatState;
+  agent_state?: AgentState;
+  awake?: boolean;
+  /** RFC3339 */
+  last_active_at: string;
+  pane_id?: string;
+  session_id?: string;
+  report_back?: boolean;
+}
+
+/** Body of GET /chats. */
+export interface ChatsListResponse {
+  chats: Chat[];
 }

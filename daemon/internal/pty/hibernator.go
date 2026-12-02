@@ -125,3 +125,7 @@ func (m *Manager) lastActivity(p *Pane) time.Time {
 	}
 	return latest
 }
+
+// LastActivity is the latest moment a pane was demonstrably in use. See
+// lastActivity. Exported for the chat list, which orders and filters by it.
+func (m *Manager) LastActivity(p *Pane) time.Time { return m.lastActivity(p) }
