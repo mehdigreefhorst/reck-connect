@@ -945,6 +945,33 @@ describe("reconcile keepEnded", () => {
     expect(tabs.t2.sessionId).toBe("sess-b");
   });
 
+  // Issue #196: `/resume` or `/clear` inside a pane changes its session id.
+  // The tab must follow its own pane, not end and reappear as a new tab.
+  it("follows a live pane whose session id changed, in place", () => {
+    const out = reconcile(
+      savedTwo(),
+      { station: [mkClaude("p_old1", "sess-switched"), mkClaude("p_old2", "sess-b")] },
+      { keepEnded: "all" },
+    );
+    const tabs = byId(out);
+    expect(allTabs(out).map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(tabs.t1.ended).toBeUndefined();
+    expect(tabs.t1.paneId).toBe("p_old1");
+    expect(tabs.t1.sessionId).toBe("sess-switched");
+    expect(tabs.t2.sessionId).toBe("sess-b");
+  });
+
+  it("does not adopt a pane that another tab already owns by session id", () => {
+    // t1's old pane id now runs sess-b, which t2 is bound to: t2 wins the
+    // pane, t1 ends. Two tabs must never share one pane.
+    const out = reconcile(savedTwo(), { station: [mkClaude("p_old1", "sess-b")] }, { keepEnded: "all" });
+    const tabs = byId(out);
+    expect(tabs.t2.paneId).toBe("p_old1");
+    expect(tabs.t2.ended).toBeUndefined();
+    expect(tabs.t1.ended).toBe(true);
+    expect(tabs.t1.sessionId).toBe("sess-a");
+  });
+
   it("keeps a layout whose every tab ended instead of returning null", () => {
     const out = reconcile(savedTwo(), { station: [] }, { keepEnded: "all" });
     expect(allTabs(out).map((t) => t.ended)).toEqual([true, true]);
@@ -982,7 +1009,12 @@ describe("reconcile keepEnded", () => {
   it("does not let an ended tab's stale pane id hide a live pane", () => {
     // Pane ids are regenerated per spawn, but a stale id must never count
     // as "covered" in the append-uncovered pass.
-    const saved = leafWithTab(tab("p_x", "claude", "station", "old", "t1", undefined, "sess-gone"), "leaf");
+    // The tab is already ended. A tab that is not ended and whose own pane
+    // is still live follows that pane instead (issue #196, tested above).
+    const saved = leafWithTab(
+      { ...tab("p_x", "claude", "station", "old", "t1", undefined, "sess-gone"), ended: true },
+      "leaf",
+    );
     const out = reconcile(saved, { station: [mkClaude("p_x", "sess-new")] }, { keepEnded: "all" });
     const tabs = allTabs(out);
     expect(tabs).toHaveLength(2);

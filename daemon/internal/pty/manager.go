@@ -1138,7 +1138,7 @@ func (m *Manager) SetPaneDisplayName(projectID string, paneID string, displayNam
 	if pane.ProjectID != projectID {
 		return errors.New("pane not in project")
 	}
-	identity := pane.SessionID
+	identity, _ := pane.CurrentSession()
 	if identity == "" {
 		identity = pane.SlotID
 	}
@@ -1153,12 +1153,12 @@ func (m *Manager) SetPaneDisplayName(projectID string, paneID string, displayNam
 	// made earlier (issue #174). nil when the transcript isn't readable
 	// yet; ProjectDetail captures it on the first successful read.
 	var baseline *string
-	if displayName != "" && pane.Kind == proto.PaneKindClaude && pane.SessionID != "" && autoNames != nil {
+	if displayName != "" && pane.Kind == proto.PaneKindClaude && identity != "" && autoNames != nil {
 		cwd := projCwd
 		if e, found, gerr := store.Get(projectID, identity); gerr == nil && found {
 			cwd = transcriptCwd(e, projCwd)
 		}
-		if title, ok := autoNames.LookupOK(paneID, projectID, cwd, pane.SessionID); ok {
+		if title, ok := autoNames.LookupOK(paneID, projectID, cwd, identity); ok {
 			baseline = &title
 		}
 	}
@@ -1682,8 +1682,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		now := time.Now().UTC()
 		switch {
 		case plan.ResumedSessionID != "" && resumeEntry != nil:
-			pane.SessionID = resumeEntry.SessionID
-			pane.SessionName = resumeEntry.Name
+			pane.setSession(resumeEntry.SessionID, resumeEntry.Name)
 			resumeEntry.LastActiveAt = now
 			resumeEntry.LastPaneID = pane.ID
 			resumeEntry.WasLive = true
@@ -1692,8 +1691,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				slog.Warn("sessions: upsert on resume failed", "err", err, "project", projectID, "session", shortSessionID(resumeEntry.SessionID))
 			}
 		case plan.NewSessionID != "":
-			pane.SessionID = plan.NewSessionID
-			pane.SessionName = plan.SessionName
+			pane.setSession(plan.NewSessionID, plan.SessionName)
 			if err := m.sessions.Upsert(projectID, sessions.Entry{
 				Kind:         proto.PaneKindClaude,
 				SessionID:    plan.NewSessionID,
@@ -1712,9 +1710,10 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 					"project", projectID, "session", shortSessionID(plan.NewSessionID))
 			}
 		}
-		sid := pane.SessionID
 		pid := pane.ID
 		pane.OnExit(func(string) {
+			// Read the id at exit: the pane may have switched session.
+			sid, _ := pane.CurrentSession()
 			if err := m.sessions.Touch(projectID, sid, pid, time.Now().UTC()); err != nil {
 				slog.Warn("sessions: touch on exit failed", "err", err, "project", projectID, "session", shortSessionID(sid))
 			}
@@ -1895,7 +1894,7 @@ func (m *Manager) isSessionLiveLocked(sessionID string) bool {
 		return false
 	}
 	for _, p := range m.byID {
-		if p.Kind == proto.PaneKindClaude && p.SessionID == sessionID {
+		if id, _ := p.CurrentSession(); p.Kind == proto.PaneKindClaude && id == sessionID {
 			return true
 		}
 	}
@@ -1915,7 +1914,7 @@ func (m *Manager) DeletePane(projectID, paneID string) error {
 	}
 	// Identity = SessionID for Claude, SlotID for shell. SetLive
 	// matches on either via entryMatches — whichever is non-empty wins.
-	identity := pane.SessionID
+	identity, _ := pane.CurrentSession()
 	if identity == "" {
 		identity = pane.SlotID
 	}
@@ -2437,7 +2436,7 @@ func (m *Manager) RunLivenessTicker(ctx context.Context, interval time.Duration)
 				if !p.IsStarted() {
 					continue
 				}
-				identity := p.SessionID
+				identity, _ := p.CurrentSession()
 				if identity == "" {
 					identity = p.SlotID
 				}

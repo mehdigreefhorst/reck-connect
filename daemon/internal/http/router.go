@@ -1106,9 +1106,14 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 	}
 	var envelope struct {
 		ProjectID string `json:"project_id"`
-		// SessionID is codex's thread UUID, present on its SessionStart
-		// payload. Ignored for every other agent and event.
+		// SessionID is the agent's own session id: codex's thread UUID on
+		// its SessionStart payload, and Claude Code's session id on every
+		// hook payload.
 		SessionID string `json:"session_id"`
+		// Source and Cwd come from Claude Code's SessionStart payload.
+		// Source is startup | resume | clear | compact.
+		Source string `json:"source"`
+		Cwd    string `json:"cwd"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		// json.Valid passed above so a structural decode failure
@@ -1144,6 +1149,17 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 	// now rather than reconstructed later.
 	if agent == "codex" && kind == events.KindSessionStart && envelope.SessionID != "" {
 		s.Manager.RecordCodexThread(pane.ID, envelope.SessionID)
+	}
+	// Follow an in-pane session switch (issue #196): `/resume` or `/clear`
+	// moves the Claude process to another session id. "startup" is left
+	// out on purpose — the pane's own startup reports the id it was
+	// launched with, and a nested `claude` run from the pane's shell
+	// inherits the hook env and must not rebind the pane to its session.
+	if agent == "claude-code" && kind == events.KindSessionStart && envelope.SessionID != "" {
+		switch envelope.Source {
+		case "resume", "clear", "compact":
+			s.Manager.RecordClaudeSession(pane.ID, envelope.SessionID, envelope.Cwd)
+		}
 	}
 	slog.Info("agent-event",
 		"pane", pane.ID,
