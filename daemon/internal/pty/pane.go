@@ -183,6 +183,9 @@ type Pane struct {
 	hibernating bool
 	readDone    chan struct{}
 	lastInputAt time.Time
+	// unsubmitted: text typed since the last submit; see UnsubmittedInputAt.
+	unsubmitted   bool
+	unsubmittedAt time.Time
 	startedAt   time.Time
 	launchEnv   []string
 
@@ -810,6 +813,7 @@ func (p *Pane) Write(data []byte) error {
 	hibernated := p.state == proto.PaneStateHibernated
 	if !hibernated && tty != nil {
 		p.lastInputAt = time.Now()
+		p.noteInputLocked(data, p.lastInputAt)
 	}
 	p.mu.Unlock()
 	if hibernated {

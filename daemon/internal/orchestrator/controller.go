@@ -42,14 +42,15 @@ type Config struct {
 
 // Controller starts, finds and resets the orchestrator pane.
 type Controller struct {
-	cfg    Config
-	folder string
-	token  string
-	view   *View
-	peers  *Peers
-	tools  *Tools
-	mcp    http.Handler
-	mu     sync.Mutex // serialises Ensure and Reset
+	cfg      Config
+	folder   string
+	token    string
+	view     *View
+	peers    *Peers
+	tools    *Tools
+	mcp      http.Handler
+	reporter *Reporter
+	mu       sync.Mutex // serialises Ensure and Reset
 }
 
 // New registers the hidden project and loads the credential. It starts no
@@ -89,7 +90,42 @@ func New(cfg Config) (*Controller, error) {
 		Remote: c.remoteBackends,
 	}
 	c.mcp = NewMCPHandler(c.tools, c.Token)
+	c.reporter = NewReporter(ReporterConfig{
+		Target: func() (ReportTarget, bool) {
+			p, ok := c.Pane()
+			if !ok {
+				return nil, false
+			}
+			return p, true
+		},
+		Deliver: func(b []byte) error {
+			p, ok := c.Pane()
+			if !ok {
+				return errors.New("no orchestrator pane")
+			}
+			return cfg.Manager.DeliverInput(p, b)
+		},
+		Now:       time.Now,
+		AfterFunc: func(d time.Duration, fn func()) func() { t := time.AfterFunc(d, fn); return func() { t.Stop() } },
+		Pause:     time.Sleep,
+	})
+	// Reports from the other machine arrive through its satellite.
+	c.peers.OnReports(func(_ string, reports []proto.ChatReport) {
+		for _, r := range reports {
+			c.Report(r)
+		}
+	})
 	return c, nil
+}
+
+// Report hands a chat's report to the orchestrator pane. It is delivered
+// in a batch, when the pane can take it.
+func (c *Controller) Report(rep proto.ChatReport) { c.reporter.Add(rep) }
+
+// SetReportTiming changes how long reports are batched and how often held
+// ones are retried.
+func (c *Controller) SetReportTiming(batch, recheck time.Duration) {
+	c.reporter.SetTiming(batch, recheck)
 }
 
 // MCPHandler serves the tools to the orchestrator pane. It checks the

@@ -568,6 +568,7 @@ func main() {
 		logger.Warn("orchestrator unavailable", "err", cerr)
 	} else {
 		srv.Orchestrator = ctl
+		srv.Reports.Subscribe(ctl.Report)
 		startBackground(ctl.Run)
 	}
 
