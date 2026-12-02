@@ -1,0 +1,172 @@
+// The orchestrator runs on one daemon and must also reach the chats on
+// the other. The two daemons cannot reach each other, but this satellite
+// talks to both: the home daemon asks it, over the orchestrator channel,
+// to run one of a fixed list of operations against the other daemon, and
+// it relays that daemon's chat reports back.
+
+import { HttpError, type ApiClient } from "@client-core/api/client";
+import {
+  ORCH_BRIDGE_OPS,
+  type ChatReport,
+  type ChatState,
+  type OrchBridgeOp,
+  type OrchBridgeRequest,
+  type OrchBridgeResponse,
+} from "@proto/proto";
+
+export type BridgeApi = Pick<
+  ApiClient,
+  | "listChats"
+  | "searchChats"
+  | "readChat"
+  | "listProjects"
+  | "openChat"
+  | "resumeChat"
+  | "deletePane"
+  | "sendChat"
+  | "setPaneReportBack"
+  | "unarchiveProject"
+>;
+
+class InvalidArgs extends Error {}
+
+type Args = Record<string, unknown>;
+
+function str(a: Args, key: string): string {
+  const v = a[key];
+  if (typeof v !== "string" || v.length === 0) throw new InvalidArgs(key);
+  return v;
+}
+function optStr(a: Args, key: string): string | undefined {
+  const v = a[key];
+  if (v === undefined || v === null || v === "") return undefined;
+  if (typeof v !== "string") throw new InvalidArgs(key);
+  return v;
+}
+function num(a: Args, key: string): number {
+  const v = a[key];
+  if (typeof v !== "number" || !Number.isFinite(v)) throw new InvalidArgs(key);
+  return v;
+}
+function bool(a: Args, key: string): boolean {
+  const v = a[key];
+  if (typeof v !== "boolean") throw new InvalidArgs(key);
+  return v;
+}
+const CHAT_STATES: ReadonlySet<string> = new Set<ChatState>(["running", "asleep", "closed"]);
+function states(a: Args): ChatState[] | undefined {
+  const v = a.states;
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || !v.every((s) => typeof s === "string" && CHAT_STATES.has(s))) {
+    throw new InvalidArgs("states");
+  }
+  return v as ChatState[];
+}
+
+// One entry per operation the daemon may ask for. Nothing outside this
+// table can be run, whatever the request says.
+const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> } = {
+  "chats.list": (api, a) =>
+    api.listChats({ projectId: optStr(a, "project_id"), states: states(a), awake: a.awake_only === true }),
+  "chats.search": (api, a) => api.searchChats(str(a, "q"), { limit: num(a, "limit") }),
+  "chats.read": (api, a) => api.readChat(str(a, "chat_id"), num(a, "messages")),
+  "projects.list": (api) => api.listProjects(),
+  "pane.create": (api, a) => api.openChat(str(a, "project_id")),
+  "pane.resume": (api, a) => api.resumeChat(str(a, "chat_id")),
+  "pane.close": async (api, a) => {
+    await api.deletePane(str(a, "project_id"), str(a, "pane_id"));
+    return {};
+  },
+  "pane.input": (api, a) => api.sendChat(str(a, "chat_id"), str(a, "text")),
+  "pane.report_back": async (api, a) => {
+    await api.setPaneReportBack(str(a, "pane_id"), bool(a, "report_back"));
+    return {};
+  },
+  "project.unarchive": async (api, a) => {
+    await api.unarchiveProject(str(a, "project_id"));
+    return {};
+  },
+};
+
+const ALLOWED: ReadonlySet<string> = new Set(ORCH_BRIDGE_OPS);
+
+function errorText(e: unknown): string {
+  // A daemon refusal carries the sentence the orchestrator should read.
+  if (e instanceof HttpError && e.body.trim() !== "") return e.body.trim();
+  return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Run one bridge request against the other daemon. `other` is null when
+ * this satellite has no second daemon enabled.
+ */
+export async function handleBridge(
+  req: OrchBridgeRequest,
+  other: BridgeApi | null,
+): Promise<OrchBridgeResponse> {
+  const fail = (error: string): OrchBridgeResponse => ({
+    type: "bridge_response",
+    id: req.id,
+    ok: false,
+    error,
+  });
+  if (!ALLOWED.has(req.op)) return fail("operation not allowed");
+  if (!other) return fail("machine not connected");
+  const args = req.args;
+  if (args === null || typeof args !== "object" || Array.isArray(args)) {
+    return fail("invalid arguments");
+  }
+  try {
+    const result = await OPS[req.op as OrchBridgeOp](other, args as Args);
+    return { type: "bridge_response", id: req.id, ok: true, result };
+  } catch (e) {
+    if (e instanceof InvalidArgs) return fail("invalid arguments");
+    return fail(errorText(e));
+  }
+}
+
+/**
+ * Forwards the other daemon's chat reports to the home daemon, each once.
+ * Reports that already existed when the satellite started are not sent.
+ */
+export class ReportRelay {
+  private epoch: string | null = null;
+  private cursor = 0;
+  private busy = false;
+
+  constructor(
+    private readonly other: Pick<ApiClient, "chatReports">,
+    /** Returns false when the reports could not be handed over. */
+    private readonly send: (reports: ChatReport[]) => boolean,
+  ) {}
+
+  async tick(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      let res = await this.other.chatReports(this.cursor);
+      if (this.epoch === null) {
+        // First contact: everything listed is old news.
+        this.epoch = res.epoch;
+        this.cursor = maxSeq(res.reports, this.cursor);
+        return;
+      }
+      if (res.epoch !== this.epoch) {
+        // The daemon restarted: its numbering began again.
+        this.epoch = res.epoch;
+        this.cursor = 0;
+        res = await this.other.chatReports(0);
+      }
+      if (res.reports.length === 0) return;
+      if (this.send(res.reports)) this.cursor = maxSeq(res.reports, this.cursor);
+    } catch {
+      // The daemon did not answer; the next tick asks again from the same place.
+    } finally {
+      this.busy = false;
+    }
+  }
+}
+
+function maxSeq(reports: ChatReport[], floor: number): number {
+  return reports.reduce((m, r) => Math.max(m, r.seq), floor);
+}

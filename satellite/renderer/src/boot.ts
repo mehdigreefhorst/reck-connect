@@ -144,6 +144,7 @@ import {
 } from "./config";
 import { OrchestrateController } from "./orchestrate/controller";
 import { OrchChannel } from "./orchestrate/channel";
+import { handleBridge, ReportRelay } from "./orchestrate/bridge";
 import { chatsToPanes } from "./orchestrate/pane-sleep-feed";
 import { ORCH_LEAF_LEFT } from "./orchestrate/tree";
 import { ORCHESTRATOR_PROJECT_ID } from "./orchestrate/view-model";
@@ -3651,16 +3652,19 @@ export async function boot(splash?: StartupSplashController) {
     protocols: () => apiForHost(primaryHost).wsSubprotocols(),
     machine: () => (orchHasLocalPeer ? (localMachine ?? "") : ""),
     onView: (view, first) => orch?.onView(view, first),
-    onBridge: async (req) => ({
-      type: "bridge_response",
-      id: req.id,
-      ok: false,
-      error: "machine not connected",
-    }),
+    // The home daemon reaches this Mac's local daemon through here. With
+    // no second daemon enabled every request is answered "not connected".
+    onBridge: (req) => handleBridge(req, orchHasLocalPeer ? apiForHost("local") : null),
   });
+  // The local daemon's chats report to the orchestrator too; this
+  // satellite carries their reports across.
+  const reportRelay = orchHasLocalPeer
+    ? new ReportRelay(apiForHost("local"), (reports) => orchChannel.sendReports(reports))
+    : null;
   void learnLocalMachine().finally(() => orchChannel.start());
   window.setInterval(() => {
     void learnLocalMachine();
+    void reportRelay?.tick();
     if (!orchOpen()) return;
     void apiForHost(primaryHost)
       .getProject(ORCHESTRATOR_PROJECT_ID, { autoSpawn: false })

@@ -1,0 +1,177 @@
+import { describe, it, expect, vi } from "vitest";
+import { HttpError } from "@client-core/api/client";
+import { ORCH_BRIDGE_OPS, type ChatReport, type OrchBridgeOp } from "@proto/proto";
+import { handleBridge, ReportRelay, type BridgeApi } from "./bridge";
+
+function fakeApi() {
+  return {
+    listChats: vi.fn(async () => ({ chats: [] })),
+    searchChats: vi.fn(async () => ({ hits: [], truncated: false })),
+    readChat: vi.fn(async () => ({ chat: {}, messages: [] })),
+    listProjects: vi.fn(async () => ({ projects: [] })),
+    openChat: vi.fn(async () => ({ pane_id: "pp" })),
+    resumeChat: vi.fn(async () => ({ pane_id: "pr" })),
+    deletePane: vi.fn(async () => ({ ok: true })),
+    sendChat: vi.fn(async () => ({ queued: true })),
+    setPaneReportBack: vi.fn(async () => ({ report_back: false })),
+    unarchiveProject: vi.fn(async () => ({ archived: false })),
+  };
+}
+const req = (op: string, args?: unknown) => ({ type: "bridge_request" as const, id: "1", op, args });
+const CHAT = "local:mbp|notes|s:abc";
+
+// Each operation: the arguments the daemon sends, the client call they
+// become, and what goes back.
+const CASES: Record<OrchBridgeOp, { args: unknown; call: [keyof ReturnType<typeof fakeApi>, unknown[]]; result: unknown }> = {
+  "chats.list": { args: { project_id: "notes", states: ["closed"], awake_only: true }, call: ["listChats", [{ projectId: "notes", states: ["closed"], awake: true }]], result: { chats: [] } },
+  "chats.search": { args: { q: "escape", limit: 20 }, call: ["searchChats", ["escape", { limit: 20 }]], result: { hits: [], truncated: false } },
+  "chats.read": { args: { chat_id: CHAT, messages: 5 }, call: ["readChat", [CHAT, 5]], result: { chat: {}, messages: [] } },
+  "projects.list": { args: {}, call: ["listProjects", []], result: { projects: [] } },
+  "pane.create": { args: { project_id: "notes" }, call: ["openChat", ["notes"]], result: { pane_id: "pp" } },
+  "pane.resume": { args: { chat_id: CHAT }, call: ["resumeChat", [CHAT]], result: { pane_id: "pr" } },
+  "pane.close": { args: { project_id: "notes", pane_id: "p1" }, call: ["deletePane", ["notes", "p1"]], result: {} },
+  "pane.input": { args: { chat_id: CHAT, text: "hello" }, call: ["sendChat", [CHAT, "hello"]], result: { queued: true } },
+  "pane.report_back": { args: { pane_id: "p1", report_back: false }, call: ["setPaneReportBack", ["p1", false]], result: {} },
+  "project.unarchive": { args: { project_id: "notes" }, call: ["unarchiveProject", ["notes"]], result: {} },
+};
+
+describe("handleBridge", () => {
+  it("covers exactly the operations the daemon may ask for", () => {
+    expect(Object.keys(CASES).sort()).toEqual([...ORCH_BRIDGE_OPS].sort());
+  });
+
+  it.each(ORCH_BRIDGE_OPS)("%s maps to the right client call", async (op) => {
+    const api = fakeApi();
+    const c = CASES[op];
+    const res = await handleBridge(req(op, c.args), api as unknown as BridgeApi);
+    expect(res).toEqual({ type: "bridge_response", id: "1", ok: true, result: c.result });
+    expect(api[c.call[0]]).toHaveBeenCalledWith(...c.call[1]);
+    const others = Object.entries(api).filter(([name]) => name !== c.call[0]);
+    for (const [, fn] of others) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("refuses an operation outside the list", async () => {
+    const api = fakeApi();
+    for (const op of ["pane.delete_everything", "", "__proto__", "toString", "chats.list "]) {
+      const res = await handleBridge(req(op, {}), api as unknown as BridgeApi);
+      expect(res).toEqual({ type: "bridge_response", id: "1", ok: false, error: "operation not allowed" });
+    }
+    for (const fn of Object.values(api)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the other daemon is not enabled", async () => {
+    const res = await handleBridge(req("chats.list", {}), null);
+    expect(res).toEqual({ type: "bridge_response", id: "1", ok: false, error: "machine not connected" });
+  });
+
+  it("refuses arguments of the wrong shape without calling the daemon", async () => {
+    const api = fakeApi();
+    const bad: [string, unknown][] = [
+      ["pane.input", { chat_id: CHAT }],
+      ["pane.input", { chat_id: 7, text: "x" }],
+      ["pane.close", { project_id: "notes" }],
+      ["pane.report_back", { pane_id: "p1", report_back: "no" }],
+      ["chats.read", { chat_id: CHAT, messages: "many" }],
+      ["chats.list", { states: "closed" }],
+      ["pane.create", null],
+      ["project.unarchive", "notes"],
+    ];
+    for (const [op, args] of bad) {
+      const res = await handleBridge(req(op, args), api as unknown as BridgeApi);
+      expect(res).toMatchObject({ ok: false, error: "invalid arguments" });
+    }
+    for (const fn of Object.values(api)) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("turns a daemon refusal into ok:false with the daemon's own words", async () => {
+    const api = fakeApi();
+    api.sendChat.mockRejectedValue(new HttpError(409, "Conflict", "That chat is waiting on a question or permission prompt.\n"));
+    const res = await handleBridge(req("pane.input", { chat_id: CHAT, text: "x" }), api as unknown as BridgeApi);
+    expect(res).toEqual({ type: "bridge_response", id: "1", ok: false, error: "That chat is waiting on a question or permission prompt." });
+  });
+
+  it("turns any other failure into ok:false with its message", async () => {
+    const api = fakeApi();
+    api.listChats.mockRejectedValue(new TypeError("Failed to fetch"));
+    const res = await handleBridge(req("chats.list", {}), api as unknown as BridgeApi);
+    expect(res).toMatchObject({ ok: false, error: "Failed to fetch" });
+  });
+});
+
+describe("ReportRelay", () => {
+  const rep = (seq: number): ChatReport => ({ seq, chat_id: "c" + seq, project: "P", chat_name: "n", outcome: "finished", last: "", at: "" });
+  function setup(epoch = "e1") {
+    const state = { epoch, reports: [] as ChatReport[], fail: false, connected: true };
+    const sent: ChatReport[][] = [];
+    const api = {
+      chatReports: vi.fn(async (after: number) => {
+        if (state.fail) throw new Error("down");
+        return { epoch: state.epoch, reports: state.reports.filter((r) => r.seq > after) };
+      }),
+    };
+    const relay = new ReportRelay(api, (r) => {
+      if (!state.connected) return false;
+      sent.push(r);
+      return true;
+    });
+    return { state, sent, api, relay };
+  }
+
+  it("starts from the newest report, not from 0", async () => {
+    const s = setup();
+    s.state.reports = [rep(1), rep(2)];
+    await s.relay.tick();
+    expect(s.sent).toEqual([]);
+    s.state.reports.push(rep(3));
+    await s.relay.tick();
+    expect(s.sent).toEqual([[rep(3)]]);
+  });
+
+  it("forwards new reports once and advances its cursor", async () => {
+    const s = setup();
+    await s.relay.tick();
+    s.state.reports = [rep(1), rep(2)];
+    await s.relay.tick();
+    await s.relay.tick();
+    expect(s.sent).toEqual([[rep(1), rep(2)]]);
+    expect(s.api.chatReports).toHaveBeenLastCalledWith(2);
+  });
+
+  it("after a failed poll, retries from the same cursor", async () => {
+    const s = setup();
+    await s.relay.tick();
+    s.state.reports = [rep(1)];
+    s.state.fail = true;
+    await s.relay.tick();
+    s.state.fail = false;
+    await s.relay.tick();
+    expect(s.sent).toEqual([[rep(1)]]);
+  });
+
+  it("keeps reports it could not send, and sends them later", async () => {
+    const s = setup();
+    await s.relay.tick();
+    s.state.reports = [rep(1)];
+    s.state.connected = false;
+    await s.relay.tick();
+    s.state.connected = true;
+    await s.relay.tick();
+    expect(s.sent).toEqual([[rep(1)]]);
+  });
+
+  it("starts over when the daemon restarted", async () => {
+    const s = setup();
+    s.state.reports = [rep(1), rep(2), rep(3)];
+    await s.relay.tick();
+    s.state.epoch = "e2";
+    s.state.reports = [rep(1)];
+    await s.relay.tick();
+    expect(s.sent).toEqual([[rep(1)]]);
+  });
+
+  it("does not overlap ticks", async () => {
+    const s = setup();
+    await Promise.all([s.relay.tick(), s.relay.tick()]);
+    expect(s.api.chatReports).toHaveBeenCalledTimes(1);
+  });
+});
