@@ -1,0 +1,10 @@
+{"type":"user","timestamp":"2026-12-03T09:00:00Z","message":{"role":"user","content":"old prompt"}}
+{"type":"assistant","timestamp":"2026-12-03T09:00:05Z","message":{"id":"m0","model":"claude-old","role":"assistant","content":[{"type":"tool_use","id":"t0","name":"Edit","input":{}}],"stop_reason":"tool_use"}}
+{"type":"assistant","timestamp":"2026-12-03T09:00:06Z","message":{"id":"m0b","model":"claude-old","role":"assistant","content":[{"type":"text","text":"old answer that should not count"}],"stop_reason":"end_turn"}}
+{"type":"summary","summary":"bookkeeping"}
+{"type":"user","timestamp":"2026-12-03T10:00:00Z","message":{"role":"user","content":"new prompt"}}
+{"type":"assistant","timestamp":"2026-12-03T10:00:01Z","message":{"id":"m1","model":"claude-opus-x","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}],"stop_reason":"tool_use"}}
+{"type":"user","timestamp":"2026-12-03T10:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}
+{"type":"assistant","timestamp":"2026-12-03T10:00:03Z","message":{"id":"m2","model":"claude-opus-x","role":"assistant","content":[{"type":"tool_use","id":"t2","name":"Write","input":{}},{"type":"tool_use","id":"t3","name":"Read","input":{}}],"stop_reason":"tool_use"}}
+{"type":"assistant","isSidechain":true,"timestamp":"2026-12-03T10:00:04Z","message":{"id":"ms","model":"claude-sub","role":"assistant","content":[{"type":"tool_use","id":"t9","name":"Edit","input":{}}]}}
+{"type":"assistant","timestamp":"2026-12-03T10:00:05Z","message":{"id":"m3","model":"claude-sonnet-y","role":"assistant","content":[{"type":"text","text":"Done: 12345"}],"stop_reason":"end_turn"}}

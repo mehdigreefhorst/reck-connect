@@ -130,6 +130,7 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 		if err != nil {
 			return false, err
 		}
+		pane.MarkOrchestratorTurn(time.Now())
 		return working, nil
 	}
 }

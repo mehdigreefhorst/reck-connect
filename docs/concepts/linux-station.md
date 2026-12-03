@@ -57,10 +57,11 @@ a daemon restart. Skip the whole backend with `RECK_SKIP_CLIPBOARD=1`.
 
 A Raspberry Pi has little RAM and each Claude pane is a 170–380 MB process.
 With *Sleep idle Claude chats* switched on in Settings (it is off by
-default), the daemon hibernates Claude panes that have been idle for 75
-minutes and restores them asleep after a restart, so only the panes you are
-using hold a process. See [Pane hibernation](../operations.md#pane-hibernation)
-for the rules and the `--hibernate-after` flag.
+default), the daemon keeps at least 25% of memory free (10% on a Mac) by putting the
+longest-idle Claude chats to sleep when room runs short, optionally caps
+the memory all chats may use together, and restores chats asleep after a
+restart. See [Pane hibernation](../operations.md#pane-hibernation) for the
+rules and the floor and budget settings.
 
 ## Won't work on the Linux station
 

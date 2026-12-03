@@ -7,7 +7,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Page } from "@playwright/test";
-import type { Chat, OrchViewMessage, Pane, Project } from "../../proto/proto";
+import type { Chat, ChatSummary, OrchViewMessage, Pane, Project } from "../../proto/proto";
 
 export interface Recorded {
   method: string;
@@ -21,8 +21,8 @@ export interface MockDaemonOptions {
   chats: Chat[];
   /** Hold the answer to POST /orchestrator/open this long (a cold start). */
   openDelayMs?: number;
-  /** Answer the report-back toggle with an error. */
-  refuseReportBack?: boolean;
+  /** Stored summaries by chat id, newest first. */
+  summaries?: Record<string, ChatSummary[]>;
 }
 
 export interface MockDaemon {
@@ -56,6 +56,9 @@ function panesOf(chats: Chat[], projectId: string): Pane[] {
 
 export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaemon> {
   let chats = opts.chats;
+  const summaries: Record<string, ChatSummary[]> = { ...(opts.summaries ?? {}) };
+  // Chats asked to summarise now: the next read finishes the summary.
+  const writing = new Set<string>();
   const requests: Recorded[] = [];
   const unhandled: Recorded[] = [];
   const channelMessages: unknown[] = [];
@@ -77,6 +80,30 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     // The satellite pushes its saved local project list; the mock keeps its own.
     if (method === "PUT" && p === "/projects") return { projects: opts.projects };
     if (method === "GET" && p === "/chats/reports") return { epoch: "e2e", reports: [] };
+    // The app names the chat by chat id, session or pane.
+    const summaryChat = (chat?: string | null, session?: string | null, pane?: string | null): string =>
+      chat ||
+      chats.find((c) => (session && c.session_id === session) || (!session && pane && c.pane_id === pane))?.id ||
+      "";
+    if (method === "GET" && p === "/chats/summaries") {
+      const q = url.searchParams;
+      const id = summaryChat(q.get("chat"), q.get("session"), q.get("pane"));
+      const before = url.searchParams.get("before");
+      const limit = Number(url.searchParams.get("limit") ?? 20);
+      const wasWriting = writing.delete(id);
+      if (wasWriting) {
+        const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+        summaries[id] = [{ at, trigger: "now", kind: "summary", text: "Fresh summary." }, ...(summaries[id] ?? [])];
+      }
+      const all = summaries[id] ?? [];
+      const page = (before ? all.filter((s) => s.at < before) : all).slice(0, limit);
+      return { summaries: page, writing: false };
+    }
+    if (method === "POST" && p === "/chats/summaries/now") {
+      const b = (body ?? {}) as { chat_id?: string; session_id?: string; pane_id?: string };
+      writing.add(summaryChat(b.chat_id, b.session_id, b.pane_id));
+      return { started: true };
+    }
     if (method === "GET" && p === "/chats") {
       const states = url.searchParams.get("state")?.split(",") ?? url.searchParams.getAll("states");
       const wanted = states.flatMap((s) => s.split(",")).filter(Boolean);
@@ -90,9 +117,6 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       const id = (body as { chat_id?: string } | null)?.chat_id;
       view = { ...view, placed: view.placed.filter((c) => c !== id) };
       return {};
-    }
-    if (method === "POST" && /^\/panes\/[^/]+\/report-back$/.test(p)) {
-      return opts.refuseReportBack ? undefined : body;
     }
     const m = /^\/projects\/([^/]+)(\/.*)?$/.exec(p);
     if (m) {
@@ -250,6 +274,11 @@ export async function installApp(
           mount: group({ status: async () => ({ state: "unmounted" }), onStatus: noop }),
           tailscale: group({ status: async () => ({ state: "unknown" }) }),
           paths: group({ localMountPoint: async () => "/tmp/reck" }),
+          // Tests open Preferences by calling window.__openPreferences().
+          onMenuPreferences: (cb: () => void) => {
+            w.__openPreferences = cb;
+            return () => {};
+          },
         } as Record<string, unknown>,
         { get: (t, k: string) => (k in t ? t[k] : k.startsWith("on") ? noop : group({})) },
       );
@@ -272,7 +301,6 @@ export const mockChat = (machine: string, projectId: string, n: string, over: Pa
   last_active_at: new Date().toISOString(),
   pane_id: "p_" + n,
   session_id: n,
-  report_back: true,
   awake: true,
   ...over,
 });

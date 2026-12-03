@@ -80,7 +80,7 @@ func TestMCP_AuthAndToolList(t *testing.T) {
 	}
 	sort.Strings(names)
 	want := []string{"close_chat", "list_chats", "list_projects", "open_chat", "place_chat", "read_chat", "remove_chat",
-		"resume_chat", "search_chats", "send_message", "set_report_back", "show_chat", "unarchive_project"}
+		"resume_chat", "search_chats", "send_message", "show_chat", "unarchive_project"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools:\n got %v\nwant %v", names, want)
 	}
@@ -120,9 +120,9 @@ func TestMCP_ToolErrorIsReadable(t *testing.T) {
 
 func TestMCP_CallWithArguments(t *testing.T) {
 	e, url := newMCP(t)
-	_, resp := rpc(t, url, testOrchToken, "tools/call", map[string]any{"name": "set_report_back",
-		"arguments": map[string]any{"chat": "station|web|s:s-escape-fix", "on": false}})
-	if text, isErr := toolText(t, resp); isErr || !strings.Contains(text, "off") {
+	_, resp := rpc(t, url, testOrchToken, "tools/call", map[string]any{"name": "send_message",
+		"arguments": map[string]any{"chat": "station|web|s:s-escape-fix", "text": "hi"}})
+	if text, isErr := toolText(t, resp); isErr {
 		t.Fatalf("got %q isError=%v", text, isErr)
 	}
 	_, resp = rpc(t, url, testOrchToken, "tools/call", map[string]any{"name": "list_chats",
@@ -130,7 +130,7 @@ func TestMCP_CallWithArguments(t *testing.T) {
 	if text, _ := toolText(t, resp); !strings.Contains(text, "old-work") || strings.Contains(text, "escape-fix") {
 		t.Fatalf("list_chats arguments not applied: %q", text)
 	}
-	if e.station.calls[0] != "report-back pane-escape-fix false" {
+	if e.station.calls[0] != `send station|web|s:s-escape-fix "hi"` {
 		t.Fatalf("calls: %v", e.station.calls)
 	}
 }

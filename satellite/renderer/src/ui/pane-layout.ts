@@ -14,15 +14,14 @@ import {
   iconMic,
   iconSleep,
   iconNewConversation,
-  iconReportBack,
   iconKeepAwake,
+  iconSummaries,
 } from "./icons";
 import {
   ensureHistoryButton,
   ensureKeepAwakeButton,
+  ensureSummariesButton,
   setKeepAwakeButtonActive,
-  ensureReportBackButton,
-  setReportBackButtonActive,
 } from "./paneControls";
 import type { PaneSleepInfo } from "../layout/pane-sleep";
 import { ensureDictationFab } from "../transcription/micOverlay";
@@ -231,11 +230,11 @@ export interface PaneLayoutCallbacks {
    */
   onKeepAwakeToggle?: (paneId: string, next: boolean) => void;
   /**
-   * The user flipped a chat's "report to orchestrator" toggle. When
-   * present, the toggle is mounted on Claude and Codex panes, except the
-   * orchestrator's own. `next` is the value the user wants.
+   * The summaries corner button of a Claude tab — live, sleeping or
+   * ended — was clicked. `anchor` is the pane's wrapper, where the panel
+   * mounts. Optional: no button without it.
    */
-  onReportBackToggle?: (paneId: string, next: boolean) => void;
+  onSummariesToggle?: (tab: Tab, anchor: HTMLElement) => void;
 }
 
 /**
@@ -753,6 +752,7 @@ export class PaneLayout {
           e.stopPropagation();
           this.cb.onResumeEndedTab?.(t.id);
         });
+        this.mountSummariesButton(wrapper, t);
         view.termsEl.appendChild(wrapper);
         view.terminals.set(t.id, { kind: "placeholder", reason: "ended", tab: t, wrapper });
         continue;
@@ -861,18 +861,7 @@ export class PaneLayout {
         });
         setKeepAwakeButtonActive(wrapper, this.cb.getPaneSleep?.(t.paneId)?.keepAwake ?? false);
       }
-      // Report-back toggle — every Claude and Codex chat except the
-      // orchestrator itself. Unknown counts as on, the daemon's default.
-      if (this.cb.onReportBackToggle && t.kind !== "shell" && !t.pinned) {
-        ensureReportBackButton(wrapper, {
-          icon: iconReportBack,
-          onToggle: () => {
-            const current = this.cb.getPaneSleep?.(t.paneId)?.reportBack ?? true;
-            this.cb.onReportBackToggle?.(t.paneId, !current);
-          },
-        });
-        setReportBackButtonActive(wrapper, this.cb.getPaneSleep?.(t.paneId)?.reportBack ?? true);
-      }
+      this.mountSummariesButton(wrapper, t);
       // Voice-dictation mic (issue #67) — Claude panes only: the floating
       // draggable button anchored to the pane's bottom-left (the chosen
       // design), not the top-right stack. Focuses the pane, then toggles
@@ -1021,6 +1010,16 @@ export class PaneLayout {
    * terminal. "ended" wins: an ended tab's paneId is stale, so its
    * detached-ness is meaningless.
    */
+  private mountSummariesButton(wrapper: HTMLElement, t: Tab): void {
+    if (!this.cb.onSummariesToggle || t.kind !== "claude") return;
+    // The button's own click stops propagation, so it never resumes an
+    // ended tab or wakes a sleeping one.
+    ensureSummariesButton(wrapper, {
+      icon: iconSummaries,
+      onToggle: () => this.cb.onSummariesToggle?.(t, wrapper),
+    });
+  }
+
   private placeholderReasonFor(t: Tab): PlaceholderReason | null {
     if (t.ended) return "ended";
     if (this.detachedPanes.has(t.paneId)) return "detached";
@@ -1062,7 +1061,6 @@ export class PaneLayout {
       const entry = view.terminals.get(t.id);
       if (entry?.kind === "terminal") {
         setKeepAwakeButtonActive(entry.wrapper, sleep?.keepAwake ?? false);
-        setReportBackButtonActive(entry.wrapper, sleep?.reportBack ?? true);
       }
       const dotEl = document.createElement("span");
       const sl = this.cb.getStoplight(t.paneId);

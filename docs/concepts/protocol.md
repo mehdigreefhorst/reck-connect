@@ -33,10 +33,11 @@ Base URL: `http://<station-host>:7315`
 | GET | `/chats/search` | Find chats by name or content (`?q=`, `?limit=`) | Required |
 | GET | `/chats/read` | Latest messages of a chat, plus its terminal tail (`?chat_id=`, `?messages=`) | Required |
 | GET | `/chats/reports` | Chat reports after a sequence number (`?after=`); `epoch` changes when the daemon restarts | Required |
+| GET | `/chats/summaries` | A chat's summaries, newest first (`?chat=`, `?before=`, `?limit=`), and whether one is being written | Required |
+| POST | `/chats/summaries/now` | Have an open Claude chat write a summary now; 409 while one is being written | Required |
 | POST | `/chats/send` | Type a message into a chat and submit it; wakes a sleeping chat | Required |
 | POST | `/chats/open` | Start a new Claude chat in a project | Required |
 | POST | `/chats/resume` | Bring a closed chat back | Required |
-| POST | `/panes/:pane_id/report-back` | Turn a chat's report-back on or off | Required |
 | POST | `/orchestrator/open` | Start (or find) the orchestrator pane | Required |
 | POST | `/orchestrator/reset` | Start a new orchestrator conversation | Required |
 | POST | `/orchestrator/view/remove` | Take a placed chat out of the Orchestrate view | Required |

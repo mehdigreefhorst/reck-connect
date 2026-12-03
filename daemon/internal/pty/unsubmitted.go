@@ -18,6 +18,9 @@ type inputScan struct {
 	// inPaste: a bracketed paste has begun and not ended. It can span
 	// writes, and a newline inside it is part of the text, not a submit.
 	inPaste bool
+	// submitted: this chunk submitted typed text (Enter outside a paste
+	// with text pending). Not carried between writes.
+	submitted bool
 }
 
 // scanUnsubmitted folds one chunk of input into the scan state. Enter
@@ -26,6 +29,7 @@ type inputScan struct {
 // anything printable is. Inside a bracketed paste everything is text.
 func scanUnsubmitted(st inputScan, data []byte) (out inputScan, typed bool) {
 	out = st
+	out.submitted = false
 	for i := 0; i < len(data); i++ {
 		b := data[i]
 		if out.inPaste {
@@ -45,7 +49,12 @@ func scanUnsubmitted(st inputScan, data []byte) (out inputScan, typed bool) {
 			i += len(pasteOpen) - 1
 		case b == 0x1b:
 			i = skipEscape(data, i)
-		case b == '\r' || b == '\n' || b == 0x03 || b == 0x15:
+		case b == '\r' || b == '\n':
+			if out.pending {
+				out.submitted = true
+			}
+			out.pending = false
+		case b == 0x03 || b == 0x15:
 			out.pending = false
 		case b >= 0x20 && b != 0x7f:
 			out.pending, typed = true, true
@@ -96,6 +105,9 @@ func (p *Pane) noteInputLocked(data []byte, now time.Time) {
 	p.unsubmitted, p.inPaste = st.pending, st.inPaste
 	if typed && st.pending {
 		p.unsubmittedAt = now
+	}
+	if st.submitted {
+		p.noteSubmitLocked(now)
 	}
 }
 

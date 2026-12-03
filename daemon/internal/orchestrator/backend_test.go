@@ -70,12 +70,6 @@ func TestLocalBackend_CreateSendResumeClose(t *testing.T) {
 	}
 	waitOutput(t, pane, "hello chat")
 
-	if err := b.SetReportBack(ctx, paneID, false); err != nil {
-		t.Fatal(err)
-	}
-	if e.mgr.PaneReportBack(pane) {
-		t.Fatal("report-back not switched off")
-	}
 	if projects, err := b.ListProjects(ctx); err != nil || len(projects) != 1 || projects[0].ID != "p1" {
 		t.Fatalf("projects: %+v %v", projects, err)
 	}
@@ -181,10 +175,6 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 		t.Fatalf("%v %v", queued, err)
 	}
 	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi"}`)
-	if err := b.SetReportBack(ctx, "pp", false); err != nil {
-		t.Fatal(err)
-	}
-	expect("pane.report_back", `{"pane_id":"pp","report_back":false}`)
 	if err := b.UnarchiveProject(ctx, "n"); err != nil {
 		t.Fatal(err)
 	}

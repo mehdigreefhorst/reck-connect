@@ -217,8 +217,13 @@ func flatten(s string) string {
 // FormatReport is the one line the orchestrator reads for a report.
 func FormatReport(rep proto.ChatReport) string {
 	line := fmt.Sprintf("[reck report] %s / %s: %s", flatten(rep.Project), flatten(rep.ChatName), flatten(rep.Outcome))
-	if last := flatten(rep.Last); last != "" {
-		line += fmt.Sprintf(" — %q", last)
+	if text := flatten(rep.Summary); text != "" {
+		switch rep.SummaryKind {
+		case "reply", "excerpt":
+			line += fmt.Sprintf(" — last reply: %q", text)
+		default:
+			line += fmt.Sprintf(" — %q", text)
+		}
 	}
 	return line
 }

@@ -519,6 +519,8 @@ contextBridge.exposeInMainWorld("reckAPI", {
   onMenuUpdateToken: (cb: () => void) => ipcRenderer.on("menu:update-token", cb),
   onMenuClaudeLaunch: (cb: () => void) => ipcRenderer.on("menu:claude-launch", cb),
   onMenuPreferences: (cb: () => void) => ipcRenderer.on("menu:preferences", cb),
+  /** Esc in the main window, forwarded by the main process. */
+  onEscapeKey: (cb: () => void) => ipcRenderer.on("key:escape", cb),
   // an earlier release: detached pane popouts. The main window calls
   // `detachPane` to spawn a parent-less BrowserWindow for a paneId;
   // either window can call `reattachPane` to fold the pane back into

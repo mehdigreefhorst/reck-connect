@@ -133,7 +133,7 @@ describe("OrchChannel", () => {
   it("sends reports only while connected", () => {
     const { ch } = make();
     ch.start();
-    const r = [{ seq: 1, chat_id: "c", project: "P", chat_name: "n", outcome: "finished" as const, last: "", at: "" }];
+    const r = [{ seq: 1, chat_id: "c", project: "P", chat_name: "n", outcome: "finished" as const, summary: "", at: "" }];
     expect(ch.sendReports(r)).toBe(false);
     last().open();
     expect(ch.sendReports(r)).toBe(true);

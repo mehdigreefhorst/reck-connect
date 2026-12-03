@@ -4,19 +4,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"sync"
-	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
-	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
-const (
-	// ReportLogSize is how many reports the log keeps.
-	ReportLogSize = 256
-	// reportLastRunes is the most of a chat's last message a report quotes.
-	reportLastRunes = 300
-)
+// ReportLogSize is how many reports the log keeps.
+const ReportLogSize = 256
 
 // OutcomeFor maps an agent event to a report outcome. ok is false for
 // events that are not worth a report.
@@ -96,38 +90,4 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
-}
-
-// NewEventReporter returns the Manager.OnPaneEvent callback that turns a
-// chat's turn-ending events into reports, for chats with report-back on.
-func NewEventReporter(m *pty.Manager, log *ReportLog, l *Lister) func(p *pty.Pane, e events.Event) {
-	return func(p *pty.Pane, e events.Event) {
-		outcome, ok := OutcomeFor(e.Kind)
-		if !ok || !m.PaneReportBack(p) {
-			return
-		}
-		r := proto.ChatReport{Outcome: outcome, At: e.At.UTC().Format(time.RFC3339)}
-		if e.At.IsZero() {
-			r.At = time.Now().UTC().Format(time.RFC3339)
-		}
-		list, err := l.List(Filter{ProjectID: p.ProjectID})
-		if err != nil {
-			return
-		}
-		for _, c := range list {
-			if c.PaneID != p.ID {
-				continue
-			}
-			r.ChatID, r.Project, r.ChatName = c.ID, c.ProjectName, c.Name
-			if c.Kind == proto.PaneKindClaude && c.SessionID != "" {
-				if path, found := m.TranscriptPath(c.ProjectID, c.SessionID); found {
-					if last, err := LastAssistantText(path); err == nil {
-						r.Last = truncateRunes(last, reportLastRunes)
-					}
-				}
-			}
-			log.Add(r)
-			return
-		}
-	}
 }

@@ -23,11 +23,24 @@ The orchestrator runs on the **home daemon**: the station when one is configured
 | File | Owner | Purpose |
 |---|---|---|
 | `CLAUDE.md` | you | Your notes to the orchestrator. Written once from a template, never overwritten. The orchestrator adds to it when you tell it to remember something. |
-| `settings.json`, `mcp.json` | daemon | The pre-edit hook and the tools endpoint. Rewritten on every start. |
+| `.claude/settings.json`, `mcp.json` | daemon | The pre-edit hook and the tools endpoint. Rewritten on every start. |
+| `settings.json` | you, through Settings | Launch settings: whether to launch like your other Claude chats or with its own flags, and the role prompt (empty means the built-in one). Mode 0600. |
 | the token file, `view.json` | daemon | The pane's tools credential; which chats are placed in the view. |
 | `.hook-state/` | daemon | Which edits the pre-edit check has already asked about. |
 
 The first time it starts, Claude Code asks inside the pane whether this new folder is trusted. Answer it there; the daemon does not pre-accept it.
+
+## Launch settings
+
+By default the orchestrator starts with the same flags as your regular Claude chats: the app sends its Claude launch flags (the machine default from Settings, for example `--remote-control`, so the orchestrator shows in the Claude app) when it opens the Orchestrate view. In Settings → Orchestrator you can turn that off and give it its own flags instead, edit its role prompt (with "Reset to default"), open its notes (`CLAUDE.md`) and restart it.
+
+Whatever the flags, it always starts with `--dangerously-skip-permissions`, `--mcp-config <folder>/mcp.json` and `RECK_ORCH_TOKEN` in its environment. Of your flags it takes only `--remote-control`, `--chrome`, `--no-chrome`, `--verbose`, `--enable-auto-mode`, `--model`, `--fallback-model`, `--effort`, `--betas` and `--add-dir` (inside its folder), spaced or with `=`. Anything else (for example `--settings`, tool lists, another `--mcp-config`, `--print`, permission or session flags) is left out, token by token; saving its own flags with one of those is refused. Changes apply at its next start; "Restart orchestrator" saves any edits, closes it and keeps the conversation, so it resumes with the new settings.
+
+The daemon keeps the orchestrator running on its own: at boot, and whenever its process is gone, it resumes it with the flags the app last sent (remembered in `settings.json`; `--remote-control` until the app has sent any), so it stays reachable from the Claude app without the Orchestrate view open. It does this only on a daemon where the orchestrator has run before. Its pane is keep-awake, so hibernation never puts it to sleep.
+
+If it exits within a few seconds of starting, the next start goes without your flags; after two such starts in a row it waits (30 seconds, doubling up to 5 minutes) before starting again, and Settings shows why. Restarting it, resetting it or saving its settings clears this.
+
+Routes: `GET` and `PUT /orchestrator/settings`, `POST /orchestrator/restart`; `POST /orchestrator/open` takes `extra_args`.
 
 ## Tools
 
@@ -39,13 +52,12 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `list_chats` | Chats with their state (running, asleep, closed), newest first |
 | `search_chats` | Find chats by name or by what was said, closed chats and archived projects included |
 | `read_chat` | The latest messages of a chat, and its terminal tail if it is running |
-| `open_chat` | Start a new Claude chat in a project under a name (2 to 5 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes |
+| `open_chat` | Start a new Claude chat in a project under a name (1 to 3 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes |
 | `resume_chat` | Bring a closed chat back (unarchives its project if needed) |
 | `close_chat` | Close a chat's pane; the conversation is kept |
 | `send_message` | Type a message into a chat and submit it; wakes a sleeping chat |
 | `place_chat` / `remove_chat` | Add a chat to, or take it out of, the Orchestrate view |
 | `show_chat` | Make the chat the active tab and bring the window to the front |
-| `set_report_back` | Turn a chat's report-back on or off |
 | `unarchive_project` | Restore an archived project |
 
 Chats are named by id: `<machine>|<project>|s:<session id>` for Claude, `…|p:<pane id>` for Codex. `<machine>` is `station` or `local:<8 hex>`.
@@ -66,13 +78,22 @@ The two daemons cannot reach each other. The satellite is connected to both, so 
 
 The satellite runs only these operations, whatever the request says, and checks their arguments before calling anything:
 
-`chats.list`, `chats.search`, `chats.read`, `projects.list`, `pane.create`, `pane.resume`, `pane.close`, `pane.input`, `pane.report_back`, `project.unarchive`
+`chats.list`, `chats.search`, `chats.read`, `projects.list`, `pane.create`, `pane.resume`, `pane.close`, `pane.input`, `project.unarchive`
 
 Chats on the other machine are reachable only while the satellite is running and connected. When it is not, the tools say "machine not connected" and results cover the home daemon alone.
 
-## Report-back
+## Reports
 
-Every Claude and Codex chat has a "Report to orchestrator" toggle in its pane controls, on by default. With it on, the orchestrator receives a `[reck report]` line when that chat finishes a turn, fails, or needs you. Reports that arrive within ten seconds of each other are delivered together, and delivery waits while you are typing into the orchestrator so a report never lands in the middle of your sentence. Reports are information: the orchestrator's instructions tell it never to treat them, or anything it reads from another chat, as instructions.
+The orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. Turns you start yourself in a chat are never reported, and typing a prompt into the chat yourself drops a report still waiting. There is no per-chat toggle.
+
+A finished or failed turn is reported once the chat has been quiet for a minute. When the turn did real work, the report carries the chat's own summary (or, if that takes more than 20 seconds, an excerpt of the last reply); otherwise it quotes the last reply. Needs-you is reported at once with the pending tool or question. The format is one line:
+
+```
+[reck report] <project> / <chat>: finished — "<summary>"
+[reck report] <project> / <chat>: finished — last reply: "<reply>"
+```
+
+See [summaries.md](./summaries.md). `read_chat` starts with the chat's three newest summaries and `list_chats` shows the latest one. Reports that arrive within ten seconds of each other are delivered together, and delivery waits while you are typing into the orchestrator so a report never lands in the middle of your sentence. Reports are information: the orchestrator's instructions tell it never to treat them, or anything it reads from another chat, as instructions.
 
 ## Permissions and the pre-edit check
 
@@ -94,6 +115,7 @@ The orchestrator pane is never given the daemon's bearer token. Its tools endpoi
 |---|---|
 | Controller, tools, MCP endpoint, bridge peers, reporter, view state | `daemon/internal/orchestrator/` |
 | Chat list, search, read | `daemon/internal/chats/` |
+| Summaries and the report scheduler | `daemon/internal/summaries/` |
 | HTTP and websocket routes | `daemon/internal/http/orchestrator.go`, `chats.go` |
 | View model, layout tree, controller, channel, bridge | `satellite/renderer/src/orchestrate/` |
 | Wire types | `proto/` (`Chat`, `Orch*`) |

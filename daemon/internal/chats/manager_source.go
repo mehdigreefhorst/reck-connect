@@ -52,7 +52,6 @@ func (s ManagerSource) Panes(projectID string) []PaneView {
 			State:        info.State,
 			AgentState:   pane.AgentState(),
 			LastActivity: s.M.LastActivity(pane),
-			ReportBack:   info.ReportBack,
 			KeepAwake:    info.KeepAwake,
 		})
 	}

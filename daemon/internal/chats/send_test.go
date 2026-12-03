@@ -126,6 +126,24 @@ func TestSend_TypesAndSubmits(t *testing.T) {
 	}
 }
 
+func TestSend_MarksOrchestratorTurn(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	agentTakesSubmits(t, p)
+	before := time.Now()
+	if _, err := chats.Send(e.mgr, e.lister, id, "do the thing", chats.SendOptions{}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	o, at := p.TurnOrigin()
+	if o != pty.OriginOrchestrator {
+		t.Fatalf("origin = %v, want OriginOrchestrator", o)
+	}
+	if at.Before(before) {
+		t.Fatalf("origin time %v before Send %v", at, before)
+	}
+}
+
 func TestSend_QueuedWhenWorking(t *testing.T) {
 	e := newSendEnv(t)
 	p, id := e.pane(t, proto.PaneKindClaude)

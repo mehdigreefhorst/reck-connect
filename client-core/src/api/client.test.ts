@@ -712,6 +712,15 @@ describe("ApiClient", () => {
       expect(res.enabled).toBe(true);
     });
 
+    it("changes only the hibernation fields given", async () => {
+      const calls = capture({ enabled: true, available: true, after_seconds: 4500, floor_percent: 30, budget_mb: 0 });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).updateHibernationSettings({ floor_percent: 30 });
+      expect(calls[0].url).toBe("http://x:7315/settings/hibernation");
+      expect(calls[0].init?.method).toBe("PUT");
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ floor_percent: 30 });
+      expect(res.floor_percent).toBe(30);
+    });
+
     it("wakes a pane with a POST and no body", async () => {
       const calls = capture(null, 204);
       await new ApiClient({ baseUrl: "http://x:7315" }).wakePane("p 1", "p_1");
@@ -808,12 +817,28 @@ describe("ApiClient", () => {
       expect(res).toEqual({ epoch: "e", reports: [] });
     });
 
-    it("sets a pane's report-back", async () => {
-      const calls = capture();
-      await client().setPaneReportBack("p 1", false);
-      expect(calls[0].url).toBe("http://x:7315/panes/p%201/report-back");
-      expect(calls[0].init?.method).toBe("POST");
-      expect(bodyOf(calls[0])).toEqual({ report_back: false });
+    it("lists a chat's summaries and asks for one now", async () => {
+      const calls = capture({ summaries: [], writing: false });
+      await client().getChatSummaries(CHAT);
+      await client().getChatSummaries(CHAT, { before: "2026-12-03T10:00:00Z", limit: 5 });
+      expect(calls[0].url).toBe("http://x:7315/chats/summaries?chat=station%7Cweb%7Cs%3Aabc");
+      expect(calls[1].url).toBe(
+        "http://x:7315/chats/summaries?chat=station%7Cweb%7Cs%3Aabc&before=2026-12-03T10%3A00%3A00Z&limit=5",
+      );
+      const by = capture({ summaries: [], writing: false });
+      await client().getChatSummaries({ session: "sid-1" }, { limit: 1 });
+      await client().getChatSummaries({ pane: "p_1" });
+      expect(by[0].url).toBe("http://x:7315/chats/summaries?session=sid-1&limit=1");
+      expect(by[1].url).toBe("http://x:7315/chats/summaries?pane=p_1");
+      const byNow = capture({ started: true });
+      await client().summarizeNow({ session: "sid-1" });
+      expect(bodyOf(byNow[0])).toEqual({ session_id: "sid-1" });
+      const now = capture({ started: true });
+      const res = await client().summarizeNow(CHAT);
+      expect(now[0].url).toBe("http://x:7315/chats/summaries/now");
+      expect(now[0].init?.method).toBe("POST");
+      expect(bodyOf(now[0])).toEqual({ chat_id: CHAT });
+      expect(res).toEqual({ started: true });
     });
 
     it("sends a message into a chat", async () => {

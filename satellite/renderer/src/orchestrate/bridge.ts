@@ -24,7 +24,6 @@ export type BridgeApi = Pick<
   | "resumeChat"
   | "deletePane"
   | "sendChat"
-  | "setPaneReportBack"
   | "unarchiveProject"
 >;
 
@@ -91,10 +90,6 @@ const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> 
     return {};
   },
   "pane.input": (api, a) => api.sendChat(str(a, "chat_id"), str(a, "text"), SLOW),
-  "pane.report_back": async (api, a) => {
-    await api.setPaneReportBack(str(a, "pane_id"), bool(a, "report_back"));
-    return {};
-  },
   "project.unarchive": async (api, a) => {
     await api.unarchiveProject(str(a, "project_id"));
     return {};

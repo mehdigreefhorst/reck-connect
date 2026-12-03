@@ -108,10 +108,12 @@ type Entry struct {
 	// bound to this session. Set via SetKeepAwake; Upsert preserves it,
 	// so it survives respawns and daemon restarts.
 	KeepAwake bool `json:"keep_awake,omitempty"`
-	// ReportBack is the user's per-chat override of whether the chat
-	// reports to the orchestrator. Nil means "follow the daemon default".
-	// Set via SetReportBack; Upsert preserves it.
-	ReportBack *bool `json:"report_back,omitempty"`
+	// Awake records whether a Claude session's pane was running (true) or
+	// hibernated (false) the last time either changed. A daemon restart
+	// brings awake rows back running and the rest sleeping. nil = a row
+	// written before the flag existed; it is restored sleeping. Set via
+	// SetAwake; Upsert preserves it. Daemon shutdown never touches it.
+	Awake *bool `json:"awake,omitempty"`
 }
 
 // Identity returns the stable identity key for this entry: SlotID for
@@ -271,10 +273,11 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 			if e.KeepAwake {
 				entry.KeepAwake = true
 			}
-			// Likewise only SetReportBack changes the report-back override.
-			if entry.ReportBack == nil && e.ReportBack != nil {
-				v := *e.ReportBack
-				entry.ReportBack = &v
+			// Only SetAwake (or a caller that sets it) changes the
+			// awake flag.
+			if entry.Awake == nil && e.Awake != nil {
+				v := *e.Awake
+				entry.Awake = &v
 			}
 			entries[i] = entry
 			found = true
@@ -447,6 +450,19 @@ func (s *Store) SetKeepAwake(projectID, identity string, keep bool) error {
 	})
 }
 
+// SetAwake records whether the session's pane is running (true) or
+// hibernated (false). Unknown identities are a no-op.
+func (s *Store) SetAwake(projectID, identity string, awake bool) error {
+	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
+		if e.Awake != nil && *e.Awake == awake {
+			return e, false
+		}
+		v := awake
+		e.Awake = &v
+		return e, true
+	})
+}
+
 // RemoveAll forgets every entry of a project. Transcripts on disk are
 // not touched.
 func (s *Store) RemoveAll(projectID string) error {
@@ -457,23 +473,6 @@ func (s *Store) RemoveAll(projectID string) error {
 		return err
 	}
 	return s.saveLocked(projectID, []Entry{})
-}
-
-// SetReportBack sets the report-back override on the entry with the given
-// identity; nil clears it. Unknown identities are a no-op.
-func (s *Store) SetReportBack(projectID, identity string, v *bool) error {
-	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
-		if (e.ReportBack == nil) == (v == nil) && (v == nil || *e.ReportBack == *v) {
-			return e, false
-		}
-		if v == nil {
-			e.ReportBack = nil
-		} else {
-			c := *v
-			e.ReportBack = &c
-		}
-		return e, true
-	})
 }
 
 func (s *Store) mutateEntry(projectID, identity string, fn func(Entry) (Entry, bool)) error {

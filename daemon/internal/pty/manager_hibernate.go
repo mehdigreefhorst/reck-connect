@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -57,6 +58,10 @@ func (m *Manager) HibernatePane(paneID string) error {
 	if err := pane.HibernateIfIdle(hibernateKillTimeout); err != nil {
 		return err
 	}
+	if m.afterHibernateHook != nil {
+		m.afterHibernateHook(pane)
+	}
+	m.markAwake(pane, false)
 	m.recomputeAggregate(pane.ProjectID)
 	return nil
 }
@@ -115,6 +120,7 @@ func (m *Manager) DeliverInput(pane *Pane, data []byte) error {
 // The caller must own the wake (wakeEnqueue returned wakeStart, or
 // wakeBegin returned owner).
 func (m *Manager) runWake(pane *Pane) {
+	m.MakeRoom(NewChatMemoryNeed)
 	err := m.restartClaude(pane)
 	pane.wakeRestartDone(err)
 	if err != nil {
@@ -187,40 +193,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 	if err != nil {
 		return err
 	}
-	adapter, err := m.adapters.Lookup(proto.PaneKindClaude)
-	if err != nil {
-		return err
-	}
-
-	launch := m.recordedLaunchFor(projectID, proto.PaneKindClaude, &entry)
-	build := func(l *sessions.LaunchSpec) (agent.SpawnPlan, error) {
-		req := agent.SpawnRequest{
-			Project:          proj,
-			DefaultClaudeCmd: m.claudeCmd,
-			Sessions:         m.sessions,
-			Preamble:         m.buildPreambleCtx(proj),
-		}
-		if l != nil {
-			req.ExtraArgs = append([]string(nil), l.ExtraArgs...)
-			req.GlobalPreamble = l.GlobalPreamble
-		}
-		if empty {
-			req.FreshSession = &entry
-		} else {
-			req.ResumeSessionID = entry.SessionID
-			req.ResumeEntry = &entry
-		}
-		return adapter.BuildSpawn(req)
-	}
-	plan, err := build(launch)
-	if err != nil && !launch.IsEmpty() {
-		// Same fallback as the boot restore (issue #191): extras that no
-		// longer validate must not cost the user the session.
-		slog.Warn("wake pane: recorded launch extras rejected — retrying without them",
-			"pane", pane.ID, "err", err)
-		launch = &sessions.LaunchSpec{}
-		plan, err = build(launch)
-	}
+	plan, launch, err := m.claudeResumePlan(proj, entry, empty)
 	if err != nil {
 		return err
 	}
@@ -248,6 +221,9 @@ func (m *Manager) restartClaude(pane *Pane) error {
 	}
 
 	now := time.Now().UTC()
+	// Ordered with markAwake(false): see Pane.awakeMu.
+	pane.awakeMu.Lock()
+	defer pane.awakeMu.Unlock()
 	switch {
 	case plan.NewSessionID != "":
 		pane.setSession(plan.NewSessionID, plan.SessionName)
@@ -260,6 +236,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 			LastActiveAt: now,
 			LastPaneID:   pane.ID,
 			WasLive:      true,
+			Awake:        awakeTrue(),
 			Launch:       launch,
 		}); uerr != nil {
 			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(plan.NewSessionID))
@@ -268,6 +245,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 		entry.LastActiveAt = now
 		entry.LastPaneID = pane.ID
 		entry.WasLive = true
+		entry.Awake = awakeTrue()
 		if uerr := m.sessions.Upsert(projectID, entry); uerr != nil {
 			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(entry.SessionID))
 		}
@@ -374,6 +352,8 @@ func (m *Manager) registerDormant(projectID string, e sessions.Entry) (*Pane, er
 
 	resolved.LastPaneID = pane.ID
 	resolved.WasLive = true
+	asleep := false
+	resolved.Awake = &asleep
 	if uerr := m.sessions.Upsert(projectID, resolved); uerr != nil {
 		slog.Warn("sessions: upsert on dormant restore failed", "err", uerr, "project", projectID, "session", shortSessionID(resolved.SessionID))
 	}
@@ -396,6 +376,115 @@ func (m *Manager) hibernatePaneIfQuietSince(paneID string, measured time.Time) e
 	if err := pane.HibernateIfQuietSince(hibernateKillTimeout, measured); err != nil {
 		return err
 	}
+	if m.afterHibernateHook != nil {
+		m.afterHibernateHook(pane)
+	}
+	m.markAwake(pane, false)
 	m.recomputeAggregate(pane.ProjectID)
 	return nil
+}
+
+// awakeTrue is a fresh pointer for sessions.Entry.Awake = true.
+func awakeTrue() *bool {
+	v := true
+	return &v
+}
+
+// markAwake records on the pane's session row whether the pane is running
+// or hibernated, so a daemon restart brings it back the same way.
+//
+// Marking asleep is skipped when the pane is no longer hibernated: a wake
+// that started after the hibernation has written (or will write) awake,
+// and its write must not be overwritten. Both writes hold pane.awakeMu.
+func (m *Manager) markAwake(pane *Pane, awake bool) {
+	if m.sessions == nil {
+		return
+	}
+	pane.awakeMu.Lock()
+	defer pane.awakeMu.Unlock()
+	if !awake && !pane.IsHibernated() {
+		return
+	}
+	sid, _ := pane.CurrentSession()
+	if sid == "" {
+		return
+	}
+	if err := m.sessions.SetAwake(pane.ProjectID, sid, awake); err != nil {
+		slog.Warn("sessions: set awake failed", "err", err, "project", pane.ProjectID, "session", shortSessionID(sid), "awake", awake)
+	}
+}
+
+// claudeResumePlan builds the spawn plan that resumes (or, when empty,
+// freshly starts) a Claude session: the Claude command, the session's
+// recorded launch extras and global preamble, through the Claude adapter.
+// Extras that no longer validate are dropped (issue #191); launch is the
+// spec actually used.
+func (m *Manager) claudeResumePlan(proj config.Project, entry sessions.Entry, empty bool) (plan agent.SpawnPlan, launch *sessions.LaunchSpec, err error) {
+	adapter, err := m.adapters.Lookup(proto.PaneKindClaude)
+	if err != nil {
+		return agent.SpawnPlan{}, nil, err
+	}
+	launch = m.recordedLaunchFor(proj.ID, proto.PaneKindClaude, &entry)
+	build := func(l *sessions.LaunchSpec) (agent.SpawnPlan, error) {
+		req := agent.SpawnRequest{
+			Project:          proj,
+			DefaultClaudeCmd: m.claudeCmd,
+			Sessions:         m.sessions,
+			Preamble:         m.buildPreambleCtx(proj),
+		}
+		if l != nil {
+			req.ExtraArgs = append([]string(nil), l.ExtraArgs...)
+			req.GlobalPreamble = l.GlobalPreamble
+		}
+		if empty {
+			req.FreshSession = &entry
+		} else {
+			req.ResumeSessionID = entry.SessionID
+			req.ResumeEntry = &entry
+		}
+		return adapter.BuildSpawn(req)
+	}
+	plan, err = build(launch)
+	if err != nil && !launch.IsEmpty() {
+		slog.Warn("claude resume: recorded launch extras rejected — retrying without them",
+			"project", proj.ID, "session", shortSessionID(entry.SessionID), "err", err)
+		launch = &sessions.LaunchSpec{}
+		plan, err = build(launch)
+	}
+	return plan, launch, err
+}
+
+// ResumeArgv is the command line and cwd that would resume a Claude
+// session of the project now, as waking its pane would: for a sleeping
+// pane or a closed chat, which have no running command to copy.
+func (m *Manager) ResumeArgv(projectID, sessionID string) ([]string, string, error) {
+	if m.sessions == nil {
+		return nil, "", errors.New("session index unavailable")
+	}
+	m.mu.RLock()
+	proj, ok := m.projects[projectID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, "", errors.New("project not found")
+	}
+	entry, found, err := m.sessions.Get(projectID, sessionID)
+	if err != nil {
+		return nil, "", fmt.Errorf("sessions lookup: %w", err)
+	}
+	if !found {
+		return nil, "", fmt.Errorf("session %s is not in the index", shortSessionID(sessionID))
+	}
+	entry, _, err = m.resolveClaudeResume(proj.Cwd, entry)
+	if err != nil {
+		return nil, "", err
+	}
+	plan, _, err := m.claudeResumePlan(proj, entry, false)
+	if err != nil {
+		return nil, "", err
+	}
+	cwd := plan.Cwd
+	if cwd == "" {
+		cwd = proj.Cwd
+	}
+	return plan.Argv, cwd, nil
 }
