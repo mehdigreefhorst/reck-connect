@@ -70,10 +70,25 @@ func TestFork_RealClaude(t *testing.T) {
 		name           string
 		noMode, noHook bool
 	}
-	variants := []variant{{"both guards", false, false}}
-	if os.Getenv("RECK_REAL_VARIANTS") == "all" {
-		variants = []variant{{"no guards", true, true}, {"permission mode", false, true}, {"deny hook", true, false}, {"both guards", false, false}}
+	known := map[string]variant{
+		"none": {"no guards", true, true}, "mode": {"permission mode", false, true},
+		"hook": {"deny hook", true, false}, "both": {"both guards", false, false},
 	}
+	// RECK_REAL_VARIANTS is a comma list run in order, e.g.
+	// none,none,hook,none,mode: a repeat of "none" warms the cache with
+	// the pane's own prefix, so the next variant shows what it changes.
+	variants := []variant{known["both"]}
+	if list := os.Getenv("RECK_REAL_VARIANTS"); list != "" {
+		variants = nil
+		for _, name := range strings.Split(list, ",") {
+			v, ok := known[strings.TrimSpace(name)]
+			if !ok {
+				t.Fatalf("unknown variant %q", name)
+			}
+			variants = append(variants, v)
+		}
+	}
+	production := DefaultForkGuards()
 	for _, vr := range variants {
 		f := &Forker{
 			StateFile:        filepath.Join(t.TempDir(), "forks.json"),
@@ -100,7 +115,7 @@ func TestFork_RealClaude(t *testing.T) {
 		if strings.TrimSpace(res.Text) == "" {
 			t.Errorf("%s: no answer", vr.name)
 		}
-		if !vr.noMode && !vr.noHook && float64(res.CacheRead) <= 0.9*float64(total) {
+		if vr.noMode == production.NoPermissionMode && vr.noHook == production.NoDenyHook && float64(res.CacheRead) <= 0.9*float64(total) {
 			t.Errorf("%s: cache read %d of %d: under 90%%", vr.name, res.CacheRead, total)
 		}
 	}

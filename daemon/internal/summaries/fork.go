@@ -285,6 +285,12 @@ var denySettings = map[string]any{
 	},
 }
 
+// ForkGuards says which guards production forks use (see guardArgs).
+type ForkGuards struct{ NoPermissionMode, NoDenyHook bool }
+
+// DefaultForkGuards are the guards production forks use.
+func DefaultForkGuards() ForkGuards { return ForkGuards{} }
+
 // guardArgs are the flags that keep a fork from acting: the default
 // permission mode (whatever the settings say) and the deny hook.
 func (f *Forker) guardArgs() ([]string, error) {
