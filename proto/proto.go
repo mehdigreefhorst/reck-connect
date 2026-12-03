@@ -618,8 +618,14 @@ type ChatReport struct {
 	Project  string `json:"project"`
 	ChatName string `json:"chat_name"`
 	Outcome  string `json:"outcome"` // "finished" | "needs you" | "failed"
-	Last     string `json:"last"`    // the chat's latest assistant text, cut short
-	At       string `json:"at"`      // RFC3339
+	// Summary is what the chat did: its own summary of the turn
+	// (SummaryKind "summary"), its last reply when the turn was short
+	// ("reply"), an excerpt of its last reply when the summary could not
+	// be written ("excerpt"), or, for "needs you", the pending tool or
+	// question ("").
+	Summary     string `json:"summary"`
+	SummaryKind string `json:"summary_kind,omitempty"`
+	At          string `json:"at"` // RFC3339
 }
 
 // ChatReportsResponse is the body of GET /chats/reports. Epoch changes

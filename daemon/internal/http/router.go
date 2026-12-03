@@ -28,6 +28,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/usage"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/ws"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -80,7 +81,10 @@ func ApplyTimeouts(srv *nethttp.Server) {
 
 // Server is the composed HTTP + WS surface.
 type Server struct {
-	Manager *pty.Manager
+	// Summaries is the chat summaries scheduler (and its store); nil
+	// disables the summaries routes.
+	Summaries *summaries.Scheduler
+	Manager   *pty.Manager
 	// Machine names this daemon in chat ids: "station", or "local:<id>"
 	// for a satellite's local daemon. Empty means "station".
 	Machine string

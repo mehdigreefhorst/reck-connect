@@ -29,8 +29,10 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/stoplight"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/usage"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/ws"
+	"github.com/rudie-verweij/reck-connect/proto"
 )
 
 const Version = "0.1.0"
@@ -558,7 +560,11 @@ func main() {
 	}
 	srv.Machine = machine
 	srv.Reports = chats.NewReportLog()
-	mgr.OnPaneEvent(chats.NewEventReporter(mgr, srv.Reports, chats.NewManagerLister(mgr, machine)))
+	reports := srv.Reports
+	sched := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
+	srv.Summaries = sched
+	mgr.OnPaneEvent(chats.NewEventReporter(mgr, sched, machine))
+	startBackground(func(ctx context.Context) { runSummaryScheduler(ctx, sched) })
 	if root, rerr := orchestratorRoot(mode); rerr != nil {
 		logger.Warn("orchestrator unavailable", "err", rerr)
 	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL, Machine: machine}); cerr != nil {
@@ -824,4 +830,59 @@ func resolveProcComm(pid int) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// summaryTick is how often the summaries scheduler checks for chats to
+// summarise and orchestrator turns to report.
+const summaryTick = 15 * time.Second
+
+// newSummaryScheduler builds the chat summaries scheduler: its store
+// under ~/.config/reck/summaries, forks started through the pane
+// launcher, and the sweep of forks a previous run left behind.
+func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, report func(proto.ChatReport)) *summaries.Scheduler {
+	stateDir := filepath.Dir(sessions.DefaultDir())
+	projectsDir, err := sessions.DefaultClaudeProjectsDir()
+	if err != nil {
+		logger.Warn("summaries: claude projects dir unknown", "err", err)
+	}
+	historyPath := ""
+	if projectsDir != "" {
+		historyPath = filepath.Join(filepath.Dir(projectsDir), "history.jsonl")
+	}
+	stateFile := filepath.Join(stateDir, "summary-forks.json")
+	if err := summaries.Sweep(stateFile, projectsDir, historyPath); err != nil {
+		logger.Warn("summaries: sweeping leftover forks failed", "err", err)
+	}
+	forker := &summaries.Forker{
+		StateFile: stateFile,
+		Timeout:   summaries.DefaultForkTimeout,
+		Spawn: func(argv []string, cwd string, env []string) (summaries.Proc, error) {
+			return pty.SpawnDetached(argv, cwd, env, 120, 40)
+		},
+	}
+	return &summaries.Scheduler{
+		Panes:       func() []summaries.PaneView { return chats.SummaryViews(mgr, machine) },
+		Store:       summaries.NewStore(filepath.Join(stateDir, "summaries")),
+		Forker:      forker,
+		Report:      func(r proto.ChatReport) { report(r) },
+		MaxForks:    summaries.DefaultMaxForks,
+		ProjectsDir: projectsDir,
+		HistoryPath: historyPath,
+	}
+}
+
+// runSummaryScheduler ticks the scheduler until ctx ends, then waits for
+// running forks (cancelled with ctx) to clean up.
+func runSummaryScheduler(ctx context.Context, sched *summaries.Scheduler) {
+	t := time.NewTicker(summaryTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			sched.Wait()
+			return
+		case <-t.C:
+			sched.Tick(ctx)
+		}
+	}
 }

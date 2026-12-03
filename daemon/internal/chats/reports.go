@@ -6,16 +6,11 @@ import (
 	"sync"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
-	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
-const (
-	// ReportLogSize is how many reports the log keeps.
-	ReportLogSize = 256
-	// reportLastRunes is the most of a chat's last message a report quotes.
-	reportLastRunes = 300
-)
+// ReportLogSize is how many reports the log keeps.
+const ReportLogSize = 256
 
 // OutcomeFor maps an agent event to a report outcome. ok is false for
 // events that are not worth a report.
@@ -95,12 +90,4 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
-}
-
-// NewEventReporter returns the Manager.OnPaneEvent callback for chat
-// reports. With the per-chat report-back toggle gone it reports nothing:
-// reports come from the summaries scheduler, for turns the orchestrator
-// started.
-func NewEventReporter(m *pty.Manager, log *ReportLog, l *Lister) func(p *pty.Pane, e events.Event) {
-	return func(*pty.Pane, events.Event) {}
 }

@@ -562,8 +562,14 @@ export interface ChatReport {
   project: string;
   chat_name: string;
   outcome: "finished" | "needs you" | "failed";
-  /** The chat's latest assistant text, cut short. */
-  last: string;
+  /**
+   * What the chat did: its own summary (summary_kind "summary"), its last
+   * reply for a short turn ("reply"), an excerpt of its last reply when
+   * the summary failed ("excerpt"), or, for "needs you", the pending tool
+   * or question.
+   */
+  summary: string;
+  summary_kind?: "summary" | "reply" | "excerpt" | "";
   /** RFC3339 */
   at: string;
 }

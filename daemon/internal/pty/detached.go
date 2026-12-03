@@ -114,3 +114,10 @@ func (d *DetachedProc) Wait() error {
 	d.waitOnce.Do(func() { _ = d.tty.Close() })
 	return d.waitErr
 }
+
+// CurrentCwd is the directory the pane's current child was started in.
+func (p *Pane) CurrentCwd() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.Cwd
+}

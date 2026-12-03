@@ -101,7 +101,7 @@ describe("handleBridge", () => {
 });
 
 describe("ReportRelay", () => {
-  const rep = (seq: number): ChatReport => ({ seq, chat_id: "c" + seq, project: "P", chat_name: "n", outcome: "finished", last: "", at: "" });
+  const rep = (seq: number): ChatReport => ({ seq, chat_id: "c" + seq, project: "P", chat_name: "n", outcome: "finished", summary: "", at: "" });
   function setup(epoch = "e1") {
     const state = { epoch, reports: [] as ChatReport[], fail: false, connected: true };
     const sent: ChatReport[][] = [];

@@ -18,6 +18,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/ws"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -202,7 +203,13 @@ func newServerWithReporting(t *testing.T) (*Server, *pty.Pane) {
 	})
 	s := &Server{Manager: mgr, WS: &ws.Handler{Manager: mgr, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
 		StartedAt: time.Now(), Version: "test", Reports: chats.NewReportLog()}
-	mgr.OnPaneEvent(chats.NewEventReporter(mgr, s.Reports, s.chatLister()))
+	reports := s.Reports
+	s.Summaries = &summaries.Scheduler{
+		Panes:  func() []summaries.PaneView { return chats.SummaryViews(mgr, "station") },
+		Store:  summaries.NewStore(filepath.Join(dir, "summaries")),
+		Report: func(r proto.ChatReport) { reports.Add(r) },
+	}
+	mgr.OnPaneEvent(chats.NewEventReporter(mgr, s.Summaries, "station"))
 
 	pane, err := mgr.CreatePane("p1", proto.PaneKindClaude, 80, 24)
 	if err != nil {
@@ -229,30 +236,45 @@ func getReports(t *testing.T, base string, after int) proto.ChatReportsResponse 
 	return out
 }
 
-// Turn ends no longer report on their own: reports come from the
-// summaries scheduler, for turns the orchestrator started. The reports
-// route serves whatever the log holds.
-func TestAgentEvent_DoesNotReportByItself(t *testing.T) {
+// A turn the user started is never reported; a needs-you on a turn the
+// orchestrator started is reported at once, with the pending tool.
+func TestAgentEvent_ReportsOnlyOrchestratorTurns(t *testing.T) {
 	s, pane := newServerWithReporting(t)
 	srv := httptest.NewServer(newTestHandler(t, s))
 	defer srv.Close()
 	body := []byte(`{"project_id":"p1"}`)
 
-	if code := postAgentEvent(t, srv.URL, pane, "?kind=stop&agent=claude-code", body); code != 200 {
-		t.Fatalf("stop: %d", code)
+	if err := pane.Write([]byte("my own prompt\r")); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"stop", "permission_request"} {
+		if code := postAgentEvent(t, srv.URL, pane, "?kind="+kind+"&agent=claude-code", body); code != 200 {
+			t.Fatalf("%s: %d", kind, code)
+		}
 	}
 	first := getReports(t, srv.URL, 0)
 	if first.Epoch == "" || first.Reports == nil || len(first.Reports) != 0 {
-		t.Fatalf("a turn end must not report by itself; want epoch and empty list, got %+v", first)
+		t.Fatalf("a user's turn must not report; want epoch and empty list, got %+v", first)
 	}
 
-	s.Reports.Add(proto.ChatReport{ChatID: "c1", Project: "P1", ChatName: "n", Outcome: "finished"})
-	got := getReports(t, srv.URL, 0)
-	if len(got.Reports) != 1 || got.Reports[0].Seq != 1 {
-		t.Fatalf("want the added report, got %+v", got.Reports)
+	pane.MarkOrchestratorTurn(time.Now())
+	perm := []byte(`{"project_id":"p1","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}`)
+	if code := postAgentEvent(t, srv.URL, pane, "?kind=permission_request&agent=claude-code", perm); code != 200 {
+		t.Fatalf("permission_request: %d", code)
 	}
+	got := getReports(t, srv.URL, 0)
+	sid, _ := pane.CurrentSession()
+	if len(got.Reports) != 1 {
+		t.Fatalf("want one needs-you report, got %+v", got.Reports)
+	}
+	r := got.Reports[0]
+	if r.Outcome != "needs you" || r.Summary != "Bash: rm -rf build" || r.ChatID != "station|p1|s:"+sid || r.Project != "P1" || r.Seq != 1 {
+		t.Errorf("report: %+v", r)
+	}
+	// A stop only queues the report until the chat has been quiet.
+	postAgentEvent(t, srv.URL, pane, "?kind=stop&agent=claude-code", body)
 	if after := getReports(t, srv.URL, 1); len(after.Reports) != 0 || after.Epoch != got.Epoch {
-		t.Errorf("after=1 must be empty with the same epoch: %+v", after)
+		t.Errorf("a stop must not report at once: %+v", after)
 	}
 
 	resp := mustGet(t, srv.URL+"/chats/reports?after=abc")
