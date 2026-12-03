@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { HttpError } from "@client-core/api/client";
 import { ORCH_BRIDGE_OPS, type ChatReport, type OrchBridgeOp } from "@proto/proto";
-import { handleBridge, ReportRelay, type BridgeApi } from "./bridge";
+import { BRIDGE_CALL_TIMEOUT_MS, handleBridge, ReportRelay, type BridgeApi } from "./bridge";
 
 function fakeApi() {
   return {
@@ -19,18 +19,22 @@ function fakeApi() {
 }
 const req = (op: string, args?: unknown) => ({ type: "bridge_request" as const, id: "1", op, args });
 const CHAT = "local:mbp|notes|s:abc";
+// Sending waits for a starting agent, and search reads transcripts: these
+// get longer than the client's usual five seconds, but less than the
+// fifteen the daemon waits for the bridge.
+const SLOW = { timeoutMs: BRIDGE_CALL_TIMEOUT_MS };
 
 // Each operation: the arguments the daemon sends, the client call they
 // become, and what goes back.
 const CASES: Record<OrchBridgeOp, { args: unknown; call: [keyof ReturnType<typeof fakeApi>, unknown[]]; result: unknown }> = {
   "chats.list": { args: { project_id: "notes", states: ["closed"], awake_only: true }, call: ["listChats", [{ projectId: "notes", states: ["closed"], awake: true }]], result: { chats: [] } },
-  "chats.search": { args: { q: "escape", limit: 20 }, call: ["searchChats", ["escape", { limit: 20 }]], result: { hits: [], truncated: false } },
-  "chats.read": { args: { chat_id: CHAT, messages: 5 }, call: ["readChat", [CHAT, 5]], result: { chat: {}, messages: [] } },
+  "chats.search": { args: { q: "escape", limit: 20 }, call: ["searchChats", ["escape", { limit: 20, timeoutMs: BRIDGE_CALL_TIMEOUT_MS }]], result: { hits: [], truncated: false } },
+  "chats.read": { args: { chat_id: CHAT, messages: 5 }, call: ["readChat", [CHAT, 5, SLOW]], result: { chat: {}, messages: [] } },
   "projects.list": { args: {}, call: ["listProjects", []], result: { projects: [] } },
-  "pane.create": { args: { project_id: "notes" }, call: ["openChat", ["notes"]], result: { pane_id: "pp" } },
-  "pane.resume": { args: { chat_id: CHAT }, call: ["resumeChat", [CHAT]], result: { pane_id: "pr" } },
+  "pane.create": { args: { project_id: "notes" }, call: ["openChat", ["notes", SLOW]], result: { pane_id: "pp" } },
+  "pane.resume": { args: { chat_id: CHAT }, call: ["resumeChat", [CHAT, SLOW]], result: { pane_id: "pr" } },
   "pane.close": { args: { project_id: "notes", pane_id: "p1" }, call: ["deletePane", ["notes", "p1"]], result: {} },
-  "pane.input": { args: { chat_id: CHAT, text: "hello" }, call: ["sendChat", [CHAT, "hello"]], result: { queued: true } },
+  "pane.input": { args: { chat_id: CHAT, text: "hello" }, call: ["sendChat", [CHAT, "hello", SLOW]], result: { queued: true } },
   "pane.report_back": { args: { pane_id: "p1", report_back: false }, call: ["setPaneReportBack", ["p1", false]], result: {} },
   "project.unarchive": { args: { project_id: "notes" }, call: ["unarchiveProject", ["notes"]], result: {} },
 };
@@ -173,5 +177,12 @@ describe("ReportRelay", () => {
     const s = setup();
     await Promise.all([s.relay.tick(), s.relay.tick()]);
     expect(s.api.chatReports).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("bridge timeout", () => {
+  it("is longer than a daemon's wait for a starting agent and shorter than the bridge's own", () => {
+    expect(BRIDGE_CALL_TIMEOUT_MS).toBeGreaterThan(12_000);
+    expect(BRIDGE_CALL_TIMEOUT_MS).toBeLessThan(15_000);
   });
 });

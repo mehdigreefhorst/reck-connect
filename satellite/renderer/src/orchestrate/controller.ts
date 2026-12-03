@@ -60,6 +60,12 @@ export interface OrchDeps {
   now?: () => number;
 }
 
+/**
+ * How many polls in a row a daemon may miss before its chats leave the
+ * view. One slow answer must not close every tab on that machine.
+ */
+const MISSED_POLLS_BEFORE_DROP = 3;
+
 /** How long a Show waits for its chat to turn up in the lists. */
 const SHOW_WAIT_MS = 20_000;
 
@@ -72,6 +78,9 @@ export class OrchestrateController {
   private stoplight: Stoplight = "gray";
   private homeMachine: string | null = null;
   private chats: Record<HostRef, Chat[]> = { station: [], local: [] };
+  private missed: Record<HostRef, number> = { station: 0, local: 0 };
+  private refreshing: Promise<void> | null = null;
+  private baselined = false;
   private placed: string[] = [];
   private hidden = new Map<string, number>();
   private tabs: OrchTab[] = [];
@@ -90,6 +99,11 @@ export class OrchestrateController {
 
   isOpen(): boolean {
     return this.opened;
+  }
+
+  /** True from a request to open until the orchestrator pane is known. */
+  isOpening(): boolean {
+    return this.opening;
   }
 
   /** True while a requested Show still needs the chat lists. */
@@ -123,8 +137,17 @@ export class OrchestrateController {
     this.emit();
   }
 
-  /** Fetch every host's open chats and repaint. */
-  async refresh(): Promise<void> {
+  /** Fetch every host's open chats and repaint. One poll at a time. */
+  refresh(): Promise<void> {
+    if (this.refreshing) return this.refreshing;
+    const run = this.poll().finally(() => {
+      if (this.refreshing === run) this.refreshing = null;
+    });
+    this.refreshing = run;
+    return run;
+  }
+
+  private async poll(): Promise<void> {
     const gen = this.gen;
     const hosts = this.deps.hosts();
     const results = await Promise.allSettled(
@@ -133,8 +156,16 @@ export class OrchestrateController {
     if (gen !== this.gen || !this.opened) return;
     hosts.forEach((h, i) => {
       const r = results[i];
-      // A daemon that does not answer has no chats we could attach to.
-      this.chats[h] = r.status === "fulfilled" ? r.value.chats : [];
+      if (r.status === "fulfilled") {
+        this.missed[h] = 0;
+        this.chats[h] = r.value.chats;
+      } else {
+        // The last list stands for a slow answer or two. A daemon that
+        // stays away has no chats we could attach to.
+        this.missed[h] += 1;
+        if (this.missed[h] < MISSED_POLLS_BEFORE_DROP) return;
+        this.chats[h] = [];
+      }
       this.deps.onChats?.(h, this.chats[h]);
     });
     this.render();
@@ -147,10 +178,16 @@ export class OrchestrateController {
     const stoplightChanged = v.stoplight !== this.stoplight;
     this.stoplight = v.stoplight;
     const seq = v.show?.seq ?? 0;
-    if (first) {
-      // A reconnect replays the last Show; only later ones are news.
+    void first;
+    if (!this.baselined || seq < this.showSeq) {
+      // The first message replays whatever was shown before this
+      // satellite was listening; only later Shows are news. A sequence
+      // that went backwards means the daemon restarted: begin again.
+      this.baselined = true;
       this.showSeq = seq;
     } else if (v.show && seq > this.showSeq) {
+      // Also after a reconnect: a Show issued while the channel was
+      // down is still something the user asked to see.
       this.showSeq = seq;
       void this.show(v.show.chat_id);
     }
@@ -180,7 +217,9 @@ export class OrchestrateController {
     if (tabId === ORCH_TAB_ID) return;
     const tab = this.tabs.find((t) => orchTabId(t.chatId) === tabId);
     if (!tab) return;
-    this.hidden.set(tab.chatId, this.now());
+    // Kept out until the chat is active again, judged by its own
+    // machine's clock: this one may be behind it.
+    this.hidden.set(tab.chatId, Math.max(this.now(), tab.lastActiveAt));
     if (this.placed.includes(tab.chatId)) {
       this.placed = this.placed.filter((id) => id !== tab.chatId);
       void this.deps
@@ -211,7 +250,10 @@ export class OrchestrateController {
   /** "New conversation": forget the orchestrator's chat and start fresh. */
   async reset(): Promise<void> {
     if (!(await this.deps.confirmReset())) return;
+    const gen = this.gen;
     await this.deps.api(this.deps.home).resetOrchestrator();
+    // The user may have gone to a project while the old pane shut down.
+    if (gen !== this.gen || !this.opened) return;
     await this.open();
   }
 

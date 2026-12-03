@@ -153,3 +153,22 @@ describe("OrchChannel", () => {
     ch.stop();
   });
 });
+
+describe("OrchChannel.announce", () => {
+  beforeEach(() => { FakeSocket.all = []; });
+
+  it("says hello again, with the machine as it is now", () => {
+    let machine = "";
+    const { ch } = make({ machine: () => machine });
+    ch.start();
+    ch.announce(); // not connected yet: nothing to send to
+    last().open();
+    machine = "local:mbp";
+    ch.announce();
+    expect(last().sent.map((m) => JSON.parse(m))).toEqual([
+      { type: "hello", machine: "" },
+      { type: "hello", machine: "local:mbp" },
+    ]);
+    ch.stop();
+  });
+});

@@ -1874,3 +1874,45 @@ describe("PaneLayout report-back toggle", () => {
     layout.dispose();
   });
 });
+
+describe("PaneLayout: a tab whose pane was replaced", () => {
+  let root: HTMLElement;
+  beforeEach(() => {
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    MockTerminalPane.instances.length = 0;
+  });
+  afterEach(() => root.remove());
+
+  it("re-attaches to the new pane when the tab id stays the same", () => {
+    const cb = makeCallbacks(root, makeController());
+    const urls: string[] = [];
+    cb.buildWsUrl = (paneId, host) => {
+      urls.push(`${host}/${paneId}`);
+      return `ws://x/${paneId}`;
+    };
+    const layout = new PaneLayout(cb);
+    const leaf = (paneId: string, host: HostRef = "station"): LeafNode => ({
+      kind: "leaf", id: "l", activeTabId: "o",
+      tabs: [{ id: "o", paneId, kind: "claude", title: "Orchestrator", host, pinned: true }],
+    });
+    layout.setTree(leaf("p_old"));
+    const first = MockTerminalPane.instances[0];
+    const disposed = vi.spyOn(first as unknown as { dispose(): void }, "dispose");
+    layout.setTree(leaf("p_new"));
+
+    expect(disposed).toHaveBeenCalledTimes(1);
+    expect(MockTerminalPane.instances).toHaveLength(2);
+    expect(layout.getTerminalRecordByPane("p_new")).not.toBeNull();
+    expect(layout.getTerminalRecordByPane("p_old")).toBeNull();
+    expect(root.querySelectorAll(".pane-terminal")).toHaveLength(1);
+
+    // The same pane id on the other host is a different pane too.
+    layout.setTree(leaf("p_new", "local"));
+    expect(MockTerminalPane.instances).toHaveLength(3);
+    // An unchanged tab is left alone.
+    layout.setTree({ ...leaf("p_new", "local"), tabs: [{ ...leaf("p_new", "local").tabs[0], title: "renamed" }] });
+    expect(MockTerminalPane.instances).toHaveLength(3);
+    layout.dispose();
+  });
+});

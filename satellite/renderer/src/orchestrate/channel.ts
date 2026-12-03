@@ -56,6 +56,17 @@ export class OrchChannel {
     return this.ws?.readyState === OPEN;
   }
 
+  /**
+   * Say hello again. The satellite may learn its local daemon's name only
+   * after the channel is up (the daemon was still starting); until the
+   * home daemon hears it, chats on this Mac count as not connected.
+   */
+  announce(): void {
+    if (!this.isConnected()) return;
+    const hello: OrchHello = { type: "hello", machine: this.opts.machine() };
+    this.ws!.send(JSON.stringify(hello));
+  }
+
   /** False when not connected: the caller keeps the reports for later. */
   sendReports(reports: ChatReport[]): boolean {
     if (!this.isConnected()) return false;

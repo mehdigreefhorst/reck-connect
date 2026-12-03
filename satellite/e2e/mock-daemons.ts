@@ -19,6 +19,8 @@ export interface MockDaemonOptions {
   machine: string;
   projects: Project[];
   chats: Chat[];
+  /** Hold the answer to POST /orchestrator/open this long (a cold start). */
+  openDelayMs?: number;
   /** Answer the report-back toggle with an error. */
   refuseReportBack?: boolean;
 }
@@ -140,7 +142,10 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         res.writeHead(404, { "Content-Type": "text/plain" }).end("not found");
         return;
       }
-      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(out));
+      const send = () =>
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(out));
+      if (rec.path === "/orchestrator/open" && opts.openDelayMs) setTimeout(send, opts.openDelayMs);
+      else send();
     });
   });
 

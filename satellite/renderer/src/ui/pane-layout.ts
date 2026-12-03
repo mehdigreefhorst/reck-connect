@@ -716,9 +716,14 @@ export class PaneLayout {
       // placeholder (and which placeholder) may have flipped: a popout
       // closed, or an ended tab was resumed. Drop the stale record so
       // the create loop below rebuilds it in the right kind.
+      // The same goes for a tab that now names another pane: the
+      // orchestrator's tab keeps its id across "New conversation", and a
+      // terminal is bound to one pane on one host for its whole life.
       const want = this.placeholderReasonFor(liveTab);
       const have = record.kind === "placeholder" ? record.reason : null;
-      if (want !== have) {
+      const repointed =
+        record.tab.paneId !== liveTab.paneId || record.tab.host !== liveTab.host;
+      if (want !== have || repointed) {
         if (record.kind === "terminal") record.term.dispose();
         record.wrapper.remove();
         view.terminals.delete(tabId);

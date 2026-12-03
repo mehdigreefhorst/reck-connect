@@ -48,6 +48,11 @@ export interface ClientConfig {
   timeoutMs?: number;
 }
 
+/** Per-call overrides. `timeoutMs` replaces the client's default timeout. */
+export interface CallOptions {
+  timeoutMs?: number;
+}
+
 export class HttpError extends Error {
   constructor(public status: number, public statusText: string, public body: string) {
     super(`${status} ${statusText}: ${body}`);
@@ -926,16 +931,21 @@ export class ApiClient {
     return this.fetch<ChatsListResponse>(qs ? `/chats?${qs}` : "/chats");
   }
 
-  searchChats(query: string, opts: { limit?: number } = {}) {
+  searchChats(query: string, opts: { limit?: number; timeoutMs?: number } = {}) {
     const q = new URLSearchParams({ q: query });
     if (opts.limit) q.set("limit", String(opts.limit));
-    return this.fetch<ChatSearchResponse>(`/chats/search?${q}`);
+    return this.fetch<ChatSearchResponse>(`/chats/search?${q}`, this.within(opts));
   }
 
-  readChat(chatId: string, messages?: number) {
+  readChat(chatId: string, messages?: number, opts: CallOptions = {}) {
     const q = new URLSearchParams({ chat: chatId });
     if (messages) q.set("messages", String(messages));
-    return this.fetch<ChatReadResponse>(`/chats/read?${q}`);
+    return this.fetch<ChatReadResponse>(`/chats/read?${q}`, this.within(opts));
+  }
+
+  /** Request init carrying a per-call timeout, when one is asked for. */
+  private within(opts: CallOptions): RequestInit {
+    return opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {};
   }
 
   /** Reports with a sequence number above `after`. */
@@ -953,27 +963,30 @@ export class ApiClient {
   }
 
   /** Type a message into a chat and submit it. */
-  sendChat(chatId: string, text: string) {
+  sendChat(chatId: string, text: string, opts: CallOptions = {}) {
     const body: ChatSendRequest = { chat_id: chatId, text };
     return this.fetch<ChatSendResponse>("/chats/send", {
+      ...this.within(opts),
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
   /** Start a new Claude chat in a project. */
-  openChat(projectId: string) {
+  openChat(projectId: string, opts: CallOptions = {}) {
     const body: ChatOpenRequest = { project_id: projectId };
     return this.fetch<CreatePaneResponse>("/chats/open", {
+      ...this.within(opts),
       method: "POST",
       body: JSON.stringify(body),
     });
   }
 
   /** Bring a closed chat back as a pane. */
-  resumeChat(chatId: string) {
+  resumeChat(chatId: string, opts: CallOptions = {}) {
     const body: ChatResumeRequest = { chat_id: chatId };
     return this.fetch<CreatePaneResponse>("/chats/resume", {
+      ...this.within(opts),
       method: "POST",
       body: JSON.stringify(body),
     });

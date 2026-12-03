@@ -3464,7 +3464,9 @@ export async function boot(splash?: StartupSplashController) {
       renderStatus();
     },
     onResult: async (projects, { firstSuccess, firstNonEmpty }) => {
-      if (!currentProjectId && !orchOpen() && projects.length > 0) {
+      // No project is selected while the Orchestrate view is open, or
+      // while it is still starting: that is not a reason to pick one.
+      if (!currentProjectId && !orchOpen() && !orch?.isOpening() && projects.length > 0) {
         if (firstNonEmpty) splash?.step("layout");
         await selectProject(projects[0].id);
       }
@@ -3627,6 +3629,8 @@ export async function boot(splash?: StartupSplashController) {
     if (localMachine !== null || !enabledHosts().includes("local")) return;
     try {
       localMachine = (await apiForHost("local").health()).machine ?? null;
+      // The channel may already be up and have said hello without it.
+      if (localMachine !== null) orchChannel.announce();
     } catch {
       // The local daemon is not up yet; asked again on the next poll.
     }

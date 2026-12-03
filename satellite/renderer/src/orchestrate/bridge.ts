@@ -28,6 +28,16 @@ export type BridgeApi = Pick<
   | "unarchiveProject"
 >;
 
+/**
+ * How long a bridged call that can be slow may take. Sending waits up to
+ * twelve seconds for an agent that is still starting, and search reads
+ * transcripts, so the client's usual five seconds would report a failure
+ * for a message that is then delivered anyway. The home daemon gives a
+ * bridged operation fifteen seconds; this stays inside that.
+ */
+export const BRIDGE_CALL_TIMEOUT_MS = 14_000;
+const SLOW = { timeoutMs: BRIDGE_CALL_TIMEOUT_MS };
+
 class InvalidArgs extends Error {}
 
 type Args = Record<string, unknown>;
@@ -68,16 +78,16 @@ function states(a: Args): ChatState[] | undefined {
 const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> } = {
   "chats.list": (api, a) =>
     api.listChats({ projectId: optStr(a, "project_id"), states: states(a), awake: a.awake_only === true }),
-  "chats.search": (api, a) => api.searchChats(str(a, "q"), { limit: num(a, "limit") }),
-  "chats.read": (api, a) => api.readChat(str(a, "chat_id"), num(a, "messages")),
+  "chats.search": (api, a) => api.searchChats(str(a, "q"), { limit: num(a, "limit"), ...SLOW }),
+  "chats.read": (api, a) => api.readChat(str(a, "chat_id"), num(a, "messages"), SLOW),
   "projects.list": (api) => api.listProjects(),
-  "pane.create": (api, a) => api.openChat(str(a, "project_id")),
-  "pane.resume": (api, a) => api.resumeChat(str(a, "chat_id")),
+  "pane.create": (api, a) => api.openChat(str(a, "project_id"), SLOW),
+  "pane.resume": (api, a) => api.resumeChat(str(a, "chat_id"), SLOW),
   "pane.close": async (api, a) => {
     await api.deletePane(str(a, "project_id"), str(a, "pane_id"));
     return {};
   },
-  "pane.input": (api, a) => api.sendChat(str(a, "chat_id"), str(a, "text")),
+  "pane.input": (api, a) => api.sendChat(str(a, "chat_id"), str(a, "text"), SLOW),
   "pane.report_back": async (api, a) => {
     await api.setPaneReportBack(str(a, "pane_id"), bool(a, "report_back"));
     return {};

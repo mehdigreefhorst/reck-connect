@@ -169,3 +169,12 @@ test("the report-back toggle turns off, and reverts with a note when the daemon 
   await expect(page.locator(".file-viewer-toast--error")).toContainText("report-back");
   await expect(localToggle).toHaveAttribute("aria-pressed", "true");
 });
+
+test("a slow orchestrator start still opens the view, not the first project", async ({ page }) => {
+  // Longer than a project poll: the poll must not take the click back.
+  await daemons({ station: { openDelayMs: 3500 } });
+  await boot(page);
+  await page.locator(".rail-orchestrate").click();
+  await expect(page.locator(".tab-pinned")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator(".rail-orchestrate")).toHaveAttribute("aria-pressed", "true");
+});

@@ -864,5 +864,29 @@ describe("ApiClient", () => {
         "wss://h:1/ws/orchestrator",
       );
     });
+
+    it("the slow chat calls take a per-call timeout; the others keep the default", async () => {
+      const spy = vi.spyOn(AbortSignal, "timeout");
+      const json = () =>
+        new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      global.fetch = vi.fn(async () => json()) as unknown as typeof fetch;
+      const c = new ApiClient({ baseUrl: "http://x:7315", timeoutMs: 5000 });
+      const slow = { timeoutMs: 14000 };
+
+      await c.sendChat("station|p|s:a", "hi", slow);
+      expect(spy).toHaveBeenLastCalledWith(14000);
+      await c.openChat("p", slow);
+      expect(spy).toHaveBeenLastCalledWith(14000);
+      await c.resumeChat("station|p|s:a", slow);
+      expect(spy).toHaveBeenLastCalledWith(14000);
+      await c.readChat("station|p|s:a", 5, slow);
+      expect(spy).toHaveBeenLastCalledWith(14000);
+      await c.searchChats("x", { limit: 3, timeoutMs: 14000 });
+      expect(spy).toHaveBeenLastCalledWith(14000);
+
+      await c.sendChat("station|p|s:a", "hi");
+      expect(spy).toHaveBeenLastCalledWith(5000);
+      spy.mockRestore();
+    });
   });
 });

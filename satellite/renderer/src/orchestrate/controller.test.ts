@@ -283,3 +283,98 @@ describe("OrchestrateController", () => {
     expect(s.station.listChats).toHaveBeenCalledWith({ states: ["running", "asleep"] });
   });
 });
+
+describe("OrchestrateController: slow daemons and races", () => {
+  const fail = async (): Promise<never> => { throw new Error("timeout"); };
+
+  it("one failed poll keeps that host's tabs; a daemon that stays away loses them", async () => {
+    const s = setup();
+    await s.c.open();
+    expect(s.chatIds()).toEqual([A, B, L]);
+    s.station.listChats.mockImplementationOnce(fail);
+    await s.c.refresh();
+    expect(s.chatIds()).toEqual([A, B, L]);
+    s.station.listChats.mockImplementation(fail);
+    await s.c.refresh();
+    expect(s.chatIds()).toEqual([A, B, L]);
+    await s.c.refresh(); // the third miss in a row
+    expect(s.chatIds()).toEqual([L]);
+  });
+
+  it("polls do not overlap", async () => {
+    const s = setup();
+    await s.c.open();
+    s.station.listChats.mockClear();
+    let release!: () => void;
+    s.station.listChats.mockImplementationOnce(
+      () => new Promise((r) => { release = () => r({ chats: s.chats.station }); }),
+    );
+    const a = s.c.refresh();
+    const b = s.c.refresh();
+    release();
+    await Promise.all([a, b]);
+    expect(s.station.listChats).toHaveBeenCalledTimes(1);
+  });
+
+  it("says it is opening until the orchestrator answers", async () => {
+    const s = setup();
+    let release!: () => void;
+    s.station.openOrchestrator.mockImplementationOnce(
+      () => new Promise((r) => { release = () => r({ project_id: "__reck_orchestrator__", pane_id: "p_orch" }); }),
+    );
+    const opening = s.c.open();
+    expect(s.c.isOpening()).toBe(true);
+    expect(s.c.isOpen()).toBe(false);
+    release();
+    await opening;
+    expect(s.c.isOpening()).toBe(false);
+    expect(s.c.isOpen()).toBe(true);
+  });
+
+  it("a reset does not reopen the view when the user left it meanwhile", async () => {
+    const s = setup();
+    await s.c.open();
+    let release!: () => void;
+    s.station.resetOrchestrator.mockImplementationOnce(() => new Promise((r) => { release = () => r({}); }));
+    const resetting = s.c.reset();
+    await vi.waitFor(() => expect(s.station.resetOrchestrator).toHaveBeenCalled());
+    s.c.close(); // the user clicked a project
+    release();
+    await resetting;
+    expect(s.c.isOpen()).toBe(false);
+    expect(s.station.openOrchestrator).toHaveBeenCalledTimes(1);
+  });
+
+  it("a Show issued while the channel was reconnecting is acted on", async () => {
+    const s = setup();
+    await s.c.open();
+    s.view({ show: { chat_id: A, seq: 3 } }, true); // first connection: baseline
+    s.view({ show: { chat_id: B, seq: 4 } }, true); // reconnect, with a newer Show
+    await vi.waitFor(() => expect(s.right().activeTabId).toBe(orchTabId(B)));
+  });
+
+  it("a daemon restart (the sequence starts over) is a new baseline, not a Show", async () => {
+    const s = setup();
+    await s.c.open();
+    s.view({ show: { chat_id: A, seq: 9 } }, true);
+    const before = s.right().activeTabId;
+    s.view({}, true); // restarted: no Show yet
+    s.view({ show: { chat_id: B, seq: 1 } });
+    await vi.waitFor(() => expect(s.right().activeTabId).toBe(orchTabId(B)));
+    expect(before).not.toBe(orchTabId(B));
+  });
+
+  it("a removed chat stays out even when its machine's clock is ahead of this one", async () => {
+    const s = setup();
+    const ahead = new Date(T0 + 3_600_000).toISOString();
+    s.chats.station[0] = chat(A, { last_active_at: ahead });
+    await s.c.open();
+    s.c.removeTab(orchTabId(A));
+    await s.c.refresh();
+    expect(s.chatIds()).not.toContain(A);
+    // New activity brings it back.
+    s.chats.station[0] = chat(A, { last_active_at: new Date(T0 + 3_660_000).toISOString() });
+    await s.c.refresh();
+    expect(s.chatIds()).toContain(A);
+  });
+});
