@@ -6,6 +6,7 @@ import (
 	nethttp "net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -357,6 +359,35 @@ func TestOrchestratorChat_AddressableByID(t *testing.T) {
 		t.Error("the orchestrator's pane never took the message")
 	}
 
+	// Closed, it is still listed and readable, but only its controller
+	// resumes it.
+	if err := s.Manager.DeletePane(orchestrator.ProjectID, pane.ID); err != nil {
+		t.Fatal(err)
+	}
+	pane.WaitForExit(3 * time.Second)
+	home := t.TempDir() // a closed chat is listed when its transcript exists
+	t.Setenv("HOME", home)
+	tdir := filepath.Join(home, ".claude", "projects", sessions.EncodeCwd(home))
+	if err := os.MkdirAll(tdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tdir, sid+".jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Manager.Sessions().Upsert(orchestrator.ProjectID, sessions.Entry{Kind: proto.PaneKindClaude, SessionID: sid, Cwd: home, LastActiveAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	getJSON(t, srv.URL+"/chats?state=closed", &list)
+	closed := false
+	for _, c := range list.Chats {
+		closed = closed || (c.ID == chatID && c.State == proto.ChatStateClosed)
+	}
+	if !closed {
+		t.Errorf("the closed orchestrator chat must still be listed: %+v", list.Chats)
+	}
+	if code, body := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"`+chatID+`"}`); code != 403 {
+		t.Errorf("chats/resume of the orchestrator's chat must refuse with 403: %d %s", code, body)
+	}
 	if code, _ := postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"`+orchestrator.ProjectID+`"}`); code != 404 {
 		t.Errorf("chats/open in the orchestrator's project must still refuse: %d", code)
 	}

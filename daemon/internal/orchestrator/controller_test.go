@@ -348,6 +348,9 @@ func TestHiddenProject_NotListedNotPersisted(t *testing.T) {
 			t.Fatal("hidden project listed")
 		}
 	}
+	if internal := e.mgr.InternalProjects(); len(internal) != 1 || internal[0].ID != ProjectID || internal[0].Name != "Orchestrator" {
+		t.Fatalf("InternalProjects must hold exactly the hidden project: %+v", internal)
+	}
 	// Force a config rewrite.
 	if _, err := e.mgr.AddProject(proto.AddProjectRequest{Name: "Another", Cwd: filepath.Join(e.home, "proj")}); err != nil {
 		t.Fatal(err)

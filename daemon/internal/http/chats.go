@@ -215,6 +215,12 @@ func (s *Server) handleChatResume(w nethttp.ResponseWriter, r *nethttp.Request) 
 		writeChatError(w, err)
 		return
 	}
+	if pty.IsHiddenProjectID(chat.ProjectID) {
+		// The orchestrator's chats are addressable, but only its
+		// controller opens and resumes them.
+		nethttp.Error(w, "the orchestrator's chats are resumed by Reck, not through this route", nethttp.StatusForbidden)
+		return
+	}
 	if chat.State != proto.ChatStateClosed || chat.SessionID == "" {
 		nethttp.Error(w, "that chat is already open", nethttp.StatusConflict)
 		return
