@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"sync"
-	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
@@ -98,36 +97,10 @@ func truncateRunes(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// NewEventReporter returns the Manager.OnPaneEvent callback that turns a
-// chat's turn-ending events into reports, for chats with report-back on.
+// NewEventReporter returns the Manager.OnPaneEvent callback for chat
+// reports. With the per-chat report-back toggle gone it reports nothing:
+// reports come from the summaries scheduler, for turns the orchestrator
+// started.
 func NewEventReporter(m *pty.Manager, log *ReportLog, l *Lister) func(p *pty.Pane, e events.Event) {
-	return func(p *pty.Pane, e events.Event) {
-		outcome, ok := OutcomeFor(e.Kind)
-		if !ok || !m.PaneReportBack(p) {
-			return
-		}
-		r := proto.ChatReport{Outcome: outcome, At: e.At.UTC().Format(time.RFC3339)}
-		if e.At.IsZero() {
-			r.At = time.Now().UTC().Format(time.RFC3339)
-		}
-		list, err := l.List(Filter{ProjectID: p.ProjectID})
-		if err != nil {
-			return
-		}
-		for _, c := range list {
-			if c.PaneID != p.ID {
-				continue
-			}
-			r.ChatID, r.Project, r.ChatName = c.ID, c.ProjectName, c.Name
-			if c.Kind == proto.PaneKindClaude && c.SessionID != "" {
-				if path, found := m.TranscriptPath(c.ProjectID, c.SessionID); found {
-					if last, err := LastAssistantText(path); err == nil {
-						r.Last = truncateRunes(last, reportLastRunes)
-					}
-				}
-			}
-			log.Add(r)
-			return
-		}
-	}
+	return func(*pty.Pane, events.Event) {}
 }

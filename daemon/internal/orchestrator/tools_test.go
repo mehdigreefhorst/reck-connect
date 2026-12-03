@@ -102,10 +102,6 @@ func (f *fakeBackend) Send(_ context.Context, chatID, text string) (bool, error)
 	f.log("send %s %q", chatID, text)
 	return f.queued, f.sendErr
 }
-func (f *fakeBackend) SetReportBack(_ context.Context, paneID string, on bool) error {
-	f.log("report-back %s %v", paneID, on)
-	return f.down
-}
 func (f *fakeBackend) UnarchiveProject(_ context.Context, projectID string) error {
 	if f.down != nil {
 		return f.down
@@ -527,17 +523,8 @@ func TestCloseChat(t *testing.T) {
 	}
 }
 
-func TestSetReportBackAndUnarchive(t *testing.T) {
+func TestUnarchive(t *testing.T) {
 	e := newToolEnv(t)
-	if _, err := e.tools.SetReportBack(ctx, "station|web|s:s-escape-fix", false); err != nil {
-		t.Fatal(err)
-	}
-	if e.station.calls[0] != "report-back pane-escape-fix false" {
-		t.Fatalf("calls: %v", e.station.calls)
-	}
-	if _, err := e.tools.SetReportBack(ctx, "station|web|s:s-old-work", true); err == nil {
-		t.Fatal("a closed chat has no report-back to set")
-	}
 	out, err := e.tools.UnarchiveProject(ctx, "", "Attic")
 	if err != nil || e.station.calls[len(e.station.calls)-1] != "unarchive attic" || !strings.Contains(out, "Attic") {
 		t.Fatalf("out=%q err=%v calls=%v", out, err, e.station.calls)

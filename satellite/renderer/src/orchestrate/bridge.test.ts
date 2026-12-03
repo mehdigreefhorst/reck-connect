@@ -13,7 +13,6 @@ function fakeApi() {
     resumeChat: vi.fn(async () => ({ pane_id: "pr" })),
     deletePane: vi.fn(async () => ({ ok: true })),
     sendChat: vi.fn(async () => ({ queued: true })),
-    setPaneReportBack: vi.fn(async () => ({ report_back: false })),
     unarchiveProject: vi.fn(async () => ({ archived: false })),
   };
 }
@@ -35,7 +34,6 @@ const CASES: Record<OrchBridgeOp, { args: unknown; call: [keyof ReturnType<typeo
   "pane.resume": { args: { chat_id: CHAT }, call: ["resumeChat", [CHAT, SLOW]], result: { pane_id: "pr" } },
   "pane.close": { args: { project_id: "notes", pane_id: "p1" }, call: ["deletePane", ["notes", "p1"]], result: {} },
   "pane.input": { args: { chat_id: CHAT, text: "hello" }, call: ["sendChat", [CHAT, "hello", SLOW]], result: { queued: true } },
-  "pane.report_back": { args: { pane_id: "p1", report_back: false }, call: ["setPaneReportBack", ["p1", false]], result: {} },
   "project.unarchive": { args: { project_id: "notes" }, call: ["unarchiveProject", ["notes"]], result: {} },
 };
 
@@ -74,7 +72,6 @@ describe("handleBridge", () => {
       ["pane.input", { chat_id: CHAT }],
       ["pane.input", { chat_id: 7, text: "x" }],
       ["pane.close", { project_id: "notes" }],
-      ["pane.report_back", { pane_id: "p1", report_back: "no" }],
       ["chats.read", { chat_id: CHAT, messages: "many" }],
       ["chats.list", { states: "closed" }],
       ["pane.create", null],

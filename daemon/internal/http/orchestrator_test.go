@@ -65,7 +65,7 @@ func TestOpenAndResetRoutes(t *testing.T) {
 	// The satellite attaches through the ordinary project detail route.
 	var detail proto.ProjectDetail
 	getJSON(t, srv.URL+"/projects/"+orchestrator.ProjectID, &detail)
-	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID || detail.Panes[0].ReportBack {
+	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID {
 		t.Errorf("hidden project detail: %+v", detail.Panes)
 	}
 	var list proto.ChatsListResponse

@@ -173,8 +173,7 @@ func TestChatsSearch(t *testing.T) {
 }
 
 // newServerWithReporting is newServerWithClosedChat with a real agent
-// command, report-back on by default and the event reporter wired exactly
-// as main.go wires it. It returns a Claude pane whose transcript ends with
+// command and the event reporter wired exactly as main.go wires it. It returns a Claude pane whose transcript ends with
 // a 500-character assistant message.
 func newServerWithReporting(t *testing.T) (*Server, *pty.Pane) {
 	t.Helper()
@@ -197,10 +196,9 @@ func newServerWithReporting(t *testing.T) (*Server, *pty.Pane) {
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
 		Projects: []config.Project{{ID: "p1", Name: "P1", Cwd: dir, DefaultPane: "shell", Shell: []string{"/bin/sh"}, Available: true}},
 		// A stand-in agent that stays alive whatever flags it is given.
-		ClaudeCmd:         []string{"/bin/sh", "-c", "sleep 600", "claude"},
-		ConfigPath:        configPath,
-		Sessions:          store,
-		ReportBackDefault: true,
+		ClaudeCmd:  []string{"/bin/sh", "-c", "sleep 600", "claude"},
+		ConfigPath: configPath,
+		Sessions:   store,
 	})
 	s := &Server{Manager: mgr, WS: &ws.Handler{Manager: mgr, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
 		StartedAt: time.Now(), Version: "test", Reports: chats.NewReportLog()}
@@ -231,45 +229,30 @@ func getReports(t *testing.T, base string, after int) proto.ChatReportsResponse 
 	return out
 }
 
-func TestAgentEvent_ProducesReport(t *testing.T) {
+// Turn ends no longer report on their own: reports come from the
+// summaries scheduler, for turns the orchestrator started. The reports
+// route serves whatever the log holds.
+func TestAgentEvent_DoesNotReportByItself(t *testing.T) {
 	s, pane := newServerWithReporting(t)
 	srv := httptest.NewServer(newTestHandler(t, s))
 	defer srv.Close()
 	body := []byte(`{"project_id":"p1"}`)
 
-	if code := postAgentEvent(t, srv.URL, pane, "?kind=pre_tool&agent=claude-code", body); code != 200 {
-		t.Fatalf("pre_tool: %d", code)
-	}
-	first := getReports(t, srv.URL, 0)
-	if first.Epoch == "" || first.Reports == nil || len(first.Reports) != 0 {
-		t.Fatalf("pre_tool must not report; want epoch and empty list, got %+v", first)
-	}
-
 	if code := postAgentEvent(t, srv.URL, pane, "?kind=stop&agent=claude-code", body); code != 200 {
 		t.Fatalf("stop: %d", code)
 	}
+	first := getReports(t, srv.URL, 0)
+	if first.Epoch == "" || first.Reports == nil || len(first.Reports) != 0 {
+		t.Fatalf("a turn end must not report by itself; want epoch and empty list, got %+v", first)
+	}
+
+	s.Reports.Add(proto.ChatReport{ChatID: "c1", Project: "P1", ChatName: "n", Outcome: "finished"})
 	got := getReports(t, srv.URL, 0)
-	if len(got.Reports) != 1 {
-		t.Fatalf("want one report after stop, got %+v", got.Reports)
-	}
-	sid, _ := pane.CurrentSession()
-	r := got.Reports[0]
-	if r.Outcome != "finished" || r.Project != "P1" || r.ChatID != "station|p1|s:"+sid || r.Seq != 1 || r.At == "" {
-		t.Errorf("report: %+v", r)
-	}
-	if n := len([]rune(r.Last)); n != 300 {
-		t.Errorf("Last must be cut to 300 characters, got %d", n)
+	if len(got.Reports) != 1 || got.Reports[0].Seq != 1 {
+		t.Fatalf("want the added report, got %+v", got.Reports)
 	}
 	if after := getReports(t, srv.URL, 1); len(after.Reports) != 0 || after.Epoch != got.Epoch {
 		t.Errorf("after=1 must be empty with the same epoch: %+v", after)
-	}
-
-	if err := s.Manager.SetPaneReportBack(pane.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	postAgentEvent(t, srv.URL, pane, "?kind=stop&agent=claude-code", body)
-	if got := getReports(t, srv.URL, 0); len(got.Reports) != 1 {
-		t.Errorf("report-back off: no new report, got %d", len(got.Reports))
 	}
 
 	resp := mustGet(t, srv.URL+"/chats/reports?after=abc")
@@ -290,40 +273,12 @@ func postJSONStatus(t *testing.T, url, body string) (int, string) {
 	return resp.StatusCode, string(b)
 }
 
-func TestReportBackEndpoint(t *testing.T) {
+func TestReportBackRouteIsGone(t *testing.T) {
 	s, pane := newServerWithReporting(t)
 	srv := httptest.NewServer(newTestHandler(t, s))
 	defer srv.Close()
-
-	code, body := postJSONStatus(t, srv.URL+"/panes/"+pane.ID+"/report-back", `{"report_back":false}`)
-	if code != 200 || !strings.Contains(body, `"report_back":false`) {
-		t.Fatalf("want 200 echo, got %d %s", code, body)
-	}
-	var detail proto.ProjectDetail
-	getJSON(t, srv.URL+"/projects/p1", &detail)
-	found := false
-	for _, p := range detail.Panes {
-		if p.ID == pane.ID {
-			found = true
-			if p.ReportBack {
-				t.Error("project detail must show report_back false")
-			}
-		}
-	}
-	if !found {
-		t.Fatal("claude pane missing from project detail")
-	}
-	shell, err := s.Manager.CreatePane("p1", proto.PaneKindShell, 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, _ := postJSONStatus(t, srv.URL+"/panes/"+shell.ID+"/report-back", `{"report_back":true}`); code != 400 {
-		t.Errorf("shell pane: want 400, got %d", code)
-	}
-	if code, _ := postJSONStatus(t, srv.URL+"/panes/nope/report-back", `{"report_back":true}`); code != 404 {
-		t.Errorf("unknown pane: want 404, got %d", code)
-	}
-	if code, _ := postJSONStatus(t, srv.URL+"/panes/"+pane.ID+"/report-back", `not json`); code != 400 {
-		t.Errorf("bad body: want 400, got %d", code)
+	code, _ := postJSONStatus(t, srv.URL+"/panes/"+pane.ID+"/report-back", `{"report_back":false}`)
+	if code != nethttp.StatusNotFound && code != nethttp.StatusMethodNotAllowed {
+		t.Fatalf("retired route: want 404 or 405, got %d", code)
 	}
 }

@@ -22,10 +22,10 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
-	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/dictation"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/httpx"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/usage"
@@ -80,7 +80,7 @@ func ApplyTimeouts(srv *nethttp.Server) {
 
 // Server is the composed HTTP + WS surface.
 type Server struct {
-	Manager   *pty.Manager
+	Manager *pty.Manager
 	// Machine names this daemon in chat ids: "station", or "local:<id>"
 	// for a satellite's local daemon. Empty means "station".
 	Machine string
@@ -88,9 +88,9 @@ type Server struct {
 	Reports *chats.ReportLog
 	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
 	Orchestrator *orchestrator.Controller
-	WS        *ws.Handler
-	StartedAt time.Time
-	Version   string
+	WS           *ws.Handler
+	StartedAt    time.Time
+	Version      string
 	// CodexAvailable mirrors whether the daemon resolved a codex binary at
 	// startup; surfaced on /health so the Satellite can gate the "Codex"
 	// new-pane button. Set from len(codexCmd) > 0 in main.
@@ -192,7 +192,6 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/orchestrator/view/remove", s.handleOrchestratorViewRemove)
 	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
 	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
-	r.Post("/panes/{pane_id}/report-back", s.handlePaneReportBack)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the

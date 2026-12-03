@@ -217,12 +217,6 @@ export interface Pane {
    * the latest value. Additive on the wire — old clients ignore it.
    */
   usage?: PaneUsage;
-  /**
-   * Whether this chat reports to the orchestrator when a turn finishes,
-   * fails or needs the user. Always false for shell panes. Absent from a
-   * daemon that predates the orchestrator.
-   */
-  report_back?: boolean;
 }
 
 /**
@@ -523,7 +517,6 @@ export interface Chat {
   last_active_at: string;
   pane_id?: string;
   session_id?: string;
-  report_back?: boolean;
   /** The user opted this chat's pane out of idle hibernation. */
   keep_awake?: boolean;
 }
@@ -582,11 +575,6 @@ export interface ChatReport {
 export interface ChatReportsResponse {
   epoch: string;
   reports: ChatReport[];
-}
-
-/** Body and echoed response of POST /panes/:pane_id/report-back. */
-export interface ReportBackRequest {
-  report_back: boolean;
 }
 
 /** Optional body of POST /orchestrator/open. */
@@ -694,7 +682,6 @@ export const ORCH_BRIDGE_OPS = [
   "pane.resume",
   "pane.close",
   "pane.input",
-  "pane.report_back",
   "project.unarchive",
 ] as const;
 export type OrchBridgeOp = (typeof ORCH_BRIDGE_OPS)[number];
@@ -718,11 +705,6 @@ export interface OrchChatsReadArgs {
 export interface OrchPaneCloseArgs {
   project_id: string;
   pane_id: string;
-}
-
-export interface OrchPaneReportBackArgs {
-  pane_id: string;
-  report_back: boolean;
 }
 
 export interface OrchProjectArgs {

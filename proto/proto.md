@@ -334,18 +334,12 @@ message text, across every project including archived ones. One hit per
 chat, name matches first, then newest activity first. `limit` defaults to
 20 and is capped at 50; `truncated` is set when more chats matched.
 
-### Report-back
-
-`POST /panes/:pane_id/report-back` with `{"report_back": bool}` sets a
-Claude or Codex chat's override and echoes it. 404 unknown pane, 400 for a
-shell pane. Without an override a chat follows the daemon's
-`--report-back-default` (on). `Pane.report_back` carries the resolved value.
+### Reports
 
 `GET /chats/reports?after=<seq>` → `ChatReportsResponse`: reports with a
 sequence number above `after`, oldest first, from a ring of the last 256.
-A report is logged when a chat with report-back on finishes a turn
-(`finished`), fails one (`failed`) or asks for permission or input
-(`needs you`). `last` is at most 300 characters.
+Only turns the orchestrator started are reported (see the chat summaries
+section). The per-chat report-back toggle is gone.
 
 ## Orchestrator
 
@@ -414,7 +408,6 @@ operations against its local daemon:
 | `pane.resume` | `ChatResumeRequest` | `POST /chats/resume` | `CreatePaneResponse` |
 | `pane.close` | `OrchPaneCloseArgs` | `DELETE /projects/:id/panes/:pane_id` | `{}` |
 | `pane.input` | `ChatSendRequest` | `POST /chats/send` | `ChatSendResponse` |
-| `pane.report_back` | `OrchPaneReportBackArgs` | `POST /panes/:pane_id/report-back` | `{}` |
 | `project.unarchive` | `OrchProjectArgs` | `POST /projects/:id/unarchive` | `{}` |
 
 ### Orchestrator tools

@@ -1800,7 +1800,7 @@ describe("PaneLayout tab bar in the Orchestrate view", () => {
   });
 });
 
-describe("PaneLayout report-back toggle", () => {
+describe("PaneLayout: no report-back toggle", () => {
   let root: HTMLElement;
   beforeEach(() => {
     root = document.createElement("div");
@@ -1809,68 +1809,19 @@ describe("PaneLayout report-back toggle", () => {
   });
   afterEach(() => root.remove());
 
-  function leaf(): LeafNode {
-    return {
+  it("has no report-back button on a Claude or Codex pane", () => {
+    const layout = new PaneLayout(makeCallbacks(root, makeController()));
+    layout.setTree({
       kind: "leaf",
       id: "l",
       activeTabId: "c",
       tabs: [
-        { id: "o", paneId: "p_o", kind: "claude", title: "Orchestrator", host: "station", pinned: true },
         { id: "c", paneId: "p_c", kind: "claude", title: "c", host: "station" },
         { id: "x", paneId: "p_x", kind: "codex", title: "x", host: "local" },
-        { id: "s", paneId: "p_s", kind: "shell", title: "s", host: "station" },
       ],
-    };
-  }
-  const button = (layout: PaneLayout, paneId: string) =>
-    layout
-      .getTerminalRecordByPane(paneId)
-      ?.wrapper.querySelector<HTMLButtonElement>(".pane-controls-report-back") ?? null;
-
-  it("shows the toggle on Claude and Codex panes, reflecting the pane's flag", () => {
-    const cb = makeCallbacks(root, makeController());
-    cb.onReportBackToggle = () => {};
-    cb.getPaneSleep = (paneId) => ({ hibernated: false, keepAwake: false, reportBack: paneId === "p_c" });
-    const layout = new PaneLayout(cb);
-    layout.setTree(leaf());
-    expect(button(layout, "p_c")!.getAttribute("aria-pressed")).toBe("true");
-    expect(button(layout, "p_x")!.getAttribute("aria-pressed")).toBe("false");
-    layout.dispose();
-  });
-
-  it("is absent on shell panes and on the orchestrator pane", () => {
-    const cb = makeCallbacks(root, makeController());
-    cb.onReportBackToggle = () => {};
-    const layout = new PaneLayout(cb);
-    layout.setTree(leaf());
-    expect(button(layout, "p_s")).toBeNull();
-    expect(button(layout, "p_o")).toBeNull();
-    layout.dispose();
-  });
-
-  it("is absent when the host did not wire it", () => {
-    const layout = new PaneLayout(makeCallbacks(root, makeController()));
-    layout.setTree(leaf());
+    });
+    expect(layout.getTerminalRecordByPane("p_c")).toBeTruthy();
     expect(root.querySelector(".pane-controls-report-back")).toBeNull();
-    layout.dispose();
-  });
-
-  it("a click asks for the opposite value; unknown counts as on", () => {
-    const cb = makeCallbacks(root, makeController());
-    const onReportBackToggle = vi.fn();
-    cb.onReportBackToggle = onReportBackToggle;
-    let flag: boolean | undefined;
-    cb.getPaneSleep = () => ({ hibernated: false, keepAwake: false, reportBack: flag });
-    const layout = new PaneLayout(cb);
-    layout.setTree(leaf());
-    expect(button(layout, "p_c")!.getAttribute("aria-pressed")).toBe("true");
-    button(layout, "p_c")!.click();
-    expect(onReportBackToggle).toHaveBeenLastCalledWith("p_c", false);
-    flag = false;
-    layout.refresh();
-    expect(button(layout, "p_c")!.getAttribute("aria-pressed")).toBe("false");
-    button(layout, "p_c")!.click();
-    expect(onReportBackToggle).toHaveBeenLastCalledWith("p_c", true);
     layout.dispose();
   });
 });

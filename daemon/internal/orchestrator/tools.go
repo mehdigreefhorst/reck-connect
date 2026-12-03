@@ -30,7 +30,6 @@ type Backend interface {
 	ClosePane(ctx context.Context, projectID, paneID string) error
 	// Send types and submits text; queued means the chat was mid-turn.
 	Send(ctx context.Context, chatID, text string) (queued bool, err error)
-	SetReportBack(ctx context.Context, paneID string, on bool) error
 	UnarchiveProject(ctx context.Context, projectID string) error
 }
 
@@ -597,25 +596,6 @@ func (t *Tools) ShowChat(ctx context.Context, chatID string) (string, error) {
 	}
 	t.View.Show(c.ID)
 	return fmt.Sprintf("%s / %s is now in front of the user.", c.ProjectName, c.Name), nil
-}
-
-// SetReportBack turns a chat's reports to the orchestrator on or off.
-func (t *Tools) SetReportBack(ctx context.Context, chatID string, on bool) (string, error) {
-	b, c, err := t.findChat(ctx, chatID)
-	if err != nil {
-		return "", err
-	}
-	if c.PaneID == "" {
-		return "", errors.New("that chat is closed; report-back is set on open chats")
-	}
-	if err := b.SetReportBack(ctx, c.PaneID, on); err != nil {
-		return "", t.peerErr(b, err)
-	}
-	state := "off"
-	if on {
-		state = "on"
-	}
-	return fmt.Sprintf("Report-back is %s for %s / %s.", state, c.ProjectName, c.Name), nil
 }
 
 // UnarchiveProject restores an archived project.

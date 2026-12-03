@@ -808,14 +808,6 @@ describe("ApiClient", () => {
       expect(res).toEqual({ epoch: "e", reports: [] });
     });
 
-    it("sets a pane's report-back", async () => {
-      const calls = capture();
-      await client().setPaneReportBack("p 1", false);
-      expect(calls[0].url).toBe("http://x:7315/panes/p%201/report-back");
-      expect(calls[0].init?.method).toBe("POST");
-      expect(bodyOf(calls[0])).toEqual({ report_back: false });
-    });
-
     it("sends a message into a chat", async () => {
       const calls = capture({ queued: true });
       const res = await client().sendChat(CHAT, "hello");

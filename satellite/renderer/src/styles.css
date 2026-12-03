@@ -5163,9 +5163,9 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 .pane-controls > .pane-controls-mic { order: 3; }
 .pane-controls > .pane-controls-history { order: 4; }
 .pane-controls > .pane-controls-keep-awake { order: 5; }
-.pane-controls > .pane-controls-report-back { order: 6; }
+/* order 6 is kept for the summaries button. */
 /* The one corner button. Every button in the stack (mic, History clock,
-   keep-awake, report-back) is a `.pane-control-btn`: 25% larger than a plain
+   keep-awake) is a `.pane-control-btn`: 25% larger than a plain
    icon-btn, no shade shift on hover (that washed the glyph out on the cream
    surface) but a soft orange ring and glow, and the same ring held lit, with
    orange ink, while `aria-pressed` is true. A button's own class adds only

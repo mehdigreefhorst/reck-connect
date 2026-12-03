@@ -30,7 +30,6 @@ import type {
   ChatSendResponse,
   ChatOpenRequest,
   ChatResumeRequest,
-  ReportBackRequest,
   OrchestratorOpenRequest,
   OrchestratorOpenResponse,
   OrchViewRemoveRequest,
@@ -951,15 +950,6 @@ export class ApiClient {
   /** Reports with a sequence number above `after`. */
   chatReports(after: number) {
     return this.fetch<ChatReportsResponse>(`/chats/reports?after=${after}`);
-  }
-
-  /** Whether the pane reports to the orchestrator when a turn ends. */
-  setPaneReportBack(paneId: string, on: boolean) {
-    const body: ReportBackRequest = { report_back: on };
-    return this.fetch<unknown>(`/panes/${encodeURIComponent(paneId)}/report-back`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    });
   }
 
   /** Type a message into a chat and submit it. */

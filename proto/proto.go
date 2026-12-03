@@ -257,9 +257,6 @@ type Pane struct {
 	// ignore it. The full history lives in the usage SQLite store; this is
 	// only the live glance value.
 	Usage *PaneUsage `json:"usage,omitempty"`
-	// ReportBack is whether this chat reports to the orchestrator when a
-	// turn finishes, fails or needs the user. Always false for shell panes.
-	ReportBack bool `json:"report_back"`
 }
 
 // PaneUsage is the live usage glance for a pane. All fields are optional:
@@ -573,7 +570,6 @@ type Chat struct {
 	LastActiveAt string     `json:"last_active_at"` // RFC3339
 	PaneID       string     `json:"pane_id,omitempty"`
 	SessionID    string     `json:"session_id,omitempty"`
-	ReportBack   bool       `json:"report_back,omitempty"`
 	// KeepAwake mirrors Pane.KeepAwake for a chat that has a pane.
 	KeepAwake bool `json:"keep_awake,omitempty"`
 }
@@ -632,12 +628,6 @@ type ChatReport struct {
 type ChatReportsResponse struct {
 	Epoch   string       `json:"epoch"`
 	Reports []ChatReport `json:"reports"`
-}
-
-// ReportBackRequest is the body (and the echoed response) of
-// POST /panes/:pane_id/report-back.
-type ReportBackRequest struct {
-	ReportBack bool `json:"report_back"`
 }
 
 // OrchestratorOpenRequest is the optional body of POST /orchestrator/open:
@@ -756,7 +746,6 @@ const (
 	OrchOpPaneResume       = "pane.resume"       // ChatResumeRequest → CreatePaneResponse
 	OrchOpPaneClose        = "pane.close"        // OrchPaneCloseArgs → {}
 	OrchOpPaneInput        = "pane.input"        // ChatSendRequest → ChatSendResponse
-	OrchOpPaneReportBack   = "pane.report_back"  // OrchPaneReportBackArgs → {}
 	OrchOpProjectUnarchive = "project.unarchive" // OrchProjectArgs → {}
 )
 
@@ -779,11 +768,6 @@ type OrchChatsReadArgs struct {
 type OrchPaneCloseArgs struct {
 	ProjectID string `json:"project_id"`
 	PaneID    string `json:"pane_id"`
-}
-
-type OrchPaneReportBackArgs struct {
-	PaneID     string `json:"pane_id"`
-	ReportBack bool   `json:"report_back"`
 }
 
 type OrchProjectArgs struct {

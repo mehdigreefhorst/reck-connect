@@ -49,8 +49,8 @@ One Claude chat with tools to list, search, read, open, resume, close, message a
 
 ---
 
-**report-back**
-A per-chat setting, on by default. When on, the orchestrator is told when that chat finishes a turn, fails, or needs the user.
+**report**
+A `[reck report]` line the orchestrator receives when a turn it started finishes, fails, or needs the user. Turns the user starts are never reported.
 
 ---
 

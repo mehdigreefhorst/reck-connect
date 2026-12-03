@@ -287,23 +287,18 @@ func TestReporter_OneReportPerFinishedTurn(t *testing.T) {
 	}
 	waitOutput(t, orch, "ENV:")
 	orch.RecordEvent(events.Event{Kind: events.KindSessionStart, At: time.Now()})
-	chatPane, err := e.mgr.CreatePane("p1", proto.PaneKindClaude, 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.mgr.SetPaneReportBack(chatPane.ID, true); err != nil {
-		t.Fatal(err)
-	}
 	e.ctl.SetReportTiming(30*time.Millisecond, 10*time.Millisecond)
 	log := chats.NewReportLog()
 	log.Subscribe(e.ctl.Report)
-	e.mgr.OnPaneEvent(chats.NewEventReporter(e.mgr, log, chats.NewManagerLister(e.mgr, "station")))
+	chatDone := func() {
+		log.Add(proto.ChatReport{ChatID: "station|p1|s:x", Project: "P1", ChatName: "c", Outcome: "finished"})
+	}
 
 	// The orchestrator's own instructions mention "[reck report]"; count
 	// only delivered report lines.
 	const reportMark = "[reck report] P1 / "
 	stop := events.Event{Kind: events.KindStop, At: time.Now()}
-	e.mgr.NotifyPaneEvent(chatPane, stop)
+	chatDone()
 	out := waitOutput(t, orch, "[reck report] P1 / ")
 	if strings.Count(out, reportMark) != 1 {
 		t.Fatalf("want exactly one report: %q", out)
@@ -321,7 +316,7 @@ func TestReporter_OneReportPerFinishedTurn(t *testing.T) {
 	if n := count(); n != one {
 		t.Fatalf("the orchestrator's own turn must not report: %d, want %d", n, one)
 	}
-	e.mgr.NotifyPaneEvent(chatPane, stop)
+	chatDone()
 	waitFor(t, "second report", func() bool { return count() == 2*one })
 	time.Sleep(150 * time.Millisecond)
 	if n := count(); n != 2*one {

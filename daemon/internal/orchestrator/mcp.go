@@ -62,11 +62,6 @@ type sendArgs struct {
 	Text string `json:"text" jsonschema:"the message, exactly as it should be sent"`
 }
 
-type reportBackArgs struct {
-	Chat string `json:"chat" jsonschema:"the chat id"`
-	On   bool   `json:"on" jsonschema:"true to have the chat report back when a turn ends, false to stop"`
-}
-
 type projectArgs struct {
 	Project string `json:"project" jsonschema:"the project id or name"`
 	Machine string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both; usually left out"`
@@ -100,8 +95,6 @@ func newMCPServer(t *Tools) *mcp.Server {
 		func(ctx context.Context, a chatArg) (string, error) { return t.RemoveChat(ctx, a.Chat) })
 	addTool(s, "show_chat", "Put a chat in front of the user on their computer: it becomes the active tab in the Orchestrate view and the window comes to the front. Use this when the user asks to see or open a chat.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.ShowChat(ctx, a.Chat) })
-	addTool(s, "set_report_back", "Turn a chat's report-back on or off. With it on, you get a [reck report] line when that chat finishes a turn, fails, or needs the user.",
-		func(ctx context.Context, a reportBackArgs) (string, error) { return t.SetReportBack(ctx, a.Chat, a.On) })
 	addTool(s, "unarchive_project", "Restore an archived project. Only when the user asked for it.",
 		func(ctx context.Context, a projectArgs) (string, error) {
 			return t.UnarchiveProject(ctx, a.Machine, a.Project)

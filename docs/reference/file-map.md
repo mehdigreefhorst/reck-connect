@@ -37,7 +37,7 @@
 |---|---|
 | `internal/http/router.go` | Chi router, all HTTP/WS routes, `authMiddleware`, `corsMiddleware`, CSWSH origin check, all handlers |
 | `internal/http/hookauth.go` | Per-pane signature check for hook callbacks |
-| `internal/http/chats.go`, `orchestrator.go` | Chat list/search/read/send routes, report-back, the orchestrator's routes and channel |
+| `internal/http/chats.go`, `orchestrator.go` | Chat list/search/read/send routes, reports, the orchestrator's routes and channel |
 
 ### `internal/orchestrator`
 

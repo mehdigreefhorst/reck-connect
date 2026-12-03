@@ -36,7 +36,6 @@ Base URL: `http://<station-host>:7315`
 | POST | `/chats/send` | Type a message into a chat and submit it; wakes a sleeping chat | Required |
 | POST | `/chats/open` | Start a new Claude chat in a project | Required |
 | POST | `/chats/resume` | Bring a closed chat back | Required |
-| POST | `/panes/:pane_id/report-back` | Turn a chat's report-back on or off | Required |
 | POST | `/orchestrator/open` | Start (or find) the orchestrator pane | Required |
 | POST | `/orchestrator/reset` | Start a new orchestrator conversation | Required |
 | POST | `/orchestrator/view/remove` | Take a placed chat out of the Orchestrate view | Required |

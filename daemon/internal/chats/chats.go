@@ -30,7 +30,6 @@ type PaneView struct {
 	State        proto.PaneState
 	AgentState   proto.AgentState
 	LastActivity time.Time
-	ReportBack   bool
 	KeepAwake    bool
 }
 
@@ -194,7 +193,6 @@ func (l *Lister) List(f Filter) ([]proto.Chat, error) {
 				Awake:       l.isAwake(v, now),
 				PaneID:      v.ID,
 				SessionID:   v.SessionID,
-				ReportBack:  v.ReportBack,
 				KeepAwake:   v.KeepAwake,
 			}, v.LastActivity)
 		}
