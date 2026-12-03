@@ -251,4 +251,23 @@ describe("hibernation setting", () => {
     expect(a.updateHibernationSettings).toHaveBeenCalledWith({ enabled: false });
     expect(floor().disabled).toBe(true);
   });
+
+  // The settings card gives every label a top and bottom margin; the two
+  // limit rows must not inherit it, and the error line takes no room
+  // until there is an error.
+  it("keeps the floor and budget rows together and the error line collapsed", async () => {
+    mountHibernationSetting(root, () => api(), "station");
+    await flush();
+    const rows = Array.from(root.querySelectorAll(".hibernation-limits label")) as HTMLElement[];
+    expect(rows).toHaveLength(2);
+    for (const r of rows) expect(r.style.margin).toBe("0px");
+    const err = root.querySelector(".hibernation-limits-error") as HTMLElement;
+    expect(err.hidden).toBe(true);
+    change(floor(), "99");
+    await flush();
+    expect(err.hidden).toBe(false);
+    change(floor(), "30");
+    await flush();
+    expect(err.hidden).toBe(true);
+  });
 });

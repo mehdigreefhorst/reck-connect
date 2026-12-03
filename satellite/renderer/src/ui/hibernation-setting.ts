@@ -26,8 +26,10 @@ const RULE_TEXT =
 const LABEL_CSS =
   "display:flex;align-items:center;gap:0.5rem;margin-top:1rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.95rem;color:var(--app-text);font-weight:500;";
 const HINT_CSS = "margin-top:0.25rem;margin-left:1.5rem;color:var(--text-secondary);font-size:0.85rem;";
+// margin:0 overrides the settings card's label margins, which would
+// otherwise open a line-high gap between the two rows.
 const FIELD_LABEL_CSS =
-  "display:flex;align-items:center;gap:0.5rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--app-text);font-weight:400;";
+  "margin:0;display:flex;align-items:center;gap:0.5rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--app-text);font-weight:400;";
 
 /** Parse a whole number, or null for anything else. */
 function wholeNumber(raw: string): number | null {
@@ -83,7 +85,7 @@ export function mountHibernationSetting(
 
   const fields = document.createElement("div");
   fields.className = "hibernation-limits";
-  fields.style.cssText = "display:flex;flex-wrap:wrap;gap:1rem;margin-left:1.5rem;margin-top:0.5rem;";
+  fields.style.cssText = "display:flex;flex-wrap:wrap;gap:0.4rem 1rem;margin-left:1.5rem;margin-top:0.5rem;";
   const floor = numberField(`s-hibernation-floor-${suffix}`, "hibernation-floor", FLOOR_MIN, FLOOR_MAX);
   const budget = numberField(`s-hibernation-budget-${suffix}`, "hibernation-budget", 0, BUDGET_MAX_MB);
   const floorLabel = document.createElement("label");
@@ -98,6 +100,12 @@ export function mountHibernationSetting(
   const fieldErr = document.createElement("p");
   fieldErr.className = "hibernation-limits-error";
   fieldErr.style.cssText = HINT_CSS + "color:var(--danger, #c0392b);";
+  // The error line takes no room until there is an error.
+  fieldErr.hidden = true;
+  const setFieldErr = (msg: string) => {
+    fieldErr.textContent = msg;
+    fieldErr.hidden = msg === "";
+  };
   root.append(label, hint, fields, fieldErr);
 
   const describe = (): string =>
@@ -122,7 +130,7 @@ export function mountHibernationSetting(
     floor.value = limitsSupported ? String(s.floor_percent) : "";
     budget.value = limitsSupported ? String(s.budget_mb) : "";
     if (!limitsSupported) {
-      fieldErr.textContent = `The memory limits need a newer daemon: update the daemon on this machine (${hostLabel}).`;
+      setFieldErr(`The memory limits need a newer daemon: update the daemon on this machine (${hostLabel}).`);
     }
   };
   const setDisabled = (d: boolean) => {
@@ -151,7 +159,7 @@ export function mountHibernationSetting(
     void api
       .updateHibernationSettings(update)
       .then((s) => {
-        fieldErr.textContent = "";
+        setFieldErr("");
         show(s);
         hint.textContent = describe();
       })
@@ -172,7 +180,7 @@ export function mountHibernationSetting(
   });
 
   const fieldFail = (msg: string) => {
-    fieldErr.textContent = msg;
+    setFieldErr(msg);
   };
   floor.addEventListener("change", () => {
     const n = wholeNumber(floor.value);
