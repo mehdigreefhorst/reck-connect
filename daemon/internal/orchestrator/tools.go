@@ -28,8 +28,9 @@ type Backend interface {
 	// ResumeChat brings a closed chat back as a pane.
 	ResumeChat(ctx context.Context, chatID string) (paneID string, err error)
 	ClosePane(ctx context.Context, projectID, paneID string) error
-	// Send types and submits text; queued means the chat was mid-turn.
-	Send(ctx context.Context, chatID, text string) (queued bool, err error)
+	// Send types and submits text as orchestrator orch, so the turn is
+	// reported back to it; queued means the chat was mid-turn.
+	Send(ctx context.Context, chatID, text, orch string) (queued bool, err error)
 	UnarchiveProject(ctx context.Context, projectID string) error
 }
 
@@ -51,6 +52,9 @@ type Tools struct {
 	// Remote returns the other machines reachable right now, and the ids
 	// of machines that have been seen but are not connected.
 	Remote func() (live []Backend, missing []string)
+	// Orchestrator is the id of the orchestrator these tools act for,
+	// fixed when they are made; the turns they start are reported to it.
+	Orchestrator string
 }
 
 func (t *Tools) remotes() ([]Backend, []string) {
@@ -505,7 +509,7 @@ func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessa
 	if strings.TrimSpace(firstMessage) == "" {
 		return text, nil
 	}
-	if _, err := pick.backend.Send(ctx, created.ID, firstMessage); err != nil {
+	if _, err := pick.backend.Send(ctx, created.ID, firstMessage, t.Orchestrator); err != nil {
 		return text + "\nThe first message was not sent: " + t.peerErr(pick.backend, err).Error(), nil
 	}
 	return text + "\nThe first message was sent.", nil
@@ -571,7 +575,7 @@ func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, e
 	if c.State == proto.ChatStateClosed {
 		return "", errors.New("that chat is closed. Call resume_chat first, then send")
 	}
-	queued, err := b.Send(ctx, c.ID, text)
+	queued, err := b.Send(ctx, c.ID, text, t.Orchestrator)
 	if err != nil {
 		return "", t.peerErr(b, err)
 	}

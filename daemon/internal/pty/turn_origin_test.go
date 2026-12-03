@@ -41,7 +41,7 @@ func TestTurnOrigin_UserSubmit(t *testing.T) {
 func TestTurnOrigin_UserSubmitAfterOrchestrator(t *testing.T) {
 	p := originPane(t)
 	t0 := time.Now()
-	p.MarkOrchestratorTurn(t0)
+	p.MarkOrchestratorTurn(t0, "")
 	if o, at := p.TurnOrigin(); o != OriginOrchestrator || !at.Equal(t0) {
 		t.Fatalf("after mark: %v %v", o, at)
 	}
@@ -55,7 +55,7 @@ func TestTurnOrigin_UserSubmitAfterOrchestrator(t *testing.T) {
 
 func TestTurnOrigin_TypingWithoutSubmitKeepsOrigin(t *testing.T) {
 	p := originPane(t)
-	p.MarkOrchestratorTurn(time.Now())
+	p.MarkOrchestratorTurn(time.Now(), "")
 	if err := p.Write([]byte("abc")); err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestTurnOrigin_QueuedSubmitOfASleepingPaneStaysOrchestrator(t *testing.T) {
 	if err := e.mgr.DeliverInput(pane, []byte("\r")); err != nil {
 		t.Fatal(err)
 	}
-	pane.MarkOrchestratorTurn(time.Now())
+	pane.MarkOrchestratorTurn(time.Now(), "")
 	sub.waitOutput(t, "do it", 5*time.Second)
 	time.Sleep(100 * time.Millisecond)
 	if o, _ := pane.TurnOrigin(); o != OriginOrchestrator {
@@ -111,7 +111,7 @@ func TestEndTurn_QueuedUserTextDoesNotStealTheStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	p.MarkOrchestratorTurn(t0)
+	p.MarkOrchestratorTurn(t0, "")
 	p.RecordEvent(events.Event{Kind: events.KindUserPrompt}) // the turn runs
 	if err := p.Write([]byte("my own follow-up\r")); err != nil {
 		t.Fatal(err)
@@ -142,7 +142,7 @@ func TestEndTurn_SubmitWhileIdleDropsStaleTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	t1 := time.Now()
-	p.MarkOrchestratorTurn(t1)
+	p.MarkOrchestratorTurn(t1, "")
 	if o, at, next := p.EndTurn(); o != OriginOrchestrator || !at.Equal(t1) || next {
 		t.Fatalf("Stop ended (%v, %v, next=%v), want the orchestrator's turn alone", o, at, next)
 	}
@@ -156,7 +156,7 @@ func TestTurnOrigin_FailedWakeClearsQueuedSubmit(t *testing.T) {
 	p.beginWakeLocked(nil)
 	p.wake.queue = append(p.wake.queue, []byte("queued\r")...)
 	p.mu.Unlock()
-	p.MarkOrchestratorTurn(time.Now())
+	p.MarkOrchestratorTurn(time.Now(), "")
 	p.wakeRestartDone(errors.New("resume failed"))
 	p.mu.Lock()
 	p.state = proto.PaneStateRunning
@@ -175,7 +175,7 @@ func TestRunningTurn_IsTheOldestOpenTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	p.MarkOrchestratorTurn(t0)
+	p.MarkOrchestratorTurn(t0, "")
 	p.RecordEvent(events.Event{Kind: events.KindUserPrompt})
 	if err := p.Write([]byte("mine\r")); err != nil {
 		t.Fatal(err)

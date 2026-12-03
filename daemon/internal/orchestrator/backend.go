@@ -69,8 +69,8 @@ func (b *localBackend) ClosePane(_ context.Context, projectID, paneID string) er
 	return b.m.DeletePane(projectID, paneID)
 }
 
-func (b *localBackend) Send(_ context.Context, chatID, text string) (bool, error) {
-	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{})
+func (b *localBackend) Send(_ context.Context, chatID, text, orch string) (bool, error) {
+	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: orch})
 }
 
 func (b *localBackend) UnarchiveProject(_ context.Context, projectID string) error {
@@ -138,9 +138,9 @@ func (b *peerBackend) ClosePane(ctx context.Context, projectID, paneID string) e
 	return b.call(ctx, proto.OrchOpPaneClose, proto.OrchPaneCloseArgs{ProjectID: projectID, PaneID: paneID}, nil)
 }
 
-func (b *peerBackend) Send(ctx context.Context, chatID, text string) (bool, error) {
+func (b *peerBackend) Send(ctx context.Context, chatID, text, orch string) (bool, error) {
 	var out proto.ChatSendResponse
-	err := b.call(ctx, proto.OrchOpPaneInput, proto.ChatSendRequest{ChatID: chatID, Text: text}, &out)
+	err := b.call(ctx, proto.OrchOpPaneInput, proto.ChatSendRequest{ChatID: chatID, Text: text, Orchestrator: orch}, &out)
 	return out.Queued, err
 }
 

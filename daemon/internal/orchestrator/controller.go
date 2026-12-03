@@ -1,30 +1,29 @@
-// Package orchestrator owns the orchestrator chat: one Claude pane in a
-// hidden project, with its own folder, its own credential and a fixed
-// role. Every daemon has a controller; the pane first starts when a
-// satellite opens the Orchestrate view against that daemon, and from then
-// on the daemon keeps it running (see Run).
+// Package orchestrator owns the orchestrator chats: Claude panes in a
+// hidden project that share one folder, one role and one set of tools,
+// each with its own name, conversation and credential. Every daemon has a
+// controller; the first orchestrator starts when a satellite opens the
+// Orchestrate view against that daemon, and from then on the daemon keeps
+// every orchestrator running (see Run).
 package orchestrator
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
-	"sort"
 	"sync"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
-	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
-// ProjectID is the hidden project the orchestrator pane lives in.
+// ProjectID is the hidden project the orchestrator panes live in.
 const ProjectID = "__reck_orchestrator__"
 
 const folderName = ".orchestrator"
@@ -45,25 +44,30 @@ type Config struct {
 	Summaries chats.SummarySource
 }
 
-// Controller starts, finds and resets the orchestrator pane.
+// Controller starts, finds and resets the orchestrator panes and keeps
+// the list of orchestrators.
 type Controller struct {
-	cfg      Config
-	folder   string
-	token    string
-	view     *View
-	peers    *Peers
-	tools    *Tools
-	mcp      http.Handler
-	reporter *Reporter
-	mu       sync.Mutex // serialises Ensure, Reset and Restart
+	cfg    Config
+	folder string
+	peers  *Peers
+	local  Backend
+	mcp    http.Handler
+	mu     sync.Mutex // serialises starts, restarts, resets, create and remove
+
+	regMu   sync.RWMutex
+	entries []entry // the list, in order; the first orchestrator first
+	insts   map[string]*instance
 
 	settingsMu sync.Mutex
 	settings   Settings
-	starts     *startGuard
+
+	timingMu                   sync.Mutex
+	earlyExit, backoffBase     time.Duration
+	reportBatch, reportRecheck time.Duration
 }
 
-// New registers the hidden project and loads the credential. It starts no
-// process.
+// New registers the hidden project and loads the orchestrators and their
+// credentials. It starts no process.
 func New(cfg Config) (*Controller, error) {
 	if cfg.Manager == nil || cfg.Root == "" || cfg.DaemonURL == "" {
 		return nil, errors.New("orchestrator: manager, root and daemon url are required")
@@ -79,10 +83,6 @@ func New(cfg Config) (*Controller, error) {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return nil, fmt.Errorf("orchestrator: create folder: %w", err)
 	}
-	token, err := loadOrCreateToken(folder)
-	if err != nil {
-		return nil, fmt.Errorf("orchestrator: token: %w", err)
-	}
 	settings, err := LoadSettings(folder)
 	if err != nil {
 		// A damaged settings file must not cost the user their
@@ -92,38 +92,29 @@ func New(cfg Config) (*Controller, error) {
 	if err := cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", folder, settings.EffectivePrompt()); err != nil {
 		return nil, err
 	}
-	view, err := NewView(filepath.Join(folder, "view.json"))
+	entries, err := loadRegistry(folder)
 	if err != nil {
-		return nil, fmt.Errorf("orchestrator: view state: %w", err)
+		// The first orchestrator still works; the others come back once
+		// the list is readable again.
+		slog.Warn("orchestrator: list unreadable, starting with the first only", "err", err)
 	}
-	c := &Controller{cfg: cfg, folder: folder, token: token, view: view, settings: settings, starts: newStartGuard()}
+	c := &Controller{cfg: cfg, folder: folder, settings: settings, insts: map[string]*instance{},
+		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase}
 	c.peers = NewPeers(c.Snapshot)
-	view.OnChange(c.peers.Broadcast)
-	c.tools = &Tools{
-		Local:  NewLocalBackend(cfg.Manager, localLister(cfg)),
-		View:   view,
-		Remote: c.remoteBackends,
+	c.local = NewLocalBackend(cfg.Manager, localLister(cfg))
+	for _, e := range entries {
+		inst, err := c.newInstance(e.ID)
+		if err != nil {
+			if e.ID == FirstID {
+				return nil, err
+			}
+			slog.Warn("orchestrator: skipped", "id", e.ID, "err", err)
+			continue
+		}
+		c.insts[e.ID] = inst
+		c.entries = append(c.entries, e)
 	}
-	c.mcp = NewMCPHandler(c.tools, c.Token)
-	c.reporter = NewReporter(ReporterConfig{
-		Target: func() (ReportTarget, bool) {
-			p, ok := c.Pane()
-			if !ok {
-				return nil, false
-			}
-			return p, true
-		},
-		Deliver: func(b []byte) error {
-			p, ok := c.Pane()
-			if !ok {
-				return errors.New("no orchestrator pane")
-			}
-			return cfg.Manager.DeliverInput(p, b)
-		},
-		Now:       time.Now,
-		AfterFunc: func(d time.Duration, fn func()) func() { t := time.AfterFunc(d, fn); return func() { t.Stop() } },
-		Pause:     time.Sleep,
-	})
+	c.mcp = newBearerMCPHandler(c.toolsForBearer)
 	// Reports from the other machine arrive through its satellite.
 	c.peers.OnReports(func(_ string, reports []proto.ChatReport) {
 		for _, r := range reports {
@@ -133,22 +124,65 @@ func New(cfg Config) (*Controller, error) {
 	return c, nil
 }
 
-// Report hands a chat's report to the orchestrator pane. It is delivered
-// in a batch, when the pane can take it.
-func (c *Controller) Report(rep proto.ChatReport) { c.reporter.Add(rep) }
-
-// SetReportTiming changes how long reports are batched and how often held
-// ones are retried.
-func (c *Controller) SetReportTiming(batch, recheck time.Duration) {
-	c.reporter.SetTiming(batch, recheck)
+// toolsForBearer is the tools of the orchestrator whose token the
+// Authorization header carries, nil when it is none of theirs. Every
+// token is compared, in constant time.
+func (c *Controller) toolsForBearer(authorization string) http.Handler {
+	c.regMu.RLock()
+	defer c.regMu.RUnlock()
+	var found http.Handler
+	for _, inst := range c.insts {
+		if inst.token != "" && subtle.ConstantTimeCompare([]byte(authorization), []byte("Bearer "+inst.token)) == 1 {
+			found = inst.handler
+		}
+	}
+	return found
 }
 
-// MCPHandler serves the tools to the orchestrator pane. It checks the
-// orchestrator token itself.
+// Report hands a chat's report to the orchestrator that started the
+// turn (the first when the report names none). It is delivered in a
+// batch, when that orchestrator's pane can take it. A report for an
+// orchestrator that no longer exists is dropped: no other may read it.
+func (c *Controller) Report(rep proto.ChatReport) {
+	id := rep.Orchestrator
+	if id == "" {
+		id = FirstID
+	}
+	inst, ok := c.instance(id)
+	if !ok {
+		slog.Debug("orchestrator: report for an unknown orchestrator dropped", "orchestrator", id)
+		return
+	}
+	inst.reporter.Add(rep)
+}
+
+// SetReportTiming changes how long reports are batched and how often held
+// ones are retried, for every orchestrator.
+func (c *Controller) SetReportTiming(batch, recheck time.Duration) {
+	c.timingMu.Lock()
+	c.reportBatch, c.reportRecheck = batch, recheck
+	c.timingMu.Unlock()
+	for _, inst := range c.instances() {
+		inst.reporter.SetTiming(batch, recheck)
+	}
+}
+
+// MCPHandler serves the tools to the orchestrator panes. The token a
+// request carries says which orchestrator is calling; it checks them
+// itself.
 func (c *Controller) MCPHandler() http.Handler { return c.mcp }
 
-// Tools are the orchestrator's abilities, wired to this daemon.
-func (c *Controller) Tools() *Tools { return c.tools }
+// Tools are the first orchestrator's abilities, wired to this daemon.
+func (c *Controller) Tools() *Tools { return c.ToolsFor(FirstID) }
+
+// ToolsFor are the abilities of orchestrator id, which act as it; nil
+// for an unknown id.
+func (c *Controller) ToolsFor(id string) *Tools {
+	if inst, ok := c.instance(id); ok {
+		return inst.tools
+	}
+	return nil
+}
 
 // remoteBackends lists the other machines reachable through a connected
 // satellite, and those seen earlier that are not connected now.
@@ -167,24 +201,37 @@ func (c *Controller) remoteBackends() (live []Backend, missing []string) {
 	return live, missing
 }
 
-// View is what the orchestrator has placed in the Orchestrate view.
-func (c *Controller) View() *View { return c.view }
+// View is what the first orchestrator has placed in the Orchestrate view.
+func (c *Controller) View() *View { return c.ViewFor(FirstID) }
+
+// ViewFor is what orchestrator id has placed in its Orchestrate view; nil
+// for an unknown id.
+func (c *Controller) ViewFor(id string) *View {
+	if inst, ok := c.instance(id); ok {
+		return inst.view
+	}
+	return nil
+}
 
 // Peers are the satellites connected to the orchestrator channel.
 func (c *Controller) Peers() *Peers { return c.peers }
 
-// Snapshot is the current view message for satellites.
+// Snapshot is the current view message for satellites: every
+// orchestrator's pane and view, and the first one's at the top level
+// (what a satellite from before there could be more than one reads).
 func (c *Controller) Snapshot() proto.OrchViewMessage {
-	m := proto.OrchViewMessage{
-		Type:      "view",
-		Machine:   c.cfg.Machine,
-		Stoplight: proto.StoplightGray,
-		Placed:    c.view.Placed(),
-		Show:      c.view.LastShow(),
-	}
-	if p, ok := c.Pane(); ok {
-		m.PaneID = p.ID
-		m.Stoplight = p.Info().Stoplight
+	m := proto.OrchViewMessage{Type: "view", Machine: c.cfg.Machine, Stoplight: proto.StoplightGray, Placed: []string{}}
+	for _, info := range c.List() {
+		inst, ok := c.instance(info.ID)
+		if !ok {
+			continue
+		}
+		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, PaneID: info.PaneID,
+			Stoplight: info.Stoplight, Placed: inst.view.Placed(), Show: inst.view.LastShow()}
+		m.Orchestrators = append(m.Orchestrators, v)
+		if info.First {
+			m.PaneID, m.Stoplight, m.Placed, m.Show = v.PaneID, v.Stoplight, v.Placed, v.Show
+		}
 	}
 	return m
 }
@@ -193,23 +240,26 @@ func (c *Controller) Snapshot() proto.OrchViewMessage {
 // the pane's stoplight, which has no change notification of its own.
 const stoplightRefresh = time.Second
 
-// Run keeps connected satellites current and the orchestrator running
-// until ctx ends: it starts it at once and again whenever its process is
-// gone (see Autostart; the start guard limits how often).
+// Run keeps connected satellites current and every orchestrator running
+// until ctx ends: it starts them at once and again whenever a process is
+// gone (see Autostart; each one's start guard limits how often).
 func (c *Controller) Run(ctx context.Context) {
 	tick := time.NewTicker(stoplightRefresh)
 	defer tick.Stop()
-	lastErr := ""
+	lastErr := map[string]string{}
 	keepRunning := func() {
-		_, err := c.Autostart()
-		msg := ""
-		if err != nil && !errors.Is(err, ErrStartBackoff) {
-			msg = err.Error()
+		errs := c.autostartAll()
+		for _, info := range c.List() {
+			msg := ""
+			if err := errs[info.ID]; err != nil && !errors.Is(err, ErrStartBackoff) {
+				msg = err.Error()
+			}
+			if msg != "" && msg != lastErr[info.ID] {
+				slog.Warn("orchestrator: start", "orchestrator", info.ID, "err", msg)
+			}
+			lastErr[info.ID] = msg
 		}
-		if msg != "" && msg != lastErr {
-			slog.Warn("orchestrator: start", "err", err)
-		}
-		lastErr = msg
+		c.syncSessions()
 	}
 	keepRunning()
 	for {
@@ -228,20 +278,23 @@ func (c *Controller) Run(ctx context.Context) {
 // Folder is the orchestrator's working directory.
 func (c *Controller) Folder() string { return c.folder }
 
-// Token is the credential the orchestrator pane presents to its tools.
-func (c *Controller) Token() string { return c.token }
+// Token is the credential the first orchestrator's pane presents to its
+// tools.
+func (c *Controller) Token() string { return c.TokenFor(FirstID) }
 
-// Pane returns the orchestrator pane if one exists and has not exited.
-func (c *Controller) Pane() (*pty.Pane, bool) {
-	for _, p := range c.cfg.Manager.PanesInProject(ProjectID) {
-		if p.Kind == proto.PaneKindClaude && p.State() != proto.PaneStateExited {
-			return p, true
-		}
+// TokenFor is orchestrator id's credential, "" for an unknown id.
+func (c *Controller) TokenFor(id string) string {
+	if inst, ok := c.instance(id); ok {
+		return inst.token
 	}
-	return nil, false
+	return ""
 }
 
-// Settings are the orchestrator's launch settings.
+// Pane returns the first orchestrator's pane if one exists and has not
+// exited.
+func (c *Controller) Pane() (*pty.Pane, bool) { return c.PaneFor(FirstID) }
+
+// Settings are the launch settings every orchestrator shares.
 func (c *Controller) Settings() Settings {
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
@@ -270,7 +323,7 @@ func (c *Controller) SetSettings(s Settings) error {
 		return fmt.Errorf("orchestrator: save settings: %w", err)
 	}
 	c.settings = s
-	c.starts.clear()
+	c.clearStartGuards()
 	return nil
 }
 
@@ -282,7 +335,7 @@ var ErrInvalidSettings = errors.New("invalid orchestrator settings")
 // for regular Claude panes, or the orchestrator's own) follow when
 // useUserFlags is set, limited to the ones the orchestrator takes; each
 // other token is left out on its own. It also returns the user flags used.
-func (c *Controller) launchOptions(appExtras []string, useUserFlags bool) (pty.CreatePaneOptions, []string) {
+func (c *Controller) launchOptions(token string, appExtras []string, useUserFlags bool) (pty.CreatePaneOptions, []string) {
 	var user []string
 	if useUserFlags {
 		s := c.Settings()
@@ -299,183 +352,8 @@ func (c *Controller) launchOptions(appExtras []string, useUserFlags bool) (pty.C
 	args := []string{"--dangerously-skip-permissions", "--mcp-config", filepath.Join(c.folder, "mcp.json")}
 	return pty.CreatePaneOptions{
 		ExtraArgs: append(args, user...),
-		ExtraEnv:  []string{TokenEnv + "=" + c.token},
+		ExtraEnv:  []string{TokenEnv + "=" + token},
 	}, user
-}
-
-// lastSession is the conversation to continue: the most recently active
-// stored session, or "" when there is none.
-func (c *Controller) lastSession() string {
-	store := c.cfg.Manager.Sessions()
-	if store == nil {
-		return ""
-	}
-	entries, err := store.List(ProjectID, sessions.ListOptions{})
-	if err != nil || len(entries) == 0 {
-		return ""
-	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].LastActiveAt.After(entries[j].LastActiveAt) })
-	for _, e := range entries {
-		if e.Kind == proto.PaneKindClaude && e.SessionID != "" {
-			return e.SessionID
-		}
-	}
-	return ""
-}
-
-// removeDead clears panes whose process has gone, so a new one can resume
-// their session.
-func (c *Controller) removeDead() {
-	for _, p := range c.cfg.Manager.PanesInProject(ProjectID) {
-		if p.State() == proto.PaneStateExited {
-			_ = c.cfg.Manager.DeletePane(ProjectID, p.ID)
-		}
-	}
-}
-
-// rememberAppExtras stores the flags the app sent, for starts the daemon
-// makes on its own.
-func (c *Controller) rememberAppExtras(extras []string) {
-	extras = append([]string{}, extras...)
-	c.settingsMu.Lock()
-	defer c.settingsMu.Unlock()
-	if c.settings.LastAppExtras != nil && slices.Equal(c.settings.LastAppExtras, extras) {
-		return
-	}
-	next := c.settings.normalized()
-	next.LastAppExtras = extras
-	if err := SaveSettings(c.folder, next); err != nil {
-		slog.Warn("orchestrator: remember the app's launch flags", "err", err)
-		return
-	}
-	c.settings = next
-}
-
-// Size of a pane the daemon starts on its own; the app resizes it when it
-// attaches.
-const (
-	autostartCols = 120
-	autostartRows = 40
-)
-
-// autostartFallbackExtras are used when the app never sent its flags.
-var autostartFallbackExtras = []string{"--remote-control"}
-
-// Autostart starts (resuming) the orchestrator without the app, with the
-// flags the app last sent, so it is reachable from the Claude app after a
-// daemon restart. It does nothing, returning nil, on a daemon where the
-// orchestrator never ran.
-func (c *Controller) Autostart() (*pty.Pane, error) {
-	if p, ok := c.Pane(); ok {
-		return p, nil
-	}
-	extras := c.Settings().LastAppExtras
-	if extras == nil {
-		if c.lastSession() == "" {
-			return nil, nil
-		}
-		extras = autostartFallbackExtras
-	}
-	return c.ensure(autostartCols, autostartRows, extras)
-}
-
-// Ensure returns the orchestrator pane, starting it if needed with no app
-// extras. See EnsureWith.
-func (c *Controller) Ensure(cols, rows int) (*pty.Pane, error) {
-	return c.EnsureWith(cols, rows, nil)
-}
-
-// EnsureWith returns the orchestrator pane, starting it if needed:
-// resuming the stored conversation when there is one, else a fresh one.
-// appExtras are the flags the app launches regular Claude panes with;
-// they are used when the settings say so. A pane already running is
-// returned as it is. Concurrent calls share one start.
-func (c *Controller) EnsureWith(cols, rows int, appExtras []string) (*pty.Pane, error) {
-	c.rememberAppExtras(appExtras)
-	return c.ensure(cols, rows, appExtras)
-}
-
-func (c *Controller) ensure(cols, rows int, appExtras []string) (*pty.Pane, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.peers.Broadcast()
-	if p, ok := c.Pane(); ok {
-		return p, nil
-	}
-	c.removeDead()
-	useUserFlags, err := c.starts.admit(time.Now())
-	if err != nil {
-		return nil, err
-	}
-	if err := writeFiles(c.folder, c.cfg.DaemonURL, c.cfg.HookCommand); err != nil {
-		return nil, fmt.Errorf("orchestrator: write files: %w", err)
-	}
-	opts, user := c.launchOptions(appExtras, useUserFlags)
-	if sid := c.lastSession(); sid != "" {
-		resume := opts
-		resume.ResumeSessionID = sid
-		if p, err := c.cfg.Manager.CreatePaneWith(ProjectID, proto.PaneKindClaude, cols, rows, resume); err == nil {
-			c.started(p, user)
-			return p, nil
-		}
-		// The stored conversation cannot be resumed (transcript gone,
-		// index stale). Start a new one rather than leave the user with
-		// no orchestrator.
-	}
-	p, err := c.cfg.Manager.CreatePaneWith(ProjectID, proto.PaneKindClaude, cols, rows, opts)
-	if err != nil {
-		return nil, fmt.Errorf("orchestrator: start pane: %w", err)
-	}
-	c.started(p, user)
-	return p, nil
-}
-
-// started marks a new orchestrator pane keep-awake, so hibernation never
-// puts it to sleep (which would also end its remote control), and
-// watches how its start goes.
-func (c *Controller) started(p *pty.Pane, user []string) {
-	if err := c.cfg.Manager.SetPaneKeepAwake(ProjectID, p.ID, true); err != nil {
-		slog.Warn("orchestrator: mark keep-awake", "err", err)
-	}
-	c.starts.watch(p, user)
-}
-
-// Restart closes the orchestrator pane and keeps its conversation, so the
-// next Ensure resumes it with the current settings.
-func (c *Controller) Restart() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.peers.Broadcast()
-	c.starts.clear()
-	return c.closePanes()
-}
-
-func (c *Controller) closePanes() error {
-	for _, p := range c.cfg.Manager.PanesInProject(ProjectID) {
-		if err := c.cfg.Manager.DeletePane(ProjectID, p.ID); err != nil {
-			return fmt.Errorf("orchestrator: close pane: %w", err)
-		}
-		p.WaitForExit(3 * time.Second)
-	}
-	return nil
-}
-
-// Reset ends the current conversation: the pane is closed and the stored
-// sessions are forgotten, so the next Ensure starts fresh. Transcripts on
-// disk are left alone.
-func (c *Controller) Reset() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.peers.Broadcast()
-	c.starts.clear()
-	if err := c.closePanes(); err != nil {
-		return err
-	}
-	store := c.cfg.Manager.Sessions()
-	if store == nil {
-		return nil
-	}
-	return store.RemoveAll(ProjectID)
 }
 
 func localLister(cfg Config) *chats.Lister {

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -161,7 +162,11 @@ func (s *Server) handleChatSend(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "text is required", nethttp.StatusBadRequest)
 		return
 	}
-	queued, err := chats.Send(s.Manager, s.chatLister(), req.ChatID, req.Text, chats.SendOptions{})
+	if !orchestrator.ValidID(req.Orchestrator) {
+		nethttp.Error(w, "orchestrator is not an orchestrator id", nethttp.StatusBadRequest)
+		return
+	}
+	queued, err := chats.Send(s.Manager, s.chatLister(), req.ChatID, req.Text, chats.SendOptions{Orchestrator: req.Orchestrator})
 	if err != nil {
 		writeChatError(w, err)
 		return

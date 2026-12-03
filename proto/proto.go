@@ -685,6 +685,11 @@ type ChatReport struct {
 	Summary     string `json:"summary"`
 	SummaryKind string `json:"summary_kind,omitempty"`
 	At          string `json:"at"` // RFC3339
+	// Orchestrator is the id of the orchestrator that started the turn;
+	// the report is delivered to it alone. Empty means the first
+	// orchestrator (and is what a daemon from before there could be more
+	// than one sends).
+	Orchestrator string `json:"orchestrator,omitempty"`
 }
 
 // ChatReportsResponse is the body of GET /chats/reports. Epoch changes
@@ -703,6 +708,41 @@ type OrchestratorOpenRequest struct {
 	Cols      int      `json:"cols,omitempty"`
 	Rows      int      `json:"rows,omitempty"`
 	ExtraArgs []string `json:"extra_args,omitempty"`
+	// Orchestrator is the id of the orchestrator to open; empty means the
+	// first.
+	Orchestrator string `json:"orchestrator,omitempty"`
+}
+
+// OrchestratorTarget is the optional body of POST /orchestrator/reset and
+// /orchestrator/restart. Empty: reset the first orchestrator; restart
+// every one.
+type OrchestratorTarget struct {
+	Orchestrator string `json:"orchestrator,omitempty"`
+}
+
+// OrchestratorInfo is one orchestrator in GET /orchestrator/list.
+type OrchestratorInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// First is the orchestrator every daemon has; it cannot be removed.
+	First bool `json:"first"`
+	// PaneID is its running pane, "" while it has none.
+	PaneID    string    `json:"pane_id,omitempty"`
+	Stoplight Stoplight `json:"stoplight"`
+	// LastStartError describes its last failed start; empty when that
+	// went well.
+	LastStartError string `json:"last_start_error,omitempty"`
+}
+
+// OrchestratorList is the response of GET /orchestrator/list.
+type OrchestratorList struct {
+	Orchestrators []OrchestratorInfo `json:"orchestrators"`
+}
+
+// OrchestratorNameRequest is the body of POST /orchestrator/create and
+// PATCH /orchestrator/{id}: 1 to 40 characters, no control characters.
+type OrchestratorNameRequest struct {
+	Name string `json:"name"`
 }
 
 // OrchestratorSettingsUpdate is the body of PUT /orchestrator/settings.
@@ -761,6 +801,8 @@ type OrchestratorSettings struct {
 type OrchestratorOpenResponse struct {
 	ProjectID string `json:"project_id"`
 	PaneID    string `json:"pane_id"`
+	// Orchestrator is the id of the orchestrator the pane is.
+	Orchestrator string `json:"orchestrator"`
 }
 
 // Messages on the orchestrator channel, GET /ws/orchestrator. Every
@@ -781,6 +823,22 @@ type OrchViewMessage struct {
 	// only when Seq is higher than the last one it saw on this
 	// connection; the first message of a connection sets that baseline.
 	Show *OrchShow `json:"show,omitempty"`
+	// Orchestrators is every orchestrator's own view, the first one
+	// first. The fields above repeat the first one's.
+	Orchestrators []OrchViewEntry `json:"orchestrators,omitempty"`
+}
+
+// OrchViewEntry is one orchestrator's part of the Orchestrate view: its
+// pane, and the chats it placed and asked to show. Show sequence numbers
+// count per orchestrator.
+type OrchViewEntry struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	First     bool      `json:"first"`
+	PaneID    string    `json:"pane_id,omitempty"`
+	Stoplight Stoplight `json:"stoplight"`
+	Placed    []string  `json:"placed"`
+	Show      *OrchShow `json:"show,omitempty"`
 }
 
 // OrchShow asks satellites to bring one chat in front of the user.
@@ -825,6 +883,8 @@ type OrchReports struct {
 // OrchViewRemoveRequest is the body of POST /orchestrator/view/remove.
 type OrchViewRemoveRequest struct {
 	ChatID string `json:"chat_id"`
+	// Orchestrator is whose view; empty means the first's.
+	Orchestrator string `json:"orchestrator,omitempty"`
 }
 
 // ChatSendRequest is the body of POST /chats/send and the argument of the
@@ -832,6 +892,9 @@ type OrchViewRemoveRequest struct {
 type ChatSendRequest struct {
 	ChatID string `json:"chat_id"`
 	Text   string `json:"text"`
+	// Orchestrator, on the bridge's pane.input, is the id of the
+	// orchestrator sending, so this machine reports the turn back to it.
+	Orchestrator string `json:"orchestrator,omitempty"`
 }
 
 // ChatSendResponse: Queued is true when the chat was mid-turn, so the

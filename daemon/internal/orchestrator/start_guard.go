@@ -38,10 +38,6 @@ type startGuard struct {
 	lastErr     string
 }
 
-func newStartGuard() *startGuard {
-	return &startGuard{earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase}
-}
-
 // admit says whether a start may happen now and whether it may use the
 // user's flags.
 func (g *startGuard) admit(now time.Time) (useUserFlags bool, err error) {
@@ -103,21 +99,51 @@ func (g *startGuard) state() (failures int, lastErr string) {
 	return g.failures, g.lastErr
 }
 
-// SetStartTiming changes the early-exit window and the first back-off.
-func (c *Controller) SetStartTiming(earlyExit, backoff time.Duration) {
-	c.starts.mu.Lock()
-	defer c.starts.mu.Unlock()
-	c.starts.earlyExit, c.starts.backoffBase = earlyExit, backoff
+// newStartGuard is a guard with the controller's current timing.
+func (c *Controller) newStartGuard() *startGuard {
+	c.timingMu.Lock()
+	defer c.timingMu.Unlock()
+	return &startGuard{earlyExit: c.earlyExit, backoffBase: c.backoffBase}
 }
 
-// LastStartError describes the last failed start, or "" when the last
-// start went well.
-func (c *Controller) LastStartError() string {
-	_, msg := c.starts.state()
+// clearStartGuards forgets every orchestrator's failed starts.
+func (c *Controller) clearStartGuards() {
+	for _, inst := range c.instances() {
+		inst.starts.clear()
+	}
+}
+
+// SetStartTiming changes the early-exit window and the first back-off,
+// for every orchestrator.
+func (c *Controller) SetStartTiming(earlyExit, backoff time.Duration) {
+	c.timingMu.Lock()
+	c.earlyExit, c.backoffBase = earlyExit, backoff
+	c.timingMu.Unlock()
+	for _, inst := range c.instances() {
+		inst.starts.mu.Lock()
+		inst.starts.earlyExit, inst.starts.backoffBase = earlyExit, backoff
+		inst.starts.mu.Unlock()
+	}
+}
+
+// LastStartError describes the first orchestrator's last failed start,
+// or "" when its last start went well.
+func (c *Controller) LastStartError() string { return c.lastStartErrorOf(FirstID) }
+
+func (c *Controller) lastStartErrorOf(id string) string {
+	inst, ok := c.instance(id)
+	if !ok {
+		return ""
+	}
+	_, msg := inst.starts.state()
 	return msg
 }
 
 func (c *Controller) startFailures() int {
-	n, _ := c.starts.state()
+	inst, ok := c.instance(FirstID)
+	if !ok {
+		return 0
+	}
+	n, _ := inst.starts.state()
 	return n
 }

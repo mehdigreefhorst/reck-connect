@@ -26,6 +26,7 @@ type fakeBackend struct {
 	// onUnarchive lets a test change state the way a real unarchive does.
 	onUnarchive func()
 	summaries   []proto.ChatSummary
+	lastOrch    string // the orchestrator the last Send was made as
 }
 
 func (f *fakeBackend) log(format string, a ...any) {
@@ -97,10 +98,11 @@ func (f *fakeBackend) ClosePane(_ context.Context, projectID, paneID string) err
 	f.log("close %s %s", projectID, paneID)
 	return f.down
 }
-func (f *fakeBackend) Send(_ context.Context, chatID, text string) (bool, error) {
+func (f *fakeBackend) Send(_ context.Context, chatID, text, orch string) (bool, error) {
 	if f.down != nil {
 		return false, f.down
 	}
+	f.lastOrch = orch
 	f.log("send %s %q", chatID, text)
 	return f.queued, f.sendErr
 }
@@ -603,5 +605,24 @@ func TestPeerTimeout_IsNotReportedAsDisconnected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "local:mbp did not answer in time") || !strings.Contains(err.Error(), "may still have gone through") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// The tools send as their own orchestrator, so the turn is reported to it,
+// on this machine and through the bridge.
+func TestSendMessage_SendsAsItsOrchestrator(t *testing.T) {
+	e := newToolEnv(t)
+	e.tools.Orchestrator = "o-b"
+	if _, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if e.station.lastOrch != "o-b" {
+		t.Fatalf("local send made as %q", e.station.lastOrch)
+	}
+	if _, err := e.tools.SendMessage(ctx, "local:mbp|notes|s:s-mac-chat", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if e.local.lastOrch != "o-b" {
+		t.Fatalf("remote send made as %q", e.local.lastOrch)
 	}
 }

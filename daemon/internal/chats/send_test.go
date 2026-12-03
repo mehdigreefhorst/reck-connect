@@ -218,3 +218,15 @@ func TestSend_RefusedWhileTheUserIsTypingThere(t *testing.T) {
 	}
 	waitTail(t, p, "run the tests")
 }
+
+func TestSend_RecordsWhichOrchestratorSent(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	if _, err := chats.Send(e.mgr, e.lister, id, "do the thing", chats.SendOptions{Orchestrator: "o-b"}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if got := p.LastTurn(); got.Origin != pty.OriginOrchestrator || got.Orchestrator != "o-b" {
+		t.Fatalf("turn = %+v, want orchestrator o-b", got)
+	}
+}
