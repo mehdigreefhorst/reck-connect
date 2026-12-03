@@ -123,3 +123,34 @@ for cost.
 - **Fork process left running** if the daemon dies mid-summary. The fork
   is in the daemon's process group on the station service, so a restart
   kills it; on the Mac it would idle until it is found.
+
+## Measured on the station, 2026-12-03 (Claude Code 2.1.335)
+
+| Fork variant | Cache read | Cache write | Result |
+|---|---|---|---|
+| Interactive, pane flags | 65.6k of 66.6k | ~1k | answered in ~2 s |
+| Interactive, pane flags, without `--remote-control` and `RECK_*` | 65.6k | 0.8k | same |
+| Interactive, without `--dangerously-skip-permissions` and plan mode | 65.6k | 0.9k | same: safe to drop |
+| Interactive, `--settings {"disableAllHooks":true}` | 28.0k | 38.7k | cache miss: hooks cannot be disabled this way |
+| Headless `claude -p` | 24.6k of 71k | 46.7k | cache miss |
+| Large chat (railway-coworking), pane flags | 348.6k | 2.1k | full hit, twice; no compaction |
+
+- A fork writes its request to `~/.claude/history.jsonl`, the up-arrow history of every pane in that project. The daemon must remove that line after each fork.
+- `/btw` leaves no transcript and no session, but its answer exists only as an overlay in the pane's terminal, and it is typed into the user's own input line.
+
+## Review findings to settle before building
+
+From an independent review of this design (2026-12-03):
+
+1. **The fork must not act.** Run it without `--dangerously-skip-permissions` and without `--permission-mode` (measured: no cache cost), and kill it on the first `tool_use` it writes. Project and user hooks still run in the fork.
+2. **Do not fork on `needs you`.** The turn is not over; report at once with the pending tool or question.
+3. **Pin the turn.** Record the transcript length and session id at Stop; skip the fork if the user has started a new turn before it reads.
+4. **Detect the answer by the request's own line**, not by the first end-of-turn message: the fork's transcript starts with a copy of the whole chat.
+5. **Pass `--model`** from the transcript's last assistant line, so a chat switched with `/model` is summarised by its own model and keeps its cache.
+6. **Process lifetime.** Forks are not in the daemon's process group. Spawn them through the pane launcher, record each one, and sweep leftovers on daemon start.
+7. **Environment.** Start from the pane's base environment, minus every `RECK_*` variable and the orchestrator token.
+8. **Never summarise the orchestrator's own pane.**
+9. **Report timing.** Wait at most about 15 to 20 s for a summary, then report with the excerpt; the summary is still stored and readable afterwards.
+10. **Trigger.** Decide by turn activity (tool calls, messages), not by the length of the last reply.
+11. **Where to show it.** The History overlay already shows a chat's transcript for running and sleeping chats; summaries may belong there instead of behind a new button.
+12. **Store.** One append-only file per session; key by session id and keep the pane's slot, so a `/clear` does not hide the earlier summaries.
