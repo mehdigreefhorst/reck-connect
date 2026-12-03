@@ -186,6 +186,36 @@ func TestHibernatePane_ThenInputWakesWithResume(t *testing.T) {
 	}
 }
 
+func TestHibernate_MarksAsleep(t *testing.T) {
+	e := newHibEnv(t)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	sid, _ := pane.CurrentSession()
+	if err := e.mgr.HibernatePane(pane.ID); err != nil {
+		t.Fatalf("HibernatePane: %v", err)
+	}
+	entry, _, _ := e.store.Get("p1", sid)
+	if entry.Awake == nil || *entry.Awake {
+		t.Fatalf("Awake = %v, want false after hibernation", entry.Awake)
+	}
+}
+
+func TestWake_MarksAwake(t *testing.T) {
+	setWakeFlushTimeout(t, 200*time.Millisecond)
+	e := newHibEnv(t)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	sid, _ := pane.CurrentSession()
+	if err := e.mgr.HibernatePane(pane.ID); err != nil {
+		t.Fatalf("HibernatePane: %v", err)
+	}
+	if err := e.mgr.WakePane(pane.ID); err != nil {
+		t.Fatalf("WakePane: %v", err)
+	}
+	entry, _, _ := e.store.Get("p1", sid)
+	if entry.Awake == nil || !*entry.Awake {
+		t.Fatalf("Awake = %v, want true after a wake", entry.Awake)
+	}
+}
+
 func TestDeliverInput_ChatterDoesNotWake(t *testing.T) {
 	e := newHibEnv(t)
 	pane, _ := e.claudePane(t, CreatePaneOptions{})
