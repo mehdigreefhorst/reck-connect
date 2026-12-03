@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
 	"sort"
 	"strings"
 	"time"
@@ -22,7 +23,8 @@ type Backend interface {
 	ReadChat(ctx context.Context, chatID string, messages int) (proto.ChatReadResponse, error)
 	ListProjects(ctx context.Context) ([]proto.Project, error)
 	// CreatePane opens a new Claude chat in the project.
-	CreatePane(ctx context.Context, projectID string) (paneID string, err error)
+	// CreatePane starts a Claude chat launched under name (its title).
+	CreatePane(ctx context.Context, projectID, name string) (paneID string, err error)
 	// ResumeChat brings a closed chat back as a pane.
 	ResumeChat(ctx context.Context, chatID string) (paneID string, err error)
 	ClosePane(ctx context.Context, projectID, paneID string) error
@@ -433,7 +435,11 @@ func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (stri
 
 // OpenChat starts a new Claude chat in a project, optionally with a first
 // message, and puts it in the Orchestrate view.
-func (t *Tools) OpenChat(ctx context.Context, machine, project, firstMessage string) (string, error) {
+func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessage string) (string, error) {
+	name = agent.CleanSessionName(name)
+	if name == "" {
+		return "", errors.New("give the chat a name: a few words in kebab-case saying what it is for, such as fix-login-timeout")
+	}
 	found, err := t.findProjects(ctx, project)
 	if err != nil {
 		return "", err
@@ -457,7 +463,7 @@ func (t *Tools) OpenChat(ctx context.Context, machine, project, firstMessage str
 	if pick.project.Archived {
 		return "", fmt.Errorf("%s is archived. If the user asked for it to be brought back, call unarchive_project first", projectLabel(pick.project))
 	}
-	paneID, err := pick.backend.CreatePane(ctx, pick.project.ID)
+	paneID, err := pick.backend.CreatePane(ctx, pick.project.ID, name)
 	if err != nil {
 		return "", t.peerErr(pick.backend, err)
 	}

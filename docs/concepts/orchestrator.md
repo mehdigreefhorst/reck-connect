@@ -39,7 +39,7 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `list_chats` | Chats with their state (running, asleep, closed), newest first |
 | `search_chats` | Find chats by name or by what was said, closed chats and archived projects included |
 | `read_chat` | The latest messages of a chat, and its terminal tail if it is running |
-| `open_chat` | Start a new Claude chat in a project, optionally with a first message |
+| `open_chat` | Start a new Claude chat in a project under a name (2 to 5 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes |
 | `resume_chat` | Bring a closed chat back (unarchives its project if needed) |
 | `close_chat` | Close a chat's pane; the conversation is kept |
 | `send_message` | Type a message into a chat and submit it; wakes a sleeping chat |

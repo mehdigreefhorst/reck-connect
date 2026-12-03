@@ -1389,6 +1389,10 @@ type CreatePaneOptions struct {
 	// request is rejected. Mutually exclusive with ResumeSessionID.
 	RestoreSlotID string
 
+	// Name, for a fresh Claude chat, is the name it is launched under
+	// (see agent.SpawnRequest.Name). Ignored for resumes and other kinds.
+	Name string
+
 	// ExtraArgs is appended to argv for PaneKindClaude only; it is
 	// silently ignored for shell panes. For Claude panes the args pass
 	// through ValidateClaudeExtraArgs first — out-of-sandbox paths are
@@ -1604,6 +1608,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		Preamble:         m.buildPreambleCtx(proj),
 		GlobalPreamble:   opts.GlobalPreamble,
 		FreshSession:     emptySession,
+		Name:             agent.CleanSessionName(opts.Name),
 	})
 	if err != nil {
 		return nil, err
@@ -2642,12 +2647,13 @@ const (
 
 // OpenClaude starts a new Claude chat in a project, launched with the
 // extras the project's most recent Claude chat was launched with, so a
-// chat opened on the user's behalf behaves like the ones they open.
-func (m *Manager) OpenClaude(projectID string) (*Pane, error) {
+// chat opened on the user's behalf behaves like the ones they open. A
+// non-empty name becomes the chat's title (see CreatePaneOptions.Name).
+func (m *Manager) OpenClaude(projectID, name string) (*Pane, error) {
 	if IsHiddenProjectID(projectID) {
 		return nil, errors.New("internal project")
 	}
-	opts := withLaunch(CreatePaneOptions{}, m.recordedLaunchFor(projectID, proto.PaneKindClaude, nil))
+	opts := withLaunch(CreatePaneOptions{Name: name}, m.recordedLaunchFor(projectID, proto.PaneKindClaude, nil))
 	return m.CreatePaneWith(projectID, proto.PaneKindClaude, defaultAgentCols, defaultAgentRows, opts)
 }
 

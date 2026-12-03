@@ -74,6 +74,11 @@ type SpawnRequest struct {
 	// preambleSeparator. Empty string ⇒ no global layer (no extra
 	// separator emitted). Only the claude adapter consults this field.
 	GlobalPreamble string
+	// Name, when non-empty, is the name a fresh Claude chat is launched
+	// under (--name), so Claude Code records it as the chat's title, the
+	// same record /rename writes. Ignored when resuming. Pass it through
+	// CleanSessionName first.
+	Name string
 	// FreshSession, when non-nil, makes a fresh Claude spawn reuse an
 	// existing session's identity instead of generating one: same session
 	// id, name and cwd. Used to restart a session whose transcript holds no

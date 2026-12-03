@@ -81,7 +81,10 @@ const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> 
   "chats.search": (api, a) => api.searchChats(str(a, "q"), { limit: num(a, "limit"), ...SLOW }),
   "chats.read": (api, a) => api.readChat(str(a, "chat_id"), num(a, "messages"), SLOW),
   "projects.list": (api) => api.listProjects(),
-  "pane.create": (api, a) => api.openChat(str(a, "project_id"), SLOW),
+  "pane.create": (api, a) => {
+    const name = optStr(a, "name");
+    return api.openChat(str(a, "project_id"), name ? { name, ...SLOW } : SLOW);
+  },
   "pane.resume": (api, a) => api.resumeChat(str(a, "chat_id"), SLOW),
   "pane.close": async (api, a) => {
     await api.deletePane(str(a, "project_id"), str(a, "pane_id"));

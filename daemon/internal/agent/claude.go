@@ -111,8 +111,11 @@ func (a *claudeAdapter) BuildSpawn(req SpawnRequest) (SpawnPlan, error) {
 			short = short[:8]
 		}
 		name := fmt.Sprintf("%s/%s", req.Project.ID, short)
-		if req.FreshSession != nil && req.FreshSession.Name != "" {
+		switch {
+		case req.FreshSession != nil && req.FreshSession.Name != "":
 			name = req.FreshSession.Name
+		case req.Name != "":
+			name = req.Name
 		}
 		argv = append(argv, "--session-id", newID, "--name", name)
 		plan.NewSessionID = newID

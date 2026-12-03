@@ -194,7 +194,7 @@ func (s *Server) handleChatOpen(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "project not found", nethttp.StatusNotFound)
 		return
 	}
-	pane, err := s.Manager.OpenClaude(req.ProjectID)
+	pane, err := s.Manager.OpenClaude(req.ProjectID, req.Name)
 	if err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 		return

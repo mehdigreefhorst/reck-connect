@@ -428,3 +428,51 @@ func TestClaudeAdapter_rejectsOversizedGlobal(t *testing.T) {
 		t.Errorf("error should mention size; got %v", err)
 	}
 }
+
+// TestClaudeAdapter_freshSessionName: a name given for a fresh chat is
+// what --name carries, so Claude Code records it as the chat's title,
+// the same record /rename writes.
+func TestClaudeAdapter_freshSessionName(t *testing.T) {
+	store, err := sessions.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := (&claudeAdapter{}).BuildSpawn(SpawnRequest{
+		Project:          config.Project{ID: "p", Name: "P", Cwd: "/tmp"},
+		DefaultClaudeCmd: []string{"claude"},
+		Sessions:         store,
+		Name:             "fix-login-timeout",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := argAfter(plan.Argv, "--name"); got != "fix-login-timeout" {
+		t.Fatalf("--name = %q in %v", got, plan.Argv)
+	}
+	if plan.SessionName != "fix-login-timeout" {
+		t.Fatalf("SessionName = %q", plan.SessionName)
+	}
+}
+
+func TestCleanSessionName(t *testing.T) {
+	long := strings.Repeat("a", 100)
+	for in, want := range map[string]string{
+		"  fix-login-timeout ":       "fix-login-timeout",
+		"two\nlines\tand\x1b[31mred": "two lines and[31mred",
+		"   ":                        "",
+		long:                         strings.Repeat("a", MaxSessionNameRunes),
+	} {
+		if got := CleanSessionName(in); got != want {
+			t.Errorf("CleanSessionName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func argAfter(argv []string, flag string) string {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == flag {
+			return argv[i+1]
+		}
+	}
+	return ""
+}

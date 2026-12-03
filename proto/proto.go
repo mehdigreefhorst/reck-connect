@@ -735,6 +735,9 @@ type ChatSendResponse struct {
 // new Claude chat in a project, launched like the project's last one.
 type ChatOpenRequest struct {
 	ProjectID string `json:"project_id"`
+	// Name is the chat's title, as /rename would set it. Optional; the
+	// daemon cleans it and falls back to its "<project>/<id>" seed.
+	Name string `json:"name,omitempty"`
 }
 
 // ChatResumeRequest is the body of POST /chats/resume ("pane.resume").

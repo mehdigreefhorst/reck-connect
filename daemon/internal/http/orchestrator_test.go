@@ -267,6 +267,19 @@ func TestChatsSendOpenResumeRoutes(t *testing.T) {
 		t.Fatalf("open: %d %s", code, body)
 	}
 	t.Cleanup(func() { _ = s.Manager.DeletePane("p1", opened.PaneID) })
+	code, body = postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"p1","name":"fix-login\ntimeout"}`)
+	var named proto.CreatePaneResponse
+	if code != 200 || json.Unmarshal([]byte(body), &named) != nil {
+		t.Fatalf("open with a name: %d %s", code, body)
+	}
+	t.Cleanup(func() { _ = s.Manager.DeletePane("p1", named.PaneID) })
+	np, ok := s.Manager.PaneByID(named.PaneID)
+	if !ok {
+		t.Fatalf("no pane %s", named.PaneID)
+	}
+	if _, got := np.CurrentSession(); got != "fix-login timeout" {
+		t.Errorf("a named chat is launched under its cleaned name: got %q", got)
+	}
 	if code, _ := postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"nope"}`); code != 404 {
 		t.Errorf("open in an unknown project: want 404, got %d", code)
 	}
