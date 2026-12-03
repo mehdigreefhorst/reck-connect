@@ -4,6 +4,42 @@ Append per feature/phase: **What we learned**, **Surprises**, **Decisions**.
 
 ---
 
+## Confirmed submit: check, don't time (#220, 2026-12-03)
+
+**What we learned**
+- `open_chat` once reported a first message as sent that sat unsubmitted in the new chat
+  (`walking-instead-of-bus`): `session_start` at 13:28:59, `user_prompt` only at 13:30:20 when the
+  user pressed Enter. Chats opened the same day, with the same flags and longer messages, got
+  `user_prompt` within about a second. Five runs of a real Claude Code in a PTY with those flags
+  did not reproduce it: it is an intermittent startup race inside Claude Code.
+- Three places typed and pressed Enter without checking: `chats.Send`, the orchestrator Reporter
+  (its own copy), and the wake path, which queued a sleeping chat's paste and Enter into one
+  buffer and flushed them in one write.
+
+**Surprises**
+- `events.Log.Len()` stops growing at the ring's cap (256), so "has an event arrived since X" needs
+  a running total (`Log.Total`), not `Len`.
+- The pane clears its own "unsubmitted text" record when the daemon's Enter passes through the
+  terminal, even if the agent ignored it. After a failed submit the next writer would append to the
+  stuck text, so `Submit` marks it unsubmitted again.
+- A pane that is going to sleep still reads `Running` and `ReadyForInput`; only `hibernating`
+  shows it. Input written then is queued for the next agent. `Pane.Waking()` covers both halves.
+
+**Decisions**
+- Proof is any hook event after the Enter, not "agent state is working": `/clear` reports
+  `session_start`, a prompt can go straight to a permission question, and a stale `working` would
+  hide it.
+- Enter again, never paste again. An Enter on an empty input is harmless; a second paste could
+  double the text. No retry once the user has typed since the first Enter.
+- Two Enters over 3.5 s (the second after 1.75 s), and `DefaultReadyTimeout` down to 8 s, so a
+  relayed send stays under the satellite's 14 s.
+- Codex and mid-turn chats keep one unchecked Enter: neither reports a submit for it.
+- Every check that decides whether to type (prompt showing, draft, mid-turn, asleep) runs under
+  the pane's input lock, right before the paste. Checked before taking the lock, they can be
+  seconds stale: another writer may have held it while the chat changed.
+
+---
+
 ## Gone-worktree sessions: migrate + resume, not read-only (issue #56 follow-up, 2026-07-05)
 
 Field-testing the complete #56 fix on the Pi (real "jerry" session) exposed that

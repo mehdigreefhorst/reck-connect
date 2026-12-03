@@ -80,7 +80,9 @@ func writeChatError(w nethttp.ResponseWriter, err error) {
 	case errors.Is(err, chats.ErrOtherMachine):
 		nethttp.Error(w, "chat belongs to another machine", nethttp.StatusBadRequest)
 	case errors.Is(err, chats.ErrChatClosed), errors.Is(err, chats.ErrChatNeedsUser),
-		errors.Is(err, chats.ErrCodexBusy), errors.Is(err, chats.ErrChatNotReady):
+		errors.Is(err, chats.ErrCodexBusy), errors.Is(err, chats.ErrChatNotReady),
+		errors.Is(err, chats.ErrChatHasDraft), errors.Is(err, chats.ErrNotSubmitted),
+		errors.Is(err, chats.ErrChatBusy):
 		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
 	case errors.Is(err, chats.ErrMalformedID):
 		nethttp.Error(w, "malformed chat id", nethttp.StatusBadRequest)

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reck inbox plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a transit authority's service notice: plain, exact, nothing decorative.
+   IDEA: a line map — senders are stations, the inbox is the interchange, the chat is the terminus.
+   PICTURE: one route diagram across the first screen, every stop named on the drawing.
+   COLOUR and TYPE: deep green ground first screen, lime-white lines, coral for trouble; Inter Tight + Inter.
+   LAYOUT: finding across the top, the map wide, then ruled sections on white.
+   SOURCE: this file is the page. Edit it in docs/plans/ and republish from disk. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1513);--ink:light-dark(#14161a,#e8eee9);--mute:light-dark(#4d5752,#a6b2ac);--rule:light-dark(#d9dfdc,#2a3532);--g:#00463c;--lime:#e6f5c8;--coral:#ff6f59;--teal:light-dark(#00594c,#7fd3bd);--card:light-dark(#f4f7f5,#141e1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,sans-serif;line-height:1.1;text-wrap:balance;margin:0 0 .5em}
+h1{font-size:clamp(30px,4.4vw,48px)}h2{font-size:28px;margin-top:0}h3{font-size:18px;margin:1.2em 0 .3em}
+.band{padding:clamp(28px,4vw,60px) max(5vw,16px)}.w{max-width:1100px;margin:0 auto}
+.hero{background:var(--g);color:#f2f8ef}.hero p{color:#cfe3d6;max-width:68ch}
+.nav{display:flex;gap:18px;flex-wrap:wrap;margin-top:18px;font-size:14px}.nav a{color:var(--lime)}
+.fig{position:relative;margin-top:26px}.fig svg{width:100%;height:auto;display:block}
+section{border-top:1px solid var(--rule)}p,li{max-width:72ch}
+blockquote{margin:0 0 1em;padding:12px 16px;border-left:3px solid var(--teal);background:var(--card);font-size:15px}
+table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid var(--rule)}th{font-weight:600;font-size:14px;color:var(--mute)}
+td:first-child{white-space:nowrap;font-weight:600}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.box{background:var(--card);padding:16px 20px;border-radius:6px}
+.bug{border-left:3px solid var(--coral)}
+code{font-size:14px;background:var(--card);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.q li{margin-bottom:.7em}.small{font-size:14px;color:var(--mute)}
+a{color:var(--teal)}html{scroll-padding-top:20px}
+@media(max-width:700px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute);font-weight:500}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+
+<header class="band hero"><div class="w">
+<h1>An inbox in the Reck daemon: outside systems post to it, a visible chat picks it up</h1>
+<p><b>Status:</b> all questions answered, go given. Filed: #219 (the series, your words verbatim), #220 (PR 0), #218 (restart kills every chat, separate). The plan had an independent review against the code (2 critical and 3 high findings in PR 0, all taken; details in the written plan). PR 0 is <b>#221</b> (branch <code>fix/confirmed-submit</code>), built, tested and code-reviewed, ready for you to deploy; it was made in a worktree of <code>/home/strijders/projects/reck-connect</code> (at <code>.reck-worktrees/reck-inbox</code>, which the repo ignores). The written plan is <code>docs/plans/reck-inbox.md</code>, and this page's source is <code>docs/plans/reck-inbox-plan.html</code>: the page is republished from that file, so the two never drift (the repo ignores <code>.claude/</code> and keeps its plans in <code>docs/plans/</code>).</p>
+<p>The running daemon was built from the other clone, <code>/home/strijders/src/reck-connect</code>: the binary (18:13) holds PR #207's code, and the projects clone only reached that commit at 18:43. It is built by <code>ops/install-station-linux.sh</code> (<code>go build ./daemon/cmd/reck-stationd</code> into <code>~/.local/bin</code>, then <code>systemctl --user restart</code>), so a deploy is your call, never mine.</p>
+<nav class="nav"><a href="#asked">What you asked</a><a href="#exists">What exists</a><a href="#design">Design</a><a href="#split">Mine vs CyborgStudio</a><a href="#phases">PRs</a><a href="#bugs">The two bugs</a><a href="#unsure">Unsure</a><a href="#questions">Your answers</a></nav>
+<div class="fig"><svg viewBox="0 0 1000 300" role="img" aria-label="Senders post to a named inbox in the daemon, which stores the message and delivers it to every subscribed chat">
+<g font-family="Inter,sans-serif" font-size="15" fill="#f2f8ef">
+<g stroke="#e6f5c8" stroke-width="4" fill="none" stroke-linecap="round">
+<path d="M150 50 C300 50 300 150 430 150"/><path d="M150 150 H430"/><path d="M150 250 C300 250 300 150 430 150"/>
+<path d="M570 150 H700"/><path d="M790 150 H850"/></g>
+<path d="M640 150 C660 230 760 240 790 240" stroke="#ff6f59" stroke-width="3" stroke-dasharray="6 6" fill="none"/>
+<g fill="#00463c" stroke="#e6f5c8" stroke-width="3"><circle cx="150" cy="50" r="9"/><circle cx="150" cy="150" r="9"/><circle cx="150" cy="250" r="9"/></g>
+<text x="20" y="30">CyborgStudio git hub</text><text x="20" y="130">other local agents</text><text x="20" y="230">Commitify (later)</text>
+<text x="170" y="80" font-size="12" fill="#cfe3d6">POST /inbox/{name}</text><text x="170" y="96" font-size="12" fill="#cfe3d6">Bearer = sender key</text>
+<rect x="430" y="100" width="140" height="100" rx="8" fill="#e6f5c8"/>
+<text x="500" y="135" text-anchor="middle" fill="#00463c" font-weight="700" font-size="17">inbox</text>
+<text x="500" y="158" text-anchor="middle" fill="#00463c" font-size="12">check key + rate</text>
+<text x="500" y="176" text-anchor="middle" fill="#00463c" font-size="12">write to disk, 202</text>
+<rect x="700" y="125" width="90" height="50" rx="8" fill="none" stroke="#e6f5c8" stroke-width="3"/>
+<text x="745" y="155" text-anchor="middle" font-size="13">deliver</text>
+<rect x="850" y="110" width="140" height="80" rx="8" fill="#f2f8ef"/>
+<text x="920" y="143" text-anchor="middle" fill="#00463c" font-weight="700">subscribed chats</text>
+<text x="920" y="165" text-anchor="middle" fill="#00463c" font-size="12">e.g. the orchestrator</text>
+<text x="800" y="245" fill="#ffb4a6" font-size="13">busy: held, retried</text><text x="800" y="263" fill="#ffb4a6" font-size="13">closed: resumed, never dropped</text>
+</g></svg></div>
+</div></header>
+
+<section class="band" id="asked"><div class="w">
+<h2>What you asked, in my words</h2>
+<p>You don't want issues and pull requests worked on by headless Claude runs, because afterwards you can't look back at what happened. You want them handled by ordinary chats you can open and read.</p>
+<p>An issue can reach a chat three ways: (1) you ask the orchestrator, (2) the orchestrator checks on a schedule, (3) something pushes it. Number 3 belongs to Reck and is mine: an <b>inbox</b>. The daemon exposes named HTTP endpoints with authentication. There can be many. Anything on the station may post to one: CyborgStudio when an issue is filed or assigned, another agent, later Commitify after a call. Local only for now; GitHub Actions are not part of this. Chats subscribe to an inbox, and each message that arrives lands in every subscribed chat as a turn it acts on and that you can read back later. The git server, MCP issue tools and PR viewer are the other chat's (CyborgStudio); it is simply one sender to my inbox.</p>
+<p>An inbox delivers to every chat subscribed to it; one inbox can have several. Opening a new chat per message may become an option later, not now.</p>
+</div></section>
+
+<section class="band" id="exists"><div class="w">
+<h2>What already exists, and what I build on</h2>
+<table class="stack"><thead><tr><th>Piece</th><th>Where</th><th>What it does today</th><th>Use for the inbox</th></tr></thead><tbody>
+<tr><td>Reporter</td><td><code>orchestrator/reporter.go</code></td><td>Types <code>[reck report]</code> lines into the orchestrator pane: batched over 10 s, never into a running turn, a prompt, or text you are typing; caps at 50 held, then counts drops. In memory only, and only for the one orchestrator. Does its own paste + 150 ms + Enter, and throws away everything held when its target is gone.</td><td>The delivery rules are exactly right. Generalise it to a target chat id instead of copying it; submit through the one fixed path; never drop.</td></tr>
+<tr><td>chats.Send</td><td><code>chats/send.go</code></td><td>Types into any chat: wakes a sleeping one, waits for a starting one, refuses on a prompt or a fresh draft, lets Claude queue mid-turn. Used by <code>send_message</code>, <code>open_chat</code>, <code>POST /chats/send</code> and peers.</td><td>PR 0 puts a confirmed submit in one function that it and the Reporter both call, so the fix covers reports, send_message, open_chat and the inbox.</td></tr>
+<tr><td>ReportLog</td><td><code>chats/reports.go</code></td><td>In-memory ring of reports with a sequence number; an epoch changes on restart.</td><td>Model for the inbox log, but the inbox log must be on disk.</td></tr>
+<tr><td>mcp__reck tools</td><td><code>orchestrator/tools.go</code></td><td>open_chat, resume_chat, send_message, set_report_back, list/search/read chats.</td><td>New inbox tools sit beside these.</td></tr>
+<tr><td>Auth</td><td><code>http/router.go</code>, <code>hookauth.go</code></td><td>DAEMON_TOKEN bearer for everything, checked in one middleware; per-pane HMAC for agent-event hooks. Daemon listens on <code>0.0.0.0:7315</code>.</td><td>Inbox route gets its own per-sender keys: a leaked sender key can post to one inbox and do nothing else. <code>/inbox/*</code> is let through the middleware the way the orchestrator's MCP path already is; its handler checks the sender key and that the caller is on the station.</td></tr>
+</tbody></table>
+<p class="small">Open issues that touch this: #212 (several orchestrators; an inbox could then target one of them), #213 (restart brings awake chats back asleep), #218 (restart kills every chat).</p>
+</div></section>
+
+<section class="band" id="design"><div class="w">
+<h2>Design</h2>
+<div class="two">
+<div>
+<h3>An inbox</h3>
+<p>A row in a daemon-owned file (next to the sessions store): name, the chats subscribed to it (each a chat id such as <code>station|project|s:&lt;session&gt;</code>, stable across sleep and resume, with that chat's permission for inbox messages), its sender keys (stored hashed, shown once at creation), its rate limit, on or paused.</p>
+<h3>Posting</h3>
+<p><code>POST /inbox/{name}</code>, <code>Authorization: Bearer &lt;sender key&gt;</code>, from the station only. Typed body: <code>from</code>, <code>title</code>, <code>body</code>, <code>url</code>, and a sender <code>ref</code> (say <code>issue:42:assigned</code>) used to drop duplicates. The message is written to disk <i>before</i> the 202, so once accepted it survives a restart. Wrong key: 401, unknown inbox and wrong key look the same. Over the limit: 429 with Retry-After.</p>
+<h3>Delivery</h3>
+<p>The generalised Reporter types one line per message into each subscribed chat, e.g. <code>[reck inbox] issues from cyborgstudio: Fix login timeout — https://… (inb-17)</code>, with the body below it. Same hold rules as reports today. Every message ends in a state you can see, per subscribed chat: delivered, held (and why), or failed. One chat being closed or busy does not hold up the others.</p>
+</div>
+<div>
+<h3>When the chat can't take it</h3>
+<p>Asleep: woken, as send_message does. Mid-turn: Claude queues it. On a prompt or you are typing: held and retried. Closed: the daemon resumes the chat and delivers right away. A message is never dropped: it stays in the on-disk log until every subscribed chat has it.</p>
+<h3>When the daemon is down</h3>
+<p>Nothing can receive, so the sender must retry; that is the sender's outbox (CyborgStudio's side). On restart, accepted but undelivered messages are delivered again.</p>
+<h3>Flood guard</h3>
+<p>Per inbox: a token bucket (default 10 a minute, 200 a day), duplicate <code>ref</code> dropped for 24 h, batching like reports. A loop that hammers it gets 429s, and the chat sees at most one batch every 10 s.</p>
+<h3>Tools for the orchestrator</h3>
+<p><code>create_inbox</code>, <code>list_inboxes</code>, <code>subscribe_chat</code> / <code>unsubscribe_chat</code> (with the chat's permission setting), <code>add_sender</code> / <code>revoke_sender</code> (key shown once), <code>pause_inbox</code>, <code>read_inbox</code> (the log, newest first).</p>
+</div></div>
+<div class="box bug" style="margin-top:20px"><b>Trust.</b> A sender is authenticated, but what it carries is not: an issue body is written by whoever filed the issue, and it lands in a chat with tools. The delivered text is marked as an inbox message, not as you speaking. What a chat may do with an inbox message is a setting on its subscription, chosen per chat: act on it, or read it and ask you first. The daemon writes that setting into the delivered line; it cannot enforce it beyond that, so the chat's own Claude Code permissions still apply.</div>
+</div></section>
+
+<section class="band" id="split"><div class="w">
+<h2>What is mine, and what is the CyborgStudio chat's</h2>
+<div class="two">
+<div class="box"><h3 style="margin-top:0">Mine (Reck Connect repo)</h3><ul><li>Inbox store, HTTP route, sender keys, rate limit, log</li><li>Delivery into every subscribed chat, hold and retry, restart recovery</li><li>The orchestrator's inbox tools</li><li>The open_chat submit bug (b)</li><li>Docs: how a sender posts, with a curl example</li></ul></div>
+<div class="box"><h3 style="margin-top:0">self-hosted-git-hub (CyborgStudio)</h3><ul><li>The git server, issue/PR MCP tools, PR viewer</li><li>Deciding when to post (filed, assigned, PR opened)</li><li>Holding its sender key, and an outbox that retries while the daemon is down</li><li>Ways (1) and (2): the orchestrator asking it, and a schedule</li></ul><p class="small">The contract between us is the POST body and its answers, written down in PR 4 (<code>docs/reference/inbox.md</code>) so the other chat can code against it.</p></div>
+</div></div></section>
+
+<section class="band" id="phases"><div class="w">
+<h2>Phases, one PR each</h2>
+<table class="stack"><thead><tr><th>PR</th><th>What ships</th><th>Done when</th></tr></thead><tbody>
+<tr><td>0 · #220</td><td>Confirmed submit: one <code>chats.Submit</code> for <code>chats.Send</code> and the Reporter, under a per-chat input lock. After Enter it waits for any hook event from the chat; none after 1.75 s, it presses Enter once more (not if you typed there meanwhile); none after 3.5 s, it says "typed but not submitted, don't resend" and marks the text as a draft. It never pastes twice. A chat going to sleep or waking is waited out, and a sleeping one woken, before the paste. Codex and mid-turn chats keep one Enter. Ready wait 12 s → 8 s, so a relayed send stays under the satellite's 14 s.</td><td>Tests for a swallowed Enter (submitted on the second), a chat that never takes it, mid-turn, a sleeping chat; then the live check once you deploy.</td></tr>
+<tr><td>1</td><td>Inbox store + <code>POST /inbox/{name}</code>: keys, validation, rate limit, dedupe, on-disk log, loopback only. No delivery yet.</td><td>Tests for good key, wrong key, other inbox's key, oversize body, flood, duplicate ref, restart, a non-loopback caller.</td></tr>
+<tr><td>2</td><td>Delivery: Reporter generalised to any chat, one message fanned out to every subscriber, state kept per subscriber; held, retried, a closed chat resumed and delivered to; redelivery after restart; nothing dropped.</td><td>Today's report tests still pass; new ones for each hold reason.</td></tr>
+<tr><td>3</td><td>Orchestrator tools to create, subscribe and unsubscribe chats (with their permission), key, pause and read inboxes.</td><td>Tool tests; then you create one and curl it once deployed.</td></tr>
+<tr><td>4</td><td>Sender docs: a curl example and the POST contract for the CyborgStudio chat. A public route can be added later without changing the contract.</td><td>A curl from the station lands in a subscribed chat; the same curl from another machine gets refused.</td></tr>
+</tbody></table>
+<p class="small">Later, not planned: an inbox page in the satellite; an option per inbox to open a new chat per message instead of delivering to subscribers. Dropped: PR 0b (folder delete on project remove is intended and confirmed by a popup).</p>
+</div></section>
+
+<section class="band" id="bugs"><div class="w">
+<h2>The two bugs</h2>
+<div class="two">
+<div class="box bug"><h3 style="margin-top:0">(a) A daemon restart kills every pane · #218</h3>
+<p>Filed separately (searched first: closest are #213 and #18). It is more than <code>KillMode</code>: panes start with setsid but stay in the unit's cgroup, and the PTY master is held by the daemon, so even <code>KillMode=process</code> would leave them hung up. Surviving a restart means something else holding the PTYs (as tmux does) and the daemon re-attaching. Not fixed in this series.</p></div>
+<div class="box bug"><h3 style="margin-top:0">(b) open_chat typed but did not submit · #220</h3>
+<p>Found in the log: the chat <code>walking-instead-of-bus</code> (13:28:58) reported <code>session_start</code> at 13:28:59 and <code>user_prompt</code> only at 13:30:20, when you pressed Enter. Chats opened the same day with the same flags and longer messages got <code>user_prompt</code> within about a second. Five runs of a real Claude Code with the same flags did not reproduce it, so it is an intermittent startup race: the fix checks instead of guessing a better delay. There are three places that type and press Enter without checking: <code>chats.Send</code>, the Reporter, and the wake path, which flushes a sleeping chat's paste and Enter in one write.</p></div>
+</div></div></section>
+
+<section class="band" id="unsure"><div class="w">
+<h2>What I'm unsure about</h2>
+<ul>
+<li>The exact cause of (b) inside Claude Code. Not reproduced; PR 0 does not depend on it.</li>
+<li>The daemon token is set here (<code>~/.config/reck/token</code>), so the inbox route will be the only route that takes a different key. A test proves every other route still refuses an inbox key.</li>
+<li>Several machines: one daemon's inbox delivers only to its own chats. Delivery to a chat on another machine is not in scope.</li>
+<li>How much of the body to type into the chat. Plan: the first 2 KiB, the rest in the log for <code>read_inbox</code>.</li>
+<li>How #212 (several orchestrators) will name an orchestrator; an inbox should be able to point at one once it lands.</li>
+</ul></div></section>
+
+<section class="band" id="questions"><div class="w">
+<h2>Your answers</h2>
+<ol class="q">
+<li><b>Is this what you meant?</b> Yes.</li>
+<li><b>One chat per inbox, or a new chat per message?</b> Deliver to the subscribed chats, several per inbox. A new chat per message may become an option later.</li>
+<li><b>Target chat closed:</b> resume it and deliver right away. Never drop a message.</li>
+<li><b>Reach from outside:</b> local only now (the CyborgStudio hub calls from the station), designed so a public route can be added later. No GitHub Actions.</li>
+<li><b>May a chat act on an inbox message on its own?</b> A per-chat permission setting on its subscription.</li>
+<li><b>Bug (a):</b> filed separately, #218.</li>
+<li><b>Project removal deletes the folder:</b> intended, with a confirmation popup. No change.</li>
+<li><b>Which clone:</b> <code>/home/strijders/projects/reck-connect</code>, the registered project. The untracked <code>docs/viewer-updates.md</code> there stays untouched.</li>
+</ol>
+<p>Order of work: issue with your words verbatim first (#219), plan in <code>docs/plans/</code>, an independent review, tests first, one PR per phase. I won't restart or reinstall the daemon; I'll tell you when a PR is ready to deploy.</p>
+</div></section>
+</body></html>

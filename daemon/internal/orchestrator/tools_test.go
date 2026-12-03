@@ -605,3 +605,38 @@ func TestPeerTimeout_IsNotReportedAsDisconnected(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// #220: a message typed but not taken is not reported as sent, and the
+// orchestrator is told not to send it again.
+func TestOpenChat_FirstMessageTypedButNotSubmitted(t *testing.T) {
+	e := newToolEnv(t)
+	e.station.sendErr = chats.ErrNotSubmitted
+	out, err := e.tools.OpenChat(ctx, "", "web", "n", "go")
+	if err != nil {
+		t.Fatalf("the chat exists; the failure belongs in the text: %v", err)
+	}
+	if strings.Contains(out, "was sent") || !strings.Contains(out, "typed but not submitted") || !strings.Contains(out, "Do not send it again") {
+		t.Fatalf("result: %q", out)
+	}
+}
+
+func TestSendMessage_NotSubmitted(t *testing.T) {
+	e := newToolEnv(t)
+	e.station.sendErr = chats.ErrNotSubmitted
+	_, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "hello")
+	if err == nil || !strings.Contains(err.Error(), "Do not send it again") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Send now waits for a sleeping chat to wake and take the message.
+func TestSendMessage_AsleepChatWasWoken(t *testing.T) {
+	e := newToolEnv(t)
+	out, err := e.tools.SendMessage(ctx, "station|api|s:s-sleeper", "wake up")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "It was asleep; it was woken and took the message.") {
+		t.Fatalf("result: %q", out)
+	}
+}

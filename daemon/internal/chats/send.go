@@ -25,25 +25,22 @@ var (
 )
 
 const (
-	// DefaultReadyTimeout is how long Send waits for a starting agent. It
-	// stays under the 15 s limit of a request relayed through a satellite.
-	DefaultReadyTimeout = 12 * time.Second
+	// DefaultReadyTimeout is how long Send waits for an agent that is
+	// starting or waking. With the submit budget and gap the whole Send
+	// stays under 12 s, inside the 14 s a satellite gives a relayed call
+	// (satellite/renderer/src/orchestrate/bridge.ts).
+	DefaultReadyTimeout = 8 * time.Second
 	readyPoll           = 50 * time.Millisecond
-	// submitGap separates the pasted text from the Enter that submits it,
-	// so a terminal UI does not take the Enter as part of the paste.
-	submitGap = 150 * time.Millisecond
 	// DraftWindow: unsent text typed this recently means the user is
 	// still writing. Older text is taken to be abandoned (deleted
 	// character by character, which the pane cannot see).
 	DraftWindow = 60 * time.Second
-
-	pasteStart = "\x1b[200~"
-	pasteEnd   = "\x1b[201~"
 )
 
 // SendOptions tunes Send; the zero value is right outside tests.
 type SendOptions struct {
 	ReadyTimeout time.Duration
+	SubmitBudget time.Duration
 }
 
 // sanitize makes text safe to paste: no escape sequences (which could end
@@ -67,11 +64,14 @@ func sanitize(text string) string {
 // Send types text into a chat and submits it, as if the user had. It is
 // the one place that decides whether a chat can take input now:
 //
-//   - a sleeping chat is woken, and the text held until its agent is up;
+//   - a sleeping chat is woken, and Send waits until its agent is up;
 //   - a chat whose agent is still starting is waited for;
 //   - a chat showing a question or permission prompt is refused;
 //   - a Claude chat that is mid-turn takes the text and queues it itself
 //     (queued is true); a Codex chat that is mid-turn is refused.
+//
+// For an idle Claude chat, Send returns only once the chat showed it took
+// the text, or ErrNotSubmitted (see Submit).
 func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (queued bool, err error) {
 	text = strings.TrimSpace(sanitize(text))
 	if text == "" {
@@ -93,34 +93,89 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 		timeout = DefaultReadyTimeout
 	}
 	deadline := time.Now().Add(timeout)
-	for !pane.ReadyForInput() {
-		if pane.AgentState() == proto.AgentStateAttention {
-			return false, ErrChatNeedsUser
+	for {
+		if err := waitForInput(m, pane, deadline); err != nil {
+			return false, err
 		}
-		if pane.State() == proto.PaneStateExited {
-			return false, ErrChatClosed
+		var working bool
+		err = Submit(NewPaneTypist(m, pane), text, SubmitOptions{
+			Budget: opts.SubmitBudget,
+			LockBy: deadline,
+			// Decided under the input lock: another writer may have held it
+			// for seconds, during which the chat could start a turn, go to
+			// sleep, or be left with a stuck message.
+			Ready: func() (bool, error) {
+				if pane.Waking() || pane.State() != proto.PaneStateRunning {
+					return false, errNotUp
+				}
+				if pane.AgentState() == proto.AgentStateAttention {
+					return false, ErrChatNeedsUser
+				}
+				if !pane.ReadyForInput() {
+					return false, errNotUp
+				}
+				working = pane.AgentState() == proto.AgentStateWorking
+				if working && pane.Kind == proto.PaneKindCodex {
+					return false, ErrCodexBusy
+				}
+				if at, typing := pane.UnsubmittedInputAt(); typing && time.Since(at) < DraftWindow {
+					return false, ErrChatHasDraft
+				}
+				return !working && pane.Kind == proto.PaneKindClaude, nil
+			},
+		})
+		if errors.Is(err, errNotUp) {
+			continue // it went to sleep or restarted meanwhile: wait again
+		}
+		if err != nil {
+			return false, err
+		}
+		pane.MarkOrchestratorTurn(time.Now())
+		return working, nil
+	}
+}
+
+// errNotUp: between waitForInput and the input lock the pane stopped being
+// able to take input; Send waits for it again.
+var errNotUp = errors.New("chat is not up")
+
+// waitForInput waits until the pane's agent is up and can take input,
+// waking it first if it is asleep. A pane going to sleep or waking up is
+// waited out: input written then is queued and flushed, paste and Enter
+// together, the moment the next agent starts.
+func waitForInput(m *pty.Manager, pane *pty.Pane, deadline time.Time) error {
+	for {
+		switch {
+		case pane.State() == proto.PaneStateExited:
+			return ErrChatClosed
+		case pane.Waking():
+		case pane.State() == proto.PaneStateHibernated:
+			// Concurrent wakes share one, so a second call is harmless.
+			go func() { _ = m.WakePane(pane.ID) }()
+		case pane.ReadyForInput():
+			return nil
+		case pane.AgentState() == proto.AgentStateAttention:
+			return ErrChatNeedsUser
 		}
 		if time.Now().After(deadline) {
-			return false, ErrChatNotReady
+			return ErrChatNotReady
 		}
 		time.Sleep(readyPoll)
 	}
-	working := pane.AgentState() == proto.AgentStateWorking
-	if working && pane.Kind == proto.PaneKindCodex {
-		return false, ErrCodexBusy
-	}
-	if at, typing := pane.UnsubmittedInputAt(); typing && time.Since(at) < DraftWindow {
-		return false, ErrChatHasDraft
-	}
-	if err := m.DeliverInput(pane, []byte(pasteStart+text+pasteEnd)); err != nil {
-		return false, err
-	}
-	if pane.State() != proto.PaneStateHibernated {
-		time.Sleep(submitGap)
-	}
-	if err := m.DeliverInput(pane, []byte("\r")); err != nil {
-		return false, err
-	}
-	pane.MarkOrchestratorTurn(time.Now())
-	return working, nil
 }
+
+// PaneTypist is a pane as Submit types into it: input goes through
+// Manager.DeliverInput, which knows about sleeping panes.
+type PaneTypist struct {
+	*pty.Pane
+	m *pty.Manager
+}
+
+// NewPaneTypist wraps a pane of m.
+func NewPaneTypist(m *pty.Manager, p *pty.Pane) *PaneTypist { return &PaneTypist{Pane: p, m: m} }
+
+// Deliver writes b to the pane's agent.
+func (t *PaneTypist) Deliver(b []byte) error { return t.m.DeliverInput(t.Pane, b) }
+
+// Exited reports that the pane's agent has gone for good.
+func (t *PaneTypist) Exited() bool { return t.State() == proto.PaneStateExited }

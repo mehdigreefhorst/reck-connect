@@ -199,6 +199,8 @@ type Pane struct {
 	// wake holds input queued while a hibernated pane is being woken.
 	// Owned by the Manager (manager_hibernate.go), guarded by mu.
 	wake wakeState
+	// inputMu serialises writers that paste and submit (see InputLock).
+	inputMu sync.Mutex
 }
 
 // Subscriber is a single WS connection listening to this pane.

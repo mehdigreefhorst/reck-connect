@@ -64,6 +64,8 @@ Chats are named by id: `<machine>|<project>|s:<session id>` for Claude, `…|p:<
 
 A message sent into a chat that is mid-turn is queued and reaches it at its next pause. A chat that is waiting on a question or permission prompt refuses the message, so the orchestrator cannot answer a prompt on your behalf by accident. A chat in which you typed something in the last minute and have not sent it refuses too, because submitting would send your half-written text along.
 
+A message sent into an idle Claude chat counts as sent only once the chat shows it took it: some hook event (normally the prompt being submitted) arrives after the Enter. If none comes within about 1.75 s, Enter is pressed once more, unless you have typed in that chat meanwhile. If there is still nothing after 3.5 s, the tool says the message was typed but not submitted, and that it must not be sent again: it is probably still in the input box, and a second send would type it twice. The text is never pasted twice. A sleeping chat is woken first and typed into once its agent is up. Why: a chat that has just started sometimes ignores the Enter (#220), and a check catches that where no fixed delay can. Codex chats and chats that are mid-turn get one Enter and no check, because neither reports anything for it. The orchestrator's `[reck report]` lines go through the same check.
+
 Search reads transcripts for at most eight seconds per machine. On a machine with many large chats the result is then marked incomplete rather than timing out.
 
 ## Reaching the other machine: the bridge
