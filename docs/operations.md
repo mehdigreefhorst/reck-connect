@@ -62,25 +62,48 @@ from adding up on a small station, the daemon can stop the process of a
 Claude pane that is not being used and start it again when you continue it.
 
 **Off by default.** Turn it on in Settings → Behavior → *Sleep idle Claude
-chats to save memory*. The setting belongs to the daemon of the primary
-host, applies at once without a restart, and is remembered in
-`hibernation.json` beside `projects.toml`. Leave it off on a machine with
-plenty of memory, or if you rely on reaching every chat from the Claude app:
-a sleeping chat has no process, so it is not reachable there until you
+chats to save memory*. There is one block per daemon: the station's and
+this Mac's local daemon, each saving its own machine's memory. A change
+applies at once without a restart and is remembered in `hibernation.json`
+beside that daemon's `projects.toml`. Leave it off on a machine with plenty
+of memory, or if you rely on reaching every chat from the Claude app: a
+sleeping chat has no process, so it is not reachable there until you
 continue it.
 
-**When a pane goes to sleep.** Once a minute the daemon checks each Claude
-pane. It hibernates one only when all of these hold:
+**When a chat goes to sleep.** Chats sleep by memory, not by idle time: a
+chat stays awake as long as there is room for it. Every 5 seconds, and
+before a chat starts or wakes, the daemon reads the machine's available
+memory (`MemAvailable` from `/proc/meminfo` on Linux; `kern.memorystatus_level`,
+the percentage the kernel's own memory-pressure logic uses, on macOS).
+Chats sleep when either limit is crossed:
 
-- Claude is not mid-turn and has no permission prompt open.
-- The `claude` process has no child processes (no background shell, dev
+- **Free-memory floor** (10–60%; default 25% on Linux, 10% on macOS):
+  available memory has dropped below it. On Linux this keeps the daemon
+  well ahead of an OOM killer such as earlyoom (10%). macOS compresses and
+  swaps instead and a normal Mac sits at 20–50%, so its default only fires
+  under real pressure. Once below the floor, chats keep going to sleep
+  until available memory is back at the floor plus 5 points, so the daemon
+  does not stop one chat after another every few seconds.
+- **Chat memory budget** (default none; 512–65536 MB): all Claude chats
+  together, counting each chat's whole process tree, use more than this.
+  Codex chats never sleep, so they are not counted.
+
+The chat idle longest (latest transcript write, input, start or wake) goes
+first. Before a chat starts or wakes, the daemon makes room for about
+400 MB first; the start waits at most 2 seconds for that. A chat is never
+put to sleep when:
+
+- Claude is mid-turn or has a permission prompt or question open.
+- The `claude` process has child processes (a background shell, dev
   server, monitor or stdio MCP server).
-- Nothing has happened for 75 minutes: no transcript write, no input, and
-  the process was not started or woken in that time.
-- The pane is not marked *keep awake*.
+- The pane is marked *keep awake*.
+- It was used in the last 10 minutes, unless available memory is below
+  the emergency level (12% on Linux, 5% on macOS).
 
-75 minutes is longer than the one-hour prompt cache Claude Code uses, so a
-pane that qualifies has no warm cache left to lose.
+When nothing can sleep and memory is still short, the daemon logs
+`hibernation: memory is low and no idle chat can sleep` (at most once a
+minute), checks again after a minute or as soon as memory drops further,
+and lets new chats start anyway; it never stops a working chat.
 
 **What you see.** The tab keeps its place, shows a moon icon and a greyer
 name, and the pane shows the conversation itself, rebuilt from the
@@ -108,14 +131,15 @@ hibernating it cancels the timer.
 **What is lost when a pane hibernates.** Text typed into Claude's input box
 but not sent, and in-session timers.
 
-**Configuration.** The Settings toggle switches it on and off
-(`GET`/`PUT /settings/hibernation`). `reck-stationd
---hibernate-after=<duration>` (default `75m`) sets the idle time;
-`--hibernate-after=0` makes the feature unavailable, so the toggle cannot
-turn it on. While it is off, panes are never stopped and a restart spawns
-every previously-live pane again. Turning it off does not wake panes that
-are already asleep. The daemon logs `hibernate pane`, `wake pane` and
-`restore pane dormant`.
+**Configuration.** Settings switches it on and off and sets the floor and
+the budget per daemon (`GET`/`PUT /settings/hibernation` with `enabled`,
+`floor_percent`, `budget_mb`; a `PUT` changes only the fields it sends and
+rejects an out-of-range value with 400). While it is off, panes are never
+stopped and a restart spawns every previously-live pane again. Turning it
+off does not wake panes that are already asleep. The daemon logs
+`hibernate pane` (with the reason, available memory and the limits),
+`wake pane` and `restore pane dormant`. The old `--hibernate-after` flag is
+gone: remove it from any custom service file, or the daemon will not start.
 
 ## Cross-cutting concerns
 

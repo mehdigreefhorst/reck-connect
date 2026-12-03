@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
-	"os"
-	"runtime"
 	"strconv"
 	"strings"
 )
@@ -14,20 +12,14 @@ import (
 // least this share of memory is available. The rest come back sleeping.
 const restoreMemFloorPercent = 25
 
-// errMemInfoUnsupported: no cheap memory reading on this OS (macOS). The
-// boot memory guard is skipped.
-var errMemInfoUnsupported = errors.New("memory reading not supported on this OS")
-
-// readMemInfo returns total and available memory in bytes. Linux only.
-func readMemInfo() (total, avail uint64, err error) {
-	if runtime.GOOS != "linux" {
-		return 0, 0, errMemInfoUnsupported
-	}
-	raw, err := os.ReadFile("/proc/meminfo")
+// readRestoreMemInfo returns total and available memory in bytes, from
+// the same reader the memory sleep rule uses (Linux and macOS).
+func readRestoreMemInfo() (total, avail uint64, err error) {
+	mi, err := ReadMemInfo()
 	if err != nil {
 		return 0, 0, err
 	}
-	return parseProcMeminfo(raw)
+	return mi.Total, mi.Available, nil
 }
 
 // parseProcMeminfo reads MemTotal and MemAvailable (kB) from /proc/meminfo.
@@ -67,7 +59,7 @@ const restoreChatBytes = 400 << 20
 func (m *Manager) restoreSpawnBudget() int {
 	read := m.memInfo
 	if read == nil {
-		read = readMemInfo
+		read = readRestoreMemInfo
 	}
 	total, avail, err := read()
 	if err != nil || total == 0 {

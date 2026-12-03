@@ -146,6 +146,8 @@ type Manager struct {
 	// hibernateSettingsPath is where the setting is persisted; empty
 	// means it is not persisted.
 	hibernateSettingsPath string
+	// memSleep is the memory rule's state (memory_sleep.go).
+	memSleep memSleeper
 }
 
 // defaultRemoveProjectChildWaitTimeout is the upper bound on how long
@@ -322,7 +324,7 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		hibernateSettingsPath:  cfg.HibernateSettingsPath,
 	}
 	if cfg.HibernateSettingsPath != "" {
-		m.hibernateOff.Store(!loadHibernationEnabled(cfg.HibernateSettingsPath))
+		m.loadHibernationSettings(cfg.HibernateSettingsPath)
 	}
 	for _, p := range cfg.Projects {
 		m.projects[p.ID] = p
@@ -1432,6 +1434,9 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		return nil, errors.New("project not found")
 	}
 	m.mu.Unlock()
+	if kind != proto.PaneKindShell {
+		m.MakeRoom(NewChatMemoryNeed)
+	}
 
 	adapter, err := m.adapters.Lookup(kind)
 	if err != nil {

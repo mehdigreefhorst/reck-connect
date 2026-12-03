@@ -40,8 +40,9 @@ import { probeDaemonSpeechProviders } from "../transcription/daemonSpeech";
 import type { DictationProviderStatus } from "@proto/proto";
 import { setDictationFabsVisible } from "../transcription/micOverlay";
 import { confirmDialog } from "./new-pane-dialog";
-import { mountHibernationSetting } from "./hibernation-setting";
+import { mountHibernationSettings } from "./hibernation-setting";
 import { apiForHost } from "../api-for-host";
+import type { HostRef } from "../host";
 
 function escapeAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -415,12 +416,14 @@ export async function renderSettings(
       syncSttFields();
     });
 
-  // Daemon-side setting, applied at once rather than on Save. It governs
-  // the primary host: the machine whose memory the panes use.
+  // Daemon-side setting, applied at once rather than on Save. Each daemon
+  // saves its own machine's memory, so there is one block per host: the
+  // station (when configured) and this Mac's local daemon.
   const hibernationSlot = root.querySelector("#s-hibernation-slot") as HTMLElement | null;
   if (hibernationSlot) {
-    const hibernationHost = existing ? primaryHost(existing) : "local";
-    mountHibernationSetting(hibernationSlot, () => apiForHost(hibernationHost), hibernationHost);
+    const hibernationHosts: HostRef[] =
+      existing && primaryHost(existing) === "station" ? ["station", "local"] : ["local"];
+    mountHibernationSettings(hibernationSlot, hibernationHosts, (host) => apiForHost(host));
   }
 
   const btn = root.querySelector("#s-save") as HTMLButtonElement;

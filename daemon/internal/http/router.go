@@ -931,23 +931,28 @@ func (s *Server) handlePaneWake(w nethttp.ResponseWriter, r *nethttp.Request) {
 	w.WriteHeader(nethttp.StatusNoContent)
 }
 
-// handleHibernationSettings reports whether idle Claude panes are
-// hibernated on this station.
+// handleHibernationSettings reports this daemon's hibernation setting:
+// on or off, the free-memory floor and the chat memory budget.
 func (s *Server) handleHibernationSettings(w nethttp.ResponseWriter, _ *nethttp.Request) {
 	writeJSON(w, s.Manager.HibernationSettings())
 }
 
-// handleSetHibernationSettings switches hibernation on or off. Only
-// `enabled` is read. 409 when the daemon runs with --hibernate-after=0.
+// handleSetHibernationSettings changes the fields present in the body
+// (`enabled`, `floor_percent` 10 to 60, `budget_mb` 0 or 512 to 65536).
+// 400 for an out-of-range value, with nothing applied; 409 when the
+// daemon was built without hibernation.
 func (s *Server) handleSetHibernationSettings(w nethttp.ResponseWriter, r *nethttp.Request) {
-	var req proto.HibernationSettings
+	var req proto.HibernationSettingsUpdate
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
 		return
 	}
-	got, err := s.Manager.SetHibernationEnabled(req.Enabled)
+	got, err := s.Manager.UpdateHibernationSettings(req)
 	if err != nil {
 		status := nethttp.StatusInternalServerError
-		if errors.Is(err, pty.ErrHibernationUnavailable) {
+		switch {
+		case errors.Is(err, pty.ErrInvalidHibernationLimits):
+			status = nethttp.StatusBadRequest
+		case errors.Is(err, pty.ErrHibernationUnavailable):
 			status = nethttp.StatusConflict
 		}
 		nethttp.Error(w, err.Error(), status)
