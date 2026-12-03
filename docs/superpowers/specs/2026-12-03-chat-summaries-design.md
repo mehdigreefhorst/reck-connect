@@ -16,14 +16,16 @@ for cost.
 
 ## Goals
 
-- After each turn, every Claude chat has a summary of that turn written by
-  the chat's own model with its full context: what was done, the result,
-  and the decisions the user still has to make.
+- Every Claude chat gets a summary, written by the chat's own model with
+  its full context, each time it settles after real work: what was done,
+  the result, and the decisions the user still has to make. Short
+  exchanges and chats that are still working get none.
 - The orchestrator's report carries that summary instead of a 300-character
   quote.
 - The app shows a chat's summaries from a button in the pane's corner
   stack: the latest first, earlier ones by scrolling. This works for
   running, sleeping and closed chats.
+- Only turns the orchestrator started are reported to it.
 - Chat search also searches summaries.
 
 ## Non-goals
@@ -63,49 +65,89 @@ for cost.
 
 ## Design
 
-### Daemon
+Decided with the owner on 2026-12-03.
 
-- **Trigger.** A Claude chat's turn-ending event (`finished`, `failed`,
-  `needs you`), for every chat, whether or not report-back is on. (my call:
-  the button should work on every chat.)
-- **Short turns.** If the turn's last reply is under 600 characters it is
-  stored as the summary as it is, and no fork runs. (my call)
-- **Fork.** Launch flags are the pane's own, minus `--session-id`,
-  `--name`, `--resume` and `--remote-control`, plus
+### When a summary is written
+
+One mechanism, two triggers. Every summary covers everything since the
+chat's previous summary, whichever trigger wrote it.
+
+- **The orchestrator's work settles.** A turn the orchestrator started (its
+  `open_chat` first message or `send_message`) is followed by 1 minute of
+  quiet. If the work since the last summary is real work (below), a summary
+  is written; it goes into the orchestrator's report and into the chat's
+  summary history. If it is not, the report carries the reply as it is.
+  Not subject to the cap.
+- **Any chat settles.** The chat has been quiet for 10 minutes and has real
+  work since its last summary. The summary goes into the history only. At
+  most one per chat per 30 minutes. A "Summarise now" button in the panel
+  overrides the quiet period and the cap.
+
+**Quiet** means none of these for the whole window: the chat is mid-turn,
+its transcript is being written, the user is typing in it, or processes it
+started are still producing output. A chat that keeps working (a long build,
+a loop, an agent that ends turn after turn) gets no summary and no report
+until it really stops.
+
+**Real work** since the last summary means any of: 5 or more tool calls,
+any file edit, or about 2,000 characters of replies. A short question and
+answer never counts.
+
+The 10-minute window keeps the fork well inside the 1-hour prompt cache.
+
+### Reports to the orchestrator
+
+- Only turns the orchestrator started are reported. A turn the user typed
+  in the chat is never reported, so working in a chat by hand never
+  reaches the orchestrator.
+- "Needs you" on an orchestrator-started turn is reported at once, with the
+  pending tool or question, and without a summary: the chat is blocked on
+  the user.
+- The per-chat report-back toggle is removed (pending the owner's OK): with
+  reports limited to the orchestrator's own turns it has no job left.
+
+### The fork
+
+- Launch flags are the pane's own, minus `--session-id`, `--name`,
+  `--resume`, `--remote-control`, `--dangerously-skip-permissions` and
+  `--permission-mode`, plus `--model <the chat's last model>` and
   `--resume <session> --fork-session --session-id <new>`. It runs in a
-  pseudo-terminal, in the chat's working directory, with no `RECK_*`
-  variables, so its hooks reach nothing. The daemon watches the fork's
-  transcript for the first assistant message that ends its turn, then kills
-  the process and deletes the fork's transcript and session files. Limit:
-  90 s. One fork per chat at a time; a newer turn replaces a queued one.
-- **The request.** Fixed text: summarise this last turn for someone who
-  did not watch it. Three parts: what was done, the result, and "Decisions
+  pseudo-terminal, in the session's own working directory, from the pane's
+  base environment without any `RECK_*` variable or orchestrator token.
+- It is started through the pane launcher, recorded in a state file, and
+  swept on daemon start.
+- The daemon reads the answer that follows the request's own line in the
+  fork's transcript, kills the fork on any `tool_use`, then deletes the
+  fork's files and its line in `~/.claude/history.jsonl`.
+- The request: summarise the work since <the previous summary's time> for
+  someone who did not watch it: what was done, the result, and "Decisions
   for you" as a list (empty if none). At most 150 words. No tools.
-- **Fallback.** If the fork fails or times out, the summary is the start
-  and the end of the last reply (about 1,500 characters), marked as an
-  excerpt.
-- **Store.** One JSON file per project in the daemon's state directory,
-  keyed by session id. Each entry: time, outcome, text, whether it is a
-  model summary or an excerpt. The newest 100 per chat are kept. (my call)
-- **Report.** The report is built after the summary is ready and carries
-  the summary text. Building it no longer happens inside the hook request.
-- **API.** `GET /chats/summaries?chat=<id>&limit=<n>` returns newest
-  first. Each chat in `GET /chats` carries its latest summary.
-  `GET /chats/search` also matches summaries and marks such hits.
-- **Orchestrator.** `list_chats` shows each chat's latest summary;
-  `read_chat` returns the chat's recent summaries before its messages.
+- Limit: 90 s. At most 2 forks at once across the daemon. On failure the
+  stored entry is an excerpt (start and end of the last reply), marked as
+  such.
+- Never for the orchestrator's own pane, Codex chats or shells.
+
+### Store and API
+
+- One append-only JSON-lines file per session under
+  `<state>/summaries/<project>/`, keyed by session id, with the pane's slot
+  recorded so a `/clear` does not hide earlier summaries. Newest 100 kept.
+- `GET /chats/summaries?chat=<id>&limit=<n>` returns newest first;
+  `POST /chats/summaries/now?chat=<id>` runs one now. Each chat in
+  `GET /chats` carries its latest summary; `GET /chats/search` also matches
+  summaries. `list_chats` and `read_chat` include them for the
+  orchestrator.
 
 ### App
 
-- A fourth corner button on Claude panes, built from the shared
-  `.pane-control-btn`, below keep-awake. It opens a panel anchored to the
-  corner with the latest summary on top and earlier ones below, each with
-  its time and outcome; scrolling loads older ones. Esc or a second click
-  closes it.
-- The button is available on running, sleeping and closed (placeholder)
-  chats, since summaries are read from the daemon's store, not the pane.
-- A chat on the Mac asks the Mac's daemon; a station chat asks the
-  station's.
+- A corner button on Claude panes, built from the shared
+  `.pane-control-btn`. It opens a panel anchored to the corner stack: the
+  latest summary on top, older ones by scrolling, each with its time and
+  outcome, and a "Summarise now" button. Esc or a second click closes it.
+  Nothing is added to the History overlay.
+- Available on running, sleeping and closed chats; the summaries come from
+  the daemon's store. Shows "writing summary…" while one is being written
+  and an empty state when there is none.
 
 ## Left to the builder
 
