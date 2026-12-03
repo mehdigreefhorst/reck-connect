@@ -4,6 +4,8 @@ A Claude chat writes its own summary: what was done, the result, and the decisio
 
 ## When a summary is written
 
+Every number below is a default. All of them, and an on/off switch for automatic summaries, are set in the app under **Settings → Orchestrator → Summaries and reports** (`GET/PUT /orchestrator/settings`, field `summaries`). They are stored on the daemon in `~/.config/reck/summaries-settings.json` and apply at the next scheduler tick, within 15 seconds. With automatic summaries off, nothing is forked on its own: reports quote the last reply, and **Summarise now** still works.
+
 | Trigger | When | Notes |
 |---|---|---|
 | `report` | A turn the orchestrator started has ended and the chat has been quiet for one minute | Only when there was real work since the last summary; otherwise the report quotes the last reply |
