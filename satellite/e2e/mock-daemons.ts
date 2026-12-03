@@ -274,6 +274,11 @@ export async function installApp(
           mount: group({ status: async () => ({ state: "unmounted" }), onStatus: noop }),
           tailscale: group({ status: async () => ({ state: "unknown" }) }),
           paths: group({ localMountPoint: async () => "/tmp/reck" }),
+          // Tests open Preferences by calling window.__openPreferences().
+          onMenuPreferences: (cb: () => void) => {
+            w.__openPreferences = cb;
+            return () => {};
+          },
         } as Record<string, unknown>,
         { get: (t, k: string) => (k in t ? t[k] : k.startsWith("on") ? noop : group({})) },
       );

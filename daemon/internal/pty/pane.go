@@ -55,6 +55,10 @@ var osc777Re = regexp.MustCompile(`\x1b\]777;notify;Claude Code;[^\x07]*\x07`)
 
 // Pane is one live PTY session.
 type Pane struct {
+	// awakeMu orders the writes of the session's Awake flag: the
+	// "asleep" write after a hibernation and the "awake" write of a wake.
+	awakeMu sync.Mutex
+
 	ID        string
 	ProjectID string
 	Kind      proto.PaneKind

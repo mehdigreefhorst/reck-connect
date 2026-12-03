@@ -256,14 +256,30 @@ export interface KeepAwakeRequest {
 }
 
 /**
- * Body of GET and PUT /settings/hibernation. PUT reads only `enabled`.
- * `available` is false when the daemon runs with --hibernate-after=0, in
- * which case it cannot be switched on.
+ * Body of GET /settings/hibernation (and of the PUT response). While
+ * `enabled`, idle chats sleep (longest idle first) when available memory
+ * drops below `floor_percent` of the total, or when chats together use
+ * more than `budget_mb` (0 = no budget). `available` is false only for a
+ * daemon built without hibernation. `after_seconds` is the window in
+ * which a chat that never sleeps counts as recently active.
  */
 export interface HibernationSettings {
   enabled: boolean;
   available: boolean;
   after_seconds: number;
+  floor_percent: number;
+  budget_mb: number;
+}
+
+/**
+ * Body of PUT /settings/hibernation. Absent fields keep their value.
+ * `floor_percent` 10 to 60; `budget_mb` 0 (no budget) or 512 to 65536.
+ * One invalid field rejects the whole request (400).
+ */
+export interface HibernationSettingsUpdate {
+  enabled?: boolean;
+  floor_percent?: number;
+  budget_mb?: number;
 }
 
 export interface ProjectsListResponse {

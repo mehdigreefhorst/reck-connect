@@ -37,6 +37,10 @@ type Settings struct {
 	ExtraArgs []string `json:"extra_args"`
 	// Prompt is the role prompt. Empty means the built-in one.
 	Prompt string `json:"prompt"`
+	// LastAppExtras are the flags the app last sent when it opened the
+	// orchestrator, so the daemon can start it the same way on its own.
+	// Nil means the app never sent any. Not set through PUT.
+	LastAppExtras []string `json:"last_app_extras"`
 }
 
 // DefaultSettings are the settings of a folder with no settings file.
@@ -93,6 +97,9 @@ func (s Settings) normalized() Settings {
 		out.Prompt = ""
 	}
 	out.ExtraArgs = append([]string{}, s.ExtraArgs...)
+	if s.LastAppExtras != nil {
+		out.LastAppExtras = append([]string{}, s.LastAppExtras...)
+	}
 	return out
 }
 

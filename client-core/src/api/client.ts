@@ -20,6 +20,7 @@ import type {
   RenameRequest,
   KeepAwakeRequest,
   HibernationSettings,
+  HibernationSettingsUpdate,
   DictationProvidersResponse,
   ChatState,
   ChatsListResponse,
@@ -772,9 +773,17 @@ export class ApiClient {
 
   /** Switch idle-pane hibernation on or off; applies without a restart. */
   setHibernationEnabled(enabled: boolean) {
+    return this.updateHibernationSettings({ enabled });
+  }
+
+  /**
+   * Change any of: on/off, the free-memory floor, the chat memory budget.
+   * Absent fields keep their value; applies without a restart.
+   */
+  updateHibernationSettings(update: HibernationSettingsUpdate) {
     return this.fetch<HibernationSettings>("/settings/hibernation", {
       method: "PUT",
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify(update),
     });
   }
 

@@ -4360,6 +4360,13 @@ textarea.file-viewer-merge-pane {
   border-color: var(--claude-orange);
 }
 
+/* Settings: the Back button (ui/settings-close.ts). */
+.settings-back-slot {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 0.5rem;
+}
+
 /* Settings: Orchestrator section (ui/orchestrator-settings.ts). The
    toggle and hints match the inline-styled rows of the Behavior section. */
 .orch-settings-toggle {

@@ -1963,11 +1963,11 @@ func TestHibernationSettingsEndpoint(t *testing.T) {
 	if resp.StatusCode != 200 || got.Available || got.Enabled {
 		t.Fatalf("GET = %d %+v, want 200 unavailable+disabled", resp.StatusCode, got)
 	}
-	resp, _ = do("PUT", proto.HibernationSettings{Enabled: true})
+	resp, _ = do("PUT", map[string]any{"enabled": true})
 	if resp.StatusCode != nethttp.StatusConflict {
 		t.Fatalf("PUT enable on an unavailable daemon = %d, want 409", resp.StatusCode)
 	}
-	resp, got = do("PUT", proto.HibernationSettings{Enabled: false})
+	resp, got = do("PUT", map[string]any{"enabled": false})
 	if resp.StatusCode != 200 || got.Enabled {
 		t.Fatalf("PUT disable = %d %+v, want 200 disabled", resp.StatusCode, got)
 	}

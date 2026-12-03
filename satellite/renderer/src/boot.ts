@@ -60,6 +60,7 @@ import {
 import { codexUnavailableMessage } from "./ui/codex-availability";
 import { showToast } from "./viewer/Toast";
 import { installShortcuts } from "./ui/shortcuts";
+import { closeOpenSettings } from "./ui/settings-close";
 import { daemonSpeechApiFor } from "./transcription/daemonSpeech";
 import { renderSettings } from "./ui/settings-view";
 import { addProjectFlow } from "./ui/add-project-dialog";
@@ -1090,8 +1091,14 @@ export async function boot(splash?: StartupSplashController) {
   // settings; that's cheaper than threading a live settings swap
   // through the full renderer graph, and matches the fresh-install
   // first-boot path.
+  // ⌘, again (or Back / Esc) leaves Settings without saving; the reload
+  // brings the workspace back.
+  window.reckAPI.onEscapeKey?.(() => void closeOpenSettings("escape"));
   window.reckAPI.onMenuPreferences(() => {
-    void renderSettings(app, () => window.location.reload());
+    if (closeOpenSettings()) return;
+    void renderSettings(app, () => window.location.reload(), {
+      onClose: () => window.location.reload(),
+    });
   });
 
   // Token update from menu ("Update Station Token…") or from 1008

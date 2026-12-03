@@ -53,8 +53,6 @@ func main() {
 		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
 
-		hibernateAfter = flag.Duration("hibernate-after", pty.DefaultHibernateAfter,
-			"idle time after which a Claude pane's process is stopped (it resumes on the next input) when hibernation is switched on in Settings; hibernation is off until then. 0 makes it unavailable")
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
 	)
@@ -432,7 +430,7 @@ func main() {
 		ConfigPath:     *configPath,
 		Sessions:       sessStore,
 		Mode:           mode,
-		HibernateAfter: *hibernateAfter,
+		HibernateAfter: pty.DefaultHibernateAfter,
 		// The on/off choice lives beside projects.toml; absent means off.
 		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
 	})
@@ -551,8 +549,8 @@ func main() {
 	os.Setenv("RECK_DAEMON_URL", daemonURL)
 
 	// Chats and the orchestrator. The machine id names this daemon in chat
-	// ids; the orchestrator controller exists on every daemon and starts
-	// its pane only when a satellite asks for it.
+	// ids; the orchestrator controller exists on every daemon. Its Run
+	// keeps the orchestrator running once a satellite has opened it here.
 	machine, err := orchestrator.MachineID(mode == agent.ModeStation, filepath.Dir(*configPath))
 	if err != nil {
 		logger.Warn("machine id unavailable; using a fixed name", "err", err)
@@ -601,6 +599,7 @@ func main() {
 			"skipped", r.Skipped,
 			"read_only", r.ReadOnly,
 			"dormant", r.Dormant,
+			"slept_for_memory", r.MemorySlept,
 		)
 	}
 
