@@ -80,14 +80,22 @@ func (t *Tools) backendFor(machine string) (Backend, error) {
 
 func hidden(projectID string) bool { return strings.HasPrefix(projectID, "__") }
 
-// findChat resolves a chat id to its machine and current state.
+// findChat resolves a chat id for a tool that manages the chat's tab
+// (close, resume, place, show, report-back). The orchestrator's own chats
+// are refused: only its controller manages them.
 func (t *Tools) findChat(ctx context.Context, chatID string) (Backend, proto.Chat, error) {
+	if _, projectID, _, _, err := chats.ParseID(strings.TrimSpace(chatID)); err == nil && hidden(projectID) {
+		return nil, proto.Chat{}, errors.New("that is the orchestrator's own chat; its tab is managed by Reck, not by these tools")
+	}
+	return t.findAddressable(ctx, chatID)
+}
+
+// findAddressable resolves any chat id, the orchestrator's included, to its
+// machine and current state: for reading a chat and messaging it.
+func (t *Tools) findAddressable(ctx context.Context, chatID string) (Backend, proto.Chat, error) {
 	machine, projectID, _, _, err := chats.ParseID(strings.TrimSpace(chatID))
 	if err != nil {
 		return nil, proto.Chat{}, errors.New("that is not a chat id; take one from list_chats or search_chats")
-	}
-	if hidden(projectID) {
-		return nil, proto.Chat{}, errors.New("that project is internal and cannot be used")
 	}
 	b, err := t.backendFor(machine)
 	if err != nil {
@@ -313,7 +321,7 @@ func (t *Tools) ListChats(ctx context.Context, project string, states []string) 
 			continue
 		}
 		for _, c := range list {
-			if hidden(c.ProjectID) || (projectIDs != nil && !projectIDs[c.ProjectID]) {
+			if projectIDs != nil && !projectIDs[c.ProjectID] {
 				continue
 			}
 			all = append(all, c)
@@ -355,9 +363,7 @@ func (t *Tools) SearchChats(ctx context.Context, query string) (string, error) {
 		}
 		more = more || truncated
 		for _, h := range got {
-			if !hidden(h.Chat.ProjectID) {
-				hits = append(hits, h)
-			}
+			hits = append(hits, h)
 		}
 	}
 	if len(hits) == 0 {
@@ -405,7 +411,7 @@ func lastLines(s string, n int) string {
 // ReadChat returns a chat's last messages and, when it is running, the
 // tail of its terminal.
 func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (string, error) {
-	b, _, err := t.findChat(ctx, chatID)
+	b, _, err := t.findAddressable(ctx, chatID)
 	if err != nil {
 		return "", err
 	}
@@ -548,7 +554,7 @@ func (t *Tools) CloseChat(ctx context.Context, chatID string) (string, error) {
 
 // SendMessage types a message into a chat and submits it.
 func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, error) {
-	b, c, err := t.findChat(ctx, chatID)
+	b, c, err := t.findAddressable(ctx, chatID)
 	if err != nil {
 		return "", err
 	}

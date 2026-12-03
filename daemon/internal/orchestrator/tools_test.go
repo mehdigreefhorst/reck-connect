@@ -309,7 +309,7 @@ func TestReadChat(t *testing.T) {
 		t.Errorf("default is 20 messages: %v", e.station.calls)
 	}
 	if _, err := e.tools.ReadChat(ctx, "station|__reck_orchestrator__|s:x", 5); err == nil {
-		t.Error("the orchestrator's own project is off limits")
+		t.Error("an unknown chat id must be an error")
 	}
 	if _, err := e.tools.ReadChat(ctx, "garbage", 5); err == nil {
 		t.Error("a malformed id must be an error")
