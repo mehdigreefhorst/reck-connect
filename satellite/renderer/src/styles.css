@@ -6318,3 +6318,8 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 .summaries-text > :first-child { margin-top: 0; }
 .summaries-text > :last-child { margin-bottom: 0; }
 .summaries-text table { display: block; overflow-x: auto; }
+/* Lists keep their bullets inside the panel: something resets ul/ol
+   padding to 0, which hung the markers past the panel's left edge. */
+.summaries-text ul,
+.summaries-text ol { margin: 4px 0; padding-left: 1.4em; }
+.summaries-text li + li { margin-top: 2px; }
