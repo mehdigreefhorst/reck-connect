@@ -292,13 +292,18 @@ type KeepAwakeRequest struct {
 	KeepAwake bool `json:"keep_awake"`
 }
 
-// HibernationSettings is the body of GET and PUT /settings/hibernation.
-// PUT reads only Enabled. Available is false when the daemon was started
-// with --hibernate-after=0, in which case Enabled cannot be set.
+// HibernationSettings is the body of GET /settings/hibernation. While
+// Enabled, idle chats sleep (longest idle first) when available memory
+// drops below FloorPercent of the total, or when chats together use
+// more than BudgetMB (0 = no budget). Available is false only for a
+// daemon built without hibernation. AfterSeconds is the window in which
+// a chat that never sleeps counts as recently active.
 type HibernationSettings struct {
 	Enabled      bool `json:"enabled"`
 	Available    bool `json:"available"`
 	AfterSeconds int  `json:"after_seconds"`
+	FloorPercent int  `json:"floor_percent"`
+	BudgetMB     int  `json:"budget_mb"`
 }
 
 type ProjectsListResponse struct {

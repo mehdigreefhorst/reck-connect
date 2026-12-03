@@ -87,6 +87,7 @@ func TestHibernation_ToggleAtRuntimeGovernsSweep(t *testing.T) {
 	e := newHibEnv(t)
 	e.mgr.hibernateAfter = testHibernateAfter
 	e.mgr.hibernateOff.Store(true)
+	withMemory(e.mgr, lowMemory)
 	pane, _ := e.claudePane(t, CreatePaneOptions{})
 	future := time.Now().Add(2 * testHibernateAfter)
 	if n := e.mgr.hibernateSweep(future); n != 0 {

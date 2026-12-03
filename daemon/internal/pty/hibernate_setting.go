@@ -12,33 +12,54 @@ import (
 )
 
 // ErrHibernationUnavailable is returned when the setting is switched on
-// while the daemon runs with --hibernate-after=0.
-var ErrHibernationUnavailable = errors.New("hibernation is disabled by --hibernate-after=0")
+// in a manager built without hibernation (ManagerConfig.HibernateAfter 0).
+var ErrHibernationUnavailable = errors.New("hibernation is unavailable on this daemon")
 
+// hibernationFile is the persisted setting. Zero limits mean the
+// defaults (floor DefaultFloorPercent, no budget).
 type hibernationFile struct {
-	Enabled bool `json:"enabled"`
+	Enabled      bool `json:"enabled"`
+	FloorPercent int  `json:"floor_percent,omitempty"`
+	BudgetMB     int  `json:"budget_mb,omitempty"`
 }
 
-// loadHibernationEnabled reads the persisted choice. A missing or
-// unreadable file means off: hibernation is opt-in.
-func loadHibernationEnabled(path string) bool {
+// loadHibernationFile reads the persisted choice. A missing or
+// unreadable file means off with default limits: hibernation is opt-in.
+func loadHibernationFile(path string) hibernationFile {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			slog.Warn("hibernation: settings unreadable; staying off", "path", path, "err", err)
 		}
-		return false
+		return hibernationFile{}
 	}
 	var f hibernationFile
 	if err := json.Unmarshal(b, &f); err != nil {
 		slog.Warn("hibernation: settings malformed; staying off", "path", path, "err", err)
-		return false
+		return hibernationFile{}
 	}
-	return f.Enabled
+	return f
 }
 
-func saveHibernationEnabled(path string, enabled bool) error {
-	b, err := json.Marshal(hibernationFile{Enabled: enabled})
+// loadHibernationSettings applies the persisted setting to the manager.
+func (m *Manager) loadHibernationSettings(path string) {
+	f := loadHibernationFile(path)
+	m.hibernateOff.Store(!f.Enabled)
+	m.memSleep.floorPct.Store(int64(f.FloorPercent))
+	m.memSleep.budgetMB.Store(int64(f.BudgetMB))
+}
+
+// currentHibernationFile is the setting as it would be persisted now.
+func (m *Manager) currentHibernationFile() hibernationFile {
+	return hibernationFile{
+		Enabled:      !m.hibernateOff.Load(),
+		FloorPercent: int(m.memSleep.floorPct.Load()),
+		BudgetMB:     int(m.memSleep.budgetMB.Load()),
+	}
+}
+
+func saveHibernationFile(path string, f hibernationFile) error {
+	b, err := json.Marshal(f)
 	if err != nil {
 		return err
 	}
@@ -52,8 +73,9 @@ func saveHibernationEnabled(path string, enabled bool) error {
 	return os.Rename(tmp, path)
 }
 
-// hibernateWindow is the idle time after which a Claude pane is
-// hibernated, or 0 when hibernation (and lazy restore) is off.
+// hibernateWindow is non-zero while hibernation (and lazy restore) is
+// on. The value itself is only the chat list's "recently active" window;
+// chats sleep by memory, not by idle time.
 func (m *Manager) hibernateWindow() time.Duration {
 	if m.hibernateAfter <= 0 || m.hibernateOff.Load() {
 		return 0
@@ -67,6 +89,8 @@ func (m *Manager) HibernationSettings() proto.HibernationSettings {
 		Enabled:      m.hibernateWindow() > 0,
 		Available:    m.hibernateAfter > 0,
 		AfterSeconds: int(m.hibernateAfter / time.Second),
+		FloorPercent: m.memFloorPercent(),
+		BudgetMB:     int(m.memBudget() >> 20),
 	}
 }
 
@@ -78,7 +102,9 @@ func (m *Manager) SetHibernationEnabled(enabled bool) (proto.HibernationSettings
 		return m.HibernationSettings(), ErrHibernationUnavailable
 	}
 	if m.hibernateSettingsPath != "" {
-		if err := saveHibernationEnabled(m.hibernateSettingsPath, enabled); err != nil {
+		f := m.currentHibernationFile()
+		f.Enabled = enabled
+		if err := saveHibernationFile(m.hibernateSettingsPath, f); err != nil {
 			return m.HibernationSettings(), err
 		}
 	}

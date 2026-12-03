@@ -53,8 +53,6 @@ func main() {
 
 		reportBackDefault = flag.Bool("report-back-default", true,
 			"chats report to the orchestrator when a turn ends, unless switched off per chat")
-		hibernateAfter = flag.Duration("hibernate-after", pty.DefaultHibernateAfter,
-			"idle time after which a Claude pane's process is stopped (it resumes on the next input) when hibernation is switched on in Settings; hibernation is off until then. 0 makes it unavailable")
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
 	)
@@ -432,7 +430,7 @@ func main() {
 		ConfigPath:        *configPath,
 		Sessions:          sessStore,
 		Mode:              mode,
-		HibernateAfter:    *hibernateAfter,
+		HibernateAfter:    pty.DefaultHibernateAfter,
 		ReportBackDefault: *reportBackDefault,
 		// The on/off choice lives beside projects.toml; absent means off.
 		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),

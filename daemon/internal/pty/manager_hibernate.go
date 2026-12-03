@@ -115,6 +115,7 @@ func (m *Manager) DeliverInput(pane *Pane, data []byte) error {
 // The caller must own the wake (wakeEnqueue returned wakeStart, or
 // wakeBegin returned owner).
 func (m *Manager) runWake(pane *Pane) {
+	m.MakeRoom(NewChatMemoryNeed)
 	err := m.restartClaude(pane)
 	pane.wakeRestartDone(err)
 	if err != nil {
