@@ -90,6 +90,15 @@ typing; the stuck text forgotten after a failed submit; Codex left unchecked; pe
 interleaving; wake outside the reporter's lock; 409 mapping; the "asleep" reply wording. Left: a
 chat stuck in a stale `working` state gets the mid-turn treatment, as today.
 
+**Code review** (independent, of the diff). Taken: the draft, prompt and mid-turn checks moved
+under the input lock (`SubmitOptions.Ready`), so a second send cannot type onto a message the first
+left stuck, nor decide "mid-turn" from a stale reading; the lock wait is bounded by the send's
+deadline (`ErrChatBusy`, 409); a pane is not put to sleep while a message is being typed into it;
+a chat that exits mid-send is `ErrChatClosed`, with no retry and no draft mark; the Reporter drops
+its reports once the orchestrator's pane has exited instead of retrying every 2 s. Left: the wait
+for proof counts poll steps rather than wall time (it can stretch under heavy load; the 2 s headroom
+under the bridge limit covers it).
+
 **Tests.** `submit_test.go` (first Enter taken; first swallowed, second taken; retry not before
 1.5 s; never taken: error, one paste, draft marked; no retry over the user's typing; no-confirm;
 failed paste; gap; tiny budget). `send_test.go` (never taken: 409-worthy error, pasted once, next
