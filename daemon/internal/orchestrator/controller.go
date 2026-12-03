@@ -1,7 +1,8 @@
 // Package orchestrator owns the orchestrator chat: one Claude pane in a
 // hidden project, with its own folder, its own credential and a fixed
-// role. Every daemon has a controller; the pane starts only when a
-// satellite opens the Orchestrate view against that daemon.
+// role. Every daemon has a controller; the pane first starts when a
+// satellite opens the Orchestrate view against that daemon, and from then
+// on the daemon keeps it running (see Run).
 package orchestrator
 
 import (
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -189,15 +191,31 @@ func (c *Controller) Snapshot() proto.OrchViewMessage {
 // the pane's stoplight, which has no change notification of its own.
 const stoplightRefresh = time.Second
 
-// Run keeps connected satellites current until ctx ends.
+// Run keeps connected satellites current and the orchestrator running
+// until ctx ends: it starts it at once and again whenever its process is
+// gone (see Autostart; the start guard limits how often).
 func (c *Controller) Run(ctx context.Context) {
 	tick := time.NewTicker(stoplightRefresh)
 	defer tick.Stop()
+	lastErr := ""
+	keepRunning := func() {
+		_, err := c.Autostart()
+		msg := ""
+		if err != nil && !errors.Is(err, ErrStartBackoff) {
+			msg = err.Error()
+		}
+		if msg != "" && msg != lastErr {
+			slog.Warn("orchestrator: start", "err", err)
+		}
+		lastErr = msg
+	}
+	keepRunning()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			keepRunning()
 			if c.peers.Count() > 0 {
 				c.peers.Broadcast()
 			}
@@ -237,6 +255,7 @@ func (c *Controller) SetSettings(s Settings) error {
 	}
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
+	s.LastAppExtras = c.settings.normalized().LastAppExtras
 	// The prompt is applied first and put back if the save fails, so the
 	// stored and the applied settings never differ.
 	if err := c.cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", c.folder, s.EffectivePrompt()); err != nil {
@@ -312,6 +331,52 @@ func (c *Controller) removeDead() {
 	}
 }
 
+// rememberAppExtras stores the flags the app sent, for starts the daemon
+// makes on its own.
+func (c *Controller) rememberAppExtras(extras []string) {
+	extras = append([]string{}, extras...)
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	if c.settings.LastAppExtras != nil && slices.Equal(c.settings.LastAppExtras, extras) {
+		return
+	}
+	next := c.settings.normalized()
+	next.LastAppExtras = extras
+	if err := SaveSettings(c.folder, next); err != nil {
+		slog.Warn("orchestrator: remember the app's launch flags", "err", err)
+		return
+	}
+	c.settings = next
+}
+
+// Size of a pane the daemon starts on its own; the app resizes it when it
+// attaches.
+const (
+	autostartCols = 120
+	autostartRows = 40
+)
+
+// autostartFallbackExtras are used when the app never sent its flags.
+var autostartFallbackExtras = []string{"--remote-control"}
+
+// Autostart starts (resuming) the orchestrator without the app, with the
+// flags the app last sent, so it is reachable from the Claude app after a
+// daemon restart. It does nothing, returning nil, on a daemon where the
+// orchestrator never ran.
+func (c *Controller) Autostart() (*pty.Pane, error) {
+	if p, ok := c.Pane(); ok {
+		return p, nil
+	}
+	extras := c.Settings().LastAppExtras
+	if extras == nil {
+		if c.lastSession() == "" {
+			return nil, nil
+		}
+		extras = autostartFallbackExtras
+	}
+	return c.ensure(autostartCols, autostartRows, extras)
+}
+
 // Ensure returns the orchestrator pane, starting it if needed with no app
 // extras. See EnsureWith.
 func (c *Controller) Ensure(cols, rows int) (*pty.Pane, error) {
@@ -324,6 +389,11 @@ func (c *Controller) Ensure(cols, rows int) (*pty.Pane, error) {
 // they are used when the settings say so. A pane already running is
 // returned as it is. Concurrent calls share one start.
 func (c *Controller) EnsureWith(cols, rows int, appExtras []string) (*pty.Pane, error) {
+	c.rememberAppExtras(appExtras)
+	return c.ensure(cols, rows, appExtras)
+}
+
+func (c *Controller) ensure(cols, rows int, appExtras []string) (*pty.Pane, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.peers.Broadcast()
@@ -343,7 +413,7 @@ func (c *Controller) EnsureWith(cols, rows int, appExtras []string) (*pty.Pane, 
 		resume := opts
 		resume.ResumeSessionID = sid
 		if p, err := c.cfg.Manager.CreatePaneWith(ProjectID, proto.PaneKindClaude, cols, rows, resume); err == nil {
-			c.starts.watch(p, user)
+			c.started(p, user)
 			return p, nil
 		}
 		// The stored conversation cannot be resumed (transcript gone,
@@ -354,8 +424,18 @@ func (c *Controller) EnsureWith(cols, rows int, appExtras []string) (*pty.Pane, 
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: start pane: %w", err)
 	}
-	c.starts.watch(p, user)
+	c.started(p, user)
 	return p, nil
+}
+
+// started marks a new orchestrator pane keep-awake, so hibernation never
+// puts it to sleep (which would also end its remote control), and
+// watches how its start goes.
+func (c *Controller) started(p *pty.Pane, user []string) {
+	if err := c.cfg.Manager.SetPaneKeepAwake(ProjectID, p.ID, true); err != nil {
+		slog.Warn("orchestrator: mark keep-awake", "err", err)
+	}
+	c.starts.watch(p, user)
 }
 
 // Restart closes the orchestrator pane and keeps its conversation, so the
