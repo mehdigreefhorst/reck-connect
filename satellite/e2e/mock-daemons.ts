@@ -1,0 +1,267 @@
+// Stand-in daemons for browser e2e. Each one answers the HTTP routes the
+// satellite calls at boot and in the Orchestrate view, records every
+// request, and serves two websockets: a pane socket that says hello and
+// idles, and the orchestrator channel, on which a test can push a view.
+
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { WebSocketServer, type WebSocket } from "ws";
+import type { Page } from "@playwright/test";
+import type { Chat, OrchViewMessage, Pane, Project } from "../../proto/proto";
+
+export interface Recorded {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+export interface MockDaemonOptions {
+  machine: string;
+  projects: Project[];
+  chats: Chat[];
+}
+
+export interface MockDaemon {
+  url: string;
+  port: number;
+  requests: Recorded[];
+  /** Requests the mock had no answer for (answered 404). */
+  unhandled: Recorded[];
+  /** Messages the satellite sent on the orchestrator channel. */
+  channelMessages: unknown[];
+  pushView(v: Partial<OrchViewMessage>): void;
+  setChats(chats: Chat[]): void;
+  close(): Promise<void>;
+}
+
+export const ORCH_PROJECT = "__reck_orchestrator__";
+export const ORCH_PANE = "p_orch";
+
+function panesOf(chats: Chat[], projectId: string): Pane[] {
+  return chats
+    .filter((c) => c.project_id === projectId && c.pane_id)
+    .map((c) => ({
+      id: c.pane_id!,
+      kind: c.kind,
+      state: c.state === "asleep" ? "hibernated" : "running",
+      stoplight: "gray",
+      display_name: c.name,
+      claude_session_id: c.session_id,
+    })) as Pane[];
+}
+
+export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaemon> {
+  let chats = opts.chats;
+  const requests: Recorded[] = [];
+  const unhandled: Recorded[] = [];
+  const channelMessages: unknown[] = [];
+  const channels = new Set<WebSocket>();
+  let view: OrchViewMessage = {
+    type: "view",
+    machine: opts.machine,
+    stoplight: "gray",
+    placed: [],
+  };
+
+  const route = (method: string, path: string, body: unknown): unknown | undefined => {
+    const url = new URL(path, "http://x");
+    const p = url.pathname;
+    if (method === "GET" && p === "/health") {
+      return { status: "ok", version: "e2e", uptime_sec: 1, machine: opts.machine };
+    }
+    if (method === "GET" && p === "/projects") return { projects: opts.projects };
+    // The satellite pushes its saved local project list; the mock keeps its own.
+    if (method === "PUT" && p === "/projects") return { projects: opts.projects };
+    if (method === "GET" && p === "/chats/reports") return { epoch: "e2e", reports: [] };
+    if (method === "GET" && p === "/chats") {
+      const states = url.searchParams.get("state")?.split(",") ?? url.searchParams.getAll("states");
+      const wanted = states.flatMap((s) => s.split(",")).filter(Boolean);
+      return { chats: wanted.length ? chats.filter((c) => wanted.includes(c.state)) : chats };
+    }
+    if (method === "POST" && p === "/orchestrator/open") {
+      view = { ...view, pane_id: ORCH_PANE };
+      return { project_id: ORCH_PROJECT, pane_id: ORCH_PANE };
+    }
+    if (method === "POST" && p === "/orchestrator/view/remove") {
+      const id = (body as { chat_id?: string } | null)?.chat_id;
+      view = { ...view, placed: view.placed.filter((c) => c !== id) };
+      return {};
+    }
+    const m = /^\/projects\/([^/]+)(\/.*)?$/.exec(p);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      const rest = m[2] ?? "";
+      if (method === "GET" && rest === "") {
+        if (id === ORCH_PROJECT) {
+          return {
+            id, name: "Orchestrator", cwd: "/orch",
+            panes: [{ id: ORCH_PANE, kind: "claude", state: "running", stoplight: "gray" }],
+          };
+        }
+        const proj = opts.projects.find((x) => x.id === id);
+        if (!proj) return undefined;
+        return { id, name: proj.name, cwd: proj.cwd, panes: panesOf(chats, id) };
+      }
+      if (method === "GET" && rest === "/layout") return { layout: null };
+      if (method === "PUT" && rest === "/layout") return {};
+      if (method === "GET" && rest === "/sessions") return { sessions: [] };
+      if (method === "POST" && /\/seen$/.test(rest)) return {};
+    }
+    return undefined;
+  };
+
+  const server = http.createServer((req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Headers", "*");
+    res.setHeader("Access-Control-Allow-Methods", "*");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204).end();
+      return;
+    }
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      let body: unknown = null;
+      try {
+        body = raw ? JSON.parse(raw) : null;
+      } catch {
+        body = raw;
+      }
+      const rec = { method: req.method ?? "", path: req.url ?? "", body };
+      requests.push(rec);
+      const out = route(rec.method, rec.path, body);
+      if (out === undefined) {
+        unhandled.push(rec);
+        res.writeHead(404, { "Content-Type": "text/plain" }).end("not found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(out));
+    });
+  });
+
+  const wss = new WebSocketServer({
+    server,
+    // Echo the first offered subprotocol, as the daemon does for the bearer.
+    handleProtocols: (protocols) => [...protocols][0] ?? false,
+  });
+  wss.on("connection", (ws, req) => {
+    if (req.url === "/ws/orchestrator") {
+      channels.add(ws);
+      ws.on("close", () => channels.delete(ws));
+      ws.on("message", (d) => {
+        try {
+          channelMessages.push(JSON.parse(String(d)));
+        } catch {
+          channelMessages.push(String(d));
+        }
+      });
+      ws.send(JSON.stringify(view));
+      return;
+    }
+    ws.send(JSON.stringify({ type: "hello", replay: "", cols: 80, rows: 24, stoplight: "gray" }));
+  });
+
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as AddressInfo).port;
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    port,
+    requests,
+    unhandled,
+    channelMessages,
+    pushView(v) {
+      view = { ...view, ...v };
+      for (const ws of channels) ws.send(JSON.stringify(view));
+    },
+    setChats(next) {
+      chats = next;
+    },
+    async close() {
+      for (const ws of wss.clients) ws.terminate();
+      await new Promise<void>((r) => wss.close(() => r()));
+      await new Promise<void>((r) => server.close(() => r()));
+    },
+  };
+}
+
+/**
+ * Give the page the app API the Electron preload would, with both hosts
+ * configured against the two mocks. `raised` collects window:raise calls.
+ */
+export async function installApp(
+  page: Page,
+  d: { station: MockDaemon; local: MockDaemon; config?: Record<string, unknown> },
+): Promise<void> {
+  await page.addInitScript(
+    ({ stationUrl, localPort, extra }) => {
+      const store = new Map<string, unknown>(Object.entries({
+        settings: {
+          station: { enabled: true, url: stationUrl },
+          local: { enabled: true, port: localPort, autoStart: true },
+        },
+        "station.token": "e2e-station",
+        ...extra,
+      }));
+      const w = window as unknown as Record<string, unknown>;
+      w.__raised = [];
+      w.__configSets = [];
+      const noop = () => () => {};
+      const leaf = (name: string) => {
+        if (name.startsWith("on")) return noop;
+        return async () => null;
+      };
+      const group = (over: Record<string, unknown>) =>
+        new Proxy(over, { get: (t, k: string) => (k in t ? t[k] : leaf(k)) });
+      w.reckAPI = new Proxy(
+        {
+          config: group({
+            get: async (k: string) => (store.has(k) ? store.get(k) : null),
+            set: async (k: string, v: unknown) => {
+              store.set(k, v);
+              (w.__configSets as unknown[]).push([k, v]);
+              return true;
+            },
+          }),
+          daemon: group({
+            status: async () => ({ running: true, binary: "mock" }),
+            start: async () => ({ ok: true }),
+            stop: async () => ({ ok: true }),
+            localToken: async () => "e2e-local",
+          }),
+          windows: group({
+            raise: async (paneId?: string) => {
+              (w.__raised as unknown[]).push(paneId ?? null);
+              return { ok: true };
+            },
+            getDetachedPaneInfo: () => null,
+            onPopoutClosed: noop,
+          }),
+          mount: group({ status: async () => ({ state: "unmounted" }), onStatus: noop }),
+          tailscale: group({ status: async () => ({ state: "unknown" }) }),
+          paths: group({ localMountPoint: async () => "/tmp/reck" }),
+        } as Record<string, unknown>,
+        { get: (t, k: string) => (k in t ? t[k] : k.startsWith("on") ? noop : group({})) },
+      );
+    },
+    { stationUrl: d.station.url, localPort: d.local.port, extra: d.config ?? {} },
+  );
+}
+
+export const mockProject = (id: string, name: string): Project =>
+  ({ id, name, cwd: "/w/" + id, stoplight: "gray", pane_count: 1 }) as Project;
+
+export const mockChat = (machine: string, projectId: string, n: string, over: Partial<Chat> = {}): Chat => ({
+  id: `${machine}|${projectId}|s:${n}`,
+  machine,
+  project_id: projectId,
+  project_name: projectId,
+  name: n,
+  kind: "claude",
+  state: "running",
+  last_active_at: new Date().toISOString(),
+  pane_id: "p_" + n,
+  session_id: n,
+  report_back: true,
+  ...over,
+});
