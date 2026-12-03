@@ -18,7 +18,11 @@ The view takes the place of a project. The orchestrator's tab is pinned at the f
 
 ## Home daemon
 
-The orchestrator runs on the **home daemon**: the station when one is configured, otherwise the local daemon. It lives in a hidden project, `__reck_orchestrator__`, which no project list shows. Its working directory is `.orchestrator/` under the home daemon's project root, holding:
+The orchestrator runs on the **home daemon**: the station when one is configured, otherwise the local daemon. It lives in a hidden project, `__reck_orchestrator__`, which no project list shows and which cannot be removed or archived (removing it would delete its folder, with your CLAUDE.md and its memory).
+
+Its chats, though, are ordinary chats (#222). They have chat ids of the usual form, `station|__reck_orchestrator__|s:<session>`, appear in `GET /chats`, `list_chats` and `search_chats` as project "Orchestrator", and take messages by id through `POST /chats/send` and `send_message`. Why not keep them hidden: the Reck inbox delivers to chats by id, and "orchestrator or chat is the same". What stays the controller's alone is its tab: `open_chat`, `resume_chat`, `close_chat`, `place_chat`, `show_chat` and `set_report_back` refuse its chats, and `POST /chats/open` refuses its project. The Orchestrate view does not show it as a chat tab, since it already has its pinned one.
+
+Its working directory is `.orchestrator/` under the home daemon's project root, holding:
 
 | File | Owner | Purpose |
 |---|---|---|
