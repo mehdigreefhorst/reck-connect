@@ -16,11 +16,11 @@ Every number below is a default. All of them, and an on/off switch for automatic
 
 **Real work** since the last summary is five or more tool calls, any file edit, or at least 2,000 characters of reply. Subagent work is not counted.
 
-The orchestrator's own chat (a hidden project) is summarised like any Claude chat: settle, Summarise now and its summaries panel all work. Its turns are never reported (it would report to itself), and it stays out of the chat list, search and the orchestrator's tools. Codex chats and shells are never summarised. At most two summaries are written at once.
+Every orchestrator's own chat (they share a hidden project) is summarised like any Claude chat: settle, Summarise now and its summaries panel all work. Their turns are never reported (an orchestrator would report to itself or to another), and they stay out of the chat list, search and the orchestrators' tools. Codex chats and shells are never summarised. At most two summaries are written at once.
 
 ## Reports
 
-Only turns the orchestrator started are reported. A prompt counts as the orchestrator's when it was typed by `send_message` or `open_chat`. A Stop ends the oldest open turn, so text you type while the orchestrator's turn runs (Claude queues it) does not take that turn's report. An orchestrator turn that ended is owed its report: if you submit in the pane before its quiet minute is up, it goes out at once, quoting that turn's own reply, with no fork.
+Only turns an orchestrator started are reported, and only to the orchestrator that started them. A prompt counts as the orchestrator's when it was typed by `send_message` or `open_chat`. A Stop ends the oldest open turn, so text you type while the orchestrator's turn runs (Claude queues it) does not take that turn's report. An orchestrator turn that ended is owed its report: if you submit in the pane before its quiet minute is up, it goes out at once, quoting that turn's own reply, with no fork.
 
 - **Finished or failed:** after a minute of quiet. With real work, the report waits up to 20 seconds for the summary and then goes out with an excerpt of the last reply (its start and end) instead; the summary is still stored when it arrives. Without real work it quotes the last reply.
 - **Needs you:** reported at once, with the pending tool and its input (`Bash: rm -rf build`) or the question. No fork is started: the turn is not over.
