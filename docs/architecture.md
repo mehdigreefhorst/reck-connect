@@ -91,6 +91,17 @@ Hand-maintained TypeScript + Go protocol types. Go: `proto.go`. TypeScript: `pro
 
 Station install/uninstall scripts, launchd plist template, satellite mount scripts. See [`../ops/README.md`](../ops/README.md) for the full install guide.
 
+## Orchestrator
+
+One Claude pane, on the home daemon (the station when configured, otherwise local), with tools over every chat on both machines. The satellite shows it in the Orchestrate view and bridges the home daemon to the other daemon, since the two cannot reach each other.
+
+```
+orchestrator pane ──MCP──▶ home daemon ──/ws/orchestrator──▶ satellite ──HTTP──▶ other daemon
+   (RECK_ORCH_TOKEN)        tools, view, reporter              bridge (fixed operation list)
+```
+
+See [concepts/orchestrator.md](./concepts/orchestrator.md).
+
 ## Process Model
 
 One daemon process manages all projects on the station. Each pane is a PTY-backed child process (`os/exec` + `github.com/creack/pty`). The daemon generates a `p_<12hexchars>` pane ID before exec so the child's `RECK_PANE_ID` env var can be used by hook shims to POST lifecycle events back.

@@ -305,3 +305,121 @@ Derived from PTY output activity:
 - `red` — best-effort; trailing `?`/`>`/`:` + stable for > 2s. May be unimplemented in step 1 if unreliable.
 
 Project-level stoplight (in `/projects` rows): max severity across panes, ordering `red > orange > green > gray`. Zero panes → `gray`.
+
+## Chats
+
+`GET /chats?project_id=&state=running,asleep,closed&awake=1` → `ChatsListResponse`.
+
+A chat is a Claude or Codex conversation: a running pane, a sleeping
+(hibernated) pane, or a closed Claude session that can be resumed. Shell
+panes are not chats, and the hidden orchestrator project is never listed.
+
+| Field | Meaning |
+|---|---|
+| `id` | `<machine>|<project_id>|s:<session_id>` for Claude (stable across restarts), `…|p:<pane_id>` for Codex |
+| `machine` | `station`, or `local:<id>` for a satellite's local daemon |
+| `state` | `running`, `asleep`, `closed` |
+| `awake` | Shown in the Orchestrate view. With hibernation on: a Claude chat that is not asleep. Otherwise, and always for Codex: active within the hibernate threshold |
+| `last_active_at` | RFC3339; latest transcript write, user input, or start |
+| `archived` | The chat's project is archived |
+
+`GET /chats/read?chat=<id>&messages=<n>` → `ChatReadResponse`. The last
+`n` (default 20, max 100) user and assistant text messages of a Claude
+chat, plus recent terminal output when the chat is running. 404 for an
+unknown chat, 400 for a chat id that names another machine.
+
+`GET /chats/search?q=<text>&limit=<n>` → `ChatSearchResponse`.
+Case-insensitive search over chat names and over user and assistant
+message text, across every project including archived ones. One hit per
+chat, name matches first, then newest activity first. `limit` defaults to
+20 and is capped at 50; `truncated` is set when more chats matched.
+
+### Report-back
+
+`POST /panes/:pane_id/report-back` with `{"report_back": bool}` sets a
+Claude or Codex chat's override and echoes it. 404 unknown pane, 400 for a
+shell pane. Without an override a chat follows the daemon's
+`--report-back-default` (on). `Pane.report_back` carries the resolved value.
+
+`GET /chats/reports?after=<seq>` → `ChatReportsResponse`: reports with a
+sequence number above `after`, oldest first, from a ring of the last 256.
+A report is logged when a chat with report-back on finishes a turn
+(`finished`), fails one (`failed`) or asks for permission or input
+(`needs you`). `last` is at most 300 characters.
+
+## Orchestrator
+
+Every daemon can host the orchestrator chat: one Claude pane in the hidden
+project `__reck_orchestrator__`, which is never listed, persisted, archived
+or removed. The satellite chooses which daemon hosts it.
+
+`POST /orchestrator/open` with optional `{"cols", "rows"}` →
+`OrchestratorOpenResponse`. Starts the pane if needed (resuming its stored
+conversation) and returns it; repeated calls return the same pane.
+
+`POST /orchestrator/reset` → `{}`. Closes the pane and forgets its
+conversation; the next open starts a fresh one. Transcripts are kept.
+
+`GET /health` carries `machine`: `station`, or `local:<id>`.
+
+### Orchestrator channel
+
+`GET /ws/orchestrator` (websocket, same `reck-bearer.<token>` subprotocol
+as pane sockets). JSON messages discriminated by `type`:
+
+| Type | Direction | Meaning |
+|---|---|---|
+| `view` | daemon → satellite | Whole view state: `machine`, `pane_id`, `stoplight`, `placed`, `show`. Sent on connect and on every change |
+| `hello` | satellite → daemon | `machine`: the satellite's local daemon id, `""` if none |
+| `bridge_request` | daemon → satellite | `id`, `op`, `args`: run one operation on the local daemon |
+| `bridge_response` | satellite → daemon | `id`, `ok`, `result` or `error` |
+| `reports` | satellite → daemon | `reports`: chat reports from the local daemon |
+
+A `show` is acted on only when its `seq` exceeds the last one seen on the
+same connection; the first `view` of a connection sets the baseline, so a
+reconnect never replays an old show. The daemon pings every 10 s and drops
+a satellite that does not answer. Unknown message types are ignored.
+
+`POST /orchestrator/view/remove` with `{"chat_id"}` → `{}` takes a chat
+out of the placed set (the user closed its tab in the Orchestrate view).
+
+### Acting on chats
+
+`POST /chats/send` with `{"chat_id", "text"}` → `{"queued": bool}`. Types
+the text into the chat and submits it. A sleeping chat is woken and gets
+the text once its agent is up; a starting chat is waited for (12 s). 409
+when the chat is closed, is showing a question or permission prompt, is a
+Codex chat mid-turn, or did not become ready. `queued` is true when a
+Claude chat was mid-turn: Claude Code holds the message until its next pause.
+
+`POST /chats/open` with `{"project_id"}` → `CreatePaneResponse`. Starts a
+new Claude chat, launched with the same extras as the project's last one.
+
+`POST /chats/resume` with `{"chat_id"}` → `CreatePaneResponse`. Brings a
+closed chat back as a pane, with the extras it was last launched with.
+
+### Bridge operations
+
+The home daemon reaches the other machine by asking a connected satellite
+(`bridge_request` on the orchestrator channel) to run one of exactly these
+operations against its local daemon:
+
+| Op | Args | Local route | Result |
+|---|---|---|---|
+| `chats.list` | `OrchChatsListArgs` | `GET /chats` | `ChatsListResponse` |
+| `chats.search` | `OrchChatsSearchArgs` | `GET /chats/search` | `ChatSearchResponse` |
+| `chats.read` | `OrchChatsReadArgs` | `GET /chats/read` | `ChatReadResponse` |
+| `projects.list` | `{}` | `GET /projects` | `ProjectsListResponse` |
+| `pane.create` | `ChatOpenRequest` | `POST /chats/open` | `CreatePaneResponse` |
+| `pane.resume` | `ChatResumeRequest` | `POST /chats/resume` | `CreatePaneResponse` |
+| `pane.close` | `OrchPaneCloseArgs` | `DELETE /projects/:id/panes/:pane_id` | `{}` |
+| `pane.input` | `ChatSendRequest` | `POST /chats/send` | `ChatSendResponse` |
+| `pane.report_back` | `OrchPaneReportBackArgs` | `POST /panes/:pane_id/report-back` | `{}` |
+| `project.unarchive` | `OrchProjectArgs` | `POST /projects/:id/unarchive` | `{}` |
+
+### Orchestrator tools
+
+`POST /orchestrator/mcp` is an MCP endpoint (streamable HTTP, stateless,
+JSON responses) serving the orchestrator pane's tools. It is exempt from
+the daemon bearer and accepts only `Authorization: Bearer <orchestrator
+token>`, the credential placed in that pane's `RECK_ORCH_TOKEN`.

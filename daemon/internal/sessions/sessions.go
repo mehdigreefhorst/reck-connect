@@ -108,6 +108,10 @@ type Entry struct {
 	// bound to this session. Set via SetKeepAwake; Upsert preserves it,
 	// so it survives respawns and daemon restarts.
 	KeepAwake bool `json:"keep_awake,omitempty"`
+	// ReportBack is the user's per-chat override of whether the chat
+	// reports to the orchestrator. Nil means "follow the daemon default".
+	// Set via SetReportBack; Upsert preserves it.
+	ReportBack *bool `json:"report_back,omitempty"`
 }
 
 // Identity returns the stable identity key for this entry: SlotID for
@@ -266,6 +270,11 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 			// knows nothing about it and must not drop it.
 			if e.KeepAwake {
 				entry.KeepAwake = true
+			}
+			// Likewise only SetReportBack changes the report-back override.
+			if entry.ReportBack == nil && e.ReportBack != nil {
+				v := *e.ReportBack
+				entry.ReportBack = &v
 			}
 			entries[i] = entry
 			found = true
@@ -434,6 +443,35 @@ func (s *Store) SetKeepAwake(projectID, identity string, keep bool) error {
 			return e, false
 		}
 		e.KeepAwake = keep
+		return e, true
+	})
+}
+
+// RemoveAll forgets every entry of a project. Transcripts on disk are
+// not touched.
+func (s *Store) RemoveAll(projectID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := s.loadLocked(projectID)
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	return s.saveLocked(projectID, []Entry{})
+}
+
+// SetReportBack sets the report-back override on the entry with the given
+// identity; nil clears it. Unknown identities are a no-op.
+func (s *Store) SetReportBack(projectID, identity string, v *bool) error {
+	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
+		if (e.ReportBack == nil) == (v == nil) && (v == nil || *e.ReportBack == *v) {
+			return e, false
+		}
+		if v == nil {
+			e.ReportBack = nil
+		} else {
+			c := *v
+			e.ReportBack = &c
+		}
 		return e, true
 	})
 }

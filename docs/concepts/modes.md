@@ -25,9 +25,9 @@ The bearer token for the station daemon lives separately under
 
 The satellite spawns `reck-stationd` as a child process via `startDaemon()`
 in `satellite/main/daemon-spawn.ts`. The daemon listens on
-`127.0.0.1:7315` (or whatever `local.port` is set to). No bearer token is
-configured; the local daemon runs unauthenticated (the router's
-`authMiddleware` passes all requests when `DAEMON_TOKEN` is empty).
+`127.0.0.1:7315` (or whatever `local.port` is set to). The satellite
+generates a random bearer token for each start and passes it as
+`DAEMON_TOKEN`; see [auth](./auth.md).
 
 The satellite resolves the daemon binary from a fixed search path (see
 [getting-started.md](../getting-started.md) §2). If the binary is not

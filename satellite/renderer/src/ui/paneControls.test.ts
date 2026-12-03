@@ -6,6 +6,9 @@ import {
   setHistoryButtonActive,
   ensureKeepAwakeButton,
   setKeepAwakeButtonActive,
+  ensureReportBackButton,
+  setReportBackButtonActive,
+  ensureMicButton,
 } from "./paneControls";
 
 describe("paneControls", () => {
@@ -99,3 +102,85 @@ describe("keep-awake control", () => {
     expect(() => setKeepAwakeButtonActive(anchor, true)).not.toThrow();
   });
 });
+
+describe("report-back control", () => {
+  it("adds a single report-back button in the stack, idempotently, firing onToggle", () => {
+    const anchor = document.createElement("div");
+    const onToggle = vi.fn();
+    const btn = ensureReportBackButton(anchor, { icon: "<svg></svg>", onToggle });
+    expect(btn.classList.contains("pane-controls-report-back")).toBe(true);
+    expect(ensurePaneControls(anchor).contains(btn)).toBe(true);
+    expect(ensureReportBackButton(anchor, { icon: "<svg></svg>", onToggle })).toBe(btn);
+    expect(anchor.querySelectorAll(".pane-controls-report-back")).toHaveLength(1);
+    btn.click();
+    expect(onToggle).toHaveBeenCalledTimes(1);
+  });
+
+  it("reflects the flag via aria-pressed and names itself", () => {
+    const anchor = document.createElement("div");
+    const btn = ensureReportBackButton(anchor, { icon: "<svg></svg>", onToggle: () => {} });
+    setReportBackButtonActive(anchor, true);
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.title).toMatch(/^Report to orchestrator — on/);
+    setReportBackButtonActive(anchor, false);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    expect(btn.title).toMatch(/^Report to orchestrator — off/);
+  });
+
+  it("is a no-op on an anchor without the button", () => {
+    expect(() => setReportBackButtonActive(document.createElement("div"), true)).not.toThrow();
+  });
+});
+
+describe("paneControls: one base button for the corner stack", () => {
+  const icon = "<svg></svg>";
+  const noop = () => undefined;
+
+  it("every corner button is the shared .pane-control-btn", () => {
+    const anchor = document.createElement("div");
+    const all = [
+      ensureHistoryButton(anchor, { icon, onToggle: noop }),
+      ensureKeepAwakeButton(anchor, { icon, onToggle: noop }),
+      ensureReportBackButton(anchor, { icon, onToggle: noop }),
+      ensureMicButton(anchor, { icon, onToggle: noop }),
+    ];
+    for (const btn of all) {
+      expect(btn.classList.contains("pane-control-btn")).toBe(true);
+      expect(btn.type).toBe("button");
+    }
+  });
+
+  it("styles hover and pressed once, on the base class, and for no single button", async () => {
+    const css = await readStyles();
+    expect(css).toMatch(/\.pane-control-btn:hover\s*\{[^}]*box-shadow/);
+    expect(css).toMatch(/\.pane-control-btn\[aria-pressed="true"\]\s*\{[^}]*var\(--claude-orange\)/);
+    expect(css).not.toMatch(/\.pane-controls-history:hover/);
+    expect(css).not.toMatch(/\.pane-controls-keep-awake\[aria-pressed="true"\]\s*\{/);
+  });
+
+  it("search and text-to-speech sit above every button, the report-back one included", async () => {
+    const css = await readStyles();
+    const order = (sel: string): number => {
+      const m = css.match(new RegExp(`\\.pane-controls > \\${sel}\\s*\\{[^}]*order:\\s*(\\d+)`));
+      if (!m) throw new Error(`no order rule for ${sel}`);
+      return Number(m[1]);
+    };
+    const bars = Math.max(order(".reck-search-bar"), order(".tts-control-bar"));
+    for (const sel of [
+      ".pane-controls-mic",
+      ".pane-controls-history",
+      ".pane-controls-keep-awake",
+      ".pane-controls-report-back",
+    ]) {
+      expect(order(sel)).toBeGreaterThan(bars);
+    }
+  });
+});
+
+async function readStyles(): Promise<string> {
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  const url = await import("node:url");
+  const here = path.dirname(url.fileURLToPath(import.meta.url));
+  return fs.readFile(path.join(here, "..", "styles.css"), "utf8");
+}

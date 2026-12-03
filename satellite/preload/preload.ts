@@ -543,6 +543,12 @@ contextBridge.exposeInMainWorld("reckAPI", {
         { ok: true } | { ok: false; reason: string }
       >,
     /**
+     * Bring the app to the front. With the id of a pane that lives in
+     * its own popout, that window is raised instead of the main one.
+     */
+    raise: (paneId?: string) =>
+      ipcRenderer.invoke("window:raise", { paneId }) as Promise<{ ok: boolean }>,
+    /**
      * Subscribe to popout-closed notifications. Returns an unsubscribe
      * thunk so callers can tear the listener down on dispose without
      * leaking through `ipcRenderer.removeAllListeners` (which would

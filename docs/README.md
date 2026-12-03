@@ -23,6 +23,7 @@ Reck Connect is a station/satellite dev environment: a powerful Mac runs `reck-s
 |---|---|
 | [architecture.md](./architecture.md) | Deep-dive: daemon, satellite, and how they connect |
 | [concepts/panes.md](./concepts/panes.md) | PTY-backed pane lifecycle and kinds |
+| [concepts/orchestrator.md](./concepts/orchestrator.md) | The orchestrator chat, the Orchestrate view, the bridge, report-back |
 | [concepts/projects.md](./concepts/projects.md) | projects.toml, project IDs, managed root |
 | [concepts/sessions.md](./concepts/sessions.md) | Session persistence, resume, restore candidates |
 | [concepts/preamble.md](./concepts/preamble.md) | System-prompt injection into Claude panes |

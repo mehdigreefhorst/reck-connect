@@ -21,6 +21,19 @@ import type {
   KeepAwakeRequest,
   HibernationSettings,
   DictationProvidersResponse,
+  ChatState,
+  ChatsListResponse,
+  ChatSearchResponse,
+  ChatReadResponse,
+  ChatReportsResponse,
+  ChatSendRequest,
+  ChatSendResponse,
+  ChatOpenRequest,
+  ChatResumeRequest,
+  ReportBackRequest,
+  OrchestratorOpenRequest,
+  OrchestratorOpenResponse,
+  OrchViewRemoveRequest,
 } from "@proto/proto";
 
 export interface ClientConfig {
@@ -32,6 +45,11 @@ export interface ClientConfig {
    * unreachable — the CONN dot stays green for over a minute while the
    * fetch hangs. Defaults to 5000 ms; override via init.signal to bypass.
    */
+  timeoutMs?: number;
+}
+
+/** Per-call overrides. `timeoutMs` replaces the client's default timeout. */
+export interface CallOptions {
   timeoutMs?: number;
 }
 
@@ -900,6 +918,106 @@ export class ApiClient {
       throw new HttpError(res.status, res.statusText, await res.text());
     }
     return true;
+  }
+
+  // --- Chats: every Claude and Codex conversation on this daemon. ---
+
+  listChats(filter: { projectId?: string; states?: ChatState[]; awake?: boolean } = {}) {
+    const q = new URLSearchParams();
+    if (filter.projectId) q.set("project_id", filter.projectId);
+    if (filter.states?.length) q.set("state", filter.states.join(","));
+    if (filter.awake) q.set("awake", "1");
+    const qs = q.toString();
+    return this.fetch<ChatsListResponse>(qs ? `/chats?${qs}` : "/chats");
+  }
+
+  searchChats(query: string, opts: { limit?: number; timeoutMs?: number } = {}) {
+    const q = new URLSearchParams({ q: query });
+    if (opts.limit) q.set("limit", String(opts.limit));
+    return this.fetch<ChatSearchResponse>(`/chats/search?${q}`, this.within(opts));
+  }
+
+  readChat(chatId: string, messages?: number, opts: CallOptions = {}) {
+    const q = new URLSearchParams({ chat: chatId });
+    if (messages) q.set("messages", String(messages));
+    return this.fetch<ChatReadResponse>(`/chats/read?${q}`, this.within(opts));
+  }
+
+  /** Request init carrying a per-call timeout, when one is asked for. */
+  private within(opts: CallOptions): RequestInit {
+    return opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {};
+  }
+
+  /** Reports with a sequence number above `after`. */
+  chatReports(after: number) {
+    return this.fetch<ChatReportsResponse>(`/chats/reports?after=${after}`);
+  }
+
+  /** Whether the pane reports to the orchestrator when a turn ends. */
+  setPaneReportBack(paneId: string, on: boolean) {
+    const body: ReportBackRequest = { report_back: on };
+    return this.fetch<unknown>(`/panes/${encodeURIComponent(paneId)}/report-back`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Type a message into a chat and submit it. */
+  sendChat(chatId: string, text: string, opts: CallOptions = {}) {
+    const body: ChatSendRequest = { chat_id: chatId, text };
+    return this.fetch<ChatSendResponse>("/chats/send", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Start a new Claude chat in a project. */
+  openChat(projectId: string, opts: CallOptions = {}) {
+    const body: ChatOpenRequest = { project_id: projectId };
+    return this.fetch<CreatePaneResponse>("/chats/open", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Bring a closed chat back as a pane. */
+  resumeChat(chatId: string, opts: CallOptions = {}) {
+    const body: ChatResumeRequest = { chat_id: chatId };
+    return this.fetch<CreatePaneResponse>("/chats/resume", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  // --- Orchestrator ---
+
+  /** Start the orchestrator pane, or return the one already running. */
+  openOrchestrator(size: OrchestratorOpenRequest = {}) {
+    return this.fetch<OrchestratorOpenResponse>("/orchestrator/open", {
+      method: "POST",
+      body: JSON.stringify(size),
+    });
+  }
+
+  /** Close the orchestrator and forget its conversation. */
+  resetOrchestrator() {
+    return this.fetch<unknown>("/orchestrator/reset", { method: "POST" });
+  }
+
+  removeFromOrchestrateView(chatId: string) {
+    const body: OrchViewRemoveRequest = { chat_id: chatId };
+    return this.fetch<unknown>("/orchestrator/view/remove", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** URL of the orchestrator channel. The token goes via `wsSubprotocols()`. */
+  orchestratorWsUrl(): string {
+    return `${this.config.baseUrl.replace(/^http/, "ws")}/ws/orchestrator`;
   }
 
   /**

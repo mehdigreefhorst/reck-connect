@@ -1,0 +1,282 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	nethttp "net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"nhooyr.io/websocket"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+func withOrchestrator(t *testing.T, s *Server) {
+	t.Helper()
+	root, err := os.MkdirTemp("", "http-orch-root-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	c, err := orchestrator.New(orchestrator.Config{Manager: s.Manager, Root: root, DaemonURL: "http://127.0.0.1:1", HookCommand: "/bin/true", Machine: s.machineID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Orchestrator = c
+	t.Cleanup(func() { _ = c.Reset() })
+}
+
+func TestOpenAndResetRoutes(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	bare := httptest.NewServer(newTestHandler(t, s))
+	if code, _ := postJSONStatus(t, bare.URL+"/orchestrator/open", `{}`); code != 503 {
+		t.Errorf("no controller: want 503, got %d", code)
+	}
+	bare.Close()
+
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	open := func(body string) proto.OrchestratorOpenResponse {
+		t.Helper()
+		code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", body)
+		if code != 200 {
+			t.Fatalf("open: %d %s", code, raw)
+		}
+		var out proto.OrchestratorOpenResponse
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	first := open(`{"cols":120,"rows":40}`)
+	if first.ProjectID != orchestrator.ProjectID || first.PaneID == "" {
+		t.Fatalf("open: %+v", first)
+	}
+	if again := open(``); again.PaneID != first.PaneID {
+		t.Errorf("second open must return the same pane: %s vs %s", again.PaneID, first.PaneID)
+	}
+	// The satellite attaches through the ordinary project detail route.
+	var detail proto.ProjectDetail
+	getJSON(t, srv.URL+"/projects/"+orchestrator.ProjectID, &detail)
+	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID || detail.Panes[0].ReportBack {
+		t.Errorf("hidden project detail: %+v", detail.Panes)
+	}
+	var list proto.ChatsListResponse
+	getJSON(t, srv.URL+"/chats", &list)
+	for _, c := range list.Chats {
+		if c.ProjectID == orchestrator.ProjectID {
+			t.Errorf("the orchestrator must not list itself as a chat: %+v", c)
+		}
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/orchestrator/reset", ``); code != 200 {
+		t.Errorf("reset: want 200, got %d", code)
+	}
+	if after := open(`{}`); after.PaneID == first.PaneID {
+		t.Error("open after reset must start a new pane")
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/orchestrator/open", `{"cols":-1}`); code != 400 {
+		t.Errorf("bad size: want 400, got %d", code)
+	}
+}
+
+func TestHealth_ReportsMachine(t *testing.T) {
+	s := newServer(t)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	var h proto.HealthResponse
+	getJSON(t, srv.URL+"/health", &h)
+	if h.Machine != "station" {
+		t.Errorf("default machine = %q, want station", h.Machine)
+	}
+	s.Machine = "local:ab12cd34"
+	getJSON(t, srv.URL+"/health", &h)
+	if h.Machine != "local:ab12cd34" {
+		t.Errorf("machine = %q", h.Machine)
+	}
+}
+
+func dialOrch(t *testing.T, srvURL, token string) (*websocket.Conn, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	opts := &websocket.DialOptions{}
+	if token != "" {
+		opts.Subprotocols = []string{"reck-bearer." + token}
+	}
+	c, _, err := websocket.Dial(ctx, strings.Replace(srvURL, "http", "ws", 1)+"/ws/orchestrator", opts)
+	if err == nil {
+		t.Cleanup(func() { _ = c.CloseNow() })
+	}
+	return c, err
+}
+
+func readView(t *testing.T, c *websocket.Conn) proto.OrchViewMessage {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, data, err := c.Read(ctx)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var m proto.OrchViewMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestViewRoutes(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	// The real router, with real auth: the channel must not open without
+	// the bearer subprotocol.
+	srv := httptest.NewServer(s.Router())
+	defer srv.Close()
+	if _, err := dialOrch(t, srv.URL, ""); err == nil {
+		t.Fatal("the channel opened without a token")
+	}
+	if _, err := dialOrch(t, srv.URL, "wrong-token"); err == nil {
+		t.Fatal("the channel opened with a wrong token")
+	}
+	c, err := dialOrch(t, srv.URL, testDaemonToken)
+	if err != nil {
+		t.Fatalf("dial with the daemon token: %v", err)
+	}
+	first := readView(t, c)
+	if first.Type != "view" || first.Machine != "station" || len(first.Placed) != 0 {
+		t.Fatalf("first message: %+v", first)
+	}
+	s.Orchestrator.View().Place("station|p1|s:one")
+	s.Orchestrator.View().Place("station|p1|s:two")
+	readView(t, c)
+	if got := readView(t, c); len(got.Placed) != 2 {
+		t.Fatalf("after two placements: %+v", got)
+	}
+
+	authed := httptest.NewServer(newTestHandler(t, s))
+	defer authed.Close()
+	if code, _ := postJSONStatus(t, authed.URL+"/orchestrator/view/remove", `{"chat_id":"station|p1|s:one"}`); code != 200 {
+		t.Fatalf("remove: %d", code)
+	}
+	if got := readView(t, c); len(got.Placed) != 1 || got.Placed[0] != "station|p1|s:two" {
+		t.Fatalf("peers must get a view without the removed chat: %+v", got)
+	}
+	if code, _ := postJSONStatus(t, authed.URL+"/orchestrator/view/remove", `{}`); code != 400 {
+		t.Errorf("missing chat_id: want 400, got %d", code)
+	}
+	// Opening the orchestrator reaches the channel too.
+	if code, _ := postJSONStatus(t, authed.URL+"/orchestrator/open", `{}`); code != 200 {
+		t.Fatalf("open: %d", code)
+	}
+	if got := readView(t, c); got.PaneID == "" {
+		t.Fatalf("the view must name the new pane: %+v", got)
+	}
+}
+
+func mcpPost(t *testing.T, base, token string) int {
+	t.Helper()
+	req, _ := nethttp.NewRequest("POST", base+"/orchestrator/mcp",
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// The tools endpoint takes the orchestrator pane's own credential and
+// nothing else: in particular not the daemon token, which that pane is
+// never given.
+func TestMCPRoute_OwnCredentialOnly(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	raw := httptest.NewServer(s.Router())
+	defer raw.Close()
+	if code := mcpPost(t, raw.URL, testDaemonToken); code != 503 {
+		t.Errorf("no controller: want 503, got %d", code)
+	}
+	withOrchestrator(t, s)
+	if code := mcpPost(t, raw.URL, ""); code != 401 {
+		t.Errorf("no token: want 401, got %d", code)
+	}
+	if code := mcpPost(t, raw.URL, testDaemonToken); code != 401 {
+		t.Errorf("daemon token: want 401, got %d", code)
+	}
+	if code := mcpPost(t, raw.URL, s.Orchestrator.Token()); code != 200 {
+		t.Errorf("orchestrator token: want 200, got %d", code)
+	}
+	// The orchestrator token opens nothing else.
+	req, _ := nethttp.NewRequest("GET", raw.URL+"/chats", nil)
+	req.Header.Set("Authorization", "Bearer "+s.Orchestrator.Token())
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Errorf("the orchestrator token must not work on other routes: got %d", resp.StatusCode)
+	}
+}
+
+func TestChatsSendOpenResumeRoutes(t *testing.T) {
+	s, pane := newServerWithReporting(t)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	sid, _ := pane.CurrentSession()
+	chatID := "station|p1|s:" + sid
+
+	// Not ready yet: the agent has not reported session_start. Answer it
+	// here so the test does not wait out the readiness timeout.
+	if code := postAgentEvent(t, srv.URL, pane, "?kind=session_start&agent=claude-code", []byte(`{"project_id":"p1"}`)); code != 200 {
+		t.Fatalf("session_start: %d", code)
+	}
+	code, body := postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"hello"}`)
+	if code != 200 || !strings.Contains(body, `"queued":false`) {
+		t.Fatalf("send: %d %s", code, body)
+	}
+	postAgentEvent(t, srv.URL, pane, "?kind=permission_request&agent=claude-code", []byte(`{"project_id":"p1"}`))
+	if code, body = postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"yes"}`); code != 409 || !strings.Contains(body, "permission prompt") {
+		t.Errorf("a chat waiting on the user: want 409 with the reason, got %d %s", code, body)
+	}
+	for body, want := range map[string]int{
+		`{"chat_id":"station|p1|s:33333333-3333-4333-8333-333333333333","text":"x"}`: 404,
+		`{"chat_id":"local:zz|p1|s:` + sid + `","text":"x"}`:                         400,
+		`{"chat_id":"garbage","text":"x"}`:                                           400,
+		`{"chat_id":"` + chatID + `","text":"  "}`:                                   400,
+	} {
+		if code, _ := postJSONStatus(t, srv.URL+"/chats/send", body); code != want {
+			t.Errorf("send %s: want %d, got %d", body, want, code)
+		}
+	}
+
+	code, body = postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"p1"}`)
+	var opened proto.CreatePaneResponse
+	if code != 200 || json.Unmarshal([]byte(body), &opened) != nil || opened.PaneID == "" || opened.PaneID == pane.ID {
+		t.Fatalf("open: %d %s", code, body)
+	}
+	t.Cleanup(func() { _ = s.Manager.DeletePane("p1", opened.PaneID) })
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"nope"}`); code != 404 {
+		t.Errorf("open in an unknown project: want 404, got %d", code)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"__reck_orchestrator__"}`); code != 404 {
+		t.Errorf("open in the hidden project: want 404, got %d", code)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"`+chatID+`"}`); code != 409 {
+		t.Errorf("resuming an open chat: want 409, got %d", code)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"station|p1|s:33333333-3333-4333-8333-333333333333"}`); code != 404 {
+		t.Errorf("resuming an unknown chat: want 404, got %d", code)
+	}
+}

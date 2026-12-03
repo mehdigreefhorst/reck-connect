@@ -15,6 +15,11 @@ export interface PaneSleepInfo {
   hibernated: boolean;
   /** The user opted this pane out of idle hibernation. */
   keepAwake: boolean;
+  /**
+   * Whether the chat reports to the orchestrator when a turn ends.
+   * Undefined when the daemon did not say.
+   */
+  reportBack?: boolean;
 }
 
 interface Entry extends PaneSleepInfo {
@@ -26,7 +31,9 @@ export class PaneSleepStore {
 
   get(paneId: string): PaneSleepInfo | undefined {
     const e = this.byPane.get(paneId);
-    return e ? { hibernated: e.hibernated, keepAwake: e.keepAwake } : undefined;
+    return e
+      ? { hibernated: e.hibernated, keepAwake: e.keepAwake, reportBack: e.reportBack }
+      : undefined;
   }
 
   /**
@@ -44,13 +51,15 @@ export class PaneSleepStore {
         host,
         hibernated: p.state === "hibernated",
         keepAwake: p.keep_awake === true,
+        reportBack: p.report_back,
       };
       const prev = this.byPane.get(p.id);
       if (
         !prev ||
         prev.host !== host ||
         prev.hibernated !== next.hibernated ||
-        prev.keepAwake !== next.keepAwake
+        prev.keepAwake !== next.keepAwake ||
+        prev.reportBack !== next.reportBack
       ) {
         changed = true;
       }
@@ -69,5 +78,11 @@ export class PaneSleepStore {
   setKeepAwake(paneId: string, keepAwake: boolean): void {
     const e = this.byPane.get(paneId);
     if (e) this.byPane.set(paneId, { ...e, keepAwake });
+  }
+
+  /** Apply a local change ahead of the daemon confirming it. */
+  setReportBack(paneId: string, reportBack: boolean): void {
+    const e = this.byPane.get(paneId);
+    if (e) this.byPane.set(paneId, { ...e, reportBack });
   }
 }

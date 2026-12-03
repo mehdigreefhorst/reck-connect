@@ -20,7 +20,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/dictation"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/httpx"
@@ -79,6 +81,13 @@ func ApplyTimeouts(srv *nethttp.Server) {
 // Server is the composed HTTP + WS surface.
 type Server struct {
 	Manager   *pty.Manager
+	// Machine names this daemon in chat ids: "station", or "local:<id>"
+	// for a satellite's local daemon. Empty means "station".
+	Machine string
+	// Reports is the log of chat reports for the orchestrator. Nil: none.
+	Reports *chats.ReportLog
+	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
+	Orchestrator *orchestrator.Controller
 	WS        *ws.Handler
 	StartedAt time.Time
 	Version   string
@@ -169,6 +178,21 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/projects/{id}/sessions/{session_id}/transcript", s.handleTranscript)
 	r.Post("/projects/{id}/sessions/dismiss", s.handleDismissSessions)
 	r.Get("/restore-candidates", s.handleRestoreCandidates)
+	// Chats: every Claude/Codex conversation on this daemon, live,
+	// sleeping or closed. See chats.go.
+	r.Get("/chats", s.handleChats)
+	r.Get("/chats/read", s.handleChatRead)
+	r.Get("/chats/search", s.handleChatSearch)
+	r.Get("/chats/reports", s.handleChatReports)
+	r.Post("/chats/send", s.handleChatSend)
+	r.Post("/chats/open", s.handleChatOpen)
+	r.Post("/chats/resume", s.handleChatResume)
+	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
+	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
+	r.Post("/orchestrator/view/remove", s.handleOrchestratorViewRemove)
+	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
+	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
+	r.Post("/panes/{pane_id}/report-back", s.handlePaneReportBack)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the
@@ -336,6 +360,14 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The orchestrator pane's tools endpoint has a credential of its
+		// own, for the same reason: that pane is never given the daemon
+		// bearer. The handler accepts the orchestrator token and nothing
+		// else (see orchestrator.NewMCPHandler).
+		if r.URL.Path == orchestratorMCPPath {
+			next.ServeHTTP(w, r)
+			return
+		}
 		h := r.Header.Get("Authorization")
 		// WS upgrades: browsers can't set Authorization on `new
 		// WebSocket(...)`. Instead the Satellite offers a
@@ -428,6 +460,7 @@ func (s *Server) handleHealth(w nethttp.ResponseWriter, r *nethttp.Request) {
 		Version:        s.Version,
 		UptimeSec:      int64(time.Since(s.StartedAt).Seconds()),
 		CodexAvailable: s.CodexAvailable,
+		Machine:        s.machineID(),
 	})
 }
 
@@ -1214,6 +1247,7 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 		Data:      data,
 	}
 	pane.RecordEvent(ev)
+	s.Manager.NotifyPaneEvent(pane, ev)
 	// Capture codex's thread UUID the first time it announces itself. This
 	// is the only place it appears, and it's what a later `codex resume`
 	// needs, so it has to be persisted against the pane's session-index row

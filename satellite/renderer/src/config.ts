@@ -370,6 +370,8 @@ declare global {
         reattachPane(
           paneId: string,
         ): Promise<{ ok: true } | { ok: false; reason: string }>;
+        /** Bring the app (or `paneId`'s own popout window) to the front. */
+        raise(paneId?: string): Promise<{ ok: boolean }>;
         onPopoutClosed(cb: (paneId: string) => void): () => void;
         getDetachedPaneInfo(): {
           paneId: string;
@@ -603,6 +605,32 @@ export async function loadRailMode(): Promise<RailMode> {
 
 export async function saveRailMode(mode: RailMode) {
   await window.reckAPI.config.set("railMode", mode);
+}
+
+// The Orchestrate view's own layout: its format (orchestrator beside the
+// chats, or one tab strip) and the split position. Kept apart from the
+// per-project layouts so the view never writes into a project's.
+export interface OrchestrateSettings {
+  format: "split" | "single";
+  ratio: number;
+}
+export const DEFAULT_ORCHESTRATE_SETTINGS: OrchestrateSettings = { format: "split", ratio: 0.42 };
+const ORCH_RATIO_MIN = 0.1;
+const ORCH_RATIO_MAX = 0.9;
+
+export async function loadOrchestrateSettings(): Promise<OrchestrateSettings> {
+  const raw = await window.reckAPI.config.get<Partial<OrchestrateSettings>>("orchestrate");
+  const d = DEFAULT_ORCHESTRATE_SETTINGS;
+  if (!raw || typeof raw !== "object") return { ...d };
+  const ratio =
+    typeof raw.ratio === "number" && raw.ratio >= ORCH_RATIO_MIN && raw.ratio <= ORCH_RATIO_MAX
+      ? raw.ratio
+      : d.ratio;
+  return { format: raw.format === "single" || raw.format === "split" ? raw.format : d.format, ratio };
+}
+
+export async function saveOrchestrateSettings(s: OrchestrateSettings) {
+  await window.reckAPI.config.set("orchestrate", { format: s.format, ratio: s.ratio });
 }
 
 // Separator wiggle: after a project switch the divider auto-nudges out

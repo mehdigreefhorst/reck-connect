@@ -2,6 +2,8 @@
 // Keep in sync with proto.ts and proto.md.
 package proto
 
+import "encoding/json"
+
 type Stoplight string
 
 const (
@@ -43,7 +45,7 @@ const (
 	// free memory (or restored it without spawning at boot) and resumes
 	// it on the next user input.
 	PaneStateHibernated PaneState = "hibernated"
-	PaneStateExited  PaneState = "exited"
+	PaneStateExited     PaneState = "exited"
 )
 
 // AgentState is the canonical state of an AI-agent pane (e.g. Claude Code,
@@ -122,6 +124,9 @@ type HealthResponse struct {
 	// spawn. Omitted/false ⇒ hide it (older daemons that don't send the
 	// field decode to false, which is the safe default).
 	CodexAvailable bool `json:"codex_available"`
+	// Machine names this daemon in chat ids: "station", or "local:<id>"
+	// for a satellite's local daemon.
+	Machine string `json:"machine,omitempty"`
 }
 
 type Project struct {
@@ -252,6 +257,9 @@ type Pane struct {
 	// ignore it. The full history lives in the usage SQLite store; this is
 	// only the live glance value.
 	Usage *PaneUsage `json:"usage,omitempty"`
+	// ReportBack is whether this chat reports to the orchestrator when a
+	// turn finishes, fails or needs the user. Always false for shell panes.
+	ReportBack bool `json:"report_back"`
 }
 
 // PaneUsage is the live usage glance for a pane. All fields are optional:
@@ -535,3 +543,246 @@ const (
 	DictationEventError   = "error"
 	DictationEventDebug   = "debug"
 )
+
+// ChatState is where a chat is in its life, as the orchestrator sees it.
+type ChatState string
+
+const (
+	ChatStateRunning ChatState = "running"
+	ChatStateAsleep  ChatState = "asleep" // pane hibernated
+	ChatStateClosed  ChatState = "closed" // no pane; a resumable Claude session
+)
+
+// Chat is one Claude or Codex conversation on a daemon: a live or
+// sleeping pane, or a closed Claude session. Shell panes are not chats.
+//
+// ID is stable across daemon restarts for Claude chats
+// ("<machine>|<project_id>|s:<session_id>"); Codex chats, which have no
+// resumable session id here, use "<machine>|<project_id>|p:<pane_id>".
+type Chat struct {
+	ID           string     `json:"id"`
+	Machine      string     `json:"machine"`
+	ProjectID    string     `json:"project_id"`
+	ProjectName  string     `json:"project_name"`
+	Archived     bool       `json:"archived,omitempty"`
+	Name         string     `json:"name"`
+	Kind         PaneKind   `json:"kind"`
+	State        ChatState  `json:"state"`
+	AgentState   AgentState `json:"agent_state,omitempty"`
+	Awake        bool       `json:"awake,omitempty"`
+	LastActiveAt string     `json:"last_active_at"` // RFC3339
+	PaneID       string     `json:"pane_id,omitempty"`
+	SessionID    string     `json:"session_id,omitempty"`
+	ReportBack   bool       `json:"report_back,omitempty"`
+	// KeepAwake mirrors Pane.KeepAwake for a chat that has a pane.
+	KeepAwake bool `json:"keep_awake,omitempty"`
+}
+
+// ChatsListResponse is the body of GET /chats.
+type ChatsListResponse struct {
+	Chats []Chat `json:"chats"`
+}
+
+// ChatMessage is one user or assistant text message from a transcript.
+// Tool calls, tool results and thinking are left out.
+type ChatMessage struct {
+	Role string `json:"role"` // "user" | "assistant"
+	Text string `json:"text"`
+	At   string `json:"at,omitempty"` // RFC3339, as written by the agent
+}
+
+// ChatReadResponse is the body of GET /chats/read.
+type ChatReadResponse struct {
+	Chat     Chat          `json:"chat"`
+	Messages []ChatMessage `json:"messages"`
+	// Terminal is the recent terminal output of a running pane, with
+	// escape sequences removed. Empty for closed and sleeping chats.
+	Terminal string `json:"terminal,omitempty"`
+}
+
+// ChatSearchHit is one chat matching a search, with a snippet around the
+// first match in its transcript (empty when only the name matched).
+type ChatSearchHit struct {
+	Chat        Chat   `json:"chat"`
+	Snippet     string `json:"snippet"`
+	MatchedName bool   `json:"matched_name,omitempty"`
+}
+
+// ChatSearchResponse is the body of GET /chats/search.
+type ChatSearchResponse struct {
+	Hits      []ChatSearchHit `json:"hits"`
+	Truncated bool            `json:"truncated,omitempty"`
+}
+
+// ChatReport is one "this chat needs the orchestrator's attention" entry:
+// a turn finished or failed, or the chat is waiting on the user.
+type ChatReport struct {
+	Seq      uint64 `json:"seq"`
+	ChatID   string `json:"chat_id"`
+	Project  string `json:"project"`
+	ChatName string `json:"chat_name"`
+	Outcome  string `json:"outcome"` // "finished" | "needs you" | "failed"
+	Last     string `json:"last"`    // the chat's latest assistant text, cut short
+	At       string `json:"at"`      // RFC3339
+}
+
+// ChatReportsResponse is the body of GET /chats/reports. Epoch changes
+// whenever the daemon restarts; a reader holding a different epoch must
+// reset its cursor to 0.
+type ChatReportsResponse struct {
+	Epoch   string       `json:"epoch"`
+	Reports []ChatReport `json:"reports"`
+}
+
+// ReportBackRequest is the body (and the echoed response) of
+// POST /panes/:pane_id/report-back.
+type ReportBackRequest struct {
+	ReportBack bool `json:"report_back"`
+}
+
+// OrchestratorOpenRequest is the optional body of POST /orchestrator/open:
+// the terminal size to start the pane with.
+type OrchestratorOpenRequest struct {
+	Cols int `json:"cols,omitempty"`
+	Rows int `json:"rows,omitempty"`
+}
+
+// OrchestratorOpenResponse names the orchestrator pane. The satellite
+// attaches to it like any pane of ProjectID.
+type OrchestratorOpenResponse struct {
+	ProjectID string `json:"project_id"`
+	PaneID    string `json:"pane_id"`
+}
+
+// Messages on the orchestrator channel, GET /ws/orchestrator. Every
+// message is a JSON object discriminated by "type".
+
+// OrchViewMessage (daemon → satellite, type "view") is the whole state of
+// the Orchestrate view: sent on connect and whenever it changes.
+type OrchViewMessage struct {
+	Type string `json:"type"`
+	// Machine is the daemon's own machine id.
+	Machine string `json:"machine"`
+	// PaneID is the orchestrator pane, "" while none is running.
+	PaneID    string    `json:"pane_id,omitempty"`
+	Stoplight Stoplight `json:"stoplight"`
+	// Placed are the chat ids the orchestrator put in the view.
+	Placed []string `json:"placed"`
+	// Show is the latest "show this chat" request. A satellite acts on it
+	// only when Seq is higher than the last one it saw on this
+	// connection; the first message of a connection sets that baseline.
+	Show *OrchShow `json:"show,omitempty"`
+}
+
+// OrchShow asks satellites to bring one chat in front of the user.
+type OrchShow struct {
+	ChatID string `json:"chat_id"`
+	Seq    uint64 `json:"seq"`
+}
+
+// OrchHello (satellite → daemon, type "hello") names the satellite's own
+// local daemon, "" when it has none. It makes that machine reachable
+// through this satellite.
+type OrchHello struct {
+	Type    string `json:"type"`
+	Machine string `json:"machine"`
+}
+
+// OrchBridgeRequest (daemon → satellite, type "bridge_request") asks the
+// satellite to run one operation against its local daemon.
+type OrchBridgeRequest struct {
+	Type string          `json:"type"`
+	ID   string          `json:"id"`
+	Op   string          `json:"op"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+
+// OrchBridgeResponse (satellite → daemon, type "bridge_response").
+type OrchBridgeResponse struct {
+	Type   string          `json:"type"`
+	ID     string          `json:"id"`
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// OrchReports (satellite → daemon, type "reports") relays chat reports
+// from the satellite's local daemon.
+type OrchReports struct {
+	Type    string       `json:"type"`
+	Reports []ChatReport `json:"reports"`
+}
+
+// OrchViewRemoveRequest is the body of POST /orchestrator/view/remove.
+type OrchViewRemoveRequest struct {
+	ChatID string `json:"chat_id"`
+}
+
+// ChatSendRequest is the body of POST /chats/send and the argument of the
+// bridge operation "pane.input".
+type ChatSendRequest struct {
+	ChatID string `json:"chat_id"`
+	Text   string `json:"text"`
+}
+
+// ChatSendResponse: Queued is true when the chat was mid-turn, so the
+// message reaches it at its next pause.
+type ChatSendResponse struct {
+	Queued bool `json:"queued"`
+}
+
+// ChatOpenRequest is the body of POST /chats/open ("pane.create"): start a
+// new Claude chat in a project, launched like the project's last one.
+type ChatOpenRequest struct {
+	ProjectID string `json:"project_id"`
+}
+
+// ChatResumeRequest is the body of POST /chats/resume ("pane.resume").
+type ChatResumeRequest struct {
+	ChatID string `json:"chat_id"`
+}
+
+// Bridge operations: what the home daemon may ask a satellite to run on
+// its local daemon. The list is closed; a satellite refuses anything else.
+const (
+	OrchOpChatsList        = "chats.list"        // OrchChatsListArgs → ChatsListResponse
+	OrchOpChatsSearch      = "chats.search"      // OrchChatsSearchArgs → ChatSearchResponse
+	OrchOpChatsRead        = "chats.read"        // OrchChatsReadArgs → ChatReadResponse
+	OrchOpProjectsList     = "projects.list"     // {} → ProjectsListResponse
+	OrchOpPaneCreate       = "pane.create"       // ChatOpenRequest → CreatePaneResponse
+	OrchOpPaneResume       = "pane.resume"       // ChatResumeRequest → CreatePaneResponse
+	OrchOpPaneClose        = "pane.close"        // OrchPaneCloseArgs → {}
+	OrchOpPaneInput        = "pane.input"        // ChatSendRequest → ChatSendResponse
+	OrchOpPaneReportBack   = "pane.report_back"  // OrchPaneReportBackArgs → {}
+	OrchOpProjectUnarchive = "project.unarchive" // OrchProjectArgs → {}
+)
+
+type OrchChatsListArgs struct {
+	ProjectID string      `json:"project_id,omitempty"`
+	States    []ChatState `json:"states,omitempty"`
+	AwakeOnly bool        `json:"awake_only,omitempty"`
+}
+
+type OrchChatsSearchArgs struct {
+	Q     string `json:"q"`
+	Limit int    `json:"limit"`
+}
+
+type OrchChatsReadArgs struct {
+	ChatID   string `json:"chat_id"`
+	Messages int    `json:"messages"`
+}
+
+type OrchPaneCloseArgs struct {
+	ProjectID string `json:"project_id"`
+	PaneID    string `json:"pane_id"`
+}
+
+type OrchPaneReportBackArgs struct {
+	PaneID     string `json:"pane_id"`
+	ReportBack bool   `json:"report_back"`
+}
+
+type OrchProjectArgs struct {
+	ProjectID string `json:"project_id"`
+}

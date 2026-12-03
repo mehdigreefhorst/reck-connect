@@ -52,8 +52,8 @@ export interface TranscriptLinkHandlers {
 export interface TranscriptControllerDeps {
   /** Resolve a pane's wrapper/kind/host/session by pane id, or null. */
   resolvePane(paneId: string): TranscriptPaneRef | null;
-  /** The active project (null when none is selected). */
-  projectId(): string | null;
+  /** The project `paneId` belongs to (null when it cannot be resolved). */
+  projectId(paneId: string): string | null;
   api(host: HostRef): TranscriptApi;
   /** ⌘+click path-link handlers for a pane's host (optional). */
   linkHandlers?(host: HostRef): TranscriptLinkHandlers;
@@ -174,7 +174,7 @@ export function createTranscriptController(
       log(`open aborted pane=${paneId}: kind=${pane.kind} has no transcript`);
       return;
     }
-    const projectId = deps.projectId();
+    const projectId = deps.projectId(paneId);
     if (!projectId) {
       log(`open aborted pane=${paneId}: no active project`);
       return;

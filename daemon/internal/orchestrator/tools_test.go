@@ -1,0 +1,565 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+// fakeBackend is one machine's daemon as the tools see it.
+type fakeBackend struct {
+	machine  string
+	chats    []proto.Chat
+	projects []proto.Project
+	hits     []proto.ChatSearchHit
+	down     error // returned by every call when set
+	queued   bool
+	sendErr  error
+	calls    []string
+	// onUnarchive lets a test change state the way a real unarchive does.
+	onUnarchive func()
+}
+
+func (f *fakeBackend) log(format string, a ...any) {
+	f.calls = append(f.calls, fmt.Sprintf(format, a...))
+}
+func (f *fakeBackend) Machine() string { return f.machine }
+func (f *fakeBackend) ListChats(_ context.Context, flt chats.Filter) ([]proto.Chat, error) {
+	if f.down != nil {
+		return nil, f.down
+	}
+	var out []proto.Chat
+	for _, c := range f.chats {
+		wanted := len(flt.States) == 0
+		for _, st := range flt.States {
+			wanted = wanted || st == c.State
+		}
+		if wanted && (flt.ProjectID == "" || c.ProjectID == flt.ProjectID) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+func (f *fakeBackend) SearchChats(_ context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
+	if f.down != nil {
+		return nil, false, f.down
+	}
+	f.log("search %s %d", q, limit)
+	return f.hits, false, nil
+}
+func (f *fakeBackend) ReadChat(_ context.Context, id string, n int) (proto.ChatReadResponse, error) {
+	if f.down != nil {
+		return proto.ChatReadResponse{}, f.down
+	}
+	f.log("read %s %d", id, n)
+	for _, c := range f.chats {
+		if c.ID == id {
+			return proto.ChatReadResponse{Chat: c, Messages: []proto.ChatMessage{{Role: "user", Text: "fix it"}, {Role: "assistant", Text: "Fixed."}}, Terminal: "$ done"}, nil
+		}
+	}
+	return proto.ChatReadResponse{}, chats.ErrNotFound
+}
+func (f *fakeBackend) ListProjects(context.Context) ([]proto.Project, error) {
+	return f.projects, f.down
+}
+func (f *fakeBackend) CreatePane(_ context.Context, projectID string) (string, error) {
+	if f.down != nil {
+		return "", f.down
+	}
+	f.log("create %s", projectID)
+	c := proto.Chat{ID: chats.MakeID(f.machine, projectID, "", "new-sess"), Machine: f.machine, ProjectID: projectID, ProjectName: projectID,
+		Name: "new chat", Kind: proto.PaneKindClaude, State: proto.ChatStateRunning, PaneID: "new-pane", SessionID: "new-sess", LastActiveAt: time.Now().UTC().Format(time.RFC3339)}
+	f.chats = append(f.chats, c)
+	return "new-pane", nil
+}
+func (f *fakeBackend) ResumeChat(_ context.Context, chatID string) (string, error) {
+	if f.down != nil {
+		return "", f.down
+	}
+	f.log("resume %s", chatID)
+	for i := range f.chats {
+		if f.chats[i].ID == chatID {
+			f.chats[i].State, f.chats[i].PaneID = proto.ChatStateRunning, "resumed-pane"
+		}
+	}
+	return "resumed-pane", nil
+}
+func (f *fakeBackend) ClosePane(_ context.Context, projectID, paneID string) error {
+	f.log("close %s %s", projectID, paneID)
+	return f.down
+}
+func (f *fakeBackend) Send(_ context.Context, chatID, text string) (bool, error) {
+	if f.down != nil {
+		return false, f.down
+	}
+	f.log("send %s %q", chatID, text)
+	return f.queued, f.sendErr
+}
+func (f *fakeBackend) SetReportBack(_ context.Context, paneID string, on bool) error {
+	f.log("report-back %s %v", paneID, on)
+	return f.down
+}
+func (f *fakeBackend) UnarchiveProject(_ context.Context, projectID string) error {
+	if f.down != nil {
+		return f.down
+	}
+	f.log("unarchive %s", projectID)
+	for i := range f.projects {
+		if f.projects[i].ID == projectID {
+			f.projects[i].Archived = false
+		}
+	}
+	for i := range f.chats {
+		if f.chats[i].ProjectID == projectID {
+			f.chats[i].Archived = false
+		}
+	}
+	if f.onUnarchive != nil {
+		f.onUnarchive()
+	}
+	return nil
+}
+
+func chat(machine, project, name string, state proto.ChatState, ago time.Duration) proto.Chat {
+	c := proto.Chat{Machine: machine, ProjectID: project, ProjectName: strings.ToUpper(project), Name: name,
+		Kind: proto.PaneKindClaude, State: state, SessionID: "s-" + name, LastActiveAt: time.Now().Add(-ago).UTC().Format(time.RFC3339)}
+	if state != proto.ChatStateClosed {
+		c.PaneID = "pane-" + name
+	}
+	c.ID = chats.MakeID(machine, project, "", c.SessionID)
+	return c
+}
+
+type toolEnv struct {
+	station, local *fakeBackend
+	view           *View
+	tools          *Tools
+	known          []string
+}
+
+func newToolEnv(t *testing.T) *toolEnv {
+	t.Helper()
+	e := &toolEnv{
+		station: &fakeBackend{machine: "station",
+			chats: []proto.Chat{
+				chat("station", "web", "escape-fix", proto.ChatStateRunning, 2*time.Minute),
+				chat("station", "web", "old-work", proto.ChatStateClosed, 50*time.Hour),
+				chat("station", "api", "sleeper", proto.ChatStateAsleep, 3*time.Hour),
+			},
+			projects: []proto.Project{{ID: "web", Name: "Website"}, {ID: "api", Name: "API"}, {ID: "attic", Name: "Attic", Archived: true}},
+		},
+		local: &fakeBackend{machine: "local:mbp",
+			chats:    []proto.Chat{chat("local:mbp", "notes", "mac-chat", proto.ChatStateRunning, 30*time.Second)},
+			projects: []proto.Project{{ID: "notes", Name: "notes"}, {ID: "web", Name: "web"}},
+		},
+		known: []string{"local:mbp"},
+	}
+	v, err := NewView(filepath.Join(t.TempDir(), "view.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.view = v
+	e.tools = &Tools{
+		Local: e.station,
+		View:  v,
+		Remote: func() ([]Backend, []string) {
+			var live []Backend
+			var missing []string
+			for _, m := range e.known {
+				if m == e.local.machine && e.local.down == nil || m != e.local.machine {
+					live = append(live, e.local)
+				} else {
+					missing = append(missing, m)
+				}
+			}
+			return live, missing
+		},
+	}
+	return e
+}
+
+var ctx = context.Background()
+
+func TestListChats_MergesMachines(t *testing.T) {
+	e := newToolEnv(t)
+	out, err := e.tools.ListChats(ctx, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("want 4 chats, got:\n%s", out)
+	}
+	if !strings.Contains(lines[0], "mac-chat") || !strings.Contains(lines[1], "escape-fix") || !strings.Contains(lines[3], "old-work") {
+		t.Fatalf("newest activity first across machines:\n%s", out)
+	}
+	for _, want := range []string{"WEB / escape-fix", "running", "2m ago", "id: station|web|s:s-escape-fix"} {
+		if !strings.Contains(lines[1], want) {
+			t.Errorf("line lacks %q: %s", want, lines[1])
+		}
+	}
+	if !strings.Contains(lines[0], "on the Mac") {
+		t.Errorf("a chat on the other machine must say so: %s", lines[0])
+	}
+
+	out, _ = e.tools.ListChats(ctx, "website", []string{"closed"}) // project by name; state filter
+	if !strings.Contains(out, "old-work") || strings.Contains(out, "escape-fix") || strings.Contains(out, "mac-chat") {
+		t.Fatalf("filters:\n%s", out)
+	}
+	if out, _ = e.tools.ListChats(ctx, "nothing-like-this", nil); !strings.Contains(out, "No chats") {
+		t.Fatalf("empty result must say so: %q", out)
+	}
+	if _, err = e.tools.ListChats(ctx, "", []string{"bogus"}); err == nil {
+		t.Fatal("an unknown state must be an error the model can read")
+	}
+}
+
+func TestListChats_PeerDown(t *testing.T) {
+	e := newToolEnv(t)
+	e.local.down = ErrPeerUnavailable
+	out, err := e.tools.ListChats(ctx, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "escape-fix") {
+		t.Fatalf("station chats must still be listed:\n%s", out)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(out), "Note: local:mbp is not connected; its chats are not included.") {
+		t.Fatalf("missing the not-connected note:\n%s", out)
+	}
+	// A machine that is connected but fails mid-request reads the same.
+	e.known = []string{"local:other"}
+	e.local.machine, e.local.down = "local:other", context.DeadlineExceeded
+	e.tools.Remote = func() ([]Backend, []string) { return []Backend{e.local}, nil }
+	out, _ = e.tools.ListChats(ctx, "", nil)
+	if !strings.Contains(out, "Note: local:other is not connected; its chats are not included.") {
+		t.Fatalf("a failing peer must be reported, not fatal:\n%s", out)
+	}
+}
+
+func TestListChats_Capped(t *testing.T) {
+	e := newToolEnv(t)
+	e.station.chats = nil
+	for i := 0; i < 80; i++ {
+		e.station.chats = append(e.station.chats, chat("station", "web", fmt.Sprintf("c%02d", i), proto.ChatStateClosed, time.Duration(i)*time.Hour))
+	}
+	out, _ := e.tools.ListChats(ctx, "web", nil)
+	if n := strings.Count(out, "id: "); n != maxListLines {
+		t.Fatalf("want %d lines, got %d", maxListLines, n)
+	}
+	if !strings.Contains(out, "30 more") {
+		t.Fatalf("the cut must be stated:\n%s", out[len(out)-200:])
+	}
+}
+
+func TestSearch_MergesAndCaps(t *testing.T) {
+	e := newToolEnv(t)
+	for i := 0; i < 15; i++ {
+		c := chat("station", "attic", fmt.Sprintf("hit%02d", i), proto.ChatStateClosed, time.Duration(i+1)*time.Hour)
+		c.Archived = i == 0
+		e.station.hits = append(e.station.hits, proto.ChatSearchHit{Chat: c, Snippet: "…the Escape key closed the popup…"})
+	}
+	for i := 0; i < 15; i++ {
+		e.local.hits = append(e.local.hits, proto.ChatSearchHit{Chat: chat("local:mbp", "notes", fmt.Sprintf("mac%02d", i), proto.ChatStateClosed, time.Duration(i+1)*time.Minute), MatchedName: true})
+	}
+	out, err := e.tools.SearchChats(ctx, "escape")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out, "id: "); n != maxSearchLines {
+		t.Fatalf("want at most %d results, got %d", maxSearchLines, n)
+	}
+	if first := strings.SplitN(out, "\n", 2)[0]; !strings.Contains(first, "mac00") {
+		t.Fatalf("name matches first, newest first: %s", first)
+	}
+	if !strings.Contains(out, "(archived project)") || !strings.Contains(out, "Escape key closed the popup") {
+		t.Fatalf("archived mark and snippet expected:\n%s", out)
+	}
+	if !strings.Contains(out, "more matched") {
+		t.Fatalf("the cut must be stated:\n%s", out)
+	}
+	if _, err := e.tools.SearchChats(ctx, "  "); err == nil {
+		t.Fatal("empty query must be refused")
+	}
+	e.station.hits, e.local.hits = nil, nil
+	if out, _ := e.tools.SearchChats(ctx, "zzz"); !strings.Contains(out, "No chats match") {
+		t.Fatalf("no results: %q", out)
+	}
+}
+
+func TestReadChat(t *testing.T) {
+	e := newToolEnv(t)
+	out, err := e.tools.ReadChat(ctx, "station|web|s:s-escape-fix", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"WEB / escape-fix", "user: fix it", "assistant: Fixed.", "$ done"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("read lacks %q:\n%s", want, out)
+		}
+	}
+	if e.station.calls[len(e.station.calls)-1] != "read station|web|s:s-escape-fix 20" {
+		t.Errorf("default is 20 messages: %v", e.station.calls)
+	}
+	if _, err := e.tools.ReadChat(ctx, "station|__reck_orchestrator__|s:x", 5); err == nil {
+		t.Error("the orchestrator's own project is off limits")
+	}
+	if _, err := e.tools.ReadChat(ctx, "garbage", 5); err == nil {
+		t.Error("a malformed id must be an error")
+	}
+}
+
+func TestSendMessage_RoutesByChatID(t *testing.T) {
+	e := newToolEnv(t)
+	out, err := e.tools.SendMessage(ctx, "local:mbp|notes|s:s-mac-chat", "add a test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.station.calls) != 0 {
+		t.Fatalf("the station must not be touched: %v", e.station.calls)
+	}
+	if got := e.local.calls; len(got) != 1 || got[0] != `send local:mbp|notes|s:s-mac-chat "add a test"` {
+		t.Fatalf("local calls: %v", got)
+	}
+	if !strings.Contains(out, "Sent") {
+		t.Fatalf("result: %q", out)
+	}
+}
+
+func TestSendMessage_Queued(t *testing.T) {
+	e := newToolEnv(t)
+	e.station.queued = true
+	out, _ := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "also this")
+	if !strings.Contains(out, "The chat is mid-turn; your message will reach it at its next pause.") {
+		t.Fatalf("result: %q", out)
+	}
+}
+
+func TestSendMessage_ClosedChatRefused(t *testing.T) {
+	e := newToolEnv(t)
+	_, err := e.tools.SendMessage(ctx, "station|web|s:s-old-work", "hello")
+	if err == nil || !strings.Contains(err.Error(), "resume_chat") {
+		t.Fatalf("want an error pointing at resume_chat, got %v", err)
+	}
+	if len(e.station.calls) != 0 {
+		t.Fatalf("nothing may be sent: %v", e.station.calls)
+	}
+}
+
+func TestSendMessage_AttentionRefused(t *testing.T) {
+	e := newToolEnv(t)
+	e.station.sendErr = chats.ErrChatNeedsUser
+	_, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "yes")
+	if err == nil || err.Error() != "That chat is waiting on a question or permission prompt. Answer it there, or tell me exactly what to reply." {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSendMessage_PeerGone(t *testing.T) {
+	e := newToolEnv(t)
+	e.known = nil
+	_, err := e.tools.SendMessage(ctx, "local:mbp|notes|s:s-mac-chat", "x")
+	if err == nil || !strings.Contains(err.Error(), "local:mbp is not connected") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestResume_ArchivedProjectUnarchivesFirst(t *testing.T) {
+	e := newToolEnv(t)
+	c := chat("station", "attic", "relic", proto.ChatStateClosed, 400*time.Hour)
+	c.Archived = true
+	e.station.chats = append(e.station.chats, c)
+	out, err := e.tools.ResumeChat(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.station.calls; len(got) != 2 || got[0] != "unarchive attic" || got[1] != "resume "+c.ID {
+		t.Fatalf("want unarchive then resume, got %v", got)
+	}
+	if !strings.Contains(out, "unarchived") || !contains(e.view.Placed(), c.ID) {
+		t.Fatalf("result %q, placed %v", out, e.view.Placed())
+	}
+}
+
+func TestResume_UnarchiveBringsChatBack(t *testing.T) {
+	e := newToolEnv(t)
+	c := chat("station", "attic", "relic", proto.ChatStateClosed, 400*time.Hour)
+	c.Archived = true
+	e.station.chats = append(e.station.chats, c)
+	// Unarchiving restores the project's panes asleep; the chat is then open.
+	e.station.onUnarchive = func() {
+		for i := range e.station.chats {
+			if e.station.chats[i].ID == c.ID {
+				e.station.chats[i].State, e.station.chats[i].PaneID = proto.ChatStateAsleep, "p-relic"
+			}
+		}
+	}
+	if _, err := e.tools.ResumeChat(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.station.calls; len(got) != 1 || got[0] != "unarchive attic" {
+		t.Fatalf("no second resume when unarchive already brought it back: %v", got)
+	}
+}
+
+func TestResume_AlreadyOpen(t *testing.T) {
+	e := newToolEnv(t)
+	out, err := e.tools.ResumeChat(ctx, "station|api|s:s-sleeper")
+	if err != nil || !strings.Contains(out, "already open") || len(e.station.calls) != 0 {
+		t.Fatalf("out=%q err=%v calls=%v", out, err, e.station.calls)
+	}
+}
+
+func TestShow_PlacesAndBumps(t *testing.T) {
+	e := newToolEnv(t)
+	id := "station|web|s:s-escape-fix"
+	if _, err := e.tools.ShowChat(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if !contains(e.view.Placed(), id) || e.view.LastShow() == nil || e.view.LastShow().Seq != 1 || e.view.LastShow().ChatID != id {
+		t.Fatalf("placed=%v show=%+v", e.view.Placed(), e.view.LastShow())
+	}
+	if _, err := e.tools.ShowChat(ctx, "station|web|s:nope"); err == nil {
+		t.Fatal("an unknown chat must be an error")
+	}
+	if _, err := e.tools.ShowChat(ctx, "station|web|s:s-old-work"); err == nil || !strings.Contains(err.Error(), "resume_chat") {
+		t.Fatalf("a closed chat cannot be shown: %v", err)
+	}
+	if e.view.LastShow().Seq != 1 {
+		t.Fatal("a failed show must not bump the sequence")
+	}
+}
+
+func TestPlaceAndRemove(t *testing.T) {
+	e := newToolEnv(t)
+	id := "station|api|s:s-sleeper"
+	if _, err := e.tools.PlaceChat(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if !contains(e.view.Placed(), id) || e.view.LastShow() != nil {
+		t.Fatalf("place must not show: %v %+v", e.view.Placed(), e.view.LastShow())
+	}
+	if _, err := e.tools.RemoveChat(ctx, id); err != nil || contains(e.view.Placed(), id) {
+		t.Fatalf("remove: %v %v", err, e.view.Placed())
+	}
+}
+
+func TestOpenChat_FirstMessage(t *testing.T) {
+	e := newToolEnv(t)
+	out, err := e.tools.OpenChat(ctx, "", "Website", "write the changelog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"create web", `send station|web|s:new-sess "write the changelog"`}
+	if got := e.station.calls; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("want %v, got %v", want, got)
+	}
+	if !strings.Contains(out, "id: station|web|s:new-sess") || !contains(e.view.Placed(), "station|web|s:new-sess") {
+		t.Fatalf("result %q placed %v", out, e.view.Placed())
+	}
+}
+
+func TestOpenChat_Routing(t *testing.T) {
+	e := newToolEnv(t)
+	// "web" exists on both machines: without a machine the home daemon wins.
+	if _, err := e.tools.OpenChat(ctx, "", "web", ""); err != nil || len(e.local.calls) != 0 {
+		t.Fatalf("home machine first: err=%v local=%v", err, e.local.calls)
+	}
+	if _, err := e.tools.OpenChat(ctx, "local:mbp", "notes", ""); err != nil || len(e.local.calls) != 1 {
+		t.Fatalf("explicit machine: err=%v local=%v", err, e.local.calls)
+	}
+	if _, err := e.tools.OpenChat(ctx, "", "attic", ""); err == nil || !strings.Contains(err.Error(), "archived") {
+		t.Fatalf("an archived project needs unarchive_project first: %v", err)
+	}
+	if _, err := e.tools.OpenChat(ctx, "", "no-such-project", ""); err == nil {
+		t.Fatal("unknown project must be an error")
+	}
+}
+
+func TestOpenChat_FirstMessageFailureStillReportsChat(t *testing.T) {
+	e := newToolEnv(t)
+	e.station.sendErr = chats.ErrChatNotReady
+	out, err := e.tools.OpenChat(ctx, "", "web", "go")
+	if err != nil {
+		t.Fatalf("the chat exists; the failure belongs in the text: %v", err)
+	}
+	if !strings.Contains(out, "id: station|web|s:new-sess") || !strings.Contains(out, "was not sent") {
+		t.Fatalf("result: %q", out)
+	}
+}
+
+func TestCloseChat(t *testing.T) {
+	e := newToolEnv(t)
+	id := "station|web|s:s-escape-fix"
+	e.view.Place(id)
+	if _, err := e.tools.CloseChat(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.station.calls; len(got) != 1 || got[0] != "close web pane-escape-fix" || contains(e.view.Placed(), id) {
+		t.Fatalf("calls=%v placed=%v", got, e.view.Placed())
+	}
+	if out, err := e.tools.CloseChat(ctx, "station|web|s:s-old-work"); err != nil || !strings.Contains(out, "already closed") {
+		t.Fatalf("closing a closed chat: %q %v", out, err)
+	}
+}
+
+func TestSetReportBackAndUnarchive(t *testing.T) {
+	e := newToolEnv(t)
+	if _, err := e.tools.SetReportBack(ctx, "station|web|s:s-escape-fix", false); err != nil {
+		t.Fatal(err)
+	}
+	if e.station.calls[0] != "report-back pane-escape-fix false" {
+		t.Fatalf("calls: %v", e.station.calls)
+	}
+	if _, err := e.tools.SetReportBack(ctx, "station|web|s:s-old-work", true); err == nil {
+		t.Fatal("a closed chat has no report-back to set")
+	}
+	out, err := e.tools.UnarchiveProject(ctx, "", "Attic")
+	if err != nil || e.station.calls[len(e.station.calls)-1] != "unarchive attic" || !strings.Contains(out, "Attic") {
+		t.Fatalf("out=%q err=%v calls=%v", out, err, e.station.calls)
+	}
+	if out, _ := e.tools.UnarchiveProject(ctx, "", "web"); !strings.Contains(out, "not archived") {
+		t.Fatalf("unarchiving a live project: %q", out)
+	}
+}
+
+func TestListProjects_MergedAndDeduplicated(t *testing.T) {
+	e := newToolEnv(t)
+	out, err := e.tools.ListProjects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(out, "id: web") != 1 || !strings.Contains(out, "Website") {
+		t.Fatalf("web must appear once, with the station's name:\n%s", out)
+	}
+	if !strings.Contains(out, "Attic") || !strings.Contains(out, "archived") || !strings.Contains(out, "id: notes") {
+		t.Fatalf("projects:\n%s", out)
+	}
+}
+
+func TestErrorsAreReadable(t *testing.T) {
+	e := newToolEnv(t)
+	e.station.sendErr = errors.New("write: broken pipe")
+	if _, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "x"); err == nil || !strings.Contains(err.Error(), "broken pipe") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPeerTimeout_IsNotReportedAsDisconnected(t *testing.T) {
+	e := newToolEnv(t)
+	e.local.sendErr = context.DeadlineExceeded
+	_, err := e.tools.SendMessage(ctx, "local:mbp|notes|s:s-mac-chat", "x")
+	if err == nil || strings.Contains(err.Error(), "not connected") {
+		t.Fatalf("a slow machine is not a disconnected one: %v", err)
+	}
+	if !strings.Contains(err.Error(), "local:mbp did not answer in time") || !strings.Contains(err.Error(), "may still have gone through") {
+		t.Fatalf("got %v", err)
+	}
+}
