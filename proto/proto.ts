@@ -577,7 +577,10 @@ export interface ChatSummariesResponse {
 
 /** Body of POST /chats/summaries/now. */
 export interface ChatSummarizeNowRequest {
-  chat_id: string;
+  chat_id?: string;
+  /** Name the chat by its session or pane instead of chat_id. */
+  session_id?: string;
+  pane_id?: string;
 }
 
 /** Answer of POST /chats/summaries/now. */

@@ -2,20 +2,49 @@
 // from the corner button of a Claude pane. Anchored left of the corner
 // stack. A summary is markdown, rendered by the same renderer (and
 // sanitising) as the History overlay's assistant text.
-import type { ApiClient } from "@client-core/api/client";
+//
+// Loading: the panel opens at once with a skeleton. The latest summary is
+// fetched alone and shown first, then the next NEXT_PAGE behind it (skeleton
+// rows hold their place), then older ones a page at a time on scroll. Each
+// chat's list is cached, so reopening shows it at once and refreshes.
+import type { ApiClient, ChatRef } from "@client-core/api/client";
 import type { ChatSummary } from "@proto/proto";
 import { createMarkdownRenderer, type MarkdownRenderer } from "../viewer/MarkdownRenderer";
+import { createSkeleton } from "../ui/skeleton";
 
-/** How many summaries one request asks for. */
-export const SUMMARIES_PAGE = 20;
+/** How many older summaries one scroll to the end asks for. */
+export const SUMMARIES_PAGE = 10;
+/** The ones fetched right after the latest. */
+const NEXT_PAGE = 9;
+/** Skeleton rows standing in for those. */
+const NEXT_SKELETON_ROWS = 2;
 /** How often the panel re-reads while a summary is being written. */
 const WRITING_POLL_MS = 3000;
+/** Events that must not reach the pane under the panel (a sleeping pane
+ *  wakes on a click or a keystroke). */
+const SWALLOWED_EVENTS = [
+  "click", "dblclick", "auxclick", "contextmenu",
+  "mousedown", "mouseup", "pointerdown", "pointerup",
+  "touchstart", "touchend", "wheel",
+  "keydown", "keyup", "keypress",
+] as const;
 
 export interface SummariesPanelOptions {
   anchor: HTMLElement;
-  chatId: string;
+  /** The chat, by chat id or by its session or pane. */
+  chat: ChatRef;
+  /** Key of this chat's cached list; no caching without it. */
+  cacheKey?: string;
   api: Pick<ApiClient, "getChatSummaries" | "summarizeNow">;
   onClose(): void;
+}
+
+/** Each chat's last loaded list, for instant reopening. */
+const cache = new Map<string, ChatSummary[]>();
+
+/** Forget every cached list (tests). */
+export function clearSummariesCache(): void {
+  cache.clear();
 }
 
 const OUTCOME_LABEL: Record<string, string> = {
@@ -52,6 +81,9 @@ export class SummariesPanel {
   private poll: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
   private md: MarkdownRenderer | null = null;
+  /** The entries after the first are still on their way. */
+  private loadingNext = false;
+  private loaded = false;
 
   constructor(private readonly opts: SummariesPanelOptions) {}
 
@@ -70,6 +102,12 @@ export class SummariesPanel {
     this.generation++;
     this.build();
     document.addEventListener("keydown", this.onKey, true);
+    const cached = this.opts.cacheKey ? cache.get(this.opts.cacheKey) : undefined;
+    if (cached) {
+      this.entries = cached;
+      this.loaded = true;
+    }
+    this.render();
     await this.reload();
   }
 
@@ -92,6 +130,8 @@ export class SummariesPanel {
     this.md = null;
     this.root = this.list = this.status = null;
     this.entries = [];
+    this.loaded = false;
+    this.loadingNext = false;
   }
 
   private onKey = (e: KeyboardEvent): void => {
@@ -104,10 +144,10 @@ export class SummariesPanel {
     const root = el("div", "summaries-panel");
     root.setAttribute("role", "dialog");
     root.setAttribute("aria-label", "Chat summaries");
-    // Clicks inside the panel stay in it: a placeholder or sleeping pane
-    // beneath must not resume.
-    root.addEventListener("click", (e) => e.stopPropagation());
-    root.addEventListener("mousedown", (e) => e.stopPropagation());
+    // Pointer and key events inside the panel stay in it: a placeholder
+    // or sleeping pane beneath must not resume. (The panel's own Escape
+    // listener runs in the capture phase on the document, before this.)
+    for (const type of SWALLOWED_EVENTS) root.addEventListener(type, (e) => e.stopPropagation());
 
     const header = el("div", "summaries-header");
     header.appendChild(el("span", "summaries-title", "Summaries"));
@@ -132,34 +172,61 @@ export class SummariesPanel {
     this.status = status;
   }
 
+  /** The latest summary first, then the next NEXT_PAGE behind it. */
   private async reload(): Promise<void> {
     const gen = this.generation;
     try {
-      const res = await this.opts.api.getChatSummaries(this.opts.chatId, { limit: SUMMARIES_PAGE });
+      const first = await this.opts.api.getChatSummaries(this.opts.chat, { limit: 1 });
       if (gen !== this.generation) return;
-      this.entries = res.summaries;
-      this.hasMore = res.summaries.length === SUMMARIES_PAGE;
-      this.writing = res.writing;
-      this.render();
+      const latest = first.summaries[0];
+      this.writing = first.writing;
+      this.loaded = true;
+      if (!latest) {
+        this.entries = [];
+        this.hasMore = false;
+        this.store();
+        this.render();
+      } else {
+        // Keep what the cache had under the new latest until the rest
+        // arrives; skeleton rows when there was nothing.
+        const older = this.entries.filter((e) => e.at < latest.at);
+        this.entries = [latest, ...older];
+        this.loadingNext = older.length === 0;
+        this.render();
+        const next = await this.opts.api.getChatSummaries(this.opts.chat, { before: latest.at, limit: NEXT_PAGE });
+        if (gen !== this.generation) return;
+        this.entries = [latest, ...next.summaries];
+        this.hasMore = next.summaries.length === NEXT_PAGE;
+        this.loadingNext = false;
+        this.store();
+        this.render();
+      }
     } catch (e) {
       if (gen !== this.generation) return;
+      this.loadingNext = false;
+      this.render();
       this.showError(e);
     }
     this.schedulePoll();
   }
 
+  private store(): void {
+    if (this.opts.cacheKey) cache.set(this.opts.cacheKey, this.entries);
+  }
+
   private async maybeLoadOlder(): Promise<void> {
     const list = this.list;
-    if (!list || !this.hasMore || this.loadingOlder || this.entries.length === 0) return;
+    if (!list || !this.hasMore || this.loadingOlder || this.loadingNext || this.entries.length === 0) return;
     if (list.scrollTop + list.clientHeight < list.scrollHeight - 24) return;
     const gen = this.generation;
     this.loadingOlder = true;
     try {
       const before = this.entries[this.entries.length - 1].at;
-      const res = await this.opts.api.getChatSummaries(this.opts.chatId, { before, limit: SUMMARIES_PAGE });
+      const res = await this.opts.api.getChatSummaries(this.opts.chat, { before, limit: SUMMARIES_PAGE });
       if (gen !== this.generation) return;
       this.entries = [...this.entries, ...res.summaries];
       this.hasMore = res.summaries.length === SUMMARIES_PAGE;
+      this.store();
       this.render();
     } catch (e) {
       if (gen === this.generation) this.showError(e);
@@ -173,7 +240,7 @@ export class SummariesPanel {
     this.writing = true;
     this.render();
     try {
-      await this.opts.api.summarizeNow(this.opts.chatId);
+      await this.opts.api.summarizeNow(this.opts.chat);
     } catch (e) {
       if (gen !== this.generation) return;
       // 409: one is being written already — keep showing that.
@@ -208,6 +275,10 @@ export class SummariesPanel {
     if (!this.list || !this.status) return;
     this.status.replaceChildren();
     if (this.writing) this.status.appendChild(el("div", "summaries-writing", "Writing summary…"));
+    if (!this.loaded) {
+      this.list.replaceChildren(entrySkeleton(1));
+      return;
+    }
     if (this.entries.length === 0 && !this.writing) {
       this.list.replaceChildren(
         el("div", "summaries-empty", "No summaries yet. A chat writes one when it settles, or use Summarise now."),
@@ -220,6 +291,7 @@ export class SummariesPanel {
     const md = this.md;
     const items = this.entries.map((s) => renderEntry(s));
     this.list.replaceChildren(...items.map((i) => i.item));
+    if (this.loadingNext) this.list.appendChild(entrySkeleton(NEXT_SKELETON_ROWS));
     items.forEach(({ body }, i) => md.mount(body, md.render(this.entries[i].text)));
   }
 }
@@ -242,4 +314,10 @@ function renderEntry(s: ChatSummary): { item: HTMLElement; body: HTMLElement } {
   const body = el("div", "summaries-text transcript-md");
   item.append(meta, body);
   return { item, body };
+}
+
+/** Placeholder entries: the shared skeleton's "turns" rows (a short meta
+ *  bar over text lines) are the shape of a summary. */
+function entrySkeleton(rows: number): HTMLElement {
+  return createSkeleton({ rows, label: "Loading summaries", variant: "turns" });
 }

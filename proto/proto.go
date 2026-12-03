@@ -636,7 +636,10 @@ type ChatSummariesResponse struct {
 
 // ChatSummarizeNowRequest is the body of POST /chats/summaries/now.
 type ChatSummarizeNowRequest struct {
-	ChatID string `json:"chat_id"`
+	ChatID string `json:"chat_id,omitempty"`
+	// SessionID or PaneID name the chat instead of ChatID.
+	SessionID string `json:"session_id,omitempty"`
+	PaneID    string `json:"pane_id,omitempty"`
 }
 
 // ChatSummarizeNowResponse answers POST /chats/summaries/now.

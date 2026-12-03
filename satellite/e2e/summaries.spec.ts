@@ -46,24 +46,36 @@ test("summaries panel opens from the corner, pages older entries and runs Summar
 
   const button = page.locator(".pane-terminal .pane-controls-summaries").first();
   await expect(button).toBeVisible();
+  const chatListsBefore = station.requests.filter((r) => r.method === "GET" && r.path.split("?")[0] === "/chats").length;
   await button.click();
   const panel = page.locator(".summaries-panel");
   await expect(panel).toBeVisible();
   await expect(button).toHaveAttribute("aria-pressed", "true");
   const entries = panel.locator(".summaries-entry");
-  await expect(entries).toHaveCount(20);
+  // The latest alone, then the next nine.
+  await expect(entries).toHaveCount(10);
+  const firstLoads = station.requests.filter((r) => r.path.startsWith("/chats/summaries?"));
+  expect(new URL(firstLoads[0].path, "http://x").searchParams.get("limit")).toBe("1");
+  expect(new URL(firstLoads[1].path, "http://x").searchParams.get("limit")).toBe("9");
+  expect(firstLoads[0].path).not.toContain("chat=");
+  // Opening the panel does not list every chat.
+  expect(station.requests.filter((r) => r.method === "GET" && r.path.split("?")[0] === "/chats").length).toBe(chatListsBefore);
   await expect(entries.first().locator(".summaries-text")).toHaveText("Summary number 0.\nDecisions for you: none");
   await expect(entries.first().locator(".summaries-outcome")).toHaveText("finished");
   await expect(entries.nth(3).locator(".summaries-excerpt")).toBeVisible();
 
-  // Scrolling to the end loads the older five.
-  await panel.locator(".summaries-list").evaluate((el) => {
-    el.scrollTop = el.scrollHeight;
-    el.dispatchEvent(new Event("scroll"));
-  });
+  // Scrolling to the end loads older ones, ten at a time.
+  const scrollToEnd = () =>
+    panel.locator(".summaries-list").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      el.dispatchEvent(new Event("scroll"));
+    });
+  await scrollToEnd();
+  await expect(entries).toHaveCount(20);
+  const older = station.requests.filter((r) => r.path.startsWith("/chats/summaries?") && r.path.includes("limit=10"));
+  expect(older[0]?.path).toContain("before=" + encodeURIComponent(history(25)[9].at));
+  await scrollToEnd();
   await expect(entries).toHaveCount(25);
-  const older = station.requests.find((r) => r.path.startsWith("/chats/summaries?") && r.path.includes("before="));
-  expect(older?.path).toContain("before=" + encodeURIComponent(history(25)[19].at));
 
   // Summarise now: writing shows, then the new summary arrives on the next poll.
   await panel.locator(".summaries-now").click();

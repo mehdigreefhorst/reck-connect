@@ -816,6 +816,14 @@ describe("ApiClient", () => {
       expect(calls[1].url).toBe(
         "http://x:7315/chats/summaries?chat=station%7Cweb%7Cs%3Aabc&before=2026-12-03T10%3A00%3A00Z&limit=5",
       );
+      const by = capture({ summaries: [], writing: false });
+      await client().getChatSummaries({ session: "sid-1" }, { limit: 1 });
+      await client().getChatSummaries({ pane: "p_1" });
+      expect(by[0].url).toBe("http://x:7315/chats/summaries?session=sid-1&limit=1");
+      expect(by[1].url).toBe("http://x:7315/chats/summaries?pane=p_1");
+      const byNow = capture({ started: true });
+      await client().summarizeNow({ session: "sid-1" });
+      expect(bodyOf(byNow[0])).toEqual({ session_id: "sid-1" });
       const now = capture({ started: true });
       const res = await client().summarizeNow(CHAT);
       expect(now[0].url).toBe("http://x:7315/chats/summaries/now");

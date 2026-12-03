@@ -80,8 +80,14 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     // The satellite pushes its saved local project list; the mock keeps its own.
     if (method === "PUT" && p === "/projects") return { projects: opts.projects };
     if (method === "GET" && p === "/chats/reports") return { epoch: "e2e", reports: [] };
+    // The app names the chat by chat id, session or pane.
+    const summaryChat = (chat?: string | null, session?: string | null, pane?: string | null): string =>
+      chat ||
+      chats.find((c) => (session && c.session_id === session) || (!session && pane && c.pane_id === pane))?.id ||
+      "";
     if (method === "GET" && p === "/chats/summaries") {
-      const id = url.searchParams.get("chat") ?? "";
+      const q = url.searchParams;
+      const id = summaryChat(q.get("chat"), q.get("session"), q.get("pane"));
       const before = url.searchParams.get("before");
       const limit = Number(url.searchParams.get("limit") ?? 20);
       const wasWriting = writing.delete(id);
@@ -94,7 +100,8 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       return { summaries: page, writing: false };
     }
     if (method === "POST" && p === "/chats/summaries/now") {
-      writing.add((body as { chat_id?: string } | null)?.chat_id ?? "");
+      const b = (body ?? {}) as { chat_id?: string; session_id?: string; pane_id?: string };
+      writing.add(summaryChat(b.chat_id, b.session_id, b.pane_id));
       return { started: true };
     }
     if (method === "GET" && p === "/chats") {

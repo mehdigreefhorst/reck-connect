@@ -37,7 +37,28 @@ func (s *Server) summaryChat(w nethttp.ResponseWriter, chatID string) (proto.Cha
 	return chat, true
 }
 
-// handleChatSummaries serves GET /chats/summaries?chat=&before=&limit=.
+// summaryTarget resolves the chat a summaries request names: by chat id,
+// or by its session or pane id (the app knows those without listing every
+// chat).
+func (s *Server) summaryTarget(w nethttp.ResponseWriter, chatID, sessionID, paneID string) (proto.Chat, bool) {
+	if chatID != "" || (sessionID == "" && paneID == "") {
+		return s.summaryChat(w, chatID)
+	}
+	list, err := s.chatLister().List(chats.Filter{})
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return proto.Chat{}, false
+	}
+	for _, c := range list {
+		if (sessionID != "" && c.SessionID == sessionID) || (sessionID == "" && c.PaneID == paneID) {
+			return s.summaryChat(w, c.ID)
+		}
+	}
+	nethttp.Error(w, "chat not found", nethttp.StatusNotFound)
+	return proto.Chat{}, false
+}
+
+// handleChatSummaries serves GET /chats/summaries?chat=|session=|pane=&before=&limit=.
 func (s *Server) handleChatSummaries(w nethttp.ResponseWriter, r *nethttp.Request) {
 	q := r.URL.Query()
 	limit := defaultSummariesPage
@@ -58,7 +79,7 @@ func (s *Server) handleChatSummaries(w nethttp.ResponseWriter, r *nethttp.Reques
 		}
 		before = t
 	}
-	chat, ok := s.summaryChat(w, q.Get("chat"))
+	chat, ok := s.summaryTarget(w, q.Get("chat"), q.Get("session"), q.Get("pane"))
 	if !ok {
 		return
 	}
@@ -82,10 +103,10 @@ func (s *Server) handleChatSummaries(w nethttp.ResponseWriter, r *nethttp.Reques
 func (s *Server) handleChatSummarizeNow(w nethttp.ResponseWriter, r *nethttp.Request) {
 	var req proto.ChatSummarizeNowRequest
 	if err := json.NewDecoder(nethttp.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-		nethttp.Error(w, "body must be {\"chat_id\": \"…\"}", nethttp.StatusBadRequest)
+		nethttp.Error(w, "body must be {\"chat_id\" | \"session_id\" | \"pane_id\": \"…\"}", nethttp.StatusBadRequest)
 		return
 	}
-	chat, ok := s.summaryChat(w, req.ChatID)
+	chat, ok := s.summaryTarget(w, req.ChatID, req.SessionID, req.PaneID)
 	if !ok {
 		return
 	}

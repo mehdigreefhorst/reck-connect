@@ -343,15 +343,17 @@ A Claude chat writes its own summary in a throwaway fork (see
 `ChatSummary`) and `summarizing` to each Claude chat, and
 `GET /chats/read` adds `summaries`, the newest three.
 
-`GET /chats/summaries?chat=<id>&before=<rfc3339>&limit=<n>` →
+`GET /chats/summaries?chat=<id>&before=<rfc3339>&limit=<n>` (or
+`session=<session id>` / `pane=<pane id>` instead of `chat=`) →
 `ChatSummariesResponse`: `summaries` newest first (`limit` defaults to 20,
 capped at 50; `before` pages back) and `writing`, set while a summary of
 the chat is being written. 404 for an unknown chat, 400 for a chat that
 is not a Claude chat.
 
-`POST /chats/summaries/now` with `{"chat_id"}` →
-`{"started": true}`. 409 while a summary of the chat is already being
-written, when two forks are running, or when the chat is not open.
+`POST /chats/summaries/now` with `{"chat_id"}` (or `{"session_id"}` /
+`{"pane_id"}`) → `{"started": true}`. Open, sleeping and closed chats can
+be summarised. 409 while a summary of the chat is already being written or
+when the fork limit is reached.
 
 | `ChatSummary` field | Meaning |
 |---|---|

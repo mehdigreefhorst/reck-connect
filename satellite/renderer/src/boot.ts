@@ -2016,7 +2016,7 @@ export async function boot(splash?: StartupSplashController) {
     },
     // Summaries: open or close the panel of a Claude tab's chat.
     onSummariesToggle: (tab, anchor) => {
-      void toggleSummaries(tab, anchor);
+      toggleSummaries(tab, anchor);
     },
     // Voice dictation (#67): the mic button focuses the pane (in the layout)
     // then routes here; the active-pane target is resolved when it starts.
@@ -2028,7 +2028,7 @@ export async function boot(splash?: StartupSplashController) {
   // titles once on entry; this keeps them current afterwards.
   // One summaries panel per pane wrapper; the corner button toggles it.
   const summaryPanels = new Map<HTMLElement, SummariesPanel>();
-  async function toggleSummaries(t: Tab, anchor: HTMLElement): Promise<void> {
+  function toggleSummaries(t: Tab, anchor: HTMLElement): void {
     const open = summaryPanels.get(anchor);
     if (open) {
       open.close();
@@ -2041,26 +2041,14 @@ export async function boot(splash?: StartupSplashController) {
         summaryPanels.delete(a);
       }
     }
+    // No chat lookup first: the daemon resolves the chat from its session
+    // (or, for a pane without one yet, the pane), so the panel opens at once.
     const api = apiForHost(t.host);
-    let chatId: string | undefined;
-    try {
-      const { chats } = await api.listChats();
-      chatId = chats.find(
-        (c) => (t.sessionId && c.session_id === t.sessionId) || (!t.ended && c.pane_id === t.paneId),
-      )?.id;
-    } catch (e) {
-      console.error("summaries: listing chats failed", e);
-      showToast(document.body, "Could not reach the daemon for this chat's summaries.", { kind: "error" });
-      return;
-    }
-    if (!chatId) {
-      showToast(document.body, "This chat is not known to the daemon yet.", { kind: "error" });
-      return;
-    }
-    if (summaryPanels.has(anchor) || !anchor.isConnected) return;
+    const chat = t.sessionId ? { session: t.sessionId } : { pane: t.paneId };
     const panel = new SummariesPanel({
       anchor,
-      chatId,
+      chat,
+      cacheKey: `${t.host}|${t.sessionId ?? `pane:${t.paneId}`}`,
       api,
       onClose: () => {
         summaryPanels.delete(anchor);
@@ -2069,7 +2057,7 @@ export async function boot(splash?: StartupSplashController) {
     });
     summaryPanels.set(anchor, panel);
     setSummariesButtonActive(anchor, true);
-    await panel.open();
+    void panel.open();
   }
   // A sleeping Claude pane shows its conversation instead of a dead
   // terminal. Clicking it, or typing into it, continues the chat: the

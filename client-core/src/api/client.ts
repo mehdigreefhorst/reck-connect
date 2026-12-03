@@ -958,16 +958,21 @@ export class ApiClient {
   }
 
   /** A chat's stored summaries, newest first; `before` pages back. */
-  getChatSummaries(chatId: string, opts: { before?: string; limit?: number } = {}) {
-    const q = new URLSearchParams({ chat: chatId });
+  getChatSummaries(chat: ChatRef, opts: { before?: string; limit?: number } = {}) {
+    const q = new URLSearchParams(chatRefQuery(chat));
     if (opts.before) q.set("before", opts.before);
     if (opts.limit) q.set("limit", String(opts.limit));
     return this.fetch<ChatSummariesResponse>(`/chats/summaries?${q}`);
   }
 
-  /** Have an open Claude chat write a summary now (409 while one is being written). */
-  summarizeNow(chatId: string) {
-    const body: ChatSummarizeNowRequest = { chat_id: chatId };
+  /** Have a Claude chat write a summary now (409 while one is being written). */
+  summarizeNow(chat: ChatRef) {
+    const body: ChatSummarizeNowRequest =
+      typeof chat === "string"
+        ? { chat_id: chat }
+        : chat.session
+          ? { session_id: chat.session }
+          : { pane_id: chat.pane ?? "" };
     return this.fetch<ChatSummarizeNowResponse>("/chats/summaries/now", {
       method: "POST",
       body: JSON.stringify(body),
@@ -1075,3 +1080,15 @@ export class ApiClient {
  * the delimiter; the bearer string follows verbatim.
  */
 export const WS_BEARER_SUBPROTOCOL_PREFIX = "reck-bearer.";
+
+/**
+ * Names a chat for the summaries routes: its chat id, or (cheaper for the
+ * app, which knows them) its session or pane id.
+ */
+export type ChatRef = string | { session?: string; pane?: string };
+
+function chatRefQuery(chat: ChatRef): Record<string, string> {
+  if (typeof chat === "string") return { chat };
+  if (chat.session) return { session: chat.session };
+  return { pane: chat.pane ?? "" };
+}

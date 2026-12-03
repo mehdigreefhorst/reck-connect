@@ -169,3 +169,39 @@ func TestSummariesRoute_PagesWithinOneSecond(t *testing.T) {
 		t.Fatalf("paged %v, want sC,sB,sA", seen)
 	}
 }
+
+// The app names the chat by its session or pane (no chat list needed).
+func TestSummariesRoute_BySessionAndPane(t *testing.T) {
+	s, pane := newServerWithReporting(t)
+	sid, _ := pane.CurrentSession()
+	if err := s.Summaries.Store.Append("p1", sid, summaries.Entry{At: time.Now(), Trigger: "settle", Kind: "summary", Text: "S1"}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	for _, q := range []string{"session=" + sid, "pane=" + pane.ID} {
+		var page proto.ChatSummariesResponse
+		getJSON(t, srv.URL+"/chats/summaries?"+q+"&limit=1", &page)
+		if len(page.Summaries) != 1 || page.Summaries[0].Text != "S1" {
+			t.Fatalf("%s: %+v", q, page)
+		}
+	}
+	for _, q := range []string{"session=nope", "pane=p_nope"} {
+		resp := mustGet(t, srv.URL+"/chats/summaries?"+q)
+		if resp.StatusCode != nethttp.StatusNotFound {
+			t.Errorf("%s: want 404, got %d", q, resp.StatusCode)
+		}
+		resp.Body.Close()
+	}
+	for _, body := range []string{`{"session_id":"` + sid + `"}`, `{"pane_id":"` + pane.ID + `"}`} {
+		code, _ := postJSONStatus(t, srv.URL+"/chats/summaries/now", body)
+		// No forker in this fixture: the chat is found and the fork is
+		// started (stored as an excerpt), or one is already running.
+		if code != nethttp.StatusOK && code != nethttp.StatusConflict {
+			t.Errorf("now %s: got %d", body, code)
+		}
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/summaries/now", `{"session_id":"nope"}`); code != nethttp.StatusNotFound {
+		t.Errorf("now unknown session: got %d", code)
+	}
+}
