@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-03-chat-summaries-design.md`
 
+**Execution order:** Task 0 first (a bug fix the owner asked for now; it ships on its own branch and PR), then Tasks 1 to 10. Smart hibernation is explored in `docs/superpowers/specs/2026-12-03-smart-hibernation-design.md` and gets its own plan once the owner picks an option.
+
 **Branch / worktree:** `feat/chat-summaries` in `~/reck-work/reck-connect/.claude/worktrees/summaries`, draft PR #209 (closes #208).
 
 ## Global Constraints
@@ -34,6 +36,35 @@
 5. Summary text with escape sequences, newlines or a forged `[reck report]` prefix reaches the orchestrator as one flattened line and the app as plain text (Task 6 test `TestReportLine_SummaryIsFlattened`, Task 9 test `renders summary text as plain text`).
 
 ---
+
+### Task 0: A daemon restart brings awake chats back awake
+
+**Bug:** on daemon start, `restoreProjectOrphans` (`daemon/internal/pty/manager.go`, the `dormant := e.Kind == proto.PaneKindClaude && m.hibernateWindow() > 0` line) registers every previously-live Claude session as sleeping. The session row (`sessions.Entry`) only has `WasLive`, which is true for awake and sleeping chats alike, so the daemon cannot tell them apart.
+
+**Branch:** `fix/restore-awake-state` off `main`, own worktree, own issue and PR.
+
+**Files:**
+- Modify: `daemon/internal/sessions/sessions.go` (`Entry.Awake *bool` with `json:"awake,omitempty"`; `func (s *Store) SetAwake(projectID, identity string, awake bool) error`), `daemon/internal/pty/manager_hibernate.go` (hibernate sets `false`; a successful wake sets `true`), `daemon/internal/pty/manager.go` (spawn and resume paths set `true`; `restoreProjectOrphans` decides per row)
+- Test: `daemon/internal/sessions/sessions_test.go`, `daemon/internal/pty/manager_hibernate_test.go`, `daemon/internal/pty/restore_awake_test.go`
+
+**Rules:**
+- `Awake == true` and the row is a Claude session: spawn it at boot (`CreatePaneWith`, as with hibernation off).
+- `Awake == false`: register it sleeping (`registerDormant`).
+- `Awake == nil` (rows written before this fix): sleeping, as today, so the first boot after the upgrade does not start every old chat at once.
+- Daemon shutdown must not touch `Awake`: panes killed because the daemon stops keep the value they had.
+- Memory guard: awake rows are restored newest `LastActiveAt` first; before each spawn, if `MemAvailable` (from `/proc/meminfo`; on macOS skip the check) is below 25% of total memory, the rest come back sleeping and the boot log says how many.
+
+- [ ] **Step 1:** Tests:
+  - `TestStore_SetAwakeRoundTrip` and `TestStore_LoadsRowsWithoutAwake` (nil).
+  - `TestHibernate_MarksAsleep`, `TestWake_MarksAwake`.
+  - `TestRestore_AwakeRowsSpawnAndSleepingRowsStayDormant`: two rows, one `Awake:true`, one `Awake:false`; after `RestoreOrphans` the first pane is running, the second hibernated.
+  - `TestRestore_LegacyRowsStayDormant`.
+  - `TestShutdown_KeepsAwakeFlag`: stop the manager with a running pane; its row still has `Awake:true`.
+  - `TestRestore_MemoryGuardSendsRestToSleep` (inject the memory reader).
+- [ ] **Step 2:** `cd daemon && go test ./internal/sessions ./internal/pty -run 'Awake|Restore_|Hibernate_Marks|Wake_Marks|Shutdown_Keeps'`. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Same command, then `go test ./...`. Expected: PASS apart from the known flakes.
+- [ ] **Step 5:** Commit `fix(daemon): a restart brings awake chats back awake`, push, open the PR (`Closes #<issue>`), and ask the owner before merging and before restarting the station.
 
 ### Task 1: Remove the report-back toggle
 
