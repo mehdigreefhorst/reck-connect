@@ -37,7 +37,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h1>An inbox in the Reck daemon: outside systems post to it, a visible chat picks it up</h1>
 <p><b>Status:</b> all questions answered, go given. Filed: #219 (the series, your words verbatim), #220 (PR 0), #218 (restart kills every chat, separate). The plan had an independent review against the code (2 critical and 3 high findings in PR 0, all taken; details in the written plan). PR 0 is <b>#221</b> (branch <code>fix/confirmed-submit</code>), built, tested and code-reviewed, ready for you to deploy; it was made in a worktree of <code>/home/strijders/projects/reck-connect</code> (at <code>.reck-worktrees/reck-inbox</code>, which the repo ignores). The written plan is <code>docs/plans/reck-inbox.md</code>, and this page's source is <code>docs/plans/reck-inbox-plan.html</code>: the page is republished from that file, so the two never drift (the repo ignores <code>.claude/</code> and keeps its plans in <code>docs/plans/</code>).</p>
 <p>The running daemon was built from the other clone, <code>/home/strijders/src/reck-connect</code>: the binary (18:13) holds PR #207's code, and the projects clone only reached that commit at 18:43. It is built by <code>ops/install-station-linux.sh</code> (<code>go build ./daemon/cmd/reck-stationd</code> into <code>~/.local/bin</code>, then <code>systemctl --user restart</code>), so a deploy is your call, never mine.</p>
-<nav class="nav"><a href="#asked">What you asked</a><a href="#exists">What exists</a><a href="#design">Design</a><a href="#split">Mine vs CyborgStudio</a><a href="#phases">PRs</a><a href="#bugs">The two bugs</a><a href="#unsure">Unsure</a><a href="#questions">Your answers</a></nav>
+<nav class="nav"><a href="#asked">What you asked</a><a href="#exists">What exists</a><a href="#design">Design</a><a href="#every">Every chat</a><a href="#split">Mine vs CyborgStudio</a><a href="#phases">PRs</a><a href="#bugs">The two bugs</a><a href="#unsure">Unsure</a><a href="#questions">Your answers</a></nav>
 <div class="fig"><svg viewBox="0 0 1000 300" role="img" aria-label="Senders post to a named inbox in the daemon, which stores the message and delivers it to every subscribed chat">
 <g font-family="Inter,sans-serif" font-size="15" fill="#f2f8ef">
 <g stroke="#e6f5c8" stroke-width="4" fill="none" stroke-linecap="round">
@@ -55,7 +55,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <text x="745" y="155" text-anchor="middle" font-size="13">deliver</text>
 <rect x="850" y="110" width="140" height="80" rx="8" fill="#f2f8ef"/>
 <text x="920" y="143" text-anchor="middle" fill="#00463c" font-weight="700">subscribed chats</text>
-<text x="920" y="165" text-anchor="middle" fill="#00463c" font-size="12">e.g. the orchestrator</text>
+<text x="920" y="165" text-anchor="middle" fill="#00463c" font-size="12">any chat, orchestrator too</text>
 <text x="800" y="245" fill="#ffb4a6" font-size="13">busy: held, retried</text><text x="800" y="263" fill="#ffb4a6" font-size="13">closed: resumed, never dropped</text>
 </g></svg></div>
 </div></header>
@@ -63,7 +63,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <section class="band" id="asked"><div class="w">
 <h2>What you asked, in my words</h2>
 <p>You don't want issues and pull requests worked on by headless Claude runs, because afterwards you can't look back at what happened. You want them handled by ordinary chats you can open and read.</p>
-<p>An issue can reach a chat three ways: (1) you ask the orchestrator, (2) the orchestrator checks on a schedule, (3) something pushes it. Number 3 belongs to Reck and is mine: an <b>inbox</b>. The daemon exposes named HTTP endpoints with authentication. There can be many. Anything on the station may post to one: CyborgStudio when an issue is filed or assigned, another agent, later Commitify after a call. Local only for now; GitHub Actions are not part of this. Chats subscribe to an inbox, and each message that arrives lands in every subscribed chat as a turn it acts on and that you can read back later. The git server, MCP issue tools and PR viewer are the other chat's (CyborgStudio); it is simply one sender to my inbox.</p>
+<p>Work can reach a chat four ways: (1) you ask the orchestrator, (2) the orchestrator checks on a schedule, (3) something pushes it to a named inbox that chats subscribe to, (4) a message is addressed straight to one chat. In your words: <q>Well, the fourth way is, of course, that a chat is told directly, orchestrator or chat is the same (reck inbox)</q>. Numbers 3 and 4 belong to Reck and are mine: the <b>inbox</b>. The daemon exposes named HTTP endpoints with authentication. There can be many. Anything on the station may post to one: CyborgStudio when an issue is filed or assigned, another agent, later Commitify after a call. Local only for now; GitHub Actions are not part of this. Chats subscribe to an inbox, and each message that arrives lands in every subscribed chat as a turn it acts on and that you can read back later. The git server, MCP issue tools and PR viewer are the other chat's (CyborgStudio); it is simply one sender to my inbox.</p>
 <p>An inbox delivers to every chat subscribed to it; one inbox can have several. Opening a new chat per message may become an option later, not now.</p>
 </div></section>
 
@@ -84,7 +84,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <div class="two">
 <div>
 <h3>An inbox</h3>
-<p>A row in a daemon-owned file (next to the sessions store): name, the chats subscribed to it (each a chat id such as <code>station|project|s:&lt;session&gt;</code>, stable across sleep and resume, with that chat's permission for inbox messages), its sender keys (stored hashed, shown once at creation), its rate limit, on or paused.</p>
+<p>A row in a daemon-owned file (next to the sessions store): name, the chats subscribed to it (each a chat id such as <code>station|project|s:&lt;session&gt;</code>, stable across sleep and resume), its sender keys (stored hashed, shown once at creation), its rate limit, on or paused.</p>
 <h3>Posting</h3>
 <p><code>POST /inbox/{name}</code>, <code>Authorization: Bearer &lt;sender key&gt;</code>, from the station only. Typed body: <code>from</code>, <code>title</code>, <code>body</code>, <code>url</code>, and a sender <code>ref</code> (say <code>issue:42:assigned</code>) used to drop duplicates. The message is written to disk <i>before</i> the 202, so once accepted it survives a restart. Wrong key: 401, unknown inbox and wrong key look the same. Over the limit: 429 with Retry-After.</p>
 <h3>Delivery</h3>
@@ -98,9 +98,22 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h3>Flood guard</h3>
 <p>Per inbox: a token bucket (default 10 a minute, 200 a day), duplicate <code>ref</code> dropped for 24 h, batching like reports. A loop that hammers it gets 429s, and the chat sees at most one batch every 10 s.</p>
 <h3>Tools for the orchestrator</h3>
-<p><code>create_inbox</code>, <code>list_inboxes</code>, <code>subscribe_chat</code> / <code>unsubscribe_chat</code> (with the chat's permission setting), <code>add_sender</code> / <code>revoke_sender</code> (key shown once), <code>pause_inbox</code>, <code>read_inbox</code> (the log, newest first).</p>
+<p><code>create_inbox</code>, <code>list_inboxes</code>, <code>subscribe_chat</code> / <code>unsubscribe_chat</code> (any chat, the orchestrator included), <code>set_inbox_permission</code> (per chat), <code>add_sender</code> / <code>revoke_sender</code> (key shown once; a direct key may post to personal inboxes), <code>pause_inbox</code>, <code>read_inbox</code> (the log, newest first).</p>
 </div></div>
-<div class="box bug" style="margin-top:20px"><b>Trust.</b> A sender is authenticated, but what it carries is not: an issue body is written by whoever filed the issue, and it lands in a chat with tools. The delivered text is marked as an inbox message, not as you speaking. What a chat may do with an inbox message is a setting on its subscription, chosen per chat: act on it, or read it and ask you first. The daemon writes that setting into the delivered line; it cannot enforce it beyond that, so the chat's own Claude Code permissions still apply.</div>
+<div class="box bug" style="margin-top:20px"><b>Trust.</b> A sender is authenticated, but what it carries is not: an issue body is written by whoever filed the issue, and it lands in a chat with tools. The delivered text is marked as an inbox message, not as you speaking. What a chat may do with an inbox message is one setting per chat: act on it, or read it and ask you first (default). The daemon writes that setting into the delivered line; it cannot enforce it beyond that, so the chat's own Claude Code permissions still apply.</div>
+</div></section>
+
+<section class="band" id="every"><div class="w">
+<h2>Every chat is a recipient, the orchestrator included</h2>
+<p>The orchestrator is a chat like any other here: reached through the same inbox, subscribed the same way, with its own direct address. No delivery path is orchestrator-only.</p>
+<table class="stack"><thead><tr><th>Point</th><th>Today</th><th>In the design</th></tr></thead><tbody>
+<tr><td>Direct</td><td>Only <code>send_message</code>, which types as if you were speaking, with no log and no retry.</td><td>Every chat has a personal inbox, <code>@&lt;session id&gt;</code>, whose only subscriber is that chat. A direct message is a POST to it, so it gets the same log, dedupe, hold rules, resume-if-closed and never-drop as any inbox. No second code path.</td></tr>
+<tr><td>Orchestrator addressable</td><td>No. The chat lister skips hidden projects (<code>chats/chats.go:159</code>), and the orchestrator lives in one, so no chat id resolves to it.</td><td>PR 1 makes its chat id resolve, so it can be messaged and subscribed like any chat.</td></tr>
+<tr><td>Reports</td><td>The <code>[reck report]</code> lines are the orchestrator's own delivery path: in memory, drops past 50.</td><td>PR 2 posts reports to a built-in inbox <code>reports</code>, which the orchestrator is subscribed to by default and any chat can be.</td></tr>
+<tr><td>Permission</td><td>Was: a setting on each subscription.</td><td>One setting per chat ("it also is chat dependent"), because a direct message has no subscription.</td></tr>
+<tr><td>Keys</td><td>Per inbox.</td><td>Per inbox, or a direct key that may post to personal inboxes (all, or listed chats).</td></tr>
+<tr><td>Management</td><td>Only the orchestrator has the <code>mcp__reck__*</code> tools.</td><td>It creates inboxes and subscribes chats, itself included. Whether ordinary chats get tools to subscribe themselves is question 9.</td></tr>
+</tbody></table>
 </div></section>
 
 <section class="band" id="split"><div class="w">
@@ -114,9 +127,9 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h2>Phases, one PR each</h2>
 <table class="stack"><thead><tr><th>PR</th><th>What ships</th><th>Done when</th></tr></thead><tbody>
 <tr><td>0 · #220</td><td>Confirmed submit: one <code>chats.Submit</code> for <code>chats.Send</code> and the Reporter, under a per-chat input lock. After Enter it waits for any hook event from the chat; none after 1.75 s, it presses Enter once more (not if you typed there meanwhile); none after 3.5 s, it says "typed but not submitted, don't resend" and marks the text as a draft. It never pastes twice. A chat going to sleep or waking is waited out, and a sleeping one woken, before the paste. Codex and mid-turn chats keep one Enter. Ready wait 12 s → 8 s, so a relayed send stays under the satellite's 14 s.</td><td>Tests for a swallowed Enter (submitted on the second), a chat that never takes it, mid-turn, a sleeping chat; then the live check once you deploy.</td></tr>
-<tr><td>1</td><td>Inbox store + <code>POST /inbox/{name}</code>: keys, validation, rate limit, dedupe, on-disk log, loopback only. No delivery yet.</td><td>Tests for good key, wrong key, other inbox's key, oversize body, flood, duplicate ref, restart, a non-loopback caller.</td></tr>
-<tr><td>2</td><td>Delivery: Reporter generalised to any chat, one message fanned out to every subscriber, state kept per subscriber; held, retried, a closed chat resumed and delivered to; redelivery after restart; nothing dropped.</td><td>Today's report tests still pass; new ones for each hold reason.</td></tr>
-<tr><td>3</td><td>Orchestrator tools to create, subscribe and unsubscribe chats (with their permission), key, pause and read inboxes.</td><td>Tool tests; then you create one and curl it once deployed.</td></tr>
+<tr><td>1</td><td>Inbox store + <code>POST /inbox/{name}</code> for named and personal (<code>@&lt;session id&gt;</code>) inboxes: keys, direct keys, validation, rate limit, dedupe, on-disk log, loopback only. The orchestrator's chat id resolves like any chat's. No delivery yet.</td><td>Tests for good key, wrong key, other inbox's key, oversize body, flood, duplicate ref, restart, a non-loopback caller.</td></tr>
+<tr><td>2</td><td>Delivery: Reporter generalised to any chat (nothing in it knows which chat is the orchestrator); report-back becomes the built-in <code>reports</code> inbox; one message fanned out to every subscriber, state kept per subscriber; held, retried, a closed chat resumed and delivered to; redelivery after restart; nothing dropped.</td><td>Today's report tests still pass; new ones for each hold reason.</td></tr>
+<tr><td>3</td><td>Orchestrator tools to create, subscribe and unsubscribe chats (itself included), set a chat's permission, key, pause and read inboxes, named and personal.</td><td>Tool tests; then you create one and curl it once deployed.</td></tr>
 <tr><td>4</td><td>Sender docs: a curl example and the POST contract for the CyborgStudio chat. A public route can be added later without changing the contract.</td><td>A curl from the station lands in a subscribed chat; the same curl from another machine gets refused.</td></tr>
 </tbody></table>
 <p class="small">Later, not planned: an inbox page in the satellite; an option per inbox to open a new chat per message instead of delivering to subscribers. Dropped: PR 0b (folder delete on project remove is intended and confirmed by a popup).</p>
@@ -142,16 +155,17 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 </ul></div></section>
 
 <section class="band" id="questions"><div class="w">
-<h2>Your answers</h2>
+<h2>Your answers, and one open question</h2>
 <ol class="q">
 <li><b>Is this what you meant?</b> Yes.</li>
 <li><b>One chat per inbox, or a new chat per message?</b> Deliver to the subscribed chats, several per inbox. A new chat per message may become an option later.</li>
 <li><b>Target chat closed:</b> resume it and deliver right away. Never drop a message.</li>
 <li><b>Reach from outside:</b> local only now (the CyborgStudio hub calls from the station), designed so a public route can be added later. No GitHub Actions.</li>
-<li><b>May a chat act on an inbox message on its own?</b> A per-chat permission setting on its subscription.</li>
+<li><b>May a chat act on an inbox message on its own?</b> A per-chat permission setting. (Held per chat rather than per subscription, so it also covers direct messages.)</li>
 <li><b>Bug (a):</b> filed separately, #218.</li>
 <li><b>Project removal deletes the folder:</b> intended, with a confirmation popup. No change.</li>
 <li><b>Which clone:</b> <code>/home/strijders/projects/reck-connect</code>, the registered project. The untracked <code>docs/viewer-updates.md</code> there stays untouched.</li>
+<li><i>Open.</i> <b>Should ordinary chats get their own inbox tools?</b> Today only the orchestrator has <code>mcp__reck__*</code>, so it does the subscribing, itself included. A small tool set in every chat (subscribe myself, read my inbox) would let a chat register itself, as in your first words ("a chat can register to the endpoint"). My proposal: orchestrator-managed in this series, self-registration later if you want it.</li>
 </ol>
 <p>Order of work: issue with your words verbatim first (#219), plan in <code>docs/plans/</code>, an independent review, tests first, one PR per phase. I won't restart or reinstall the daemon; I'll tell you when a PR is ready to deploy.</p>
 </div></section>

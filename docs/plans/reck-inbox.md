@@ -14,12 +14,45 @@ on and that the user can read back later. This replaces headless Claude runs for
 arrives from outside (an issue filed or assigned on the CyborgStudio hub, later Commitify after a
 call): the work happens in ordinary chats.
 
+Work reaches a chat four ways. (1) The user asks the orchestrator. (2) The orchestrator checks on
+a schedule. (3) A system pushes to a named inbox that chats subscribe to. (4) **A message is
+addressed straight to one chat** (from #219, verbatim: "Well, the fourth way is, of course, that a
+chat is told directly, orchestrator or chat is the same (reck inbox)"). Ways 3 and 4 are this
+series; 1 and 2 are the orchestrator's and the CyborgStudio chat's.
+
+## Every chat is a recipient, the orchestrator included
+
+The orchestrator is a chat like any other here: it is reached through the same inbox mechanism,
+subscribes the same way, and has its own direct address. No delivery path is orchestrator-only.
+
+- **Direct = a personal inbox.** Every chat has one inbox nobody creates: `@<session id>` (Codex:
+  `@p:<pane id>`), whose only subscriber is that chat. A direct message is a POST to it, so it gets
+  the same store, log, dedupe, rate limit, hold rules, resume-if-closed and never-drop as any
+  inbox. There is no second code path for "direct".
+- **Keys for direct messages.** A sender key belongs to named inboxes, or is a direct key that may
+  post to personal inboxes (all of them, or a listed set of chats). Granted with `add_sender`.
+- **The orchestrator must become addressable.** Today `chats.Lister` skips hidden projects
+  (`daemon/internal/chats/chats.go:159`) and the orchestrator lives in one (`__reck_orchestrator__`),
+  so no chat id resolves to it: it could not be subscribed or messaged. Phase 1 makes `Find`
+  resolve the orchestrator's chat id; listings keep showing it apart, as today.
+- **Reports become an inbox.** The orchestrator's `[reck report]` lines are today its own
+  delivery path (`orchestrator/reporter.go`, in memory, drops past 50). In Phase 2 reports are
+  posted by the daemon itself to a built-in inbox `reports`, which the orchestrator is subscribed
+  to by default and any other chat can be. The Reporter's rules become the generic deliverer's.
+- **Permission is per chat, not per subscription.** A direct message has no subscription, and the
+  user's words were "it also is chat dependent": each chat has one setting (act on inbox messages,
+  or read them and ask first; default ask first), used for everything it receives.
+- **Management stays with the orchestrator.** Only the orchestrator has the `mcp__reck__*` tools,
+  so it creates inboxes and subscribes chats, itself included. Whether ordinary chats should get a
+  small tool set to subscribe themselves and read their inbox is an open question for the user.
+
 Decisions (from #219):
 
 | Question | Decision |
 | --- | --- |
 | Target of a message | Every chat subscribed to the inbox; one inbox can have several. A "new chat per message" mode may come later as an option. |
-| What a chat may do with a message | A permission setting on each subscription, chosen per chat: act on it, or read it and ask the user first. |
+| What a chat may do with a message | A permission setting per chat: act on it, or read it and ask the user first. (Was "on each subscription"; per chat, because a direct message has no subscription.) |
+| Addressing one chat | Every chat, the orchestrator included, has a personal inbox `@<session id>`. |
 | Subscribed chat is closed | The daemon resumes it and delivers right away. A message is never dropped. |
 | Reach | Loopback only for now. Designed so a public route can be added later without changing the contract. |
 | Daemon restart kills chats | Out of scope, #218. |
@@ -111,11 +144,13 @@ Integration tests that send into an idle stand-in agent now run a fake hook that
 **Live check (after the user deploys):** `open_chat` with a long multi-line first message; and a
 `send_message` to a sleeping chat.
 
-## Phase 1 — inbox store and `POST /inbox/{name}`
+## Phase 1 — inbox store and `POST /inbox/{name}` (named and personal)
 
 - Store: one daemon-owned file next to the sessions store, written atomically (temp file + rename),
-  as the session store does. Per inbox: name, subscriptions (chat id + permission setting), sender
-  keys (SHA-256 of a random 32-byte key, shown once at creation), rate limit, paused flag.
+  as the session store does. Per inbox: name, subscriptions (chat ids), sender keys (SHA-256 of a
+  random 32-byte key, shown once at creation), rate limit, paused flag. Per chat: its permission
+  setting. Personal inboxes (`@<session id>`) exist implicitly for every chat and get a store row
+  only once something is posted to them.
   Chat ids are the stable `station|project|s:<session>` form, so a subscription survives sleep,
   close and resume.
 - Message log: append-only JSON lines per inbox, fsynced before the answer. A message is accepted
@@ -135,14 +170,21 @@ Integration tests that send into an idle stand-in agent now run a fake hook that
 - Rate limit per inbox: token bucket, default 10 a minute and 200 a day. Duplicates are checked
   before the limit, so a retrying sender is not counted against it; the 24 h `ref` index is rebuilt
   from the log at startup.
-- Route matched exactly (`/inbox/{name}` with `name` in `[a-z0-9-]+`), not as a prefix.
+- Route matched exactly (`/inbox/{name}`, `name` in `[a-z0-9-]+`, or `@` followed by a session id
+  or `p:<pane id>`), not as a prefix. A personal inbox of a chat that does not exist is the same
+  `401` as an unknown inbox.
+- `chats.Lister.Find` resolves the orchestrator's chat id, so it can be addressed and subscribed.
 - Loopback is not proof of "on this station" if a tunnel (`tailscale serve`, cloudflared) forwards
   to the daemon from 127.0.0.1. The sender key is the real protection; loopback only narrows it.
 
 ## Phase 2 — delivery to subscribed chats
 
 - The Reporter is generalised into a deliverer per target chat, keeping its rules: batched over
-  10 s, never into a turn, a prompt, or a fresh draft; submitted with `chats.Submit`.
+  10 s, never into a turn, a prompt, or a fresh draft; submitted with `chats.Submit`. It serves
+  every chat alike; nothing in it knows which chat is the orchestrator.
+- Report-back moves onto it: the daemon posts each `[reck report]` to the built-in `reports`
+  inbox, which the orchestrator is subscribed to by default. Reports then share the inbox's
+  never-drop log instead of the in-memory cap of 50.
 - Each message is fanned out to every subscriber; its state is kept per subscriber in the log
   (`pending`, `delivered`, `held: <reason>`). One closed or busy chat does not hold up the others.
 - A closed subscriber is resumed (`resume_chat`'s path) and delivered to once ready.
@@ -151,7 +193,8 @@ Integration tests that send into an idle stand-in agent now run a fake hook that
   that can no longer be resumed (its session is gone) ends in `failed`, shown by `read_inbox`,
   instead of staying pending forever.
 - What is typed: one marked line per message, `[reck inbox] <inbox> from <from>: <title> — <url>
-  (inb-17)`, the permission line for that subscription ("you may act on this" or "read it and ask
+  (inb-17)` (for a personal inbox: `[reck inbox] direct from <from>: …`), the permission line for
+  that chat ("you may act on this" or "read it and ask
   the user before acting"), then the body. Long bodies: the first 2 KiB typed, the rest left in
   the log for `read_inbox`.
 - The body is fenced and stripped of the `[reck inbox]`, `[reck report]` and permission-line
@@ -162,14 +205,15 @@ Integration tests that send into an idle stand-in agent now run a fake hook that
 
 ## Phase 3 — orchestrator tools
 
-`create_inbox`, `list_inboxes`, `subscribe_chat` / `unsubscribe_chat` (with the permission
-setting), `add_sender` / `revoke_sender` (key shown once), `pause_inbox`, `read_inbox` (the log,
+`create_inbox`, `list_inboxes`, `subscribe_chat` / `unsubscribe_chat` (any chat, the orchestrator
+included), `set_inbox_permission` (per chat), `add_sender` / `revoke_sender` (key shown once; a
+direct key may post to personal inboxes), `pause_inbox`, `read_inbox` (the log, named or personal,
 newest first, with per-subscriber state). They sit next to the existing `mcp__reck__*` tools in
 `daemon/internal/orchestrator/tools.go`.
 
 ## Phase 4 — sender docs and the contract
 
-`docs/reference/inbox.md`: the POST contract, answers, retry advice (a sender keeps its own outbox
+`docs/reference/inbox.md`: the POST contract for named and personal inboxes, answers, retry advice (a sender keeps its own outbox
 and retries while the daemon is down), and a curl example. This is what the CyborgStudio
 `self-hosted-git-hub` chat codes against; the user passes it on.
 
