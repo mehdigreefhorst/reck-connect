@@ -23,8 +23,11 @@ type Work struct {
 
 // Real reports whether the work is worth a summary: enough tool calls,
 // any file edit, or enough reply text.
-func (w Work) Real() bool {
-	return w.ToolCalls >= realToolCalls || w.FileEdits > 0 || w.ReplyChars >= realReplyChars
+func (w Work) Real() bool { return w.RealBy(DefaultSettings()) }
+
+// RealBy is Real with the thresholds in s.
+func (w Work) RealBy(s Settings) bool {
+	return w.ToolCalls >= s.RealToolCalls || (s.RealFileEdit && w.FileEdits > 0) || w.ReplyChars >= s.RealReplyChars
 }
 
 // WorkSince counts the main chat's assistant activity after since (zero

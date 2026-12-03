@@ -15,7 +15,7 @@ import (
 
 // SummaryPrompt is the one request a fork gets. %s is the previous
 // summary's time (RFC 3339) or "the start of this chat".
-const SummaryPrompt = `Do not use any tool. Summarise the work in this conversation since %s for someone who did not watch it, in at most 150 words, in three parts: what was done; the result; "Decisions for you:" followed by a list of the decisions the user still has to make (write "none" if there are none). Plain text only.`
+const SummaryPrompt = `Do not use any tool. Summarise the work in this conversation since %s for someone who did not watch it, in at most %d words, in three parts: what was done; the result; "Decisions for you:" followed by a list of the decisions the user still has to make (write "none" if there are none). Plain text only.`
 
 const (
 	// DefaultForkTimeout bounds one fork.
@@ -53,6 +53,10 @@ type ForkRequest struct {
 	Since       time.Time
 	ProjectsDir string
 	HistoryPath string
+	// Words is the summary length asked for; Timeout bounds this fork.
+	// Zero means the default.
+	Words   int
+	Timeout time.Duration
 }
 
 // ForkResult is the fork's answer and what it cost.
@@ -80,13 +84,20 @@ func (f *Forker) now() time.Time {
 	return time.Now()
 }
 
-// PromptFor is the request for a summary covering the work since since.
-func PromptFor(since time.Time) string {
+// defaultSummaryWords is the summary length asked for by default.
+const defaultSummaryWords = 150
+
+// PromptFor is the request for a summary of at most words words covering
+// the work since since (zero words: the default).
+func PromptFor(since time.Time, words int) string {
 	s := "the start of this chat"
 	if !since.IsZero() {
 		s = since.UTC().Format(time.RFC3339)
 	}
-	return fmt.Sprintf(SummaryPrompt, s)
+	if words <= 0 {
+		words = defaultSummaryWords
+	}
+	return fmt.Sprintf(SummaryPrompt, s, words)
 }
 
 // Run forks the chat, waits for the answer to its request, kills the fork
@@ -100,7 +111,7 @@ func (f *Forker) Run(ctx context.Context, req ForkRequest) (ForkResult, error) {
 		return ForkResult{}, errors.New("summaries: fork request incomplete")
 	}
 	newID := sessions.NewUUID()
-	prompt := PromptFor(req.Since)
+	prompt := PromptFor(req.Since, req.Words)
 	argv := ForkArgv(req.PaneArgv, req.SessionID, newID, req.Model, prompt)
 
 	rec := forkRecord{NewID: newID, Cwd: req.Cwd, StartedAt: f.now()}
@@ -127,7 +138,10 @@ func (f *Forker) Run(ctx context.Context, req ForkRequest) (ForkResult, error) {
 		}
 	}()
 
-	timeout := f.Timeout
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = f.Timeout
+	}
 	if timeout <= 0 {
 		timeout = DefaultForkTimeout
 	}

@@ -84,7 +84,10 @@ type Server struct {
 	// Summaries is the chat summaries scheduler (and its store); nil
 	// disables the summaries routes.
 	Summaries *summaries.Scheduler
-	Manager   *pty.Manager
+	// SummarySettings holds the summaries and reports limits, edited
+	// through the orchestrator settings route; nil leaves them out.
+	SummarySettings *summaries.SettingsStore
+	Manager         *pty.Manager
 	// Machine names this daemon in chat ids: "station", or "local:<id>"
 	// for a satellite's local daemon. Empty means "station".
 	Machine string

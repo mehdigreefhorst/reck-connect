@@ -561,9 +561,10 @@ func main() {
 	srv.Machine = machine
 	srv.Reports = chats.NewReportLog()
 	reports := srv.Reports
-	sched := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
+	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
 	sched.Lifetime = ctx
 	srv.Summaries = sched
+	srv.SummarySettings = summarySettings
 	mgr.OnPaneEvent(chats.NewEventReporter(mgr, sched, machine))
 	startBackground(func(ctx context.Context) { runSummaryScheduler(ctx, sched) })
 	if root, rerr := orchestratorRoot(mode); rerr != nil {
@@ -840,7 +841,7 @@ const summaryTick = 15 * time.Second
 // newSummaryScheduler builds the chat summaries scheduler: its store
 // under ~/.config/reck/summaries, forks started through the pane
 // launcher, and the sweep of forks a previous run left behind.
-func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, report func(proto.ChatReport)) *summaries.Scheduler {
+func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, report func(proto.ChatReport)) (*summaries.Scheduler, *summaries.SettingsStore) {
 	stateDir := filepath.Dir(sessions.DefaultDir())
 	projectsDir, err := sessions.DefaultClaudeProjectsDir()
 	if err != nil {
@@ -861,15 +862,18 @@ func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, 
 			return pty.SpawnDetached(argv, cwd, env, 120, 40)
 		},
 	}
+	// The limits are edited in the app's Orchestrator settings and read
+	// on every tick.
+	settings := summaries.NewSettingsStore(filepath.Join(stateDir, "summaries-settings.json"))
 	return &summaries.Scheduler{
 		Panes:       func() []summaries.PaneView { return chats.SummaryViews(mgr, machine) },
 		Store:       summaries.NewStore(filepath.Join(stateDir, "summaries")),
 		Forker:      forker,
 		Report:      func(r proto.ChatReport) { report(r) },
-		MaxForks:    summaries.DefaultMaxForks,
+		Settings:    settings.Get,
 		ProjectsDir: projectsDir,
 		HistoryPath: historyPath,
-	}
+	}, settings
 }
 
 // runSummaryScheduler ticks the scheduler until ctx ends, then waits for

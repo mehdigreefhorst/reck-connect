@@ -635,6 +635,28 @@ export interface OrchestratorSettingsUpdate {
   use_pane_defaults: boolean;
   extra_args: string[];
   prompt: string;
+  /** When present, replaces the summaries and reports group. */
+  summaries?: SummariesSettings;
+}
+
+/** Limits of chat summaries and reports; ranges in `summaries_ranges`. */
+export interface SummariesSettings {
+  enabled: boolean;
+  report_quiet_seconds: number;
+  settle_quiet_minutes: number;
+  settle_cap_minutes: number;
+  real_tool_calls: number;
+  real_file_edit: boolean;
+  real_reply_chars: number;
+  fork_timeout_seconds: number;
+  max_forks: number;
+  summary_words: number;
+}
+
+/** Accepted range of a numeric setting. */
+export interface SettingRange {
+  min: number;
+  max: number;
 }
 
 /**
@@ -646,6 +668,9 @@ export interface OrchestratorSettings extends OrchestratorSettingsUpdate {
   notes_path: string;
   /** The orchestrator's last failed start (it exited right away); absent when fine. */
   last_start_error?: string;
+  /** The summaries and reports group; absent when the daemon has none. */
+  summaries?: SummariesSettings;
+  summaries_ranges?: Record<string, SettingRange>;
 }
 
 /** The orchestrator pane; attach to it like any pane of `project_id`. */

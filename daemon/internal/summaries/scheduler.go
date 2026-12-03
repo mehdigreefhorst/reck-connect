@@ -70,12 +70,16 @@ func (v PaneView) eligible() bool {
 // reported. The hook path (TurnEnded, NeedsYou) only records; forks run
 // from Tick, in goroutines.
 type Scheduler struct {
-	Panes    func() []PaneView
-	Store    *Store
-	Forker   Runner
-	Report   func(proto.ChatReport)
-	Now      func() time.Time
+	Panes  func() []PaneView
+	Store  *Store
+	Forker Runner
+	Report func(proto.ChatReport)
+	Now    func() time.Time
+	// MaxForks overrides the settings' limit when set (tests).
 	MaxForks int
+	// Settings returns the current limits; read on every tick. Nil means
+	// DefaultSettings.
+	Settings func() Settings
 	// ProjectsDir and HistoryPath are Claude Code's transcript root and
 	// up-arrow history, passed to each fork for its cleanup.
 	ProjectsDir, HistoryPath string
@@ -110,12 +114,19 @@ func (s *Scheduler) now() time.Time {
 	return time.Now()
 }
 
-func (s *Scheduler) maxForks() int {
-	if s.MaxForks > 0 {
-		return s.MaxForks
+// settings are the limits in force now.
+func (s *Scheduler) settings() Settings {
+	cfg := DefaultSettings()
+	if s.Settings != nil {
+		cfg = s.Settings()
 	}
-	return DefaultMaxForks
+	if s.MaxForks > 0 && s.Settings == nil {
+		cfg.MaxForks = s.MaxForks
+	}
+	return cfg
 }
+
+func (s *Scheduler) maxForks() int { return s.settings().MaxForks }
 
 func (s *Scheduler) initLocked() {
 	if s.pending == nil {
@@ -224,6 +235,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		return
 	}
 	now := s.now()
+	cfg := s.settings()
 	views := s.Panes()
 	byKey := make(map[string]PaneView, len(views))
 	for _, v := range views {
@@ -231,11 +243,13 @@ func (s *Scheduler) Tick(ctx context.Context) {
 			byKey[v.key()] = v
 		}
 	}
-	s.tickReports(ctx, now, byKey)
-	s.tickSettles(ctx, now, views)
+	s.tickReports(ctx, now, cfg, byKey)
+	if cfg.Enabled {
+		s.tickSettles(ctx, now, cfg, views)
+	}
 }
 
-func (s *Scheduler) tickReports(ctx context.Context, now time.Time, byKey map[string]PaneView) {
+func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings, byKey map[string]PaneView) {
 	s.mu.Lock()
 	s.initLocked()
 	keys := make([]string, 0, len(s.pending))
@@ -257,13 +271,13 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, byKey map[st
 			delete(s.pending, k)
 			s.mu.Unlock()
 			continue
-		case s.running[k] || v.Activity.QuietFor(now) < ReportQuiet:
+		case s.running[k] || v.Activity.QuietFor(now) < cfg.ReportQuiet():
 			s.mu.Unlock()
 			continue
 		}
 		s.mu.Unlock()
 
-		if !s.workSince(v, s.since(v)).Real() {
+		if !cfg.Enabled || !s.workSince(v, s.since(v)).RealBy(cfg) {
 			s.mu.Lock()
 			delete(s.pending, k)
 			s.reported[k] = p.originAt
@@ -272,7 +286,7 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, byKey map[st
 			continue
 		}
 		s.mu.Lock()
-		if s.runningCountLocked() >= s.maxForks() {
+		if s.runningCountLocked() >= cfg.MaxForks {
 			s.mu.Unlock()
 			continue
 		}
@@ -283,7 +297,7 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, byKey map[st
 	}
 }
 
-func (s *Scheduler) tickSettles(ctx context.Context, now time.Time, views []PaneView) {
+func (s *Scheduler) tickSettles(ctx context.Context, now time.Time, cfg Settings, views []PaneView) {
 	for _, v := range views {
 		if !v.eligible() {
 			continue
@@ -292,25 +306,25 @@ func (s *Scheduler) tickSettles(ctx context.Context, now time.Time, views []Pane
 		s.mu.Lock()
 		s.initLocked()
 		_, waiting := s.pending[k]
-		skip := waiting || s.running[k] || s.runningCountLocked() >= s.maxForks()
+		skip := waiting || s.running[k] || s.runningCountLocked() >= cfg.MaxForks
 		s.mu.Unlock()
 		if skip {
 			continue
 		}
 		q := v.Activity.QuietFor(now)
-		if q < SettleQuiet || q > settleMaxQuiet {
+		if q < cfg.SettleQuiet() || q > settleMaxQuiet {
 			continue
 		}
 		if s.Store != nil {
-			if last, ok := s.Store.LatestOf(v.ProjectID, v.SessionID, "settle"); ok && now.Sub(last.At) < SettleCap {
+			if last, ok := s.Store.LatestOf(v.ProjectID, v.SessionID, "settle"); ok && now.Sub(last.At) < cfg.SettleCap() {
 				continue
 			}
 		}
-		if !s.workSince(v, s.since(v)).Real() {
+		if !s.workSince(v, s.since(v)).RealBy(cfg) {
 			continue
 		}
 		s.mu.Lock()
-		if !s.running[k] && s.runningCountLocked() < s.maxForks() {
+		if !s.running[k] && s.runningCountLocked() < cfg.MaxForks {
 			s.startLocked(ctx, v, "settle", "")
 		}
 		s.mu.Unlock()
@@ -390,6 +404,9 @@ func (s *Scheduler) runFork(ctx context.Context, v PaneView, trigger, outcome st
 		ProjectsDir: s.ProjectsDir,
 		HistoryPath: s.HistoryPath,
 	}
+	cfg := s.settings()
+	req.Words = cfg.SummaryWords
+	req.Timeout = cfg.ForkTimeout()
 	done := make(chan forkOutcome, 1)
 	go func() {
 		if len(req.PaneArgv) == 0 || s.Forker == nil {

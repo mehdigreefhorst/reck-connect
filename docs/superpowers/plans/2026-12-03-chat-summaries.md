@@ -275,6 +275,49 @@
 - [ ] **Step 4:** Same command, plus `pnpm typecheck && npx vitest run`. Expected: PASS apart from the 10 known failures.
 - [ ] **Step 5:** Commit `feat(satellite): summaries panel behind a corner button`.
 
+### Task 8b: Summary and report limits in the Orchestrator settings
+
+Added by the owner during the build: every limit of orchestration-related behaviour must be editable in the app's Orchestrator settings section. Builds on PR #216 (`feat/orchestrator-settings`), merged into this branch.
+
+**Files:**
+- Create: `daemon/internal/summaries/settings.go`, `satellite/renderer/src/ui/orchestrator-summaries-settings.ts`
+- Modify: `daemon/internal/summaries/{scheduler.go,fork.go,work.go}`, `daemon/internal/http/{orchestrator.go,router.go}`, `daemon/cmd/reck-stationd/main.go`, `proto/proto.go`, `proto/proto.ts`, `satellite/renderer/src/ui/orchestrator-settings.ts`, `satellite/renderer/src/styles.css`
+- Test: `daemon/internal/summaries/settings_test.go`, `daemon/internal/http/orchestrator_test.go`, `satellite/renderer/src/ui/orchestrator-summaries-settings.test.ts`
+
+**Interfaces:**
+- `summaries.Settings` (and the wire `proto.SummariesSettings`). The fields, with their defaults and accepted ranges:
+
+  | Field | Default | Range |
+  |---|---|---|
+  | `enabled` | on | on or off |
+  | `report_quiet_seconds` | 60 | 10–1800 |
+  | `settle_quiet_minutes` | 10 | 1–50 |
+  | `settle_cap_minutes` | 30 | 5–1440 |
+  | `real_tool_calls` | 5 | 1–200 |
+  | `real_file_edit` | on | on or off |
+  | `real_reply_chars` | 2000 | 100–100000 |
+  | `fork_timeout_seconds` | 90 | 20–600 |
+  | `max_forks` | 2 | 1–8 |
+  | `summary_words` | 150 | 30–1000 |
+
+- `summaries.SettingsStore` keeps them in `~/.config/reck/summaries-settings.json`.
+  - The file is written atomically with mode 0600.
+  - An invalid or unreadable file gives the defaults.
+  - A field missing from the file keeps its default.
+- `Scheduler.Settings func() Settings` is read on every tick, so no restart is needed.
+  - Off means no settle summaries, and reports quote the last reply.
+  - Summarise now still works when off.
+- `GET/PUT /orchestrator/settings` carries `summaries` and `summaries_ranges`.
+  - A PUT without `summaries` leaves the group unchanged.
+  - Out of range gives 400, and neither group changes.
+- The section gets a "Summaries and reports" group, saved by the section's own Save button.
+
+- [x] Step 1: write the tests (settings defaults, ranges, store, per-tick reads, off switch, route, UI group).
+- [x] Step 2: watch them fail.
+- [x] Step 3: implement.
+- [x] Step 4: run the full suites.
+- [x] Step 5: commit `feat(summaries): summary and report limits in the Orchestrator settings`.
+
 ### Task 9: End-to-end tests, docs, PR
 
 **Files:**

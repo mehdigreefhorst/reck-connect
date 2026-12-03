@@ -4395,6 +4395,32 @@ textarea.file-viewer-merge-pane {
   margin-top: 0.5rem;
   gap: 0.5rem;
 }
+/* "Summaries and reports" group (ui/orchestrator-summaries-settings.ts). */
+.orch-summaries {
+  margin-top: 1.25rem;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  border-radius: 8px;
+}
+.orch-summaries legend {
+  padding: 0 0.25rem;
+  font-weight: 600;
+  color: var(--app-text);
+}
+.orch-summaries-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.9rem;
+  color: var(--app-text);
+}
+.orch-summaries-number {
+  width: 6.5rem;
+}
 
 /* Settings: file-viewer allowed-roots section. Built-in roots render
    as read-only rows with a label + hint; custom roots get a Remove

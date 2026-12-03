@@ -692,6 +692,30 @@ type OrchestratorSettingsUpdate struct {
 	UsePaneDefaults bool     `json:"use_pane_defaults"`
 	ExtraArgs       []string `json:"extra_args"`
 	Prompt          string   `json:"prompt"`
+	// Summaries, when present, replaces the summaries and reports group.
+	Summaries *SummariesSettings `json:"summaries,omitempty"`
+}
+
+// SummariesSettings are the limits of chat summaries and reports (see
+// docs/concepts/summaries.md). Every number has a range, given in
+// OrchestratorSettings.SummariesRanges.
+type SummariesSettings struct {
+	Enabled            bool `json:"enabled"`
+	ReportQuietSeconds int  `json:"report_quiet_seconds"`
+	SettleQuietMinutes int  `json:"settle_quiet_minutes"`
+	SettleCapMinutes   int  `json:"settle_cap_minutes"`
+	RealToolCalls      int  `json:"real_tool_calls"`
+	RealFileEdit       bool `json:"real_file_edit"`
+	RealReplyChars     int  `json:"real_reply_chars"`
+	ForkTimeoutSeconds int  `json:"fork_timeout_seconds"`
+	MaxForks           int  `json:"max_forks"`
+	SummaryWords       int  `json:"summary_words"`
+}
+
+// SettingRange is the accepted range of a numeric setting.
+type SettingRange struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
 }
 
 // OrchestratorSettings is the response of GET and PUT
@@ -707,6 +731,10 @@ type OrchestratorSettings struct {
 	// LastStartError describes the orchestrator's last failed start
 	// (it exited right after starting); empty when that went well.
 	LastStartError string `json:"last_start_error,omitempty"`
+	// Summaries is the summaries and reports group; absent when this
+	// daemon does not write summaries.
+	Summaries       *SummariesSettings      `json:"summaries,omitempty"`
+	SummariesRanges map[string]SettingRange `json:"summaries_ranges,omitempty"`
 }
 
 // OrchestratorOpenResponse names the orchestrator pane. The satellite
