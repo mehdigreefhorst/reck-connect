@@ -12,6 +12,7 @@ import (
 
 	"nhooyr.io/websocket"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -242,6 +243,27 @@ func TestChatsSendOpenResumeRoutes(t *testing.T) {
 	if code := postAgentEvent(t, srv.URL, pane, "?kind=session_start&agent=claude-code", []byte(`{"project_id":"p1"}`)); code != 200 {
 		t.Fatalf("session_start: %d", code)
 	}
+	// The stand-in agent shows it took the text, as Claude Code's
+	// UserPromptSubmit hook would; without it the send is "not submitted".
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		wasTyped := false
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			if _, typed := pane.UnsubmittedInputAt(); wasTyped && !typed {
+				pane.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
+				pane.RecordEvent(events.Event{Kind: events.KindStop, At: time.Now()})
+				wasTyped = false
+			} else {
+				wasTyped = typed
+			}
+		}
+	}()
 	code, body := postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"hello"}`)
 	if code != 200 || !strings.Contains(body, `"queued":false`) {
 		t.Fatalf("send: %d %s", code, body)
