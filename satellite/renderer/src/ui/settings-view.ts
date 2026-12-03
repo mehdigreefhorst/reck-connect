@@ -42,6 +42,7 @@ import { setDictationFabsVisible } from "../transcription/micOverlay";
 import { confirmDialog } from "./new-pane-dialog";
 import { mountHibernationSetting } from "./hibernation-setting";
 import { mountOrchestratorSettings } from "./orchestrator-settings";
+import { formSnapshot, installSettingsClose } from "./settings-close";
 import { apiForHost } from "../api-for-host";
 
 function escapeAttr(s: string): string {
@@ -120,6 +121,13 @@ export function sameHostPortAsLocal(
 export async function renderSettings(
   root: HTMLElement,
   onSaved: () => void,
+  opts: {
+    /**
+     * Leave without saving (Back, Esc, ⌘,). Absent on first launch, where
+     * there is nothing to go back to.
+     */
+    onClose?: () => void;
+  } = {},
 ) {
   const existing = await loadSettings();
   const savedStationEnabled = !!existing?.station?.enabled;
@@ -148,6 +156,7 @@ export async function renderSettings(
   root.innerHTML = `
     <div class="settings-shell">
       <div class="settings-card">
+        <div class="settings-back-slot"></div>
         <h2 class="brand-wordmark">Reck Connect <em>Satellite</em></h2>
         <div class="subtitle">by Reckon Labs</div>
         <div class="divider"></div>
@@ -444,6 +453,25 @@ export async function renderSettings(
     });
   }
 
+  // Fields that save on their own (daemon-side sections, chip inputs) are
+  // not "unsaved changes" of the main form.
+  const ownSave = ["#s-hibernation-slot", "#s-orch-slot", "#s-linkifier-input", "#s-dragdrop-input"];
+  const savedForm = formSnapshot(root, ownSave);
+  let disposeClose = (): void => {};
+  if (opts.onClose) {
+    disposeClose = installSettingsClose(root, {
+      onClose: opts.onClose,
+      isDirty: () => formSnapshot(root, ownSave) !== savedForm,
+      confirmDiscard: () =>
+        confirmDialog(document.body, {
+          title: "Discard your changes?",
+          body: "Settings you changed on this page are not saved yet.",
+          confirmLabel: "Discard",
+          cancelLabel: "Keep editing",
+        }),
+    });
+  }
+
   const btn = root.querySelector("#s-save") as HTMLButtonElement;
   const err = root.querySelector("#s-err") as HTMLDivElement;
   btn.onclick = async () => {
@@ -572,6 +600,7 @@ export async function renderSettings(
       err.style.display = "block";
       return;
     }
+    disposeClose();
     onSaved();
   };
 }
