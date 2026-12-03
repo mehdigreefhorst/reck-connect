@@ -238,4 +238,64 @@ describe("SummariesPanel", () => {
     expect(panel.isOpen).toBe(false);
     panel.dispose();
   });
+  it("a click outside closes it, without reaching a sleeping pane under it", async () => {
+    const onWake = vi.fn();
+    const view = createTranscriptView({ host: anchor, onClose: () => {}, sleeping: { onWake } });
+    view.render([{ role: "assistant", blocks: [{ kind: "text", text: "hello" }] } as never], 0);
+    const api = fakeApi([{ summaries: [entry(0)], writing: false }]);
+    const onClose = vi.fn();
+    const panel = new SummariesPanel({ anchor, chat: "c1", api, onClose });
+    await panel.open();
+    await flush();
+
+    // Inside the panel: stays open.
+    const inside = anchor.querySelector<HTMLElement>(".summaries-entry")!;
+    inside.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    inside.click();
+    expect(panel.isOpen).toBe(true);
+
+    // On the sleeping pane beside it: closes, and the click does not wake it.
+    const pane = anchor.querySelector<HTMLElement>(".transcript-view, .transcript, [class*=transcript]") ?? anchor;
+    pane.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    pane.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    pane.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(panel.isOpen).toBe(false);
+    expect(onWake).not.toHaveBeenCalled();
+
+    // The swallow is one click only: the next click reaches the pane.
+    pane.click();
+    expect(onWake).toHaveBeenCalledTimes(1);
+    view.dispose();
+  });
+
+  it("a click elsewhere in the window closes it and still does its own job", async () => {
+    const other = document.createElement("button");
+    document.body.appendChild(other);
+    const clicked = vi.fn();
+    other.addEventListener("click", clicked);
+    const api = fakeApi([{ summaries: [entry(0)], writing: false }]);
+    const onClose = vi.fn();
+    const panel = new SummariesPanel({ anchor, chat: "c1", api, onClose });
+    await panel.open();
+    other.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    other.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(clicked).toHaveBeenCalledTimes(1);
+    other.remove();
+  });
+
+  it("a click on the corner button is left to its toggle", async () => {
+    const btn = document.createElement("button");
+    btn.className = "pane-controls-summaries";
+    anchor.appendChild(btn);
+    const api = fakeApi([{ summaries: [entry(0)], writing: false }]);
+    const onClose = vi.fn();
+    const panel = new SummariesPanel({ anchor, chat: "c1", api, onClose });
+    await panel.open();
+    btn.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(panel.isOpen).toBe(true);
+    panel.dispose();
+  });
 });

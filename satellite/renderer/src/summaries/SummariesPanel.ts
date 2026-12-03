@@ -70,6 +70,26 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
   return node;
 }
 
+/** Stop the mousedown and click that follow a dismissing pointerdown. */
+function swallowNextClick(): void {
+  const stop = (e: Event): void => {
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  const done = (): void => {
+    document.removeEventListener("mousedown", stop, true);
+    document.removeEventListener("click", stopClick, true);
+  };
+  const stopClick = (e: Event): void => {
+    stop(e);
+    done();
+  };
+  document.addEventListener("mousedown", stop, true);
+  document.addEventListener("click", stopClick, true);
+  // A press that never becomes a click (a drag) must not eat a later one.
+  setTimeout(done, 1000);
+}
+
 export class SummariesPanel {
   private root: HTMLElement | null = null;
   private list: HTMLElement | null = null;
@@ -102,6 +122,7 @@ export class SummariesPanel {
     this.generation++;
     this.build();
     document.addEventListener("keydown", this.onKey, true);
+    document.addEventListener("pointerdown", this.onPointerDown, true);
     const cached = this.opts.cacheKey ? cache.get(this.opts.cacheKey) : undefined;
     if (cached) {
       this.entries = cached;
@@ -125,6 +146,7 @@ export class SummariesPanel {
     this.generation++;
     this.stopPoll();
     document.removeEventListener("keydown", this.onKey, true);
+    document.removeEventListener("pointerdown", this.onPointerDown, true);
     this.root?.remove();
     this.md?.dispose();
     this.md = null;
@@ -137,6 +159,20 @@ export class SummariesPanel {
   private onKey = (e: KeyboardEvent): void => {
     if (e.key !== "Escape" || !this.root) return;
     e.stopPropagation();
+    this.close();
+  };
+
+  /** A press outside the panel closes it, like Esc and ×. The corner
+   *  button is left to its own toggle. A press on the pane under the panel
+   *  only closes: its click is swallowed, so a sleeping pane does not wake
+   *  (or a live one take focus) on the click that dismissed the panel. */
+  private onPointerDown = (e: PointerEvent | MouseEvent): void => {
+    const root = this.root;
+    const target = e.target;
+    if (!root || !(target instanceof Node)) return;
+    if (root.contains(target)) return;
+    if (target instanceof Element && target.closest(".pane-controls-summaries")) return;
+    if (this.opts.anchor.contains(target)) swallowNextClick();
     this.close();
   };
 
