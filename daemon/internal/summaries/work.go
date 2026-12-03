@@ -1,0 +1,105 @@
+package summaries
+
+import (
+	"strings"
+	"time"
+)
+
+// Real-work thresholds: a summary is only worth writing after this much.
+const (
+	realToolCalls  = 5
+	realReplyChars = 2000
+)
+
+// fileEditTools are the tools that change files.
+var fileEditTools = map[string]bool{"Edit": true, "MultiEdit": true, "Write": true, "NotebookEdit": true}
+
+// Work is what a chat did in a stretch of its transcript.
+type Work struct {
+	ToolCalls, FileEdits, ReplyChars int
+	// Last is the time of the latest counted assistant line.
+	Last time.Time
+}
+
+// Real reports whether the work is worth a summary: enough tool calls,
+// any file edit, or enough reply text.
+func (w Work) Real() bool {
+	return w.ToolCalls >= realToolCalls || w.FileEdits > 0 || w.ReplyChars >= realReplyChars
+}
+
+// WorkSince counts the main chat's assistant activity after since (zero
+// since = the whole transcript). Sidechains (subagents) are not counted.
+func WorkSince(transcriptPath string, since time.Time) (Work, error) {
+	var w Work
+	err := scan(transcriptPath, func(ln line) bool {
+		if ln.Type != "assistant" {
+			return true
+		}
+		at := ln.at()
+		if !since.IsZero() && !at.After(since) {
+			return true
+		}
+		for _, b := range ln.blocks() {
+			switch b.Type {
+			case "tool_use":
+				w.ToolCalls++
+				if fileEditTools[b.Name] {
+					w.FileEdits++
+				}
+			case "text":
+				w.ReplyChars += len([]rune(b.Text))
+			}
+		}
+		if at.After(w.Last) {
+			w.Last = at
+		}
+		return true
+	})
+	return w, err
+}
+
+// LastModel is the model of the transcript's last assistant line, "" if
+// there is none.
+func LastModel(transcriptPath string) string {
+	model := ""
+	_ = scan(transcriptPath, func(ln line) bool {
+		if ln.Type == "assistant" && ln.Message.Model != "" && !strings.HasPrefix(ln.Message.Model, "<") {
+			model = ln.Message.Model
+		}
+		return true
+	})
+	return model
+}
+
+// LastReplyExcerpt is the start and end of the last assistant text,
+// joined with " … ", at most max runes.
+func LastReplyExcerpt(transcriptPath string, max int) string {
+	last := ""
+	_ = scan(transcriptPath, func(ln line) bool {
+		if ln.Type == "assistant" {
+			if t := strings.TrimSpace(ln.text()); t != "" {
+				last = t
+			}
+		}
+		return true
+	})
+	return excerpt(last, max)
+}
+
+const excerptSep = " … "
+
+// excerpt keeps the start and the end of s within max runes.
+func excerpt(s string, max int) string {
+	r := []rune(s)
+	if max <= 0 || len(r) <= max {
+		return s
+	}
+	sep := []rune(excerptSep)
+	keep := max - len(sep)
+	if keep < 2 {
+		return string(r[:max])
+	}
+	head := keep / 2
+	tail := keep - head
+	return strings.TrimSpace(string(r[:head])) + excerptSep + strings.TrimSpace(string(r[len(r)-tail:]))
+}
