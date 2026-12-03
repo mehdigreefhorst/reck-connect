@@ -46,19 +46,4 @@ describe("PaneSleepStore", () => {
     s.setKeepAwake("ghost", true);
     expect(s.get("ghost")).toBeUndefined();
   });
-
-  it("carries report-back, counts a change of it, and applies it locally", () => {
-    const s = new PaneSleepStore();
-    const pane = (report_back?: boolean) =>
-      [{ id: "a", kind: "claude", state: "running", stoplight: "gray", report_back }] as Pane[];
-    s.update("station", pane(true));
-    expect(s.get("a")?.reportBack).toBe(true);
-    expect(s.update("station", pane(true))).toBe(false);
-    expect(s.update("station", pane(false))).toBe(true);
-    expect(s.get("a")?.reportBack).toBe(false);
-    s.setReportBack("a", true);
-    expect(s.get("a")?.reportBack).toBe(true);
-    s.update("station", pane(undefined));
-    expect(s.get("a")?.reportBack).toBeUndefined();
-  });
 });

@@ -20,6 +20,7 @@ import type {
   RenameRequest,
   KeepAwakeRequest,
   HibernationSettings,
+  HibernationSettingsUpdate,
   DictationProvidersResponse,
   ChatState,
   ChatsListResponse,
@@ -30,8 +31,12 @@ import type {
   ChatSendResponse,
   ChatOpenRequest,
   ChatResumeRequest,
-  ReportBackRequest,
+  ChatSummariesResponse,
+  ChatSummarizeNowRequest,
+  ChatSummarizeNowResponse,
   OrchestratorOpenRequest,
+  OrchestratorSettings,
+  OrchestratorSettingsUpdate,
   OrchestratorOpenResponse,
   OrchViewRemoveRequest,
 } from "@proto/proto";
@@ -768,9 +773,17 @@ export class ApiClient {
 
   /** Switch idle-pane hibernation on or off; applies without a restart. */
   setHibernationEnabled(enabled: boolean) {
+    return this.updateHibernationSettings({ enabled });
+  }
+
+  /**
+   * Change any of: on/off, the free-memory floor, the chat memory budget.
+   * Absent fields keep their value; applies without a restart.
+   */
+  updateHibernationSettings(update: HibernationSettingsUpdate) {
     return this.fetch<HibernationSettings>("/settings/hibernation", {
       method: "PUT",
-      body: JSON.stringify({ enabled }),
+      body: JSON.stringify(update),
     });
   }
 
@@ -953,10 +966,23 @@ export class ApiClient {
     return this.fetch<ChatReportsResponse>(`/chats/reports?after=${after}`);
   }
 
-  /** Whether the pane reports to the orchestrator when a turn ends. */
-  setPaneReportBack(paneId: string, on: boolean) {
-    const body: ReportBackRequest = { report_back: on };
-    return this.fetch<unknown>(`/panes/${encodeURIComponent(paneId)}/report-back`, {
+  /** A chat's stored summaries, newest first; `before` pages back. */
+  getChatSummaries(chat: ChatRef, opts: { before?: string; limit?: number } = {}) {
+    const q = new URLSearchParams(chatRefQuery(chat));
+    if (opts.before) q.set("before", opts.before);
+    if (opts.limit) q.set("limit", String(opts.limit));
+    return this.fetch<ChatSummariesResponse>(`/chats/summaries?${q}`);
+  }
+
+  /** Have a Claude chat write a summary now (409 while one is being written). */
+  summarizeNow(chat: ChatRef) {
+    const body: ChatSummarizeNowRequest =
+      typeof chat === "string"
+        ? { chat_id: chat }
+        : chat.session
+          ? { session_id: chat.session }
+          : { pane_id: chat.pane ?? "" };
+    return this.fetch<ChatSummarizeNowResponse>("/chats/summaries/now", {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -996,10 +1022,27 @@ export class ApiClient {
   // --- Orchestrator ---
 
   /** Start the orchestrator pane, or return the one already running. */
-  openOrchestrator(size: OrchestratorOpenRequest = {}) {
+  openOrchestrator(body: OrchestratorOpenRequest = {}) {
     return this.fetch<OrchestratorOpenResponse>("/orchestrator/open", {
       method: "POST",
-      body: JSON.stringify(size),
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Close the orchestrator and keep its conversation; the next open resumes it. */
+  restartOrchestrator() {
+    return this.fetch<unknown>("/orchestrator/restart", { method: "POST" });
+  }
+
+  getOrchestratorSettings() {
+    return this.fetch<OrchestratorSettings>("/orchestrator/settings");
+  }
+
+  /** Store the orchestrator's launch settings; they apply at its next start. */
+  setOrchestratorSettings(body: OrchestratorSettingsUpdate) {
+    return this.fetch<OrchestratorSettings>("/orchestrator/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
     });
   }
 
@@ -1046,3 +1089,15 @@ export class ApiClient {
  * the delimiter; the bearer string follows verbatim.
  */
 export const WS_BEARER_SUBPROTOCOL_PREFIX = "reck-bearer.";
+
+/**
+ * Names a chat for the summaries routes: its chat id, or (cheaper for the
+ * app, which knows them) its session or pane id.
+ */
+export type ChatRef = string | { session?: string; pane?: string };
+
+function chatRefQuery(chat: ChatRef): Record<string, string> {
+  if (typeof chat === "string") return { chat };
+  if (chat.session) return { session: chat.session };
+  return { pane: chat.pane ?? "" };
+}

@@ -5,16 +5,24 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	nethttp "net/http"
+	"path/filepath"
 
 	"nhooyr.io/websocket"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
 const maxPaneDimension = 1000
+
+// maxOrchSettingsBody fits a prompt of orchestrator.MaxPromptChars
+// characters even when every one is a 4-byte, JSON-escaped character.
+const maxOrchSettingsBody = 256 << 10
 
 func (s *Server) orchestratorOr503(w nethttp.ResponseWriter) (*orchestrator.Controller, bool) {
 	if s.Orchestrator == nil {
@@ -46,7 +54,11 @@ func (s *Server) handleOrchestratorOpen(w nethttp.ResponseWriter, r *nethttp.Req
 		nethttp.Error(w, "cols and rows must be between 0 and 1000", nethttp.StatusBadRequest)
 		return
 	}
-	pane, err := c.Ensure(req.Cols, req.Rows)
+	pane, err := c.EnsureWith(req.Cols, req.Rows, req.ExtraArgs)
+	if errors.Is(err, orchestrator.ErrStartBackoff) {
+		nethttp.Error(w, err.Error(), nethttp.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
@@ -65,6 +77,106 @@ func (s *Server) handleOrchestratorReset(w nethttp.ResponseWriter, r *nethttp.Re
 		return
 	}
 	writeJSON(w, map[string]any{})
+}
+
+// handleOrchestratorRestart serves POST /orchestrator/restart: the pane
+// closes and the conversation is kept, so the next open resumes it with
+// the current settings.
+func (s *Server) handleOrchestratorRestart(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	if err := c.Restart(); err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{})
+}
+
+func (s *Server) orchestratorSettingsResponse(c *orchestrator.Controller) proto.OrchestratorSettings {
+	st := c.Settings()
+	out := proto.OrchestratorSettings{
+		UsePaneDefaults: st.UsePaneDefaults,
+		ExtraArgs:       st.ExtraArgs,
+		Prompt:          st.Prompt,
+		DefaultPrompt:   orchestrator.DefaultPrompt(),
+		NotesPath:       filepath.Join(c.Folder(), "CLAUDE.md"),
+		LastStartError:  c.LastStartError(),
+	}
+	if s.SummarySettings != nil {
+		wire := proto.SummariesSettings(s.SummarySettings.Get())
+		out.Summaries = &wire
+		out.SummariesRanges = make(map[string]proto.SettingRange, len(summaries.SettingRanges))
+		for k, r := range summaries.SettingRanges {
+			out.SummariesRanges[k] = proto.SettingRange{Min: r.Min, Max: r.Max}
+		}
+	}
+	return out
+}
+
+// handleOrchestratorSettingsGet serves GET /orchestrator/settings.
+func (s *Server) handleOrchestratorSettingsGet(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	writeJSON(w, s.orchestratorSettingsResponse(c))
+}
+
+// handleOrchestratorSettingsPut serves PUT /orchestrator/settings. The
+// settings apply the next time the orchestrator starts.
+func (s *Server) handleOrchestratorSettingsPut(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	var req proto.OrchestratorSettingsUpdate
+	if err := decodeJSONBody(w, r, maxOrchSettingsBody, &req); err != nil {
+		return
+	}
+	// The summaries group is checked first so a refused update changes
+	// neither group.
+	var sum *summaries.Settings
+	if req.Summaries != nil {
+		if s.SummarySettings == nil {
+			nethttp.Error(w, "this daemon does not write summaries", nethttp.StatusBadRequest)
+			return
+		}
+		v := summaries.Settings(*req.Summaries)
+		if err := v.Validate(); err != nil {
+			nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+			return
+		}
+		sum = &v
+	}
+	launch := orchestrator.Settings{UsePaneDefaults: req.UsePaneDefaults, ExtraArgs: req.ExtraArgs, Prompt: req.Prompt}
+	if err := launch.Validate(c.Folder()); err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+		return
+	}
+	// Both groups are valid: write the launch settings, then the summaries
+	// limits; if the second write fails, the first is put back.
+	prev := c.Settings()
+	err := c.SetSettings(launch)
+	if errors.Is(err, orchestrator.ErrInvalidSettings) {
+		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	if sum != nil {
+		if err := s.SummarySettings.Set(*sum); err != nil {
+			if rerr := c.SetSettings(prev); rerr != nil {
+				slog.Error("orchestrator settings: could not restore launch settings after a failed save", "err", rerr)
+			}
+			nethttp.Error(w, "settings not saved: "+err.Error(), nethttp.StatusInternalServerError)
+			return
+		}
+	}
+	writeJSON(w, s.orchestratorSettingsResponse(c))
 }
 
 // handleOrchestratorWS serves GET /ws/orchestrator: the channel a

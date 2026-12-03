@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,8 +70,6 @@ type Manager struct {
 	// index Upsert / Touch on exit. Nil-safe: the Manager falls back to
 	// plain claude invocations without any persistence.
 	sessions *sessions.Store
-	// reportBackDefault: see ManagerConfig.ReportBackDefault.
-	reportBackDefault bool
 	// paneEventCb, when set, is told of every agent hook event after the
 	// pane has recorded it. See OnPaneEvent.
 	paneEventCb atomic.Pointer[func(*Pane, events.Event)]
@@ -133,6 +132,12 @@ type Manager struct {
 	// hibernateAfter: idle time before a Claude pane is hibernated.
 	// Zero = feature off. Set once at construction.
 	hibernateAfter time.Duration
+	// memInfo reads total and available memory for the boot restore's
+	// memory guard. nil = readMemInfo. Tests inject a fake.
+	memInfo func() (total, avail uint64, err error)
+	// afterHibernateHook, tests only, runs between a pane's hibernation
+	// and the write that marks its session asleep.
+	afterHibernateHook func(*Pane)
 	// hibernateOff is the user's setting, inverted so the zero value
 	// means "on" for managers built without a settings file. Read via
 	// hibernateWindow, never directly.
@@ -140,6 +145,8 @@ type Manager struct {
 	// hibernateSettingsPath is where the setting is persisted; empty
 	// means it is not persisted.
 	hibernateSettingsPath string
+	// memSleep is the memory rule's state (memory_sleep.go).
+	memSleep memSleeper
 }
 
 // defaultRemoveProjectChildWaitTimeout is the upper bound on how long
@@ -220,9 +227,6 @@ type ManagerConfig struct {
 	// process is stopped (see hibernator.go). Zero disables hibernation
 	// and the lazy boot restore that goes with it.
 	HibernateAfter time.Duration
-	// ReportBackDefault is whether a chat reports to the orchestrator
-	// when it has no per-chat override.
-	ReportBackDefault bool
 	// HibernateSettingsPath is the file holding the user's on/off choice
 	// for hibernation. When set, hibernation is OFF unless that file says
 	// otherwise. When empty the choice is not persisted and hibernation
@@ -312,11 +316,10 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		mode:                   normaliseDaemonMode(cfg.Mode),
 		permittedProjectPrefix: cfg.PermittedProjectPrefix,
 		hibernateAfter:         cfg.HibernateAfter,
-		reportBackDefault:      cfg.ReportBackDefault,
 		hibernateSettingsPath:  cfg.HibernateSettingsPath,
 	}
 	if cfg.HibernateSettingsPath != "" {
-		m.hibernateOff.Store(!loadHibernationEnabled(cfg.HibernateSettingsPath))
+		m.loadHibernationSettings(cfg.HibernateSettingsPath)
 	}
 	for _, p := range cfg.Projects {
 		m.projects[p.ID] = p
@@ -666,6 +669,20 @@ func (m *Manager) RemoveProject(id string) error {
 		}
 	}
 	return nil
+}
+
+// HiddenProjectIDs are the internal projects (see IsHiddenProjectID), sorted.
+func (m *Manager) HiddenProjectIDs() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for id := range m.projects {
+		if IsHiddenProjectID(id) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // IsHiddenProjectID reports whether a project ID is reserved for internal
@@ -1258,7 +1275,6 @@ func (m *Manager) ProjectDetail(id string) (proto.ProjectDetail, bool) {
 				info.KeepAwake = e.KeepAwake
 			}
 		}
-		info.ReportBack = m.reportBackFor(info.Kind, id, entry)
 		// Claude panes: resolve the manual name against Claude's own
 		// session title. A /rename made after a manual rename supersedes
 		// it (issue #174); otherwise the manual name wins and AutoName
@@ -1436,6 +1452,9 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		return nil, errors.New("project not found")
 	}
 	m.mu.Unlock()
+	if kind != proto.PaneKindShell {
+		m.MakeRoom(NewChatMemoryNeed)
+	}
 
 	adapter, err := m.adapters.Lookup(kind)
 	if err != nil {
@@ -1748,6 +1767,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			resumeEntry.LastActiveAt = now
 			resumeEntry.LastPaneID = pane.ID
 			resumeEntry.WasLive = true
+			resumeEntry.Awake = awakeTrue()
 			resumeEntry.Launch = launchFromOptions(opts)
 			if err := m.sessions.Upsert(projectID, *resumeEntry); err != nil {
 				slog.Warn("sessions: upsert on resume failed", "err", err, "project", projectID, "session", shortSessionID(resumeEntry.SessionID))
@@ -1763,6 +1783,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 				LastActiveAt: now,
 				LastPaneID:   pane.ID,
 				WasLive:      true,
+				Awake:        awakeTrue(),
 				Launch:       launchFromOptions(opts),
 			}); err != nil {
 				slog.Warn("sessions: upsert on spawn failed", "err", err, "project", projectID, "session", shortSessionID(plan.NewSessionID))
@@ -2026,6 +2047,10 @@ type RestoreOrphansResult struct {
 	// instead of being spawned (lazy restore, when hibernation is on).
 	// They are not included in Restored.
 	Dormant int
+	// MemorySlept counts awake Claude sessions that came back sleeping
+	// because available memory was below the boot floor. Included in
+	// Dormant.
+	MemorySlept int
 }
 
 // isWithinProject reports whether cwd is the project root itself or a directory
@@ -2091,16 +2116,20 @@ func (m *Manager) RestoreOrphans(cols, rows int) RestoreOrphansResult {
 		refs = append(refs, projRef{id: id, cwd: p.Cwd, archived: p.Archived})
 	}
 	m.mu.RUnlock()
+	// One memory guard for the whole boot pass: once memory runs low,
+	// every later chat comes back sleeping.
+	guard := &restoreMemGuard{}
 	for _, ref := range refs {
 		if ref.archived {
 			continue
 		}
-		r := m.restoreProjectOrphans(ref.id, ref.cwd, cols, rows)
+		r := m.restoreProjectOrphansGuarded(ref.id, ref.cwd, cols, rows, guard)
 		total.Restored += r.Restored
 		total.Skipped += r.Skipped
 		total.Failed += r.Failed
 		total.ReadOnly += r.ReadOnly
 		total.Dormant += r.Dormant
+		total.MemorySlept += r.MemorySlept
 	}
 	return total
 }
@@ -2221,6 +2250,50 @@ func (m *Manager) RestoreProjectOrphans(projectID, projectCwd string, cols, rows
 // no longer matches — see RestoreProjectOrphans doc for the threat
 // model.
 func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows int) RestoreOrphansResult {
+	return m.restoreProjectOrphansGuarded(projectID, projectCwd, cols, rows, &restoreMemGuard{})
+}
+
+// restoreMemGuard budgets the Claude spawns of one restore pass. Memory
+// is read once, before the first spawn: a new Claude takes a while to
+// grow, so a reading after each spawn would not yet show it.
+type restoreMemGuard struct {
+	read   bool
+	budget int // chats that may still spawn; -1 = no limit (no reading)
+}
+
+// low reports whether the next Claude spawn should be skipped for lack of
+// memory, and otherwise takes one spawn from the budget.
+func (g *restoreMemGuard) low(m *Manager) bool {
+	if !g.read {
+		g.read = true
+		g.budget = m.restoreSpawnBudget()
+	}
+	switch {
+	case g.budget < 0:
+		return false
+	case g.budget == 0:
+		return true
+	default:
+		g.budget--
+		return false
+	}
+}
+
+// restoreAsleep decides whether a restored Claude row comes back sleeping:
+// rows marked awake are spawned, rows marked asleep are not, and rows from
+// before the flag existed follow the hibernation setting (as before the
+// flag). Non-Claude rows are always spawned.
+func (m *Manager) restoreAsleep(e sessions.Entry) bool {
+	if e.Kind != proto.PaneKindClaude {
+		return false
+	}
+	if e.Awake != nil {
+		return !*e.Awake
+	}
+	return m.hibernateWindow() > 0
+}
+
+func (m *Manager) restoreProjectOrphansGuarded(projectID, projectCwd string, cols, rows int, guard *restoreMemGuard) RestoreOrphansResult {
 	var result RestoreOrphansResult
 	if m.sessions == nil {
 		return result
@@ -2319,11 +2392,18 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 		// path has moved), fall back to a bare respawn rather than drop
 		// the session from auto-restore.
 		opts = withLaunch(opts, m.recordedLaunchFor(projectID, e.Kind, &e))
-		// Lazy restore: with hibernation on, a Claude session comes back
-		// as a sleeping pane and only gets a process when the user types
-		// into it. Spawning every previously-live session at boot is what
-		// used to exhaust a small station's memory.
-		dormant := e.Kind == proto.PaneKindClaude && m.hibernateWindow() > 0
+		// A Claude session that was awake comes back running; one that
+		// was sleeping comes back as a sleeping pane and only gets a
+		// process when the user types into it (see restoreAsleep).
+		// Spawning every previously-live session at boot is what used to
+		// exhaust a small station's memory, so a chat that would spawn
+		// also comes back sleeping once available memory is low. Entries
+		// are newest first, so the most recent chats win.
+		dormant := m.restoreAsleep(e)
+		memorySlept := false
+		if !dormant && e.Kind == proto.PaneKindClaude && guard.low(m) {
+			dormant, memorySlept = true, true
+		}
 		var (
 			pane *Pane
 			err  error
@@ -2405,6 +2485,9 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 		}
 		if dormant {
 			result.Dormant++
+			if memorySlept {
+				result.MemorySlept++
+			}
 			continue
 		}
 		result.Restored++
@@ -2566,66 +2649,6 @@ func (m *Manager) NotifyPaneEvent(p *Pane, e events.Event) {
 	if cb := m.paneEventCb.Load(); cb != nil && *cb != nil {
 		(*cb)(p, e)
 	}
-}
-
-// reportBackFor resolves the report-back flag: never for shell panes or
-// hidden projects, else the session's override, else the daemon default.
-func (m *Manager) reportBackFor(kind proto.PaneKind, projectID string, entry sessions.Entry) bool {
-	if (kind != proto.PaneKindClaude && kind != proto.PaneKindCodex) || IsHiddenProjectID(projectID) {
-		return false
-	}
-	if entry.ReportBack != nil {
-		return *entry.ReportBack
-	}
-	return m.reportBackDefault
-}
-
-// paneIdentity is the key a pane's session row is stored under: the
-// Claude session id, else the restore slot id.
-func paneIdentity(p *Pane) string {
-	info := p.Info()
-	if info.SessionID != "" {
-		return info.SessionID
-	}
-	return info.SlotID
-}
-
-// PaneReportBack reports whether the chat in this pane reports to the
-// orchestrator when a turn finishes, fails or needs the user.
-func (m *Manager) PaneReportBack(p *Pane) bool {
-	var entry sessions.Entry
-	if id := paneIdentity(p); id != "" && m.sessions != nil {
-		if e, ok, err := m.sessions.Get(p.ProjectID, id); err == nil && ok {
-			entry = e
-		}
-	}
-	return m.reportBackFor(p.Kind, p.ProjectID, entry)
-}
-
-// SetPaneReportBack stores the per-chat report-back override with the
-// pane's session, so it survives restarts and hibernation.
-func (m *Manager) SetPaneReportBack(paneID string, v bool) error {
-	p, ok := m.PaneByID(paneID)
-	if !ok {
-		return ErrPaneNotFound
-	}
-	if p.Kind != proto.PaneKindClaude && p.Kind != proto.PaneKindCodex {
-		return fmt.Errorf("report-back applies to claude and codex panes only, not %s", p.Kind)
-	}
-	if IsHiddenProjectID(p.ProjectID) {
-		return errors.New("the orchestrator's own pane does not report back")
-	}
-	if m.sessions == nil {
-		return errors.New("session persistence disabled")
-	}
-	id := paneIdentity(p)
-	if id == "" {
-		return errors.New("pane has no session to store the flag against")
-	}
-	if err := m.sessions.SetReportBack(p.ProjectID, id, &v); err != nil {
-		return fmt.Errorf("persist report_back: %w", err)
-	}
-	return nil
 }
 
 // EnsureHiddenProject registers an internal project that lives only in

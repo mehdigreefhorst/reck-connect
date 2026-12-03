@@ -51,7 +51,7 @@ Source: `daemon/internal/http/hookauth.go`, `router.go:authMiddleware`.
 
 The orchestrator pane is likewise never given `DAEMON_TOKEN`. Its tools endpoint, `POST /orchestrator/mcp`, is skipped by the bearer middleware and checks a token of its own: generated per daemon, stored in the orchestrator's folder, and passed to the pane as `RECK_ORCH_TOKEN`. That token is accepted on `/orchestrator/mcp` and nowhere else, and the daemon bearer is not accepted there.
 
-Everything else the feature adds (`/chats…`, `/orchestrator/open`, `/orchestrator/reset`, `/orchestrator/view/remove`, `/ws/orchestrator`, `/panes/:pane_id/report-back`) takes the normal bearer. See [orchestrator.md](./orchestrator.md).
+Everything else the feature adds (`/chats…`, `/orchestrator/open`, `/orchestrator/reset`, `/orchestrator/view/remove`, `/ws/orchestrator`) takes the normal bearer. See [orchestrator.md](./orchestrator.md).
 
 ## The local daemon
 

@@ -37,18 +37,17 @@ func TestTools_OrchestratorChatIsAddressable(t *testing.T) {
 	}
 
 	for name, call := range map[string]func() (string, error){
-		"close_chat":      func() (string, error) { return e.tools.CloseChat(ctx, self.ID) },
-		"resume_chat":     func() (string, error) { return e.tools.ResumeChat(ctx, self.ID) },
-		"place_chat":      func() (string, error) { return e.tools.PlaceChat(ctx, self.ID) },
-		"show_chat":       func() (string, error) { return e.tools.ShowChat(ctx, self.ID) },
-		"set_report_back": func() (string, error) { return e.tools.SetReportBack(ctx, self.ID, true) },
+		"close_chat":  func() (string, error) { return e.tools.CloseChat(ctx, self.ID) },
+		"resume_chat": func() (string, error) { return e.tools.ResumeChat(ctx, self.ID) },
+		"place_chat":  func() (string, error) { return e.tools.PlaceChat(ctx, self.ID) },
+		"show_chat":   func() (string, error) { return e.tools.ShowChat(ctx, self.ID) },
 	} {
 		if _, err := call(); err == nil {
 			t.Errorf("%s must refuse the orchestrator's own chat", name)
 		}
 	}
 	for _, c := range e.station.calls {
-		if strings.HasPrefix(c, "close") || strings.HasPrefix(c, "resume") || strings.HasPrefix(c, "report-back") {
+		if strings.HasPrefix(c, "close") || strings.HasPrefix(c, "resume") {
 			t.Errorf("nothing may reach the backend for a refused tool: %v", e.station.calls)
 		}
 	}

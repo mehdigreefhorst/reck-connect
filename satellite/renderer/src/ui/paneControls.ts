@@ -161,6 +161,35 @@ export function ensureKeepAwakeButton(
   });
 }
 
+export interface SummariesButtonOptions {
+  /** Inner SVG markup for the icon. */
+  icon: string;
+  onToggle(): void;
+}
+
+const SUMMARIES_TITLE = "Summaries — what this chat did, written by the chat itself";
+
+/** Ensure a single summaries toggle lives in `anchor`'s control stack.
+ *  Idempotent. Its click never reaches the pane beneath, so it cannot
+ *  resume an ended or sleeping chat. */
+export function ensureSummariesButton(
+  anchor: HTMLElement,
+  opts: SummariesButtonOptions,
+): HTMLButtonElement {
+  return ensureControlButton(anchor, {
+    kind: "summaries", icon: opts.icon, title: SUMMARIES_TITLE, pressed: false, onToggle: opts.onToggle,
+  });
+}
+
+/** Reflect the summaries panel's open state on `anchor`'s toggle. */
+export function setSummariesButtonActive(anchor: HTMLElement, open: boolean): void {
+  const btn = anchor.querySelector<HTMLButtonElement>(
+    ":scope > .pane-controls > .pane-controls-summaries",
+  );
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", open ? "true" : "false");
+}
+
 /** Reflect the keep-awake flag on `anchor`'s toggle (no-op if absent). */
 export function setKeepAwakeButtonActive(anchor: HTMLElement, active: boolean): void {
   const btn = anchor.querySelector<HTMLButtonElement>(
@@ -169,36 +198,4 @@ export function setKeepAwakeButtonActive(anchor: HTMLElement, active: boolean): 
   if (!btn) return;
   btn.setAttribute("aria-pressed", active ? "true" : "false");
   btn.title = active ? KEEP_AWAKE_TITLE_ON : KEEP_AWAKE_TITLE_OFF;
-}
-
-export interface ReportBackButtonOptions {
-  /** Inner SVG markup for the icon. */
-  icon: string;
-  onToggle(): void;
-}
-
-const REPORT_BACK_TITLE_ON =
-  "Report to orchestrator — on. The orchestrator hears when this chat finishes a turn, fails or needs you";
-const REPORT_BACK_TITLE_OFF =
-  "Report to orchestrator — off. This chat does not tell the orchestrator when it finishes";
-
-/** Ensure a single report-back toggle lives in `anchor`'s control stack.
- *  Idempotent. The pressed state is set via setReportBackButtonActive. */
-export function ensureReportBackButton(
-  anchor: HTMLElement,
-  opts: ReportBackButtonOptions,
-): HTMLButtonElement {
-  return ensureControlButton(anchor, {
-    kind: "report-back", icon: opts.icon, title: REPORT_BACK_TITLE_ON, pressed: true, onToggle: opts.onToggle,
-  });
-}
-
-/** Reflect the report-back flag on `anchor`'s toggle (no-op if absent). */
-export function setReportBackButtonActive(anchor: HTMLElement, active: boolean): void {
-  const btn = anchor.querySelector<HTMLButtonElement>(
-    ":scope > .pane-controls > .pane-controls-report-back",
-  );
-  if (!btn) return;
-  btn.setAttribute("aria-pressed", active ? "true" : "false");
-  btn.title = active ? REPORT_BACK_TITLE_ON : REPORT_BACK_TITLE_OFF;
 }

@@ -277,6 +277,16 @@ function createWindow() {
   // no UI. Doing the dialog at `close` time keeps the window alive on
   // cancel; on confirm we destroy it and let the existing `closed`
   // handler propagate the quit.
+  // Esc is also handed to the renderer from here, so leaving Settings with
+  // Esc does not depend on the key reaching the page's own listeners (in
+  // the installed app it did not). The renderer ignores it unless
+  // Settings is open.
+  mainWindow.webContents.on("before-input-event", (_e, input) => {
+    if (input.type === "keyDown" && input.key === "Escape" && !input.meta && !input.control && !input.alt) {
+      mainWindow?.webContents.send("key:escape");
+    }
+  });
+
   mainWindow.on("close", (e) => {
     if (quitConfirmed) return;
     e.preventDefault();

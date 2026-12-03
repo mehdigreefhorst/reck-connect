@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"io"
 	nethttp "net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -69,7 +71,7 @@ func TestOpenAndResetRoutes(t *testing.T) {
 	// The satellite attaches through the ordinary project detail route.
 	var detail proto.ProjectDetail
 	getJSON(t, srv.URL+"/projects/"+orchestrator.ProjectID, &detail)
-	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID || detail.Panes[0].ReportBack {
+	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID {
 		t.Errorf("hidden project detail: %+v", detail.Panes)
 	}
 	if code, _ := postJSONStatus(t, srv.URL+"/orchestrator/reset", ``); code != 200 {
@@ -239,7 +241,27 @@ func TestChatsSendOpenResumeRoutes(t *testing.T) {
 	if code := postAgentEvent(t, srv.URL, pane, "?kind=session_start&agent=claude-code", []byte(`{"project_id":"p1"}`)); code != 200 {
 		t.Fatalf("session_start: %d", code)
 	}
-	takeSubmits(t, pane)
+	// The stand-in agent shows it took the text, as Claude Code's
+	// UserPromptSubmit hook would; without it the send is "not submitted".
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		wasTyped := false
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			if _, typed := pane.UnsubmittedInputAt(); wasTyped && !typed {
+				pane.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
+				pane.RecordEvent(events.Event{Kind: events.KindStop, At: time.Now()})
+				wasTyped = false
+			} else {
+				wasTyped = typed
+			}
+		}
+	}()
 	code, body := postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"hello"}`)
 	if code != 200 || !strings.Contains(body, `"queued":false`) {
 		t.Fatalf("send: %d %s", code, body)
@@ -289,6 +311,200 @@ func TestChatsSendOpenResumeRoutes(t *testing.T) {
 	}
 	if code, _ := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"station|p1|s:33333333-3333-4333-8333-333333333333"}`); code != 404 {
 		t.Errorf("resuming an unknown chat: want 404, got %d", code)
+	}
+}
+
+func putJSONStatus(t *testing.T, url, body string) (int, string) {
+	t.Helper()
+	req, err := nethttp.NewRequest(nethttp.MethodPut, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func TestSettingsRoute_RoundTrip(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if !got.UsePaneDefaults || got.Prompt != "" || got.DefaultPrompt != orchestrator.DefaultPrompt() {
+		t.Fatalf("defaults: %+v", got)
+	}
+	if got.NotesPath != filepath.Join(s.Orchestrator.Folder(), "CLAUDE.md") {
+		t.Errorf("notes path = %q", got.NotesPath)
+	}
+
+	code, raw := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":false,"extra_args":["--chrome"],"prompt":"be brief"}`)
+	if code != 200 {
+		t.Fatalf("put: %d %s", code, raw)
+	}
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if got.UsePaneDefaults || len(got.ExtraArgs) != 1 || got.ExtraArgs[0] != "--chrome" || got.Prompt != "be brief" {
+		t.Fatalf("after put: %+v", got)
+	}
+
+	long, _ := json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: true, Prompt: strings.Repeat("a", 20_001)})
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(long)); code != 400 {
+		t.Errorf("a prompt over 20,000 characters: want 400, got %d", code)
+	}
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":false,"extra_args":["--add-dir","/etc"]}`); code != 400 {
+		t.Errorf("refused flags: want 400, got %d", code)
+	}
+	for _, bad := range []string{`["--settings","{\"permissions\":{\"deny\":[\"mcp__reck\"]}}"]`, `["--disallowedTools","mcp__reck"]`, `["-p"]`, `["--mcp-config","x.json"]`} {
+		if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":false,"extra_args":`+bad+`}`); code != 400 {
+			t.Errorf("%s: want 400, got %d", bad, code)
+		}
+	}
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", `nope`); code != 400 {
+		t.Errorf("bad json: want 400, got %d", code)
+	}
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if got.Prompt != "be brief" {
+		t.Errorf("a rejected put must change nothing: %+v", got)
+	}
+}
+
+func TestSettingsRoute_SummariesGroup(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	path := filepath.Join(t.TempDir(), "summaries-settings.json")
+	s.SummarySettings = summaries.NewSettingsStore(path)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	def := summaries.DefaultSettings()
+	if got.Summaries == nil || got.Summaries.MaxForks != def.MaxForks || got.Summaries.SummaryWords != 150 || !got.Summaries.Enabled {
+		t.Fatalf("summaries defaults: %+v", got.Summaries)
+	}
+	if r := got.SummariesRanges["max_forks"]; r.Min != 1 || r.Max != 8 {
+		t.Fatalf("ranges: %+v", got.SummariesRanges)
+	}
+
+	// Launch settings alone leave the summaries group as it is.
+	if code, raw := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":true}`); code != 200 {
+		t.Fatalf("put without summaries: %d %s", code, raw)
+	}
+	want := *got.Summaries
+	want.Enabled = false
+	want.ReportQuietSeconds = 120
+	want.RealFileEdit = false
+	body, _ := json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: true, Summaries: &want})
+	if code, raw := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(body)); code != 200 {
+		t.Fatalf("put: %d %s", code, raw)
+	}
+	if st := s.SummarySettings.Get(); st.Enabled || st.ReportQuietSeconds != 120 || st.RealFileEdit {
+		t.Fatalf("store after put: %+v", st)
+	}
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if *got.Summaries != want {
+		t.Fatalf("after put: %+v", got.Summaries)
+	}
+
+	// Out of range: 400, and neither group changes.
+	bad := want
+	bad.MaxForks = 50
+	body, _ = json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: false, ExtraArgs: []string{"--chrome"}, Summaries: &bad})
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(body)); code != 400 {
+		t.Fatalf("out of range: want 400, got %d", code)
+	}
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if *got.Summaries != want || !got.UsePaneDefaults {
+		t.Fatalf("a rejected put must change nothing: %+v", got)
+	}
+}
+
+// When the summaries file cannot be written, the launch settings written
+// just before are put back: a PUT changes both groups or neither.
+func TestSettingsRoute_AllOrNothing(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	ro := filepath.Join(t.TempDir(), "ro")
+	if err := os.MkdirAll(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	s.SummarySettings = summaries.NewSettingsStore(filepath.Join(ro, "summaries-settings.json"))
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	sum := summaries.DefaultSettings()
+	sum.MaxForks = 3
+	wire := proto.SummariesSettings(sum)
+	body, _ := json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: false, ExtraArgs: []string{"--chrome"}, Prompt: "new", Summaries: &wire})
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(body)); code != 500 {
+		t.Fatalf("unwritable summaries file: want 500, got %d", code)
+	}
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if !got.UsePaneDefaults || got.Prompt != "" || len(got.ExtraArgs) != 0 || got.Summaries.MaxForks != 2 {
+		t.Fatalf("a failed PUT changed settings: %+v", got)
+	}
+}
+
+func TestOpenRoute_AcceptsExtraArgsAndRestartKeepsSession(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", `{"cols":80,"rows":24,"extra_args":["--remote-control"]}`)
+	if code != 200 {
+		t.Fatalf("open with extras: %d %s", code, raw)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/orchestrator/open", `{"extra_args":"--x"}`); code != 400 {
+		t.Errorf("extra_args must be a list: want 400, got %d", code)
+	}
+	if code, raw := postJSONStatus(t, srv.URL+"/orchestrator/restart", ``); code != 200 {
+		t.Fatalf("restart: %d %s", code, raw)
+	}
+	if _, ok := s.Orchestrator.Pane(); ok {
+		t.Error("restart must close the pane")
+	}
+}
+
+func TestOpenRoute_BackoffIs503AndSettingsShowTheFailure(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	s.Orchestrator.SetStartTiming(2*time.Second, time.Hour)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	// Two starts that die at once put the orchestrator in back-off.
+	for i := 0; i < 2; i++ {
+		code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", `{}`)
+		if code != 200 {
+			t.Fatalf("open %d: %d %s", i, code, raw)
+		}
+		p, ok := s.Orchestrator.Pane()
+		if !ok {
+			t.Fatal("no pane")
+		}
+		p.Kill()
+		p.WaitForExit(2 * time.Second)
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) && s.Orchestrator.LastStartError() == "" {
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", `{}`); code != 503 {
+		t.Errorf("open in back-off: want 503, got %d %s", code, raw)
+	}
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if got.LastStartError == "" {
+		t.Error("settings must carry the start failure")
 	}
 }
 

@@ -201,7 +201,7 @@ Hidden-project guards, every one in the code at 3e715d8, and what happens to eac
 | --- | --- | --- |
 | Chat lister skips hidden projects | `chats/chats.go:159` | **Relaxed**: lists the orchestrator's chats; `Find` resolves them |
 | `findChat` refuses hidden chat ids | `orchestrator/tools.go:89` | **Relaxed** for `read_chat`, `send_message` and the inbox tools; `close_chat` and `resume_chat` still refuse (only the orchestrator's controller opens and closes its chats) |
-| `list_chats` drops hidden chats | `orchestrator/tools.go:316` | **Relaxed**, shown with the project name "Orchestrator" |
+| `list_chats` drops hidden chats | `orchestrator/tools.go:316` | **Relaxed**: its chats are listed ("Orchestrator / <chat>"); the project list does not change |
 | `search_chats` drops hidden hits | `orchestrator/tools.go:358` | **Relaxed** |
 | `GET /chats` (via the lister) | `http/chats.go` | **Relaxed**; the satellite's Orchestrate view leaves them out of its tab list, because the orchestrator already has its pinned tab |
 | Reserved ids for new projects | `pty/manager.go:456` | Kept |

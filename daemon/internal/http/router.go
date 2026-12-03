@@ -22,12 +22,13 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
-	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/dictation"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/httpx"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/usage"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/ws"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -80,7 +81,13 @@ func ApplyTimeouts(srv *nethttp.Server) {
 
 // Server is the composed HTTP + WS surface.
 type Server struct {
-	Manager   *pty.Manager
+	// Summaries is the chat summaries scheduler (and its store); nil
+	// disables the summaries routes.
+	Summaries *summaries.Scheduler
+	// SummarySettings holds the summaries and reports limits, edited
+	// through the orchestrator settings route; nil leaves them out.
+	SummarySettings *summaries.SettingsStore
+	Manager         *pty.Manager
 	// Machine names this daemon in chat ids: "station", or "local:<id>"
 	// for a satellite's local daemon. Empty means "station".
 	Machine string
@@ -88,9 +95,9 @@ type Server struct {
 	Reports *chats.ReportLog
 	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
 	Orchestrator *orchestrator.Controller
-	WS        *ws.Handler
-	StartedAt time.Time
-	Version   string
+	WS           *ws.Handler
+	StartedAt    time.Time
+	Version      string
 	// CodexAvailable mirrors whether the daemon resolved a codex binary at
 	// startup; surfaced on /health so the Satellite can gate the "Codex"
 	// new-pane button. Set from len(codexCmd) > 0 in main.
@@ -184,15 +191,19 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/chats/read", s.handleChatRead)
 	r.Get("/chats/search", s.handleChatSearch)
 	r.Get("/chats/reports", s.handleChatReports)
+	r.Get("/chats/summaries", s.handleChatSummaries)
+	r.Post("/chats/summaries/now", s.handleChatSummarizeNow)
 	r.Post("/chats/send", s.handleChatSend)
 	r.Post("/chats/open", s.handleChatOpen)
 	r.Post("/chats/resume", s.handleChatResume)
 	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
 	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
+	r.Post("/orchestrator/restart", s.handleOrchestratorRestart)
+	r.Get("/orchestrator/settings", s.handleOrchestratorSettingsGet)
+	r.Put("/orchestrator/settings", s.handleOrchestratorSettingsPut)
 	r.Post("/orchestrator/view/remove", s.handleOrchestratorViewRemove)
 	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
 	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
-	r.Post("/panes/{pane_id}/report-back", s.handlePaneReportBack)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the
@@ -931,23 +942,28 @@ func (s *Server) handlePaneWake(w nethttp.ResponseWriter, r *nethttp.Request) {
 	w.WriteHeader(nethttp.StatusNoContent)
 }
 
-// handleHibernationSettings reports whether idle Claude panes are
-// hibernated on this station.
+// handleHibernationSettings reports this daemon's hibernation setting:
+// on or off, the free-memory floor and the chat memory budget.
 func (s *Server) handleHibernationSettings(w nethttp.ResponseWriter, _ *nethttp.Request) {
 	writeJSON(w, s.Manager.HibernationSettings())
 }
 
-// handleSetHibernationSettings switches hibernation on or off. Only
-// `enabled` is read. 409 when the daemon runs with --hibernate-after=0.
+// handleSetHibernationSettings changes the fields present in the body
+// (`enabled`, `floor_percent` 10 to 60, `budget_mb` 0 or 512 to 65536).
+// 400 for an out-of-range value, with nothing applied; 409 when the
+// daemon was built without hibernation.
 func (s *Server) handleSetHibernationSettings(w nethttp.ResponseWriter, r *nethttp.Request) {
-	var req proto.HibernationSettings
+	var req proto.HibernationSettingsUpdate
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
 		return
 	}
-	got, err := s.Manager.SetHibernationEnabled(req.Enabled)
+	got, err := s.Manager.UpdateHibernationSettings(req)
 	if err != nil {
 		status := nethttp.StatusInternalServerError
-		if errors.Is(err, pty.ErrHibernationUnavailable) {
+		switch {
+		case errors.Is(err, pty.ErrInvalidHibernationLimits):
+			status = nethttp.StatusBadRequest
+		case errors.Is(err, pty.ErrHibernationUnavailable):
 			status = nethttp.StatusConflict
 		}
 		nethttp.Error(w, err.Error(), status)

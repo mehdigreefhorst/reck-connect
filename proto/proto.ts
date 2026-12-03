@@ -217,12 +217,6 @@ export interface Pane {
    * the latest value. Additive on the wire — old clients ignore it.
    */
   usage?: PaneUsage;
-  /**
-   * Whether this chat reports to the orchestrator when a turn finishes,
-   * fails or needs the user. Always false for shell panes. Absent from a
-   * daemon that predates the orchestrator.
-   */
-  report_back?: boolean;
 }
 
 /**
@@ -262,14 +256,30 @@ export interface KeepAwakeRequest {
 }
 
 /**
- * Body of GET and PUT /settings/hibernation. PUT reads only `enabled`.
- * `available` is false when the daemon runs with --hibernate-after=0, in
- * which case it cannot be switched on.
+ * Body of GET /settings/hibernation (and of the PUT response). While
+ * `enabled`, idle chats sleep (longest idle first) when available memory
+ * drops below `floor_percent` of the total, or when chats together use
+ * more than `budget_mb` (0 = no budget). `available` is false only for a
+ * daemon built without hibernation. `after_seconds` is the window in
+ * which a chat that never sleeps counts as recently active.
  */
 export interface HibernationSettings {
   enabled: boolean;
   available: boolean;
   after_seconds: number;
+  floor_percent: number;
+  budget_mb: number;
+}
+
+/**
+ * Body of PUT /settings/hibernation. Absent fields keep their value.
+ * `floor_percent` 10 to 60; `budget_mb` 0 (no budget) or 512 to 65536.
+ * One invalid field rejects the whole request (400).
+ */
+export interface HibernationSettingsUpdate {
+  enabled?: boolean;
+  floor_percent?: number;
+  budget_mb?: number;
 }
 
 export interface ProjectsListResponse {
@@ -523,9 +533,12 @@ export interface Chat {
   last_active_at: string;
   pane_id?: string;
   session_id?: string;
-  report_back?: boolean;
   /** The user opted this chat's pane out of idle hibernation. */
   keep_awake?: boolean;
+  /** The chat's newest summary (Claude chats only). */
+  latest_summary?: ChatSummary;
+  /** A summary of this chat is being written now. */
+  summarizing?: boolean;
 }
 
 /** Body of GET /chats. */
@@ -547,6 +560,8 @@ export interface ChatReadResponse {
   messages: ChatMessage[];
   /** Recent terminal output of a running pane, escape sequences removed. */
   terminal?: string;
+  /** The chat's newest summaries, newest first (at most 3). */
+  summaries?: ChatSummary[];
 }
 
 /** One chat matching a search. `snippet` is empty when only the name matched. */
@@ -554,6 +569,39 @@ export interface ChatSearchHit {
   chat: Chat;
   snippet: string;
   matched_name?: boolean;
+  /** "summary" when the snippet comes from one of the chat's summaries. */
+  source?: "summary";
+}
+
+/** One stored summary of a chat. Times are RFC 3339. */
+export interface ChatSummary {
+  at: string;
+  since?: string;
+  trigger: "report" | "settle" | "now";
+  outcome?: "finished" | "failed" | "";
+  /** "excerpt" when the summary failed and the last reply was kept. */
+  kind: "summary" | "excerpt";
+  text: string;
+}
+
+/** Body of GET /chats/summaries. */
+export interface ChatSummariesResponse {
+  summaries: ChatSummary[];
+  /** A summary of the chat is being written now. */
+  writing: boolean;
+}
+
+/** Body of POST /chats/summaries/now. */
+export interface ChatSummarizeNowRequest {
+  chat_id?: string;
+  /** Name the chat by its session or pane instead of chat_id. */
+  session_id?: string;
+  pane_id?: string;
+}
+
+/** Answer of POST /chats/summaries/now. */
+export interface ChatSummarizeNowResponse {
+  started: boolean;
 }
 
 /** Body of GET /chats/search. */
@@ -569,8 +617,14 @@ export interface ChatReport {
   project: string;
   chat_name: string;
   outcome: "finished" | "needs you" | "failed";
-  /** The chat's latest assistant text, cut short. */
-  last: string;
+  /**
+   * What the chat did: its own summary (summary_kind "summary"), its last
+   * reply for a short turn ("reply"), an excerpt of its last reply when
+   * the summary failed ("excerpt"), or, for "needs you", the pending tool
+   * or question.
+   */
+  summary: string;
+  summary_kind?: "summary" | "reply" | "excerpt" | "";
   /** RFC3339 */
   at: string;
 }
@@ -584,15 +638,58 @@ export interface ChatReportsResponse {
   reports: ChatReport[];
 }
 
-/** Body and echoed response of POST /panes/:pane_id/report-back. */
-export interface ReportBackRequest {
-  report_back: boolean;
-}
-
-/** Optional body of POST /orchestrator/open. */
+/**
+ * Optional body of POST /orchestrator/open. `extra_args` are the flags the
+ * app starts regular Claude panes with; the daemon uses them only when the
+ * orchestrator's settings say so, and only when it starts the pane.
+ */
 export interface OrchestratorOpenRequest {
   cols?: number;
   rows?: number;
+  extra_args?: string[];
+}
+
+/** Body of PUT /orchestrator/settings. An empty prompt means the built-in one. */
+export interface OrchestratorSettingsUpdate {
+  use_pane_defaults: boolean;
+  extra_args: string[];
+  prompt: string;
+  /** When present, replaces the summaries and reports group. */
+  summaries?: SummariesSettings;
+}
+
+/** Limits of chat summaries and reports; ranges in `summaries_ranges`. */
+export interface SummariesSettings {
+  enabled: boolean;
+  report_quiet_seconds: number;
+  settle_quiet_minutes: number;
+  settle_cap_minutes: number;
+  real_tool_calls: number;
+  real_file_edit: boolean;
+  real_reply_chars: number;
+  fork_timeout_seconds: number;
+  max_forks: number;
+  summary_words: number;
+}
+
+/** Accepted range of a numeric setting. */
+export interface SettingRange {
+  min: number;
+  max: number;
+}
+
+/**
+ * GET / PUT /orchestrator/settings response: the stored settings, the
+ * built-in prompt, and the notes file's path on the daemon's machine.
+ */
+export interface OrchestratorSettings extends OrchestratorSettingsUpdate {
+  default_prompt: string;
+  notes_path: string;
+  /** The orchestrator's last failed start (it exited right away); absent when fine. */
+  last_start_error?: string;
+  /** The summaries and reports group; absent when the daemon has none. */
+  summaries?: SummariesSettings;
+  summaries_ranges?: Record<string, SettingRange>;
 }
 
 /** The orchestrator pane; attach to it like any pane of `project_id`. */
@@ -694,7 +791,6 @@ export const ORCH_BRIDGE_OPS = [
   "pane.resume",
   "pane.close",
   "pane.input",
-  "pane.report_back",
   "project.unarchive",
 ] as const;
 export type OrchBridgeOp = (typeof ORCH_BRIDGE_OPS)[number];
@@ -718,11 +814,6 @@ export interface OrchChatsReadArgs {
 export interface OrchPaneCloseArgs {
   project_id: string;
   pane_id: string;
-}
-
-export interface OrchPaneReportBackArgs {
-  pane_id: string;
-  report_back: boolean;
 }
 
 export interface OrchProjectArgs {

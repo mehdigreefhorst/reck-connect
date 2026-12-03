@@ -186,6 +186,61 @@ func TestHibernatePane_ThenInputWakesWithResume(t *testing.T) {
 	}
 }
 
+func TestHibernate_MarksAsleep(t *testing.T) {
+	e := newHibEnv(t)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	sid, _ := pane.CurrentSession()
+	if err := e.mgr.HibernatePane(pane.ID); err != nil {
+		t.Fatalf("HibernatePane: %v", err)
+	}
+	entry, _, _ := e.store.Get("p1", sid)
+	if entry.Awake == nil || *entry.Awake {
+		t.Fatalf("Awake = %v, want false after hibernation", entry.Awake)
+	}
+}
+
+func TestWake_MarksAwake(t *testing.T) {
+	setWakeFlushTimeout(t, 200*time.Millisecond)
+	e := newHibEnv(t)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	sid, _ := pane.CurrentSession()
+	if err := e.mgr.HibernatePane(pane.ID); err != nil {
+		t.Fatalf("HibernatePane: %v", err)
+	}
+	if err := e.mgr.WakePane(pane.ID); err != nil {
+		t.Fatalf("WakePane: %v", err)
+	}
+	entry, _, _ := e.store.Get("p1", sid)
+	if entry.Awake == nil || !*entry.Awake {
+		t.Fatalf("Awake = %v, want true after a wake", entry.Awake)
+	}
+}
+
+// A wake that lands between the hibernation and its "asleep" write must
+// win: the late write may not turn an awake chat's row back to asleep.
+func TestHibernate_LateAsleepWriteLosesToAWake(t *testing.T) {
+	setWakeFlushTimeout(t, 200*time.Millisecond)
+	e := newHibEnv(t)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	sid, _ := pane.CurrentSession()
+	e.mgr.afterHibernateHook = func(p *Pane) {
+		e.mgr.afterHibernateHook = nil
+		if err := e.mgr.WakePane(p.ID); err != nil {
+			t.Errorf("WakePane: %v", err)
+		}
+	}
+	if err := e.mgr.HibernatePane(pane.ID); err != nil {
+		t.Fatalf("HibernatePane: %v", err)
+	}
+	if pane.IsHibernated() {
+		t.Fatal("the wake in the gap should have restarted the pane")
+	}
+	entry, _, _ := e.store.Get("p1", sid)
+	if entry.Awake == nil || !*entry.Awake {
+		t.Fatalf("Awake = %v, want true: the wake came after the hibernation", entry.Awake)
+	}
+}
+
 func TestDeliverInput_ChatterDoesNotWake(t *testing.T) {
 	e := newHibEnv(t)
 	pane, _ := e.claudePane(t, CreatePaneOptions{})

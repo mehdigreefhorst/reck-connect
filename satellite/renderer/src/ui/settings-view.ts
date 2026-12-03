@@ -40,8 +40,11 @@ import { probeDaemonSpeechProviders } from "../transcription/daemonSpeech";
 import type { DictationProviderStatus } from "@proto/proto";
 import { setDictationFabsVisible } from "../transcription/micOverlay";
 import { confirmDialog } from "./new-pane-dialog";
-import { mountHibernationSetting } from "./hibernation-setting";
+import { mountHibernationSettings } from "./hibernation-setting";
+import { mountOrchestratorSettings } from "./orchestrator-settings";
+import { formSnapshot, installSettingsClose } from "./settings-close";
 import { apiForHost } from "../api-for-host";
+import type { HostRef } from "../host";
 
 function escapeAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -119,6 +122,13 @@ export function sameHostPortAsLocal(
 export async function renderSettings(
   root: HTMLElement,
   onSaved: () => void,
+  opts: {
+    /**
+     * Leave without saving (Back, Esc, ⌘,). Absent on first launch, where
+     * there is nothing to go back to.
+     */
+    onClose?: () => void;
+  } = {},
 ) {
   const existing = await loadSettings();
   const savedStationEnabled = !!existing?.station?.enabled;
@@ -147,6 +157,7 @@ export async function renderSettings(
   root.innerHTML = `
     <div class="settings-shell">
       <div class="settings-card">
+        <div class="settings-back-slot"></div>
         <h2 class="brand-wordmark">Reck Connect <em>Satellite</em></h2>
         <div class="subtitle">by Reckon Labs</div>
         <div class="divider"></div>
@@ -276,6 +287,12 @@ export async function renderSettings(
         <div class="actions" style="margin-top:0.5rem;">
           <button id="s-reck-prompt-reset" class="secondary" type="button">Reset to defaults</button>
         </div>
+        <div class="divider" style="margin-top:1.5rem;"></div>
+        <h3>Orchestrator</h3>
+        <p style="margin-top:0.4rem;color:var(--text-secondary);font-size:0.85rem;">
+          The chat in the Orchestrate view that steers your other chats. These settings live on the daemon it runs on and have their own Save.
+        </p>
+        <div id="s-orch-slot"></div>
         <div class="divider" style="margin-top:1.5rem;"></div>
         <h3>File viewer allowed paths</h3>
         <p style="margin-top:0.4rem;color:var(--text-secondary);font-size:0.85rem;">
@@ -415,12 +432,47 @@ export async function renderSettings(
       syncSttFields();
     });
 
-  // Daemon-side setting, applied at once rather than on Save. It governs
-  // the primary host: the machine whose memory the panes use.
+  // Daemon-side setting, applied at once rather than on Save. Each daemon
+  // saves its own machine's memory, so there is one block per host: the
+  // station (when configured) and this Mac's local daemon.
   const hibernationSlot = root.querySelector("#s-hibernation-slot") as HTMLElement | null;
   if (hibernationSlot) {
-    const hibernationHost = existing ? primaryHost(existing) : "local";
-    mountHibernationSetting(hibernationSlot, () => apiForHost(hibernationHost), hibernationHost);
+    const hibernationHosts: HostRef[] =
+      existing && primaryHost(existing) === "station" ? ["station", "local"] : ["local"];
+    mountHibernationSettings(hibernationSlot, hibernationHosts, (host) => apiForHost(host));
+  }
+
+  // Orchestrator: also daemon-side, on the home daemon (the primary host).
+  const orchSlot = root.querySelector("#s-orch-slot") as HTMLElement | null;
+  if (orchSlot) {
+    const orchHost = existing ? primaryHost(existing) : "local";
+    mountOrchestratorSettings(orchSlot, {
+      getApi: () => apiForHost(orchHost),
+      hostLabel: orchHost,
+      openNotes: async (path) => {
+        const r = await window.reckAPI.files.openInViewer(path, { sourceHost: orchHost });
+        if (!r || r.ok !== true) throw new Error(r && "error" in r ? r.error : "the file viewer refused it");
+      },
+    });
+  }
+
+  // Fields that save on their own (daemon-side sections, chip inputs) are
+  // not "unsaved changes" of the main form.
+  const ownSave = ["#s-hibernation-slot", "#s-orch-slot", "#s-linkifier-input", "#s-dragdrop-input"];
+  const savedForm = formSnapshot(root, ownSave);
+  let disposeClose = (): void => {};
+  if (opts.onClose) {
+    disposeClose = installSettingsClose(root, {
+      onClose: opts.onClose,
+      isDirty: () => formSnapshot(root, ownSave) !== savedForm,
+      confirmDiscard: () =>
+        confirmDialog(document.body, {
+          title: "Discard your changes?",
+          body: "Settings you changed on this page are not saved yet.",
+          confirmLabel: "Discard",
+          cancelLabel: "Keep editing",
+        }),
+    });
   }
 
   const btn = root.querySelector("#s-save") as HTMLButtonElement;
@@ -551,6 +603,7 @@ export async function renderSettings(
       err.style.display = "block";
       return;
     }
+    disposeClose();
     onSaved();
   };
 }

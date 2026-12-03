@@ -52,7 +52,7 @@ type readArgs struct {
 
 type openArgs struct {
 	Project      string `json:"project" jsonschema:"the project id or name to open the chat in"`
-	Name         string `json:"name" jsonschema:"the chat's title, as /rename sets it: 2 to 5 words in kebab-case saying what the chat is for, such as fix-login-timeout"`
+	Name         string `json:"name" jsonschema:"the chat's title, as /rename sets it: 1 to 3 words in kebab-case saying what the chat is for, such as login-timeout"`
 	Machine      string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both: 'station' or the 'local:...' id; usually left out"`
 	FirstMessage string `json:"first_message,omitempty" jsonschema:"a message to send to the new chat once it is up"`
 }
@@ -60,11 +60,6 @@ type openArgs struct {
 type sendArgs struct {
 	Chat string `json:"chat" jsonschema:"the chat id"`
 	Text string `json:"text" jsonschema:"the message, exactly as it should be sent"`
-}
-
-type reportBackArgs struct {
-	Chat string `json:"chat" jsonschema:"the chat id"`
-	On   bool   `json:"on" jsonschema:"true to have the chat report back when a turn ends, false to stop"`
 }
 
 type projectArgs struct {
@@ -100,8 +95,6 @@ func newMCPServer(t *Tools) *mcp.Server {
 		func(ctx context.Context, a chatArg) (string, error) { return t.RemoveChat(ctx, a.Chat) })
 	addTool(s, "show_chat", "Put a chat in front of the user on their computer: it becomes the active tab in the Orchestrate view and the window comes to the front. Use this when the user asks to see or open a chat.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.ShowChat(ctx, a.Chat) })
-	addTool(s, "set_report_back", "Turn a chat's report-back on or off. With it on, you get a [reck report] line when that chat finishes a turn, fails, or needs the user.",
-		func(ctx context.Context, a reportBackArgs) (string, error) { return t.SetReportBack(ctx, a.Chat, a.On) })
 	addTool(s, "unarchive_project", "Restore an archived project. Only when the user asked for it.",
 		func(ctx context.Context, a projectArgs) (string, error) {
 			return t.UnarchiveProject(ctx, a.Machine, a.Project)

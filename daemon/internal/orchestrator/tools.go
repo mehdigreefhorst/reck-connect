@@ -30,7 +30,6 @@ type Backend interface {
 	ClosePane(ctx context.Context, projectID, paneID string) error
 	// Send types and submits text; queued means the chat was mid-turn.
 	Send(ctx context.Context, chatID, text string) (queued bool, err error)
-	SetReportBack(ctx context.Context, paneID string, on bool) error
 	UnarchiveProject(ctx context.Context, projectID string) error
 }
 
@@ -81,7 +80,7 @@ func (t *Tools) backendFor(machine string) (Backend, error) {
 func hidden(projectID string) bool { return strings.HasPrefix(projectID, "__") }
 
 // findChat resolves a chat id for a tool that manages the chat's tab
-// (close, resume, place, show, report-back). The orchestrator's own chats
+// (close, resume, place, show). The orchestrator's own chats
 // are refused: only its controller manages them.
 func (t *Tools) findChat(ctx context.Context, chatID string) (Backend, proto.Chat, error) {
 	if _, projectID, _, _, err := chats.ParseID(strings.TrimSpace(chatID)); err == nil && hidden(projectID) {
@@ -338,6 +337,9 @@ func (t *Tools) ListChats(ctx context.Context, project string, states []string) 
 			break
 		}
 		b.WriteString(t.chatLine(c) + "\n")
+		if c.LatestSummary != nil {
+			fmt.Fprintf(&b, "    latest summary (%s): %q\n", age(c.LatestSummary.At, time.Now()), clip(flatten(c.LatestSummary.Text), maxListSummaryRunes))
+		}
 	}
 	return strings.TrimRight(b.String(), "\n") + missingNote(missing), nil
 }
@@ -382,7 +384,11 @@ func (t *Tools) SearchChats(ctx context.Context, query string) (string, error) {
 	for _, h := range hits {
 		b.WriteString(t.chatLine(h.Chat))
 		if h.Snippet != "" {
-			fmt.Fprintf(&b, "\n    %q", h.Snippet)
+			from := ""
+			if h.Source == "summary" {
+				from = "in a summary: "
+			}
+			fmt.Fprintf(&b, "\n    %s%q", from, h.Snippet)
 		}
 		b.WriteString("\n")
 	}
@@ -427,6 +433,19 @@ func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (stri
 	}
 	var out strings.Builder
 	out.WriteString(t.chatLine(resp.Chat) + "\n")
+	for i, s := range resp.Summaries {
+		if i == 0 {
+			out.WriteString("\nSummaries, newest first (written by the chat itself):\n")
+		}
+		label := "summary"
+		if s.Kind == "excerpt" {
+			label = "excerpt of the last reply (no summary could be written)"
+		}
+		fmt.Fprintf(&out, "\n[%s, %s]\n%s\n", label, age(s.At, time.Now()), clip(s.Text, maxMessageRunes))
+	}
+	if len(resp.Summaries) > 0 {
+		out.WriteString("\nLatest messages:\n")
+	}
 	if len(resp.Messages) == 0 {
 		out.WriteString("(no messages to show)\n")
 	}
@@ -444,7 +463,7 @@ func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (stri
 func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessage string) (string, error) {
 	name = agent.CleanSessionName(name)
 	if name == "" {
-		return "", errors.New("give the chat a name: a few words in kebab-case saying what it is for, such as fix-login-timeout")
+		return "", errors.New("give the chat a name: 1 to 3 words in kebab-case saying what it is for, such as login-timeout")
 	}
 	found, err := t.findProjects(ctx, project)
 	if err != nil {
@@ -608,25 +627,6 @@ func (t *Tools) ShowChat(ctx context.Context, chatID string) (string, error) {
 	return fmt.Sprintf("%s / %s is now in front of the user.", c.ProjectName, c.Name), nil
 }
 
-// SetReportBack turns a chat's reports to the orchestrator on or off.
-func (t *Tools) SetReportBack(ctx context.Context, chatID string, on bool) (string, error) {
-	b, c, err := t.findChat(ctx, chatID)
-	if err != nil {
-		return "", err
-	}
-	if c.PaneID == "" {
-		return "", errors.New("that chat is closed; report-back is set on open chats")
-	}
-	if err := b.SetReportBack(ctx, c.PaneID, on); err != nil {
-		return "", t.peerErr(b, err)
-	}
-	state := "off"
-	if on {
-		state = "on"
-	}
-	return fmt.Sprintf("Report-back is %s for %s / %s.", state, c.ProjectName, c.Name), nil
-}
-
 // UnarchiveProject restores an archived project.
 func (t *Tools) UnarchiveProject(ctx context.Context, machine, project string) (string, error) {
 	found, err := t.findProjects(ctx, project)
@@ -648,3 +648,6 @@ func (t *Tools) UnarchiveProject(ctx context.Context, machine, project string) (
 	}
 	return "", fmt.Errorf("no project called %q; see list_projects", project)
 }
+
+// maxListSummaryRunes is how much of a chat's latest summary list_chats shows.
+const maxListSummaryRunes = 240
