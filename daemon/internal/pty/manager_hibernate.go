@@ -57,6 +57,9 @@ func (m *Manager) HibernatePane(paneID string) error {
 	if err := pane.HibernateIfIdle(hibernateKillTimeout); err != nil {
 		return err
 	}
+	if m.afterHibernateHook != nil {
+		m.afterHibernateHook(pane)
+	}
 	m.markAwake(pane, false)
 	m.recomputeAggregate(pane.ProjectID)
 	return nil
@@ -249,6 +252,9 @@ func (m *Manager) restartClaude(pane *Pane) error {
 	}
 
 	now := time.Now().UTC()
+	// Ordered with markAwake(false): see Pane.awakeMu.
+	pane.awakeMu.Lock()
+	defer pane.awakeMu.Unlock()
 	switch {
 	case plan.NewSessionID != "":
 		pane.setSession(plan.NewSessionID, plan.SessionName)
@@ -401,6 +407,9 @@ func (m *Manager) hibernatePaneIfQuietSince(paneID string, measured time.Time) e
 	if err := pane.HibernateIfQuietSince(hibernateKillTimeout, measured); err != nil {
 		return err
 	}
+	if m.afterHibernateHook != nil {
+		m.afterHibernateHook(pane)
+	}
 	m.markAwake(pane, false)
 	m.recomputeAggregate(pane.ProjectID)
 	return nil
@@ -414,8 +423,17 @@ func awakeTrue() *bool {
 
 // markAwake records on the pane's session row whether the pane is running
 // or hibernated, so a daemon restart brings it back the same way.
+//
+// Marking asleep is skipped when the pane is no longer hibernated: a wake
+// that started after the hibernation has written (or will write) awake,
+// and its write must not be overwritten. Both writes hold pane.awakeMu.
 func (m *Manager) markAwake(pane *Pane, awake bool) {
 	if m.sessions == nil {
+		return
+	}
+	pane.awakeMu.Lock()
+	defer pane.awakeMu.Unlock()
+	if !awake && !pane.IsHibernated() {
 		return
 	}
 	sid, _ := pane.CurrentSession()

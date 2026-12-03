@@ -47,7 +47,7 @@ func awakeFlag(t *testing.T, e *hibEnv, sid string) *bool {
 func TestRestore_AwakeRowsSpawnAndSleepingRowsStayDormant(t *testing.T) {
 	e := newHibEnv(t)
 	e.mgr.hibernateAfter = testHibernateAfter
-	e.mgr.memInfo = func() (uint64, uint64, error) { return 100, 90, nil }
+	e.mgr.memInfo = func() (uint64, uint64, error) { return 16 << 30, 12 << 30, nil }
 	now := time.Now().UTC()
 	awakeSID := seedClaudeRow(t, e, "awake", boolPtr(true), now)
 	asleepSID := seedClaudeRow(t, e, "asleep", boolPtr(false), now.Add(-time.Minute))
@@ -106,16 +106,18 @@ func TestShutdown_KeepsAwakeFlag(t *testing.T) {
 	}
 }
 
-func TestRestore_MemoryGuardSendsRestToSleep(t *testing.T) {
+// The reading does not drop while chats spawn (a new Claude takes a while
+// to grow), so the guard budgets from one reading taken at the start:
+// (available - 25% of total) / 400 MB chats may spawn.
+func TestRestore_MemoryGuardBudgetsFromOneReading(t *testing.T) {
 	e := newHibEnv(t)
 	e.mgr.hibernateAfter = testHibernateAfter
 	var calls atomic.Int32
+	const gib = uint64(1) << 30
 	e.mgr.memInfo = func() (uint64, uint64, error) {
-		// Plenty before the first spawn, then below the 25% floor.
-		if calls.Add(1) == 1 {
-			return 1000, 900, nil
-		}
-		return 1000, 200, nil
+		calls.Add(1)
+		// 16 GiB total, floor 4 GiB; 4.8 GiB available leaves room for two.
+		return 16 * gib, 4*gib + 820<<20, nil
 	}
 	now := time.Now().UTC()
 	newest := seedClaudeRow(t, e, "newest", boolPtr(true), now)
@@ -123,17 +125,33 @@ func TestRestore_MemoryGuardSendsRestToSleep(t *testing.T) {
 	oldest := seedClaudeRow(t, e, "oldest", boolPtr(true), now.Add(-2*time.Minute))
 
 	r := e.mgr.RestoreOrphans(0, 0)
-	if r.Restored != 1 || r.Dormant != 2 {
-		t.Fatalf("restore = %+v, want Restored=1 Dormant=2", r)
+	if r.Restored != 2 || r.Dormant != 1 || r.MemorySlept != 1 {
+		t.Fatalf("restore = %+v, want Restored=2 Dormant=1 MemorySlept=1", r)
 	}
-	e.waitStarts(t, 1)
-	if p := paneForSession(e.mgr, newest); p == nil || p.State() != proto.PaneStateRunning {
-		t.Fatal("the newest awake row should be the one spawned")
-	}
-	for _, sid := range []string{middle, oldest} {
-		if p := paneForSession(e.mgr, sid); p == nil || !p.IsHibernated() {
-			t.Fatalf("row %s should come back sleeping under memory pressure", sid)
+	e.waitStarts(t, 2)
+	for _, sid := range []string{newest, middle} {
+		if p := paneForSession(e.mgr, sid); p == nil || p.State() != proto.PaneStateRunning {
+			t.Fatalf("row %s (among the newest) should spawn", sid)
 		}
+	}
+	if p := paneForSession(e.mgr, oldest); p == nil || !p.IsHibernated() {
+		t.Fatal("the oldest awake row should come back sleeping")
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("memory read %d times, want once per boot pass", n)
+	}
+}
+
+func TestRestore_MemoryGuardBelowFloorSpawnsNone(t *testing.T) {
+	e := newHibEnv(t)
+	e.mgr.hibernateAfter = testHibernateAfter
+	e.mgr.memInfo = func() (uint64, uint64, error) { return 1000 << 20, 200 << 20, nil }
+	sid := seedClaudeRow(t, e, "awake", boolPtr(true), time.Now().UTC())
+	if r := e.mgr.RestoreOrphans(0, 0); r.Restored != 0 || r.MemorySlept != 1 {
+		t.Fatalf("restore = %+v, want nothing spawned", r)
+	}
+	if p := paneForSession(e.mgr, sid); p == nil || !p.IsHibernated() {
+		t.Fatal("below the floor the row should come back sleeping")
 	}
 }
 

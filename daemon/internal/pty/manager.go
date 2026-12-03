@@ -136,6 +136,9 @@ type Manager struct {
 	// memInfo reads total and available memory for the boot restore's
 	// memory guard. nil = readMemInfo. Tests inject a fake.
 	memInfo func() (total, avail uint64, err error)
+	// afterHibernateHook, tests only, runs between a pane's hibernation
+	// and the write that marks its session asleep.
+	afterHibernateHook func(*Pane)
 	// hibernateOff is the user's setting, inverted so the zero value
 	// means "on" for managers built without a settings file. Read via
 	// hibernateWindow, never directly.
@@ -2227,16 +2230,30 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 	return m.restoreProjectOrphansGuarded(projectID, projectCwd, cols, rows, &restoreMemGuard{})
 }
 
-// restoreMemGuard remembers, across one restore pass, that available
-// memory has dropped below the floor.
-type restoreMemGuard struct{ tripped bool }
+// restoreMemGuard budgets the Claude spawns of one restore pass. Memory
+// is read once, before the first spawn: a new Claude takes a while to
+// grow, so a reading after each spawn would not yet show it.
+type restoreMemGuard struct {
+	read   bool
+	budget int // chats that may still spawn; -1 = no limit (no reading)
+}
 
-// low reports whether the next spawn should be skipped for lack of memory.
+// low reports whether the next Claude spawn should be skipped for lack of
+// memory, and otherwise takes one spawn from the budget.
 func (g *restoreMemGuard) low(m *Manager) bool {
-	if !g.tripped && m.restoreMemoryLow() {
-		g.tripped = true
+	if !g.read {
+		g.read = true
+		g.budget = m.restoreSpawnBudget()
 	}
-	return g.tripped
+	switch {
+	case g.budget < 0:
+		return false
+	case g.budget == 0:
+		return true
+	default:
+		g.budget--
+		return false
+	}
 }
 
 // restoreAsleep decides whether a restored Claude row comes back sleeping:

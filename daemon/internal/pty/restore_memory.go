@@ -56,17 +56,26 @@ func parseProcMeminfo(raw []byte) (total, avail uint64, err error) {
 	return total, avail, nil
 }
 
-// restoreMemoryLow reports whether available memory is below the boot
-// floor. An unreadable reading counts as "not low": the guard is a safety
-// net, not a gate.
-func (m *Manager) restoreMemoryLow() bool {
+// restoreChatBytes is what one restored Claude chat is budgeted to use
+// once it has loaded its conversation (they settle at 300-500 MB).
+const restoreChatBytes = 400 << 20
+
+// restoreSpawnBudget is how many Claude chats the boot restore may spawn:
+// (available - floor% of total) / restoreChatBytes, at least 0. -1 means
+// no limit: an unreadable reading must not keep chats asleep, since the
+// guard is a safety net, not a gate.
+func (m *Manager) restoreSpawnBudget() int {
 	read := m.memInfo
 	if read == nil {
 		read = readMemInfo
 	}
 	total, avail, err := read()
 	if err != nil || total == 0 {
-		return false
+		return -1
 	}
-	return avail*100 < total*restoreMemFloorPercent
+	floor := total / 100 * restoreMemFloorPercent
+	if avail <= floor {
+		return 0
+	}
+	return int((avail - floor) / restoreChatBytes)
 }
