@@ -77,7 +77,8 @@ chat's previous summary, whichever trigger wrote it.
   quiet. If the work since the last summary is real work (below), a summary
   is written; it goes into the orchestrator's report and into the chat's
   summary history. If it is not, the report carries the reply as it is.
-  Not subject to the cap.
+  Not subject to the cap: a chat the orchestrator is working with is
+  summarised every time it settles, however often that is.
 - **Any chat settles.** The chat has been quiet for 10 minutes and has real
   work since its last summary. The summary goes into the history only. At
   most one per chat per 30 minutes. A "Summarise now" button in the panel
@@ -103,8 +104,10 @@ The 10-minute window keeps the fork well inside the 1-hour prompt cache.
 - "Needs you" on an orchestrator-started turn is reported at once, with the
   pending tool or question, and without a summary: the chat is blocked on
   the user.
-- The per-chat report-back toggle is removed (pending the owner's OK): with
-  reports limited to the orchestrator's own turns it has no job left.
+- The per-chat report-back toggle is removed (owner's decision): with
+  reports limited to the orchestrator's own turns it has no job left. Its
+  button, `PUT /panes/{id}/report-back`, `Pane.report_back`, the
+  `set_report_back` tool and the bridge's `pane.report_back` go.
 
 ### The fork
 
