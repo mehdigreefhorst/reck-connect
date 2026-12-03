@@ -107,6 +107,8 @@ export class SummariesPanel {
   /** The entries after the first are still on their way. */
   private loadingNext = false;
   private loaded = false;
+  /** The last load failed: the error shows, never a skeleton. */
+  private error: string | null = null;
 
   constructor(private readonly opts: SummariesPanelOptions) {}
 
@@ -155,6 +157,7 @@ export class SummariesPanel {
     this.md = null;
     this.root = this.list = this.status = null;
     this.entries = [];
+    this.error = null;
     this.loaded = false;
     this.loadingNext = false;
   }
@@ -217,6 +220,7 @@ export class SummariesPanel {
     try {
       const first = await this.opts.api.getChatSummaries(this.opts.chat, { limit: 1 });
       if (gen !== this.generation) return;
+      this.error = null;
       const latest = first.summaries[0];
       this.writing = first.writing;
       this.loaded = true;
@@ -243,8 +247,8 @@ export class SummariesPanel {
     } catch (e) {
       if (gen !== this.generation) return;
       this.loadingNext = false;
+      this.error = errorText(e);
       this.render();
-      this.showError(e);
     }
     this.schedulePoll();
   }
@@ -307,14 +311,21 @@ export class SummariesPanel {
 
   private showError(e: unknown): void {
     if (!this.status) return;
-    this.status.replaceChildren(el("div", "summaries-error", `Could not load summaries: ${(e as Error)?.message ?? e}`));
+    this.status.replaceChildren(el("div", "summaries-error", errorText(e)));
   }
 
   private render(): void {
     if (!this.list || !this.status) return;
     this.status.replaceChildren();
+    if (this.error) this.status.appendChild(el("div", "summaries-error", this.error));
     if (this.writing) this.status.appendChild(el("div", "summaries-writing", "Writing summary…"));
-    this.root?.classList.toggle("summaries-loading", !this.loaded);
+    // An error replaces the skeleton; cached entries stay under it.
+    const failedEmpty = this.error !== null && this.entries.length === 0;
+    this.root?.classList.toggle("summaries-loading", !this.loaded && !failedEmpty);
+    if (failedEmpty) {
+      this.list.replaceChildren();
+      return;
+    }
     if (!this.loaded) {
       this.list.replaceChildren(entrySkeleton(LOADING_SKELETON_ROWS));
       return;
@@ -334,6 +345,10 @@ export class SummariesPanel {
     if (this.loadingNext) this.list.appendChild(entrySkeleton(NEXT_SKELETON_ROWS));
     items.forEach(({ body }, i) => md.mount(body, md.render(this.entries[i].text)));
   }
+}
+
+function errorText(e: unknown): string {
+  return `Could not load summaries: ${(e as Error)?.message ?? e}`;
 }
 
 function renderEntry(s: ChatSummary): { item: HTMLElement; body: HTMLElement } {

@@ -54,7 +54,36 @@ func (s *Server) summaryTarget(w nethttp.ResponseWriter, chatID, sessionID, pane
 			return s.summaryChat(w, c.ID)
 		}
 	}
+	if c, ok := s.hiddenSummaryChat(sessionID, paneID); ok {
+		return c, true
+	}
 	nethttp.Error(w, "chat not found", nethttp.StatusNotFound)
+	return proto.Chat{}, false
+}
+
+// hiddenSummaryChat finds the orchestrator's own chat (a hidden project,
+// never in the chat list) by its session or pane: its summaries panel
+// works like any other.
+func (s *Server) hiddenSummaryChat(sessionID, paneID string) (proto.Chat, bool) {
+	if s.Manager == nil {
+		return proto.Chat{}, false
+	}
+	for _, id := range s.Manager.HiddenProjectIDs() {
+		for _, p := range s.Manager.PanesInProject(id) {
+			sid, _ := p.CurrentSession()
+			if p.Kind != proto.PaneKindClaude || sid == "" {
+				continue
+			}
+			if (sessionID != "" && sid == sessionID) || (sessionID == "" && p.ID == paneID) {
+				return proto.Chat{ProjectID: id, SessionID: sid, PaneID: p.ID, Kind: proto.PaneKindClaude}, true
+			}
+		}
+		if store := s.Manager.Sessions(); store != nil && sessionID != "" {
+			if e, found, err := store.Get(id, sessionID); err == nil && found && (e.Kind == "" || e.Kind == proto.PaneKindClaude) {
+				return proto.Chat{ProjectID: id, SessionID: sessionID, Kind: proto.PaneKindClaude}, true
+			}
+		}
+	}
 	return proto.Chat{}, false
 }
 

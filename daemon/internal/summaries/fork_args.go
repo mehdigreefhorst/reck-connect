@@ -20,6 +20,8 @@ var forkDrop = map[string]bool{
 	"--allowedTools":                       true,
 	"--allowed-tools":                      true,
 	"--settings":                           true,
+	// The orchestrator's MCP tools (its chat is summarised too).
+	"--mcp-config": true,
 	// The fork gets the chat's last model instead.
 	"--model": true,
 }
@@ -30,7 +32,6 @@ var forkKeepValue = map[string]bool{
 	"--append-system-prompt": true,
 	"--system-prompt":        true,
 	"--effort":               true,
-	"--mcp-config":           true,
 	"--setting-sources":      true,
 	"--disallowedTools":      true,
 	"--disallowed-tools":     true,

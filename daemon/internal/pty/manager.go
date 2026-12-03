@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -660,6 +661,20 @@ func (m *Manager) RemoveProject(id string) error {
 		}
 	}
 	return nil
+}
+
+// HiddenProjectIDs are the internal projects (see IsHiddenProjectID), sorted.
+func (m *Manager) HiddenProjectIDs() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []string
+	for id := range m.projects {
+		if IsHiddenProjectID(id) {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // IsHiddenProjectID reports whether a project ID is reserved for internal

@@ -45,6 +45,11 @@ func TestForkArgv(t *testing.T) {
 			[]string{"/bin/claude", "--chrome"},
 		},
 		{
+			"drops the orchestrator's MCP tools",
+			[]string{"/bin/claude", "--mcp-config", "/o/mcp.json", "--mcp-config=/o/x.json", "--chrome"},
+			[]string{"/bin/claude", "--chrome"},
+		},
+		{
 			"replaces the pane's own model",
 			[]string{"/bin/claude", "--model", "old-model", "--model=other"},
 			[]string{"/bin/claude"},

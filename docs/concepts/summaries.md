@@ -16,7 +16,7 @@ Every number below is a default. All of them, and an on/off switch for automatic
 
 **Real work** since the last summary is five or more tool calls, any file edit, or at least 2,000 characters of reply. Subagent work is not counted.
 
-Hidden projects (the orchestrator's own chat), Codex chats and shells are never summarised. At most two summaries are written at once.
+The orchestrator's own chat (a hidden project) is summarised like any Claude chat: settle, Summarise now and its summaries panel all work. Its turns are never reported (it would report to itself), and it stays out of the chat list, search and the orchestrator's tools. Codex chats and shells are never summarised. At most two summaries are written at once.
 
 ## Reports
 
@@ -37,7 +37,7 @@ The daemon forks the chat. It runs the pane's own launch command with `--resume 
 
 Safety:
 
-- The fork runs without `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--allowedTools`, the pane's `--settings`, `--remote-control`, or any `RECK_*` variable or the orchestrator token.
+- The fork runs without `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--allowedTools`, the pane's `--settings`, `--mcp-config` (the orchestrator's tools), `--remote-control`, or any `RECK_*` variable or the orchestrator token.
 - It always gets `--permission-mode default` and `--settings ~/.config/reck/summary-fork-settings.json`, whose `PreToolUse` hook (matcher `*`) exits 2 and so refuses every tool, whatever allow rules the user's or project's settings hold. Measured: neither costs cache.
 - It is killed on its first `tool_use`, and after 90 seconds.
 - Its answer is read from the end-of-turn reply that follows its own request line, not from the copy of the chat its transcript starts with.

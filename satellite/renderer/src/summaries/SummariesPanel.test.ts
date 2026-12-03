@@ -164,6 +164,48 @@ describe("SummariesPanel", () => {
     again.dispose();
   });
 
+  it("an error replaces the skeleton, and keeps cached entries", async () => {
+    const failing = {
+      getChatSummaries: vi.fn(async () => {
+        throw new Error("404 Not Found: chat not found");
+      }),
+      summarizeNow: vi.fn(async () => ({ started: true })),
+    };
+    const panel = new SummariesPanel({ anchor, chat: { pane: "p" }, api: failing, onClose: () => {} });
+    await panel.open();
+    expect(anchor.querySelector(".summaries-error")?.textContent).toContain("chat not found");
+    expect(anchor.querySelector(".skeleton")).toBeNull();
+    panel.dispose();
+
+    // The next 9 fail after the latest arrived: no skeleton rows left.
+    let n = 0;
+    const halfway = {
+      getChatSummaries: vi.fn(async () => {
+        if (n++ === 0) return { summaries: [entry(0)], writing: false };
+        throw new Error("network down");
+      }),
+      summarizeNow: vi.fn(async () => ({ started: true })),
+    };
+    const p2 = new SummariesPanel({ anchor, chat: "c1", api: halfway, onClose: () => {} });
+    await p2.open();
+    expect(anchor.querySelector(".summaries-error")).not.toBeNull();
+    expect(anchor.querySelector(".skeleton")).toBeNull();
+    expect(anchor.querySelectorAll(".summaries-entry")).toHaveLength(1);
+    p2.dispose();
+
+    // Cached entries stay under the error.
+    const ok = fakeApi([{ summaries: [entry(0)], writing: false }, { summaries: [entry(1)], writing: false }]);
+    const p3 = new SummariesPanel({ anchor, chat: "c1", cacheKey: "k", api: ok, onClose: () => {} });
+    await p3.open();
+    p3.close();
+    const p4 = new SummariesPanel({ anchor, chat: "c1", cacheKey: "k", api: failing, onClose: () => {} });
+    await p4.open();
+    expect(anchor.querySelector(".summaries-error")).not.toBeNull();
+    expect(anchor.querySelectorAll(".summaries-entry")).toHaveLength(2);
+    expect(anchor.querySelector(".skeleton")).toBeNull();
+    p4.dispose();
+  });
+
   it("keeps clicks, keys and scrolling in the panel away from a sleeping pane", async () => {
     const onWake = vi.fn();
     const view = createTranscriptView({ host: anchor, onClose: () => {}, sleeping: { onWake } });

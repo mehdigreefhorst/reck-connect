@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -109,4 +110,68 @@ func TestSummariseNow_ClosedChat(t *testing.T) {
 	}
 	sched.Wait()
 	checkForkedWithResume(t, run, sid)
+}
+
+// The orchestrator's chat lives in a hidden project: it is summarised
+// (open or closed), but never listed as a chat.
+func TestSummaries_OrchestratorChat(t *testing.T) {
+	e := newSendEnv(t)
+	const orch = "__reck_orchestrator__"
+	odir := filepath.Join(e.home, ".orchestrator")
+	if err := os.MkdirAll(odir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mgr.EnsureHiddenProject(orch, "Orchestrator", odir, ""); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.mgr.CreatePaneWith(orch, proto.PaneKindClaude, 80, 24, pty.CreatePaneOptions{
+		ExtraArgs: []string{"--dangerously-skip-permissions", "--mcp-config", filepath.Join(odir, "mcp.json")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTail(t, p, "UP")
+	sid, _ := p.CurrentSession()
+	tdir := filepath.Join(e.home, ".claude", "projects", sessions.EncodeCwd(odir))
+	_ = os.MkdirAll(tdir, 0o700)
+	if err := os.WriteFile(filepath.Join(tdir, sid+".jsonl"), []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var found *summaries.PaneView
+	for _, v := range chats.SummaryViews(e.mgr, "station") {
+		if v.SessionID == sid {
+			v := v
+			found = &v
+		}
+	}
+	if found == nil || !found.Hidden || found.ProjectID != orch || found.TranscriptPath == "" {
+		t.Fatalf("orchestrator view = %+v", found)
+	}
+	list, err := e.lister.List(chats.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range list {
+		if c.ProjectID == orch {
+			t.Fatalf("the orchestrator's chat is listed: %+v", c)
+		}
+	}
+
+	// Closed: summarised from its session row; the fork's argv drops the
+	// orchestrator's permissions and MCP tools.
+	if err := e.mgr.DeletePane(orch, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	v, ok := chats.ClosedSummaryView(e.mgr, "station")(orch, sid)
+	if !ok || !v.Hidden || v.TranscriptPath == "" {
+		t.Fatalf("closed orchestrator view = %+v %v", v, ok)
+	}
+	argv, _, err := e.mgr.ResumeArgv(orch, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork := strings.Join(summaries.ForkArgv(argv, sid, "new", "", "P"), " ")
+	if strings.Contains(fork, "--mcp-config") || strings.Contains(fork, "--dangerously-skip-permissions") {
+		t.Fatalf("fork argv keeps orchestrator powers: %s", fork)
+	}
 }

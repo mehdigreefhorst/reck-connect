@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	nethttp "net/http"
 	"net/url"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -203,5 +205,51 @@ func TestSummariesRoute_BySessionAndPane(t *testing.T) {
 	}
 	if code, _ := postJSONStatus(t, srv.URL+"/chats/summaries/now", `{"session_id":"nope"}`); code != nethttp.StatusNotFound {
 		t.Errorf("now unknown session: got %d", code)
+	}
+}
+
+// The orchestrator's chat (hidden project) is found by its session or
+// pane, and is still not in the chat list.
+func TestSummariesRoute_OrchestratorChat(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	const orch = "__reck_orchestrator__"
+	odir := t.TempDir()
+	if err := s.Manager.EnsureHiddenProject(orch, "Orchestrator", odir, ""); err != nil {
+		t.Fatal(err)
+	}
+	pane, err := s.Manager.CreatePane(orch, proto.PaneKindClaude, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Manager.DeletePane(orch, pane.ID) })
+	sid, _ := pane.CurrentSession()
+	home, _ := os.UserHomeDir()
+	tdir := filepath.Join(home, ".claude", "projects", sessions.EncodeCwd(odir))
+	_ = os.MkdirAll(tdir, 0o700)
+	if err := os.WriteFile(filepath.Join(tdir, sid+".jsonl"), []byte(`{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Summaries.Store.Append(orch, sid, summaries.Entry{At: time.Now(), Trigger: "settle", Kind: "summary", Text: "O1"}); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	for _, q := range []string{"session=" + sid, "pane=" + pane.ID} {
+		var page proto.ChatSummariesResponse
+		getJSON(t, srv.URL+"/chats/summaries?"+q, &page)
+		if len(page.Summaries) != 1 || page.Summaries[0].Text != "O1" {
+			t.Fatalf("%s: %+v", q, page)
+		}
+	}
+	code, body := postJSONStatus(t, srv.URL+"/chats/summaries/now", `{"pane_id":"`+pane.ID+`"}`)
+	if code == nethttp.StatusNotFound || code == nethttp.StatusBadRequest {
+		t.Fatalf("summarise the orchestrator now: %d %s", code, body)
+	}
+	var list proto.ChatsListResponse
+	getJSON(t, srv.URL+"/chats", &list)
+	for _, c := range list.Chats {
+		if c.ProjectID == orch {
+			t.Fatalf("orchestrator listed: %+v", c)
+		}
 	}
 }

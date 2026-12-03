@@ -37,7 +37,7 @@ const (
 )
 
 var (
-	// ErrNotSummarisable: hidden, Codex and shell chats get no summaries.
+	// ErrNotSummarisable: Codex and shell chats get no summaries.
 	ErrNotSummarisable = errors.New("only claude chats get summaries")
 	// ErrBusy: a summary is being written for the chat already, or the
 	// daemon is at its limit of forks.
@@ -68,8 +68,16 @@ type PaneView struct {
 
 func (v PaneView) key() string { return v.ProjectID + "\x00" + v.SessionID }
 
+// eligible: a Claude chat with a transcript can be summarised, the
+// orchestrator's own (Hidden) included.
 func (v PaneView) eligible() bool {
-	return v.Claude && !v.Hidden && v.SessionID != "" && v.TranscriptPath != ""
+	return v.Claude && v.SessionID != "" && v.TranscriptPath != ""
+}
+
+// reportable: only visible chats' turns are reported. The orchestrator's
+// own chat (Hidden) never is: it would report to itself.
+func (v PaneView) reportable() bool {
+	return v.eligible() && !v.Hidden
 }
 
 // Scheduler decides when a chat is summarised and which turns are
@@ -158,7 +166,7 @@ func (s *Scheduler) initLocked() {
 // "failed"). A turn the orchestrator started is reported once the chat
 // has been quiet for ReportQuiet; any other turn cancels a pending report.
 func (s *Scheduler) TurnEnded(v PaneView, outcome string) {
-	if !v.eligible() {
+	if !v.reportable() {
 		return
 	}
 	s.mu.Lock()
@@ -182,7 +190,7 @@ func (s *Scheduler) TurnEnded(v PaneView, outcome string) {
 // NeedsYou reports at once that a chat working on an orchestrator turn
 // is waiting on the user. detail is the pending tool or question.
 func (s *Scheduler) NeedsYou(v PaneView, detail string) {
-	if !v.eligible() || v.Origin != pty.OriginOrchestrator {
+	if !v.reportable() || v.Origin != pty.OriginOrchestrator {
 		return
 	}
 	s.report(v, "needs you", detail, "")
@@ -260,7 +268,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 	views := s.Panes()
 	byKey := make(map[string]PaneView, len(views))
 	for _, v := range views {
-		if v.eligible() {
+		if v.reportable() {
 			byKey[v.key()] = v
 		}
 	}

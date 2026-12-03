@@ -11,11 +11,12 @@ import (
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
-// SummaryViews lists every open chat as the summaries scheduler sees it.
-// Hidden projects (the orchestrator's own) are not listed.
+// SummaryViews lists every open chat as the summaries scheduler sees it,
+// the orchestrator's own (a hidden project, marked Hidden: summarised,
+// never reported) included.
 func SummaryViews(m *pty.Manager, machine string) []summaries.PaneView {
 	var out []summaries.PaneView
-	for _, proj := range m.Projects() {
+	for _, proj := range summaryProjects(m) {
 		detail, ok := m.ProjectDetail(proj.ID)
 		if !ok {
 			continue
@@ -31,8 +32,9 @@ func SummaryViews(m *pty.Manager, machine string) []summaries.PaneView {
 	return out
 }
 
-// SummaryViewFor is the scheduler's view of one pane; ok is false when
-// the pane's project is unknown or hidden.
+// SummaryViewFor is the scheduler's view of one pane, for its turn
+// events; ok is false when the pane's project is unknown or hidden (the
+// orchestrator's own turns are never reported).
 func SummaryViewFor(m *pty.Manager, machine string, p *pty.Pane) (summaries.PaneView, bool) {
 	if pty.IsHiddenProjectID(p.ProjectID) {
 		return summaries.PaneView{}, false
@@ -159,7 +161,7 @@ func ResumeArgvFor(m *pty.Manager) func(projectID, sessionID string) ([]string, 
 func ClosedSummaryView(m *pty.Manager, machine string) func(projectID, sessionID string) (summaries.PaneView, bool) {
 	return func(projectID, sessionID string) (summaries.PaneView, bool) {
 		store := m.Sessions()
-		if store == nil || sessionID == "" || pty.IsHiddenProjectID(projectID) {
+		if store == nil || sessionID == "" {
 			return summaries.PaneView{}, false
 		}
 		e, found, err := store.Get(projectID, sessionID)
@@ -167,7 +169,7 @@ func ClosedSummaryView(m *pty.Manager, machine string) func(projectID, sessionID
 			return summaries.PaneView{}, false
 		}
 		var proj proto.Project
-		for _, p := range m.Projects() {
+		for _, p := range summaryProjects(m) {
 			if p.ID == projectID {
 				proj = p
 			}
@@ -183,6 +185,7 @@ func ClosedSummaryView(m *pty.Manager, machine string) func(projectID, sessionID
 			SessionID:   sessionID,
 			Cwd:         e.Cwd,
 			Claude:      true,
+			Hidden:      pty.IsHiddenProjectID(projectID),
 			Env:         pty.ForkEnv(),
 		}
 		if path, ok := m.TranscriptPath(projectID, sessionID); ok {
@@ -193,4 +196,16 @@ func ClosedSummaryView(m *pty.Manager, machine string) func(projectID, sessionID
 		}
 		return v, true
 	}
+}
+
+// summaryProjects are the listed projects plus the hidden ones (the
+// orchestrator's), whose chats are summarised too.
+func summaryProjects(m *pty.Manager) []proto.Project {
+	out := m.Projects()
+	for _, id := range m.HiddenProjectIDs() {
+		if d, ok := m.ProjectDetail(id); ok {
+			out = append(out, proto.Project{ID: id, Name: d.Name, Cwd: d.Cwd})
+		}
+	}
+	return out
 }

@@ -451,13 +451,13 @@ func TestScheduler_AtMostTwoForks(t *testing.T) {
 	}
 }
 
-func TestScheduler_SkipsHiddenAndCodex(t *testing.T) {
+// Codex (not Claude) chats get no summaries and no reports. The
+// orchestrator's hidden chat: TestScheduler_OrchestratorChatIsSummarisedNeverReported.
+func TestScheduler_SkipsCodex(t *testing.T) {
 	e := newSchedEnv(t)
-	e.view("h", pty.OriginOrchestrator)
-	e.update("h", func(v *PaneView) { v.Hidden = true })
 	e.view("x", pty.OriginOrchestrator)
 	e.update("x", func(v *PaneView) { v.Claude = false })
-	for _, n := range []string{"h", "x"} {
+	for _, n := range []string{"x"} {
 		e.work(n, schedBase, true)
 		e.sched.TurnEnded(e.get(n), "finished")
 		e.sched.NeedsYou(e.get(n), "x")
@@ -490,5 +490,34 @@ func TestScheduler_SummariseNow(t *testing.T) {
 	}
 	if !strings.Contains(e.runner.calls[0].Cwd, e.dir) {
 		t.Fatalf("cwd = %q", e.runner.calls[0].Cwd)
+	}
+}
+
+// The orchestrator's own chat (a hidden project) is summarised like any
+// chat, by settle and on request, but its turns are never reported.
+func TestScheduler_OrchestratorChatIsSummarisedNeverReported(t *testing.T) {
+	e := newSchedEnv(t)
+	v := e.view("o", pty.OriginOrchestrator)
+	e.update("o", func(v *PaneView) { v.ProjectID, v.Hidden = "__reck_orchestrator__", true })
+	_ = v
+	e.work("o", schedBase, true)
+	e.reply("o", schedBase, strings.Repeat("Orchestrator answer. ", 10))
+	o := e.get("o")
+	e.sched.TurnEnded(o, "finished")
+	e.sched.NeedsYou(o, "Bash: ls")
+	e.tickAt(schedBase.Add(2 * time.Minute))
+	if n := len(e.reportList()); n != 0 {
+		t.Fatalf("reports about the orchestrator's own chat: %d", n)
+	}
+	e.tickAt(schedBase.Add(10*time.Minute + time.Second))
+	if latest, ok := e.store.Latest("__reck_orchestrator__", "o"); !ok || latest.Trigger != "settle" {
+		t.Fatalf("settle: stored = %+v %v", latest, ok)
+	}
+	if err := e.sched.SummariseNow(context.Background(), "__reck_orchestrator__", "o"); err != nil {
+		t.Fatalf("summarise now: %v", err)
+	}
+	e.sched.wait()
+	if len(e.reportList()) != 0 {
+		t.Fatal("still no report")
 	}
 }
