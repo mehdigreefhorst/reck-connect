@@ -712,6 +712,15 @@ describe("ApiClient", () => {
       expect(res.enabled).toBe(true);
     });
 
+    it("changes only the hibernation fields given", async () => {
+      const calls = capture({ enabled: true, available: true, after_seconds: 4500, floor_percent: 30, budget_mb: 0 });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).updateHibernationSettings({ floor_percent: 30 });
+      expect(calls[0].url).toBe("http://x:7315/settings/hibernation");
+      expect(calls[0].init?.method).toBe("PUT");
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ floor_percent: 30 });
+      expect(res.floor_percent).toBe(30);
+    });
+
     it("wakes a pane with a POST and no body", async () => {
       const calls = capture(null, 204);
       await new ApiClient({ baseUrl: "http://x:7315" }).wakePane("p 1", "p_1");

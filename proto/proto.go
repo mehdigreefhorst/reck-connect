@@ -292,7 +292,8 @@ type KeepAwakeRequest struct {
 	KeepAwake bool `json:"keep_awake"`
 }
 
-// HibernationSettings is the body of GET /settings/hibernation. While
+// HibernationSettings is the body of GET /settings/hibernation (and of
+// the PUT response). While
 // Enabled, idle chats sleep (longest idle first) when available memory
 // drops below FloorPercent of the total, or when chats together use
 // more than BudgetMB (0 = no budget). Available is false only for a
@@ -304,6 +305,16 @@ type HibernationSettings struct {
 	AfterSeconds int  `json:"after_seconds"`
 	FloorPercent int  `json:"floor_percent"`
 	BudgetMB     int  `json:"budget_mb"`
+}
+
+// HibernationSettingsUpdate is the body of PUT /settings/hibernation.
+// Absent fields keep their value. FloorPercent must be 10 to 60;
+// BudgetMB 0 (no budget) or 512 to 65536. One invalid field rejects the
+// whole request.
+type HibernationSettingsUpdate struct {
+	Enabled      *bool `json:"enabled,omitempty"`
+	FloorPercent *int  `json:"floor_percent,omitempty"`
+	BudgetMB     *int  `json:"budget_mb,omitempty"`
 }
 
 type ProjectsListResponse struct {

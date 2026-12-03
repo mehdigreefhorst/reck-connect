@@ -59,12 +59,12 @@ func TestHibernation_EnablePersistsAcrossRestart(t *testing.T) {
 	}
 }
 
-// --hibernate-after=0 is the operator's hard off switch: the setting
-// cannot turn it back on.
+// A manager built without hibernation (HibernateAfter 0) cannot have the
+// setting turned on.
 func TestHibernation_FlagZeroMakesItUnavailable(t *testing.T) {
 	m := newSettingManager(t, filepath.Join(t.TempDir(), "hibernation.json"), 0)
 	if _, err := m.SetHibernationEnabled(true); err == nil {
-		t.Fatal("enabling must fail when the daemon runs with --hibernate-after=0")
+		t.Fatal("enabling must fail on a manager built without hibernation")
 	}
 	if got := m.HibernationSettings(); got.Enabled || got.Available {
 		t.Fatalf("settings = %+v, want disabled and unavailable", got)

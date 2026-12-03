@@ -3,6 +3,7 @@ package pty
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,6 +18,18 @@ var ErrHibernationUnavailable = errors.New("hibernation is unavailable on this d
 
 // hibernationFile is the persisted setting. Zero limits mean the
 // defaults (floor DefaultFloorPercent, no budget).
+// Limits accepted for the memory rule.
+const (
+	MinFloorPercent = 10
+	MaxFloorPercent = 60
+	MinBudgetMB     = 512
+	MaxBudgetMB     = 65536
+)
+
+// ErrInvalidHibernationLimits is returned for a floor or budget outside
+// the accepted range.
+var ErrInvalidHibernationLimits = errors.New("invalid hibernation limits")
+
 type hibernationFile struct {
 	Enabled      bool `json:"enabled"`
 	FloorPercent int  `json:"floor_percent,omitempty"`
@@ -110,5 +123,49 @@ func (m *Manager) SetHibernationEnabled(enabled bool) (proto.HibernationSettings
 	}
 	m.hibernateOff.Store(!enabled)
 	slog.Info("hibernation setting changed", "enabled", enabled)
+	return m.HibernationSettings(), nil
+}
+
+// ValidateHibernationUpdate checks the limits in u without applying
+// anything.
+func ValidateHibernationUpdate(u proto.HibernationSettingsUpdate) error {
+	if f := u.FloorPercent; f != nil && (*f < MinFloorPercent || *f > MaxFloorPercent) {
+		return fmt.Errorf("%w: floor_percent must be %d to %d", ErrInvalidHibernationLimits, MinFloorPercent, MaxFloorPercent)
+	}
+	if b := u.BudgetMB; b != nil && *b != 0 && (*b < MinBudgetMB || *b > MaxBudgetMB) {
+		return fmt.Errorf("%w: budget_mb must be 0 or %d to %d", ErrInvalidHibernationLimits, MinBudgetMB, MaxBudgetMB)
+	}
+	return nil
+}
+
+// UpdateHibernationSettings applies the fields set in u, all or none,
+// and persists the result. New limits take effect at the next memory
+// check.
+func (m *Manager) UpdateHibernationSettings(u proto.HibernationSettingsUpdate) (proto.HibernationSettings, error) {
+	if err := ValidateHibernationUpdate(u); err != nil {
+		return m.HibernationSettings(), err
+	}
+	if u.Enabled != nil && *u.Enabled && m.hibernateAfter <= 0 {
+		return m.HibernationSettings(), ErrHibernationUnavailable
+	}
+	f := m.currentHibernationFile()
+	if u.Enabled != nil {
+		f.Enabled = *u.Enabled
+	}
+	if u.FloorPercent != nil {
+		f.FloorPercent = *u.FloorPercent
+	}
+	if u.BudgetMB != nil {
+		f.BudgetMB = *u.BudgetMB
+	}
+	if m.hibernateSettingsPath != "" {
+		if err := saveHibernationFile(m.hibernateSettingsPath, f); err != nil {
+			return m.HibernationSettings(), err
+		}
+	}
+	m.hibernateOff.Store(!f.Enabled)
+	m.memSleep.floorPct.Store(int64(f.FloorPercent))
+	m.memSleep.budgetMB.Store(int64(f.BudgetMB))
+	slog.Info("hibernation setting changed", "enabled", f.Enabled, "floor_percent", m.memFloorPercent(), "budget_mb", f.BudgetMB)
 	return m.HibernationSettings(), nil
 }
