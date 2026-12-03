@@ -71,6 +71,13 @@ export interface OrchDeps {
  */
 const MISSED_POLLS_BEFORE_DROP = 3;
 
+/**
+ * The least time between two starts the view asks for on its own when
+ * the orchestrator went away, so one that dies at start is not started
+ * again every second.
+ */
+const REOPEN_MIN_MS = 10_000;
+
 /** How long a Show waits for its chat to turn up in the lists. */
 const SHOW_WAIT_MS = 20_000;
 
@@ -93,6 +100,7 @@ export class OrchestrateController {
   private showSeq = 0;
   private pendingShow: { chatId: string; until: number } | null = null;
   private settings: OrchSettings;
+  private lastAutoReopen = -Infinity;
 
   constructor(private readonly deps: OrchDeps) {
     this.settings = { ...deps.initial };
@@ -212,10 +220,17 @@ export class OrchestrateController {
     }
     if (this.opened) {
       if (v.pane_id) this.paneId = v.pane_id;
-      else if (!this.opening) void this.open(); // the orchestrator went away: start it again
+      else if (!this.opening) this.reopen(); // the orchestrator went away: start it again
       this.render();
     }
     if (stoplightChanged || first) this.emit();
+  }
+
+  private reopen(): void {
+    const now = this.now();
+    if (now - this.lastAutoReopen < REOPEN_MIN_MS) return;
+    this.lastAutoReopen = now;
+    this.open().catch((e) => console.warn("[orchestrate] could not start the orchestrator again", e));
   }
 
   private async show(chatId: string): Promise<void> {

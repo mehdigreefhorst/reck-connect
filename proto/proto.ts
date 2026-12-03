@@ -614,6 +614,8 @@ export interface OrchestratorSettingsUpdate {
 export interface OrchestratorSettings extends OrchestratorSettingsUpdate {
   default_prompt: string;
   notes_path: string;
+  /** The orchestrator's last failed start (it exited right away); absent when fine. */
+  last_start_error?: string;
 }
 
 /** The orchestrator pane; attach to it like any pane of `project_id`. */

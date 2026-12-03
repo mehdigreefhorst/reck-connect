@@ -39,7 +39,7 @@ const TEMPLATE = `
     Launch like my other Claude chats
   </label>
   <p class="orch-settings-hint">
-    Starts the orchestrator with the Claude launch flags this app gives new chats (for example <code>--remote-control</code>, so it shows in the Claude app). Its own permission bypass, tools and token are always added.
+    Starts the orchestrator with the Claude launch flags this app gives new chats (for example <code>--remote-control</code>, so it shows in the Claude app). Its own permission bypass, tools and token are always added; of your flags it takes only <code>--remote-control</code>, <code>--chrome</code>, <code>--verbose</code>, <code>--enable-auto-mode</code>, <code>--model</code>, <code>--effort</code>, <code>--betas</code> and <code>--add-dir</code>.
   </p>
   <div class="orch-settings-flags" hidden>
     <label for="s-orch-flags">Orchestrator flags</label>
@@ -105,7 +105,9 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
     .then((s) => {
       show(s);
       setEnabled(true);
-      status.textContent = `On the ${deps.hostLabel} daemon. Changes apply the next time the orchestrator starts.`;
+      status.textContent = s.last_start_error
+        ? s.last_start_error
+        : `On the ${deps.hostLabel} daemon. Changes apply the next time the orchestrator starts.`;
     })
     .catch((e) => {
       console.warn("[orchestrator-settings] load failed", e);
@@ -126,44 +128,68 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
       });
   });
 
-  saveBtn.addEventListener("click", () => {
-    let extraArgs: string[];
+  /** The form as a settings body, or an error message for the flags. */
+  const formBody = (): OrchestratorSettingsUpdate | string => {
     try {
-      extraArgs = tokenizeClaudeArgs(flags.value);
+      return { use_pane_defaults: box.checked, extra_args: tokenizeClaudeArgs(flags.value), prompt: prompt.value };
     } catch (e) {
-      status.textContent = `Orchestrator flags: ${(e as Error).message}.`;
-      return;
+      return `Orchestrator flags: ${(e as Error).message}.`;
     }
-    const body: OrchestratorSettingsUpdate = {
-      use_pane_defaults: box.checked,
-      extra_args: extraArgs,
-      prompt: prompt.value,
-    };
+  };
+
+  const isDirty = (body: OrchestratorSettingsUpdate): boolean => {
+    if (!current) return false;
+    const savedPrompt = current.prompt || current.default_prompt;
+    return (
+      body.use_pane_defaults !== current.use_pane_defaults ||
+      body.prompt !== savedPrompt ||
+      formatClaudeArgs(body.extra_args) !== formatClaudeArgs(current.extra_args ?? [])
+    );
+  };
+
+  /** Save the form; true when saved. Reports failures in the status line. */
+  const save = async (): Promise<boolean> => {
+    const body = formBody();
+    if (typeof body === "string") {
+      status.textContent = body;
+      return false;
+    }
+    try {
+      show(await api.setOrchestratorSettings(body));
+      return true;
+    } catch (e) {
+      console.error("[orchestrator-settings] save failed", e);
+      status.textContent = `Not saved: ${(e as Error).message}`;
+      return false;
+    }
+  };
+
+  saveBtn.addEventListener("click", () => {
     setEnabled(false);
-    void api
-      .setOrchestratorSettings(body)
-      .then((s) => {
-        show(s);
-        status.textContent = "Saved. Restart the orchestrator to apply.";
-      })
-      .catch((e) => {
-        console.error("[orchestrator-settings] save failed", e);
-        status.textContent = `Not saved: ${(e as Error).message}`;
+    void save()
+      .then((ok) => {
+        if (ok) status.textContent = "Saved. Restart the orchestrator to apply.";
       })
       .finally(() => setEnabled(true));
   });
 
+  // Restart applies what is on screen: unsaved edits are saved first, and
+  // a failed save means no restart.
   restartBtn.addEventListener("click", () => {
     setEnabled(false);
-    void api
-      .restartOrchestrator()
-      .then(() => {
-        status.textContent =
-          "Orchestrator restarted. It continues the same conversation with the saved settings when the Orchestrate view opens.";
-      })
-      .catch((e) => {
-        console.error("[orchestrator-settings] restart failed", e);
-        status.textContent = "Could not restart the orchestrator. Try again.";
+    const body = formBody();
+    const needsSave = typeof body === "string" || isDirty(body);
+    void (needsSave ? save() : Promise.resolve(true))
+      .then(async (ok) => {
+        if (!ok) return;
+        try {
+          await api.restartOrchestrator();
+          status.textContent =
+            "Orchestrator restarted. It continues the same conversation with the saved settings when the Orchestrate view opens.";
+        } catch (e) {
+          console.error("[orchestrator-settings] restart failed", e);
+          status.textContent = "Could not restart the orchestrator. Try again.";
+        }
       })
       .finally(() => setEnabled(true));
   });

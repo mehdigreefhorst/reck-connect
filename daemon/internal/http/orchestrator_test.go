@@ -343,6 +343,11 @@ func TestSettingsRoute_RoundTrip(t *testing.T) {
 	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":false,"extra_args":["--add-dir","/etc"]}`); code != 400 {
 		t.Errorf("refused flags: want 400, got %d", code)
 	}
+	for _, bad := range []string{`["--settings","{\"permissions\":{\"deny\":[\"mcp__reck\"]}}"]`, `["--disallowedTools","mcp__reck"]`, `["-p"]`, `["--mcp-config","x.json"]`} {
+		if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":false,"extra_args":`+bad+`}`); code != 400 {
+			t.Errorf("%s: want 400, got %d", bad, code)
+		}
+	}
 	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", `nope`); code != 400 {
 		t.Errorf("bad json: want 400, got %d", code)
 	}
@@ -369,5 +374,39 @@ func TestOpenRoute_AcceptsExtraArgsAndRestartKeepsSession(t *testing.T) {
 	}
 	if _, ok := s.Orchestrator.Pane(); ok {
 		t.Error("restart must close the pane")
+	}
+}
+
+func TestOpenRoute_BackoffIs503AndSettingsShowTheFailure(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	s.Orchestrator.SetStartTiming(2*time.Second, time.Hour)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	// Two starts that die at once put the orchestrator in back-off.
+	for i := 0; i < 2; i++ {
+		code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", `{}`)
+		if code != 200 {
+			t.Fatalf("open %d: %d %s", i, code, raw)
+		}
+		p, ok := s.Orchestrator.Pane()
+		if !ok {
+			t.Fatal("no pane")
+		}
+		p.Kill()
+		p.WaitForExit(2 * time.Second)
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) && s.Orchestrator.LastStartError() == "" {
+			time.Sleep(10 * time.Millisecond)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", `{}`); code != 503 {
+		t.Errorf("open in back-off: want 503, got %d %s", code, raw)
+	}
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if got.LastStartError == "" {
+		t.Error("settings must carry the start failure")
 	}
 }

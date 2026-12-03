@@ -54,7 +54,9 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	starts := filepath.Join(home, "starts")
-	script := `printf 'ARGS:%s\n' "$*"; printf 'ENV:%s|%s\n' "$RECK_ORCH_TOKEN" "${DAEMON_TOKEN-unset}"; echo x >> '` + starts + `'; exec cat`
+	// A start whose argv holds BADMODEL exits at once, like Claude given a
+	// flag value it refuses.
+	script := `case "$*" in *BADMODEL*) echo x >> '` + starts + `'; exit 1;; esac; printf 'ARGS:%s\n' "$*"; printf 'ENV:%s|%s\n' "$RECK_ORCH_TOKEN" "${DAEMON_TOKEN-unset}"; echo x >> '` + starts + `'; exec cat`
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
 		Projects:   []config.Project{{ID: "p1", Name: "P1", Cwd: proj, Shell: []string{"/bin/sh"}}},
 		ClaudeCmd:  []string{"/bin/sh", "-c", script, "--"},

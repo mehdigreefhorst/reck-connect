@@ -55,6 +55,7 @@ type Controller struct {
 
 	settingsMu sync.Mutex
 	settings   Settings
+	starts     *startGuard
 }
 
 // New registers the hidden project and loads the credential. It starts no
@@ -91,7 +92,7 @@ func New(cfg Config) (*Controller, error) {
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: view state: %w", err)
 	}
-	c := &Controller{cfg: cfg, folder: folder, token: token, view: view, settings: settings}
+	c := &Controller{cfg: cfg, folder: folder, token: token, view: view, settings: settings, starts: newStartGuard()}
 	c.peers = NewPeers(c.Snapshot)
 	view.OnChange(c.peers.Broadcast)
 	c.tools = &Tools{
@@ -236,38 +237,49 @@ func (c *Controller) SetSettings(s Settings) error {
 	}
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
+	// The prompt is applied first and put back if the save fails, so the
+	// stored and the applied settings never differ.
+	if err := c.cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", c.folder, s.EffectivePrompt()); err != nil {
+		return fmt.Errorf("orchestrator: apply prompt: %w", err)
+	}
 	if err := SaveSettings(c.folder, s); err != nil {
+		if rerr := c.cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", c.folder, c.settings.EffectivePrompt()); rerr != nil {
+			slog.Error("orchestrator: put back prompt after failed save", "err", rerr)
+		}
 		return fmt.Errorf("orchestrator: save settings: %w", err)
 	}
 	c.settings = s
-	return c.cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", c.folder, s.EffectivePrompt())
+	c.starts.clear()
+	return nil
 }
 
 // ErrInvalidSettings marks settings refused by SetSettings.
 var ErrInvalidSettings = errors.New("invalid orchestrator settings")
 
 // launchOptions builds the pane's flags and environment. The fixed flags
-// and the token come first and always; the user's flags (the app's extras
-// for regular Claude panes, or the orchestrator's own) follow, without
-// the flags the orchestrator never takes. User flags the pane launcher
-// would refuse are left out rather than leave the user with no
-// orchestrator.
-func (c *Controller) launchOptions(appExtras []string) pty.CreatePaneOptions {
-	s := c.Settings()
-	user := appExtras
-	if !s.UsePaneDefaults {
-		user = s.ExtraArgs
-	}
-	user = userLaunchArgs(user)
-	if err := pty.ValidateClaudeExtraArgs(user, c.folder); err != nil {
-		slog.Warn("orchestrator: launch flags refused, starting without them", "err", err)
-		user = nil
+// and the token come first and always. The user's flags (the app's extras
+// for regular Claude panes, or the orchestrator's own) follow when
+// useUserFlags is set, limited to the ones the orchestrator takes; each
+// other token is left out on its own. It also returns the user flags used.
+func (c *Controller) launchOptions(appExtras []string, useUserFlags bool) (pty.CreatePaneOptions, []string) {
+	var user []string
+	if useUserFlags {
+		s := c.Settings()
+		raw := appExtras
+		if !s.UsePaneDefaults {
+			raw = s.ExtraArgs
+		}
+		var dropped []string
+		user, dropped = userLaunchArgs(raw, c.folder)
+		if len(dropped) > 0 {
+			slog.Warn("orchestrator: launch flags left out", "flags", dropped)
+		}
 	}
 	args := []string{"--dangerously-skip-permissions", "--mcp-config", filepath.Join(c.folder, "mcp.json")}
 	return pty.CreatePaneOptions{
 		ExtraArgs: append(args, user...),
 		ExtraEnv:  []string{TokenEnv + "=" + c.token},
-	}
+	}, user
 }
 
 // lastSession is the conversation to continue: the most recently active
@@ -319,14 +331,19 @@ func (c *Controller) EnsureWith(cols, rows int, appExtras []string) (*pty.Pane, 
 		return p, nil
 	}
 	c.removeDead()
+	useUserFlags, err := c.starts.admit(time.Now())
+	if err != nil {
+		return nil, err
+	}
 	if err := writeFiles(c.folder, c.cfg.DaemonURL, c.cfg.HookCommand); err != nil {
 		return nil, fmt.Errorf("orchestrator: write files: %w", err)
 	}
-	opts := c.launchOptions(appExtras)
+	opts, user := c.launchOptions(appExtras, useUserFlags)
 	if sid := c.lastSession(); sid != "" {
 		resume := opts
 		resume.ResumeSessionID = sid
 		if p, err := c.cfg.Manager.CreatePaneWith(ProjectID, proto.PaneKindClaude, cols, rows, resume); err == nil {
+			c.starts.watch(p, user)
 			return p, nil
 		}
 		// The stored conversation cannot be resumed (transcript gone,
@@ -337,6 +354,7 @@ func (c *Controller) EnsureWith(cols, rows int, appExtras []string) (*pty.Pane, 
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: start pane: %w", err)
 	}
+	c.starts.watch(p, user)
 	return p, nil
 }
 
@@ -346,6 +364,7 @@ func (c *Controller) Restart() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.peers.Broadcast()
+	c.starts.clear()
 	return c.closePanes()
 }
 
@@ -366,6 +385,7 @@ func (c *Controller) Reset() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.peers.Broadcast()
+	c.starts.clear()
 	if err := c.closePanes(); err != nil {
 		return err
 	}

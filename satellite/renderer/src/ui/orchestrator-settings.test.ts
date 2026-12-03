@@ -147,6 +147,54 @@ describe("orchestrator settings", () => {
     expect(status()).toContain("restarted");
   });
 
+  it("shows the orchestrator's last failed start", async () => {
+    mount(api(saved({ last_start_error: "Claude exited right after starting with --model x." })));
+    await flush();
+    expect(status()).toContain("--model x");
+  });
+
+  it("'Restart orchestrator' saves unsaved edits first, then restarts", async () => {
+    const a = api();
+    const order: string[] = [];
+    a.setOrchestratorSettings.mockImplementation(async (b: OrchestratorSettingsUpdate) => {
+      order.push("save");
+      return { ...b, default_prompt: DEFAULT, notes_path: NOTES };
+    });
+    a.restartOrchestrator.mockImplementation(async () => {
+      order.push("restart");
+      return {};
+    });
+    mount(a);
+    await flush();
+    prompt().value = "edited";
+    click("#s-orch-restart");
+    await flush();
+    expect(order).toEqual(["save", "restart"]);
+    expect(a.setOrchestratorSettings).toHaveBeenCalledWith(expect.objectContaining({ prompt: "edited" }));
+  });
+
+  it("'Restart orchestrator' does not restart when saving the edits fails", async () => {
+    const a = api();
+    a.setOrchestratorSettings.mockRejectedValueOnce(new Error("400 bad flag"));
+    mount(a);
+    await flush();
+    prompt().value = "edited";
+    click("#s-orch-restart");
+    await flush();
+    expect(a.restartOrchestrator).not.toHaveBeenCalled();
+    expect(status()).toContain("bad flag");
+  });
+
+  it("'Restart orchestrator' with nothing edited does not save", async () => {
+    const a = api();
+    mount(a);
+    await flush();
+    click("#s-orch-restart");
+    await flush();
+    expect(a.setOrchestratorSettings).not.toHaveBeenCalled();
+    expect(a.restartOrchestrator).toHaveBeenCalledTimes(1);
+  });
+
   it("stays disabled with a message when the daemon cannot be reached", async () => {
     mountOrchestratorSettings(root, {
       getApi: () => {

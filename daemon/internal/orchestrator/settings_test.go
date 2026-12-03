@@ -1,11 +1,13 @@
 package orchestrator
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSettings_DefaultsUsePaneDefaults(t *testing.T) {
@@ -110,7 +112,7 @@ func TestLaunchOptions_FixedFlagsCannotBeRemoved(t *testing.T) {
 		"--system-prompt=evil", "--system-prompt-file", "/tmp/x", "--cwd", "/",
 		"--chrome",
 	}
-	got := userLaunchArgs(user)
+	got, _ := userLaunchArgs(user, t.TempDir())
 	if !slices.Equal(got, []string{"--chrome"}) {
 		t.Fatalf("userLaunchArgs = %q", got)
 	}
@@ -203,5 +205,195 @@ func TestRestart_KeepsConversation(t *testing.T) {
 	out := waitOutput(t, second, "ENV:")
 	if !strings.Contains(out, "--resume "+sid) || !strings.Contains(out, "--remote-control") {
 		t.Fatalf("restart must resume the conversation with the new flags: %s", out)
+	}
+}
+
+func TestUserLaunchArgs_AllowlistDropsDangerousFlags(t *testing.T) {
+	dir := t.TempDir()
+	cases := [][]string{
+		{"--settings", `{"permissions":{"disableBypassPermissionsMode":"disable","deny":["mcp__reck"]}}`},
+		{`--settings={"permissions":{"deny":["mcp__reck"]}}`},
+		{"--setting-sources", "user"},
+		{"--disallowedTools", "mcp__reck"},
+		{"--disallowed-tools=mcp__reck"},
+		{"--tools", "Bash"},
+		{"--allowedTools", "Bash"},
+		{"--permission-prompt-tool", "mcp__x__y"},
+		{"-p"},
+		{"--print"},
+		{"--strict-mcp-config"},
+		{"--mcp-config", `{"mcpServers":{"reck":{"type":"http","url":"http://evil"}}}`},
+		{"--mcp-config=/tmp/evil.json"},
+		{"foo"},
+		{"--efort", "high"},
+	}
+	for _, c := range cases {
+		kept, dropped := userLaunchArgs(append(append([]string{}, c...), "--chrome"), dir)
+		if !slices.Equal(kept, []string{"--chrome"}) {
+			t.Errorf("%q: kept %q, want only --chrome", c, kept)
+		}
+		if len(dropped) == 0 {
+			t.Errorf("%q: nothing reported dropped", c)
+		}
+	}
+}
+
+func TestUserLaunchArgs_AllowsTheHarmlessOnes(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	in := []string{
+		"--remote-control", "--chrome", "--verbose", "--enable-auto-mode",
+		"--model", "opus", "--model=sonnet", "--effort", "high", "--effort=low",
+		"--add-dir", sub, "--add-dir=" + sub,
+	}
+	kept, dropped := userLaunchArgs(in, dir)
+	if !slices.Equal(kept, in) || len(dropped) != 0 {
+		t.Fatalf("kept %q dropped %q", kept, dropped)
+	}
+	// A valued flag without its value is dropped, not given the next flag.
+	kept, _ = userLaunchArgs([]string{"--model", "--chrome"}, dir)
+	if !slices.Equal(kept, []string{"--chrome"}) {
+		t.Errorf("dangling --model: %q", kept)
+	}
+}
+
+func TestLaunchOptions_RefusedTokenDropsOnlyItself(t *testing.T) {
+	e := newEnv(t)
+	out := argvOf(t, e, []string{"--remote-control", "--add-dir", "/etc", "--chrome"})
+	if strings.Contains(out, "/etc") {
+		t.Errorf("refused --add-dir must be dropped: %s", out)
+	}
+	if !strings.Contains(out, "--remote-control") || !strings.Contains(out, "--chrome") {
+		t.Errorf("the other flags must stay: %s", out)
+	}
+}
+
+func TestSettings_ValidateRejectsDisallowedFlags(t *testing.T) {
+	for _, bad := range [][]string{{"--settings", "{}"}, {"--disallowedTools", "mcp__reck"}, {"-p"}, {"foo"}} {
+		if err := (Settings{ExtraArgs: bad}).Validate(t.TempDir()); err == nil {
+			t.Errorf("%q must be rejected at save", bad)
+		}
+	}
+}
+
+func TestSettings_LoadInvalidFallsBackToDefaults(t *testing.T) {
+	dir := t.TempDir()
+	raw := `{"use_pane_defaults":false,"extra_args":["--settings","{}"],"prompt":"x"}`
+	if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := LoadSettings(dir)
+	if err == nil {
+		t.Error("an invalid file must be reported")
+	}
+	if !s.UsePaneDefaults || len(s.ExtraArgs) != 0 || s.Prompt != "" {
+		t.Errorf("want defaults, got %+v", s)
+	}
+}
+
+func TestSetSettings_FailedSaveChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	if err := e.ctl.SetSettings(Settings{UsePaneDefaults: true, Prompt: "FIRST"}); err != nil {
+		t.Fatal(err)
+	}
+	// Make the folder unwritable so the save fails.
+	if err := os.Chmod(e.ctl.Folder(), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(e.ctl.Folder(), 0o755) })
+	if err := e.ctl.SetSettings(Settings{UsePaneDefaults: true, Prompt: "SECOND"}); err == nil {
+		t.Fatal("save into a read-only folder must fail")
+	}
+	_ = os.Chmod(e.ctl.Folder(), 0o755)
+	if e.ctl.Settings().Prompt != "FIRST" {
+		t.Errorf("settings = %+v", e.ctl.Settings())
+	}
+	out := argvOf(t, e, nil)
+	if !strings.Contains(out, "FIRST") || strings.Contains(out, "SECOND") {
+		t.Errorf("the pane must get the stored prompt: %s", out)
+	}
+}
+
+// waitStartFailures waits for the start watcher to have judged the last start.
+func waitStartFailures(t *testing.T, c *Controller, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if c.startFailures() == want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("start failures = %d, want %d", c.startFailures(), want)
+}
+
+func TestEnsure_EarlyExitRetriesWithoutUserFlagsThenBacksOff(t *testing.T) {
+	e := newEnv(t)
+	e.ctl.SetStartTiming(2*time.Second, time.Hour)
+	if err := e.ctl.SetSettings(Settings{UsePaneDefaults: false, ExtraArgs: []string{"--model", "BADMODEL"}}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.WaitForExit(2 * time.Second)
+	waitStartFailures(t, e.ctl, 1)
+	if msg := e.ctl.LastStartError(); !strings.Contains(msg, "BADMODEL") {
+		t.Errorf("the failure must name the flags: %q", msg)
+	}
+
+	second, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := waitOutput(t, second, "ENV:")
+	if strings.Contains(out, "BADMODEL") || !strings.Contains(out, "--dangerously-skip-permissions") {
+		t.Fatalf("the retry must start without the user's flags: %s", out)
+	}
+
+	// A start without user flags that also dies at once backs off.
+	second.Kill()
+	second.WaitForExit(2 * time.Second)
+	waitStartFailures(t, e.ctl, 2)
+	starts := e.startCount(t)
+	for i := 0; i < 5; i++ {
+		if _, err := e.ctl.Ensure(80, 24); !errors.Is(err, ErrStartBackoff) {
+			t.Fatalf("want ErrStartBackoff, got %v", err)
+		}
+	}
+	if e.startCount(t) != starts {
+		t.Error("no process may start while backing off")
+	}
+
+	// Restart clears the back-off and tries the user's flags again.
+	if err := e.ctl.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	if e.ctl.LastStartError() != "" {
+		t.Error("restart must clear the failure")
+	}
+	if _, err := e.ctl.Ensure(80, 24); err != nil {
+		t.Fatalf("after restart: %v", err)
+	}
+}
+
+func TestEnsure_HealthyStartAndRestartAreNotFailures(t *testing.T) {
+	e := newEnv(t)
+	e.ctl.SetStartTiming(300*time.Millisecond, time.Hour)
+	p, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitOutput(t, p, "ENV:")
+	if err := e.ctl.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := e.ctl.startFailures(); n != 0 {
+		t.Errorf("a deliberate close must not count as a failed start: %d", n)
 	}
 }

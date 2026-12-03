@@ -53,6 +53,10 @@ func (s *Server) handleOrchestratorOpen(w nethttp.ResponseWriter, r *nethttp.Req
 		return
 	}
 	pane, err := c.EnsureWith(req.Cols, req.Rows, req.ExtraArgs)
+	if errors.Is(err, orchestrator.ErrStartBackoff) {
+		nethttp.Error(w, err.Error(), nethttp.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
@@ -96,6 +100,7 @@ func orchestratorSettingsResponse(c *orchestrator.Controller) proto.Orchestrator
 		Prompt:          st.Prompt,
 		DefaultPrompt:   orchestrator.DefaultPrompt(),
 		NotesPath:       filepath.Join(c.Folder(), "CLAUDE.md"),
+		LastStartError:  c.LastStartError(),
 	}
 }
 

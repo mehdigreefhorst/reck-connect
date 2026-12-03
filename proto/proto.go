@@ -660,7 +660,7 @@ type OrchestratorSettingsUpdate struct {
 
 // OrchestratorSettings is the response of GET and PUT
 // /orchestrator/settings: the stored settings, the built-in prompt (for
-// "Reset to default") and the path of the orchestrator's notes file on
+// "Reset to default"), the last start failure and the path of the orchestrator's notes file on
 // the daemon's machine.
 type OrchestratorSettings struct {
 	UsePaneDefaults bool     `json:"use_pane_defaults"`
@@ -668,6 +668,9 @@ type OrchestratorSettings struct {
 	Prompt          string   `json:"prompt"`
 	DefaultPrompt   string   `json:"default_prompt"`
 	NotesPath       string   `json:"notes_path"`
+	// LastStartError describes the orchestrator's last failed start
+	// (it exited right after starting); empty when that went well.
+	LastStartError string `json:"last_start_error,omitempty"`
 }
 
 // OrchestratorOpenResponse names the orchestrator pane. The satellite

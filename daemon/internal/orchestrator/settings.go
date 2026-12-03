@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -66,7 +67,22 @@ func (s Settings) Validate(folder string) error {
 			return fmt.Errorf("a flag is longer than %d characters", maxExtraArgChars)
 		}
 	}
-	return pty.ValidateClaudeExtraArgs(userLaunchArgs(s.ExtraArgs), folder)
+	if _, dropped := userLaunchArgs(s.ExtraArgs, folder); len(dropped) > 0 {
+		return fmt.Errorf("the orchestrator does not take %s (allowed: %s)", strings.Join(dropped, " "), allowedFlagList())
+	}
+	return nil
+}
+
+func allowedFlagList() string {
+	names := make([]string, 0, len(allowedSwitches)+len(allowedValued))
+	for n := range allowedSwitches {
+		names = append(names, n)
+	}
+	for n := range allowedValued {
+		names = append(names, n+" <value>")
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
 
 // normalized stores the built-in prompt as empty, so it follows updates
@@ -94,6 +110,9 @@ func LoadSettings(folder string) (Settings, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return DefaultSettings(), fmt.Errorf("orchestrator settings: %w", err)
 	}
+	if err := s.Validate(folder); err != nil {
+		return DefaultSettings(), fmt.Errorf("orchestrator settings: %w", err)
+	}
 	return s.normalized(), nil
 }
 
@@ -116,50 +135,70 @@ func SaveSettings(folder string, s Settings) error {
 		tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
 	return os.Rename(tmp.Name(), filepath.Join(folder, settingsFile))
 }
 
-// droppedFlags are user flags the orchestrator never takes: they would
-// change its permissions, its conversation or its role prompt, or they
-// duplicate one of its fixed flags. The value says whether the flag is
-// followed by a value (taken only when it does not look like a flag).
-var droppedFlags = map[string]bool{
-	"--dangerously-skip-permissions": false,
-	"--permission-mode":              true,
-	"--resume":                       true,
-	"-r":                             true,
-	"--session-id":                   true,
-	"--continue":                     false,
-	"-c":                             false,
-	"--fork-session":                 false,
-	"--name":                         true,
-	"-n":                             true,
-	"--append-system-prompt":         true,
-	"--append-system-prompt-file":    true,
-	"--system-prompt":                true,
-	"--system-prompt-file":           true,
-	"--cwd":                          true,
-}
+// The orchestrator takes only these user flags: the ones the app's Claude
+// launch settings are used for that cannot weaken or shadow its fixed
+// flags. Anything else (--settings, tool lists, --mcp-config, --print,
+// permission or session flags, positional words) is dropped, token by
+// token. Spaced and "=" forms are both accepted.
+var (
+	allowedSwitches = map[string]bool{
+		"--remote-control":   true,
+		"--chrome":           true,
+		"--no-chrome":        true,
+		"--verbose":          true,
+		"--enable-auto-mode": true,
+	}
+	allowedValued = map[string]bool{
+		"--model":          true,
+		"--fallback-model": true,
+		"--effort":         true,
+		"--betas":          true,
+		"--add-dir":        true,
+	}
+)
 
-// userLaunchArgs removes the flags the orchestrator never takes from the
-// user's flags. The orchestrator's fixed flags are added separately and
-// cannot be affected by what is left.
-func userLaunchArgs(args []string) []string {
-	out := []string{}
+// userLaunchArgs keeps the user flags the orchestrator takes and reports
+// the tokens it dropped. folder is the orchestrator's working directory,
+// which bounds --add-dir as it does for any pane.
+func userLaunchArgs(args []string, folder string) (kept, dropped []string) {
+	kept = []string{}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		name, _, hasValue := strings.Cut(a, "=")
-		takesValue, dropped := droppedFlags[name]
-		if !dropped {
-			out = append(out, a)
-			continue
-		}
-		if !hasValue && takesValue && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		name, value, hasValue := strings.Cut(a, "=")
+		switch {
+		case allowedSwitches[a]:
+			kept = append(kept, a)
+		case allowedValued[name] && hasValue:
+			if value == "" || strings.HasPrefix(value, "-") || pty.ValidateClaudeExtraArgs([]string{a}, folder) != nil {
+				dropped = append(dropped, a)
+				continue
+			}
+			kept = append(kept, a)
+		case allowedValued[a]:
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				dropped = append(dropped, a)
+				continue
+			}
+			pair := []string{a, args[i+1]}
 			i++
+			if args[i] == "" || pty.ValidateClaudeExtraArgs(pair, folder) != nil {
+				dropped = append(dropped, pair...)
+				continue
+			}
+			kept = append(kept, pair...)
+		default:
+			dropped = append(dropped, a)
 		}
 	}
-	return out
+	return kept, dropped
 }

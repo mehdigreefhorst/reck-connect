@@ -80,6 +80,34 @@ describe("OrchestrateController", () => {
     expect(s.c.isOpen()).toBe(true);
   });
 
+  it("does not start the orchestrator again every second when it keeps going away", async () => {
+    const s = setup();
+    await s.c.open();
+    expect(s.station.openOrchestrator).toHaveBeenCalledTimes(1);
+    s.view({}, true);
+    for (let i = 0; i < 5; i++) {
+      s.view({ pane_id: undefined });
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    // One start again at once, then none until the pause has passed.
+    expect(s.station.openOrchestrator).toHaveBeenCalledTimes(2);
+    await new Promise((r) => setTimeout(r, 0)); // let that start finish
+    s.setNow(T0 + 1000 + 10_000);
+    s.view({ pane_id: undefined });
+    await Promise.resolve();
+    expect(s.station.openOrchestrator).toHaveBeenCalledTimes(3);
+  });
+
+  it("a refused start from the view does not escape as an unhandled rejection", async () => {
+    const s = setup();
+    await s.c.open();
+    s.station.openOrchestrator.mockRejectedValueOnce(new Error("503 back-off"));
+    s.view({ pane_id: undefined });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.c.isOpening()).toBe(false);
+  });
+
   it("does not take the split position from a project's layout it replaces", async () => {
     const s = setup();
     s.setTree({ kind: "split", id: "s_project", dir: "vertical", ratio: 0.9, a: { kind: "leaf", id: "x", tabs: [], activeTabId: "" }, b: { kind: "leaf", id: "y", tabs: [], activeTabId: "" } });
