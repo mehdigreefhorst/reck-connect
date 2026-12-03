@@ -2,6 +2,7 @@ package pty
 
 import (
 	"log/slog"
+	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -15,25 +16,75 @@ import (
 // either of which triggers it:
 //
 //   - the floor: available memory must stay at or above a share of the
-//     total (default 25%, well above earlyoom's 10%), so the daemon acts
-//     before the OOM killer picks a victim on its own;
-//   - the budget: optionally, all chats together may use at most this
-//     much resident memory (0 = no budget).
+//     total (default 25% on Linux, well above earlyoom's 10%; 10% on
+//     macOS, see platformFloorPercent), so the daemon acts before the
+//     OOM killer picks a victim on its own. Once below it, chats sleep
+//     until available memory is back at floor + FloorHysteresisPoints,
+//     so the daemon does not stop one chat every few seconds;
+//   - the budget: optionally, all Claude chats together may use at most
+//     this much resident memory (0 = no budget). Codex chats never sleep
+//     and are left out of the total.
 //
 // Only chats that ShouldHibernate allows are ever put to sleep: never
 // one that is working, shows a prompt, has child processes, or has
-// keep-awake on. When nothing can sleep, the daemon logs it and carries
-// on; it never stops a working chat.
+// keep-awake on. A chat used within RecentActivityGrace is also left
+// alone unless available memory is below the emergency floor. When
+// nothing can sleep, the daemon logs it, backs off, and carries on; it
+// never stops a working chat.
 
 const (
-	// DefaultFloorPercent is the default share of total memory kept free.
-	DefaultFloorPercent = 25
 	// NewChatMemoryNeed is the room made before a chat starts or wakes:
 	// about what one Claude process uses.
 	NewChatMemoryNeed uint64 = 400 << 20
+	// RecentActivityGrace keeps a chat that was just used awake, so a
+	// chat is not stopped seconds after its turn ends (and then woken,
+	// stopping another) while memory stays low because of other programs.
+	RecentActivityGrace = 10 * time.Minute
+	// FloorHysteresisPoints: once below the floor, sleep until available
+	// memory is this many percentage points above it.
+	FloorHysteresisPoints = 5
 	// memStuckLogEvery limits the "nothing can sleep" log line.
 	memStuckLogEvery = time.Minute
+	// memBackoff is how long the periodic check skips the process scan
+	// after finding nothing that can sleep, unless memory drops further.
+	memBackoff = time.Minute
+	// makeRoomMaxWait bounds how long a chat start or wake waits for the
+	// chats being stopped to make room; the stopping goes on afterwards.
+	makeRoomMaxWait = 2 * time.Second
 )
+
+// Platform defaults; variables so tests can pin them.
+var (
+	defaultFloorPct   = platformFloorPercent(runtime.GOOS)
+	emergencyFloorPct = platformEmergencyPercent(runtime.GOOS)
+)
+
+// platformFloorPercent is the default free-memory floor. Linux stations
+// run earlyoom, which kills at 10% available, so the floor sits well
+// above it. macOS has no OOM killer in that sense: it compresses and
+// swaps, and its kern.memorystatus_level on a normal Mac with a browser
+// open is typically 20 to 50%. 10% there means real pressure without
+// firing in everyday use.
+func platformFloorPercent(goos string) int {
+	if goos == "darwin" {
+		return 10
+	}
+	return 25
+}
+
+// platformEmergencyPercent is the level below which even a chat used in
+// the last RecentActivityGrace may be put to sleep: just above earlyoom's
+// 10% on Linux, and half the default floor on macOS.
+func platformEmergencyPercent(goos string) int {
+	if goos == "darwin" {
+		return 5
+	}
+	return 12
+}
+
+// DefaultFloorPercent is the default share of total memory kept free on
+// this machine.
+func DefaultFloorPercent() int { return defaultFloorPct }
 
 // SleepCandidate is one running chat as the sleep rule sees it. Pinned
 // chats (busy, keep-awake, not hibernatable) count toward the budget
@@ -49,35 +100,76 @@ type SleepCandidate struct {
 // until available memory minus need is at or above floorPct% of the
 // total and the chats' total RSS plus need is within budget (budget 0 =
 // no budget). It returns fewer, or none, when not enough chats can
-// sleep.
+// sleep. It applies no grace period and no hysteresis; the manager's
+// check adds both (see pick).
 func PickToSleep(mem MemInfo, chats []SleepCandidate, floorPct int, budget uint64, need uint64) []string {
-	ids, _ := pickToSleep(mem, chats, floorPct, budget, need)
-	return ids
+	return pick(pickParams{mem: mem, chats: chats, floorPct: floorPct, budget: budget, need: need}).ids
 }
 
-// pickToSleep is PickToSleep that also reports whether the picks are
-// expected to bring memory within limits.
-func pickToSleep(mem MemInfo, chats []SleepCandidate, floorPct int, budget uint64, need uint64) ([]string, bool) {
-	var floor uint64
-	if floorPct > 0 {
-		floor = mem.Total * uint64(floorPct) / 100
+type pickParams struct {
+	mem      MemInfo
+	chats    []SleepCandidate
+	floorPct int
+	budget   uint64
+	need     uint64
+	// hysteresisPts: once the floor is crossed (or while reclaiming),
+	// sleep until floorPct + hysteresisPts.
+	hysteresisPts int
+	reclaiming    bool
+	// grace: chats active within it are skipped unless available memory
+	// is below emergencyPct of the total.
+	now          time.Time
+	grace        time.Duration
+	emergencyPct int
+}
+
+type pickResult struct {
+	ids []string
+	// triggered: a limit was crossed (or reclaiming continued).
+	triggered bool
+	// floorLow: available memory was below the floor itself.
+	floorLow bool
+	// enough: the picks are expected to bring memory within limits.
+	enough bool
+}
+
+func pick(p pickParams) pickResult {
+	pct := func(n int) uint64 {
+		if n <= 0 {
+			return 0
+		}
+		return p.mem.Total * uint64(n) / 100
 	}
-	avail := mem.Available
+	avail := p.mem.Available
 	var used uint64
-	for _, c := range chats {
+	for _, c := range p.chats {
 		used += c.RSS
 	}
-	withinLimits := func() bool {
-		if floorPct > 0 && avail < floor+need {
-			return false
-		}
-		if budget > 0 && used+need > budget {
-			return false
-		}
-		return true
+	floor := pct(p.floorPct)
+	floorLow := p.floorPct > 0 && avail < floor+p.need
+	overBudget := p.budget > 0 && used+p.need > p.budget
+	goal := floor
+	if p.floorPct > 0 && (floorLow || p.reclaiming) {
+		goal = pct(p.floorPct + p.hysteresisPts)
 	}
-	sleepable := make([]SleepCandidate, 0, len(chats))
-	for _, c := range chats {
+	reclaimLow := p.reclaiming && p.floorPct > 0 && avail < goal+p.need
+	if !floorLow && !overBudget && !reclaimLow {
+		return pickResult{enough: true}
+	}
+	withinLimits := func() bool {
+		if p.floorPct > 0 && avail < goal+p.need {
+			return false
+		}
+		return p.budget == 0 || used+p.need <= p.budget
+	}
+	emergencyPct := p.emergencyPct
+	if emergencyPct > p.floorPct {
+		emergencyPct = p.floorPct
+	}
+	emergency := pct(emergencyPct)
+
+	sleepable := make([]SleepCandidate, 0, len(p.chats))
+	for _, c := range p.chats {
 		if !c.Pinned {
 			sleepable = append(sleepable, c)
 		}
@@ -93,37 +185,53 @@ func pickToSleep(mem MemInfo, chats []SleepCandidate, floorPct int, budget uint6
 		if withinLimits() {
 			break
 		}
+		recent := p.grace > 0 && p.now.Sub(c.LastActivity) < p.grace
+		if recent && !(emergencyPct > 0 && avail < emergency+p.need) {
+			continue
+		}
 		ids = append(ids, c.PaneID)
 		// Estimate: the chat's memory comes back once it has stopped.
 		// The next check reads the real figure.
 		avail += c.RSS
 		used -= c.RSS
 	}
-	return ids, withinLimits()
+	return pickResult{ids: ids, triggered: true, floorLow: floorLow, enough: withinLimits()}
 }
 
 // memSleeper is the manager's smart-hibernation state.
 type memSleeper struct {
-	// mu serialises the periodic check and MakeRoom, so two of them
-	// never pick the same chats from the same reading.
-	mu        sync.Mutex
-	lastStuck time.Time
+	// mu guards the fields below. It is held while choosing chats, never
+	// while stopping them.
+	mu         sync.Mutex
+	lastStuck  time.Time
+	reclaiming bool
+	// stopping holds panes picked and not yet stopped, so a concurrent
+	// check does not pick them again.
+	stopping map[string]bool
+	// backoffUntil/backoffAvail: after finding nothing that can sleep,
+	// the periodic check skips the scan until then, unless available
+	// memory has dropped further.
+	backoffUntil time.Time
+	backoffAvail uint64
+	// scans counts process scans (for tests).
+	scans int
 
-	// floorPct and budgetMB are the user's limits. floorPct 0 means
-	// DefaultFloorPercent; budgetMB 0 means no budget.
+	// floorPct and budgetMB are the user's limits. floorPct 0 means the
+	// platform default; budgetMB 0 means no budget.
 	floorPct atomic.Int64
 	budgetMB atomic.Int64
 
-	// Test hooks. nil = the real readers.
+	// Test hooks. nil = the real ones.
 	readMem func() (MemInfo, error)
 	rssOf   func(p *Pane, table []byte) uint64
+	stop    func(paneID string, measured time.Time) error
 }
 
 func (m *Manager) memFloorPercent() int {
 	if v := m.memSleep.floorPct.Load(); v > 0 {
 		return int(v)
 	}
-	return DefaultFloorPercent
+	return defaultFloorPct
 }
 
 func (m *Manager) memBudget() uint64 {
@@ -166,43 +274,95 @@ func (m *Manager) chatRSS(p *Pane) uint64 {
 	return m.paneRSS(p, table)
 }
 
+func (m *Manager) stopForMemory(paneID string, measured time.Time) error {
+	if m.memSleep.stop != nil {
+		return m.memSleep.stop(paneID, measured)
+	}
+	return m.hibernatePaneIfQuietSince(paneID, measured)
+}
+
 // MakeRoom puts idle chats to sleep, longest idle first, until a new
 // chat needing `need` bytes fits under the floor and the budget. Called
-// before a chat starts or wakes. It never blocks the start: when nothing
-// can sleep it logs and returns.
+// before a chat starts or wakes. It waits at most makeRoomMaxWait for
+// the chats to stop; when nothing can sleep it logs and returns.
 func (m *Manager) MakeRoom(need uint64) {
 	if m.hibernateWindow() <= 0 {
 		return
 	}
-	m.sleepForMemory(need, "making room for a chat")
+	plan := m.planSleep(need)
+	if len(plan.ids) == 0 {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		m.runSleepPlan(plan, "making room for a chat")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(makeRoomMaxWait):
+		slog.Info("hibernation: starting the chat while others are still stopping", "stopping", len(plan.ids))
+	}
 }
 
-// sleepForMemory is one check of the memory rule. It returns how many
-// chats it put to sleep.
+// sleepForMemory is one periodic check of the memory rule. It returns
+// how many chats it put to sleep.
 func (m *Manager) sleepForMemory(need uint64, why string) int {
-	m.memSleep.mu.Lock()
-	defer m.memSleep.mu.Unlock()
+	return m.runSleepPlan(m.planSleep(need), why)
+}
 
+type sleepPlan struct {
+	ids      []string
+	measured map[string]time.Time
+	mem      MemInfo
+	floorPct int
+	budget   uint64
+}
+
+// planSleep reads memory and, when a limit is crossed, picks the chats
+// to stop and marks them as stopping. It holds memSleep.mu only while
+// choosing.
+func (m *Manager) planSleep(need uint64) sleepPlan {
 	mem, err := m.readMemory()
+	ms := &m.memSleep
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
 	if err != nil {
 		m.logMemStuck("hibernation: cannot read memory", "err", err)
-		return 0
+		return sleepPlan{}
 	}
+	now := time.Now()
 	floorPct, budget := m.memFloorPercent(), m.memBudget()
+	pct := func(n int) uint64 { return mem.Total * uint64(n) / 100 }
+	if mem.Available >= pct(floorPct+FloorHysteresisPoints) {
+		ms.reclaiming = false
+	}
+	goal := pct(floorPct)
+	if ms.reclaiming {
+		goal = pct(floorPct + FloorHysteresisPoints)
+	}
 	// The common case costs one memory read: above the floor with no
 	// budget, there is nothing to measure per chat.
-	if budget == 0 && mem.Available >= mem.Total*uint64(floorPct)/100+need {
-		return 0
+	if budget == 0 && mem.Available >= goal+need {
+		return sleepPlan{}
+	}
+	// Nothing could sleep a moment ago: do not rescan every 5 seconds
+	// unless memory dropped further. Starting or waking a chat (need > 0)
+	// always looks.
+	if need == 0 && now.Before(ms.backoffUntil) && mem.Available+mem.Total/50 >= ms.backoffAvail {
+		return sleepPlan{}
 	}
 
 	table, tableErr := processTable()
 	if tableErr != nil {
 		table = nil
 	}
+	ms.scans++
 	var chats []SleepCandidate
 	measured := make(map[string]time.Time)
 	for _, pane := range m.AllPanes() {
-		if pane.Kind != proto.PaneKindClaude && pane.Kind != proto.PaneKindCodex {
+		// Codex chats never sleep, so they are left out of the budget.
+		if pane.Kind != proto.PaneKindClaude || ms.stopping[pane.ID] {
 			continue
 		}
 		pid, running := pane.Pid()
@@ -232,31 +392,61 @@ func (m *Manager) sleepForMemory(need uint64, why string) int {
 		})
 	}
 
-	ids, enough := pickToSleep(mem, chats, floorPct, budget, need)
-	slept := 0
-	for _, id := range ids {
-		if err := m.hibernatePaneIfQuietSince(id, measured[id]); err != nil {
-			slog.Warn("hibernate pane failed", "pane", id, "err", err)
-			enough = false
-			continue
-		}
-		slog.Info("hibernate pane",
-			"pane", id,
-			"reason", why,
-			"available_mb", mem.Available>>20,
-			"total_mb", mem.Total>>20,
-			"floor_percent", floorPct,
-			"budget_mb", budget>>20,
-			"idle_for", time.Since(measured[id]).Round(time.Second).String())
-		slept++
+	res := pick(pickParams{
+		mem: mem, chats: chats, floorPct: floorPct, budget: budget, need: need,
+		hysteresisPts: FloorHysteresisPoints, reclaiming: ms.reclaiming,
+		now: now, grace: RecentActivityGrace, emergencyPct: emergencyFloorPct,
+	})
+	// Reclaiming starts when memory itself is below the floor, not when
+	// only a new chat's need would take it there.
+	if mem.Available < pct(floorPct) {
+		ms.reclaiming = true
 	}
-	if !enough {
+	if res.enough {
+		ms.backoffUntil = time.Time{}
+	} else {
+		if len(res.ids) == 0 && need == 0 {
+			ms.backoffUntil = now.Add(memBackoff)
+			ms.backoffAvail = mem.Available
+		}
 		m.logMemStuck("hibernation: memory is low and no idle chat can sleep",
 			"available_mb", mem.Available>>20,
 			"total_mb", mem.Total>>20,
 			"floor_percent", floorPct,
 			"budget_mb", budget>>20,
 			"need_mb", need>>20)
+	}
+	if ms.stopping == nil {
+		ms.stopping = make(map[string]bool)
+	}
+	for _, id := range res.ids {
+		ms.stopping[id] = true
+	}
+	return sleepPlan{ids: res.ids, measured: measured, mem: mem, floorPct: floorPct, budget: budget}
+}
+
+// runSleepPlan stops the planned chats, without holding memSleep.mu,
+// and returns how many it stopped.
+func (m *Manager) runSleepPlan(plan sleepPlan, why string) int {
+	slept := 0
+	for _, id := range plan.ids {
+		err := m.stopForMemory(id, plan.measured[id])
+		m.memSleep.mu.Lock()
+		delete(m.memSleep.stopping, id)
+		m.memSleep.mu.Unlock()
+		if err != nil {
+			slog.Warn("hibernate pane failed", "pane", id, "err", err)
+			continue
+		}
+		slog.Info("hibernate pane",
+			"pane", id,
+			"reason", why,
+			"available_mb", plan.mem.Available>>20,
+			"total_mb", plan.mem.Total>>20,
+			"floor_percent", plan.floorPct,
+			"budget_mb", plan.budget>>20,
+			"idle_for", time.Since(plan.measured[id]).Round(time.Second).String())
+		slept++
 	}
 	return slept
 }

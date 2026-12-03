@@ -57,6 +57,14 @@ func loadHibernationFile(path string) hibernationFile {
 // loadHibernationSettings applies the persisted setting to the manager.
 func (m *Manager) loadHibernationSettings(path string) {
 	f := loadHibernationFile(path)
+	if f.FloorPercent != 0 && (f.FloorPercent < MinFloorPercent || f.FloorPercent > MaxFloorPercent) {
+		slog.Warn("hibernation: floor_percent out of range in settings; using the default", "path", path, "floor_percent", f.FloorPercent)
+		f.FloorPercent = 0
+	}
+	if f.BudgetMB != 0 && (f.BudgetMB < MinBudgetMB || f.BudgetMB > MaxBudgetMB) {
+		slog.Warn("hibernation: budget_mb out of range in settings; no budget", "path", path, "budget_mb", f.BudgetMB)
+		f.BudgetMB = 0
+	}
 	m.hibernateOff.Store(!f.Enabled)
 	m.memSleep.floorPct.Store(int64(f.FloorPercent))
 	m.memSleep.budgetMB.Store(int64(f.BudgetMB))

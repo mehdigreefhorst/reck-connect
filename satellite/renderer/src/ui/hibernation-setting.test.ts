@@ -159,10 +159,10 @@ describe("hibernation setting", () => {
     await flush();
     change(floor(), "35");
     await flush();
-    expect(a.updateHibernationSettings).toHaveBeenCalledWith({ floor_percent: 35 });
+    expect(a.updateHibernationSettings).toHaveBeenCalledWith({ enabled: false, floor_percent: 35 });
     change(budget(), "2048");
     await flush();
-    expect(a.updateHibernationSettings).toHaveBeenCalledWith({ budget_mb: 2048 });
+    expect(a.updateHibernationSettings).toHaveBeenCalledWith({ enabled: false, budget_mb: 2048 });
     expect(budget().value).toBe("2048");
     expect(fieldErr()).toBe("");
   });
@@ -214,7 +214,41 @@ describe("hibernation setting", () => {
     floors[1].value = "45";
     floors[1].dispatchEvent(new Event("change"));
     await flush();
-    expect(local.updateHibernationSettings).toHaveBeenCalledWith({ floor_percent: 45 });
+    expect(local.updateHibernationSettings).toHaveBeenCalledWith({ enabled: false, floor_percent: 45 });
     expect(station.updateHibernationSettings).not.toHaveBeenCalled();
+  });
+
+  // An older daemon ignores the limits and reads a missing `enabled` as
+  // false, so every limit change carries the current on/off value.
+  it("sends the current on/off value with every limit change", async () => {
+    const a = api({ getHibernationSettings: async () => ({ ...base, enabled: true }) });
+    mountHibernationSetting(root, () => a, "station");
+    await flush();
+    change(floor(), "30");
+    await flush();
+    expect(a.updateHibernationSettings).toHaveBeenCalledWith({ enabled: true, floor_percent: 30 });
+  });
+
+  it("disables the limits and asks for a daemon update when the daemon predates them", async () => {
+    const old = { enabled: true, available: true, after_seconds: 4500 } as unknown as HibernationSettings;
+    const a = api({
+      getHibernationSettings: async () => old,
+      updateHibernationSettings: vi.fn(async (u: HibernationSettingsUpdate) => ({ ...old, enabled: !!u.enabled })),
+    });
+    mountHibernationSetting(root, () => a, "local");
+    await flush();
+    expect(box().disabled).toBe(false);
+    expect(box().checked).toBe(true);
+    expect(floor().disabled).toBe(true);
+    expect(budget().disabled).toBe(true);
+    expect(floor().value).not.toContain("undefined");
+    expect(budget().value).not.toContain("undefined");
+    expect(fieldErr()).toContain("update the daemon on this machine");
+    // Toggling still works, and leaves the limit fields disabled.
+    box().checked = false;
+    box().dispatchEvent(new Event("change"));
+    await flush();
+    expect(a.updateHibernationSettings).toHaveBeenCalledWith({ enabled: false });
+    expect(floor().disabled).toBe(true);
   });
 });

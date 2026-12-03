@@ -3,9 +3,11 @@ package pty
 import (
 	"os"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -14,6 +16,25 @@ import (
 // put test panes to sleep at random. Tests that need pressure inject it.
 func init() {
 	readMemInfo = func() (MemInfo, error) { return plentyOfMemory, nil }
+	// The Linux defaults, whatever machine runs the tests.
+	defaultFloorPct = 25
+	emergencyFloorPct = 12
+}
+
+// age makes a pane look idle for d: started, typed into and transcript
+// written d ago. Chats active within RecentActivityGrace are not picked.
+func age(t *testing.T, e *hibEnv, p *Pane, d time.Duration) {
+	t.Helper()
+	then := time.Now().Add(-d)
+	p.mu.Lock()
+	p.startedAt = then
+	if p.lastInputAt.After(then) {
+		p.lastInputAt = then
+	}
+	p.mu.Unlock()
+	if err := os.Chtimes(transcriptPathFor(t, e, p), then, then); err != nil {
+		t.Fatal(err)
+	}
 }
 
 var plentyOfMemory = MemInfo{Total: 16 << 30, Available: 12 << 30}
@@ -204,6 +225,7 @@ func TestSweep_LongestIdleFirst(t *testing.T) {
 	// free; each chat holds 1 GiB.
 	withMemory(e.mgr, MemInfo{Total: 10 << 30, Available: 2 << 30})
 	withRSS(e.mgr, 1<<30)
+	age(t, e, a, time.Hour)
 	// B was typed into after A started; C's transcript was written later still.
 	b.mu.Lock()
 	b.lastInputAt = time.Now().Add(time.Hour)
@@ -231,6 +253,8 @@ func TestSweep_OverBudget(t *testing.T) {
 	a, _ := e.claudePane(t, CreatePaneOptions{})
 	time.Sleep(20 * time.Millisecond)
 	b, _ := e.claudePane(t, CreatePaneOptions{})
+	age(t, e, a, time.Hour)
+	age(t, e, b, 30*time.Minute)
 	// The budget is set after both started: 600 MiB against 512.
 	e.mgr.memSleep.budgetMB.Store(512)
 	if n := e.mgr.hibernateSweep(time.Now()); n != 1 {
@@ -250,6 +274,7 @@ func TestMakeRoom_NewChatSleepsIdleOne(t *testing.T) {
 	withMemory(e.mgr, MemInfo{Total: 10 << 30, Available: 2867 << 20})
 	withRSS(e.mgr, 1<<30)
 	a, _ := e.claudePane(t, CreatePaneOptions{})
+	age(t, e, a, time.Hour)
 	if n := e.mgr.hibernateSweep(time.Now()); n != 0 {
 		t.Fatalf("sweep hibernated %d panes, want 0 while above the floor", n)
 	}
@@ -287,5 +312,165 @@ func TestSweep_OffWhenSettingOff(t *testing.T) {
 	e.mgr.MakeRoom(NewChatMemoryNeed)
 	if a.State() != proto.PaneStateRunning {
 		t.Fatal("nothing sleeps while hibernation is off")
+	}
+}
+
+// Finding 1: a chat used in the last 10 minutes is not picked, unless
+// available memory is below the emergency floor (12%).
+func TestPick_RecentChatGraceUnlessEmergency(t *testing.T) {
+	chats := []SleepCandidate{
+		{PaneID: "recent", LastActivity: t0.Add(-2 * time.Minute), RSS: 100},
+		{PaneID: "old", LastActivity: t0.Add(-30 * time.Minute), RSS: 10},
+	}
+	in := pickParams{chats: chats, floorPct: 25, now: t0, grace: RecentActivityGrace, emergencyPct: 12}
+	in.mem = MemInfo{Total: 1000, Available: 200}
+	if got := pick(in); !reflect.DeepEqual(got.ids, []string{"old"}) || got.enough {
+		t.Fatalf("above the emergency floor: %+v, want only old, not enough", got)
+	}
+	in.mem = MemInfo{Total: 1000, Available: 100}
+	if got := pick(in); !reflect.DeepEqual(got.ids, []string{"old", "recent"}) {
+		t.Fatalf("below the emergency floor: %+v, want old then recent", got)
+	}
+}
+
+// Finding 1: once below the floor, sleep until floor + 5 points; while
+// reclaiming, keep going even above the floor; otherwise above the floor
+// nothing happens.
+func TestPick_HysteresisFloorPlusFive(t *testing.T) {
+	chats := []SleepCandidate{cand("a", 90, 30), cand("b", 60, 30), cand("c", 30, 30)}
+	in := pickParams{chats: chats, floorPct: 25, hysteresisPts: FloorHysteresisPoints, now: t0}
+	in.mem = MemInfo{Total: 1000, Available: 240}
+	if got := pick(in); !reflect.DeepEqual(got.ids, []string{"a", "b"}) {
+		t.Fatalf("below floor: %v, want a and b (to 300)", got.ids)
+	}
+	in.mem = MemInfo{Total: 1000, Available: 260}
+	if got := pick(in); len(got.ids) != 0 || got.triggered {
+		t.Fatalf("above floor, not reclaiming: %+v, want nothing", got)
+	}
+	in.reclaiming = true
+	if got := pick(in); !reflect.DeepEqual(got.ids, []string{"a", "b"}) {
+		t.Fatalf("reclaiming between floor and floor+5: %v, want a and b", got.ids)
+	}
+}
+
+// Finding 1 end to end: a chat that just finished a turn stays awake
+// while memory is merely below the floor.
+func TestSweep_JustUsedChatStaysAwake(t *testing.T) {
+	e := newHibEnv(t)
+	e.mgr.hibernateAfter = testHibernateAfter
+	a, _ := e.claudePane(t, CreatePaneOptions{})
+	withMemory(e.mgr, MemInfo{Total: 10 << 30, Available: 2 << 30}) // 20%: below floor, above 12%
+	if n := e.mgr.hibernateSweep(time.Now()); n != 0 {
+		t.Fatalf("slept %d; a chat used seconds ago must stay awake", n)
+	}
+	if a.State() != proto.PaneStateRunning {
+		t.Fatal("pane should be running")
+	}
+}
+
+// Finding 1: the sweep remembers it is reclaiming, and stops once
+// memory reads at or above floor + 5.
+func TestSweep_ReclaimsToFloorPlusFiveThenStops(t *testing.T) {
+	e := newHibEnv(t)
+	e.mgr.hibernateAfter = testHibernateAfter
+	withRSS(e.mgr, 1<<20)
+	a, _ := e.claudePane(t, CreatePaneOptions{})
+	b, _ := e.claudePane(t, CreatePaneOptions{})
+	age(t, e, a, 2*time.Hour)
+	age(t, e, b, time.Hour)
+	withMemory(e.mgr, MemInfo{Total: 100 << 30, Available: 24 << 30}) // below 25%
+	if n := e.mgr.hibernateSweep(time.Now()); n != 2 {
+		t.Fatalf("below floor: slept %d, want 2 (tiny chats never reach 30%%)", n)
+	}
+	c, _ := e.claudePane(t, CreatePaneOptions{})
+	age(t, e, c, time.Hour)
+	e.mgr.memSleep.mu.Lock()
+	e.mgr.memSleep.backoffUntil = time.Time{}
+	e.mgr.memSleep.mu.Unlock()
+	withMemory(e.mgr, MemInfo{Total: 100 << 30, Available: 31 << 30}) // above floor+5: done
+	if n := e.mgr.hibernateSweep(time.Now()); n != 0 {
+		t.Fatalf("above floor+5: slept %d", n)
+	}
+	withMemory(e.mgr, MemInfo{Total: 100 << 30, Available: 27 << 30}) // between, not reclaiming
+	if n := e.mgr.hibernateSweep(time.Now()); n != 0 || c.State() != proto.PaneStateRunning {
+		t.Fatalf("between floor and floor+5 after recovering: slept %d", n)
+	}
+}
+
+// Finding 1: when nothing can sleep, the sweep backs off instead of
+// listing processes every 5 seconds, and scans again when memory drops.
+func TestSweep_BacksOffWhenNothingCanSleep(t *testing.T) {
+	e := newHibEnv(t)
+	e.mgr.hibernateAfter = testHibernateAfter
+	a, _ := e.claudePane(t, CreatePaneOptions{})
+	setAgent(a, proto.AgentStateWorking)
+	withMemory(e.mgr, MemInfo{Total: 100 << 30, Available: 11 << 30})
+	scans := func() int {
+		e.mgr.memSleep.mu.Lock()
+		defer e.mgr.memSleep.mu.Unlock()
+		return e.mgr.memSleep.scans
+	}
+	e.mgr.hibernateSweep(time.Now())
+	e.mgr.hibernateSweep(time.Now())
+	e.mgr.hibernateSweep(time.Now())
+	if got := scans(); got != 1 {
+		t.Fatalf("scans = %d, want 1 while backing off", got)
+	}
+	withMemory(e.mgr, MemInfo{Total: 100 << 30, Available: 5 << 30})
+	e.mgr.hibernateSweep(time.Now())
+	if got := scans(); got != 2 {
+		t.Fatalf("scans = %d, want 2 after memory dropped further", got)
+	}
+}
+
+// Finding 4: making room never delays a start by more than ~2 s, even
+// when stopping a chat takes long, and a chat being stopped is not
+// picked again.
+func TestMakeRoom_BoundedWaitAndNoDoublePick(t *testing.T) {
+	e := newHibEnv(t)
+	e.mgr.hibernateAfter = testHibernateAfter
+	a, _ := e.claudePane(t, CreatePaneOptions{})
+	age(t, e, a, time.Hour)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	e.mgr.memSleep.stop = func(id string, _ time.Time) error {
+		calls.Add(1)
+		<-release
+		return nil
+	}
+	defer close(release)
+	withMemory(e.mgr, lowMemory)
+	start := time.Now()
+	e.mgr.MakeRoom(NewChatMemoryNeed)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("MakeRoom took %s", d)
+	}
+	// The lock is free and the pane is not picked a second time.
+	done := make(chan int, 1)
+	go func() { done <- e.mgr.hibernateSweep(time.Now()) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("sweep blocked behind a slow stop")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("stop called %d times, want 1", got)
+	}
+}
+
+// Codex chats can never sleep, so they are left out of the budget.
+func TestSweep_CodexNotInBudget(t *testing.T) {
+	e := newHibEnv(t)
+	e.mgr.hibernateAfter = testHibernateAfter
+	e.mgr.adapters = agent.NewRegistry(ValidateClaudeExtraArgs, []string{"/bin/sh", "-c", "exec cat"})
+	a, _ := e.claudePane(t, CreatePaneOptions{})
+	if _, err := e.mgr.CreatePaneWith("p1", proto.PaneKindCodex, 80, 24, CreatePaneOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	age(t, e, a, time.Hour)
+	withRSS(e.mgr, 400<<20)
+	e.mgr.memSleep.budgetMB.Store(512) // one chat fits; two would not
+	if n := e.mgr.hibernateSweep(time.Now()); n != 0 {
+		t.Fatalf("slept %d: the Codex chat must not count toward the budget", n)
 	}
 }

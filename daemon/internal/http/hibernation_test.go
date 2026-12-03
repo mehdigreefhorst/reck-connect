@@ -52,7 +52,7 @@ func hibernationCall(t *testing.T, base, method string, body any) (int, proto.Hi
 func TestHibernationSettings_DefaultLimits(t *testing.T) {
 	srv := newHibernationServer(t, filepath.Join(t.TempDir(), "hibernation.json"))
 	code, got := hibernationCall(t, srv.URL, "GET", nil)
-	if code != 200 || got.FloorPercent != 25 || got.BudgetMB != 0 || !got.Available || got.Enabled {
+	if code != 200 || got.FloorPercent != pty.DefaultFloorPercent() || got.BudgetMB != 0 || !got.Available || got.Enabled {
 		t.Fatalf("GET = %d %+v, want floor 25, no budget, available, off", code, got)
 	}
 }
@@ -76,7 +76,7 @@ func TestHibernationSettings_RejectsOutOfRange(t *testing.T) {
 		}
 	}
 	_, got := hibernationCall(t, srv.URL, "GET", nil)
-	if got.Enabled || got.FloorPercent != 25 || got.BudgetMB != 0 {
+	if got.Enabled || got.FloorPercent != pty.DefaultFloorPercent() || got.BudgetMB != 0 {
 		t.Fatalf("after rejected PUTs: %+v, want unchanged defaults", got)
 	}
 }

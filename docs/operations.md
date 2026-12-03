@@ -73,30 +73,37 @@ continue it.
 **When a chat goes to sleep.** Chats sleep by memory, not by idle time: a
 chat stays awake as long as there is room for it. Every 5 seconds, and
 before a chat starts or wakes, the daemon reads the machine's available
-memory (`MemAvailable` from `/proc/meminfo` on Linux; free, inactive,
-purgeable and speculative pages from `vm_stat` on macOS). Chats sleep when
-either limit is crossed:
+memory (`MemAvailable` from `/proc/meminfo` on Linux; `kern.memorystatus_level`,
+the percentage the kernel's own memory-pressure logic uses, on macOS).
+Chats sleep when either limit is crossed:
 
-- **Free-memory floor** (default 25% of total memory, 10–60%): available
-  memory has dropped below it. This keeps the daemon well ahead of an OOM
-  killer such as earlyoom (10%), which would otherwise pick a process on
-  its own.
-- **Chat memory budget** (default none; 512–65536 MB): all chats together,
-  counting each chat's whole process tree, use more than this.
+- **Free-memory floor** (10–60%; default 25% on Linux, 10% on macOS):
+  available memory has dropped below it. On Linux this keeps the daemon
+  well ahead of an OOM killer such as earlyoom (10%). macOS compresses and
+  swaps instead and a normal Mac sits at 20–50%, so its default only fires
+  under real pressure. Once below the floor, chats keep going to sleep
+  until available memory is back at the floor plus 5 points, so the daemon
+  does not stop one chat after another every few seconds.
+- **Chat memory budget** (default none; 512–65536 MB): all Claude chats
+  together, counting each chat's whole process tree, use more than this.
+  Codex chats never sleep, so they are not counted.
 
 The chat idle longest (latest transcript write, input, start or wake) goes
-first, then the next, until both limits hold again. Before a chat starts
-or wakes, the daemon makes room for about 400 MB first. A chat is never
+first. Before a chat starts or wakes, the daemon makes room for about
+400 MB first; the start waits at most 2 seconds for that. A chat is never
 put to sleep when:
 
 - Claude is mid-turn or has a permission prompt or question open.
 - The `claude` process has child processes (a background shell, dev
   server, monitor or stdio MCP server).
 - The pane is marked *keep awake*.
+- It was used in the last 10 minutes, unless available memory is below
+  the emergency level (12% on Linux, 5% on macOS).
 
 When nothing can sleep and memory is still short, the daemon logs
 `hibernation: memory is low and no idle chat can sleep` (at most once a
-minute) and lets the new chat start anyway; it never stops a working chat.
+minute), checks again after a minute or as soon as memory drops further,
+and lets new chats start anyway; it never stops a working chat.
 
 **What you see.** The tab keeps its place, shows a moon icon and a greyer
 name, and the pane shows the conversation itself, rebuilt from the

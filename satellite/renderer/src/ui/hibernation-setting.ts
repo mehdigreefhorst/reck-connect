@@ -112,16 +112,23 @@ export function mountHibernationSetting(
   }
 
   let current: HibernationSettings | null = null;
+  // A daemon older than the memory limits answers without them; its
+  // limit fields stay disabled and only the switch is offered.
+  let limitsSupported = false;
   const show = (s: HibernationSettings) => {
     current = s;
     box.checked = s.enabled;
-    floor.value = String(s.floor_percent);
-    budget.value = String(s.budget_mb);
+    limitsSupported = typeof s.floor_percent === "number" && typeof s.budget_mb === "number";
+    floor.value = limitsSupported ? String(s.floor_percent) : "";
+    budget.value = limitsSupported ? String(s.budget_mb) : "";
+    if (!limitsSupported) {
+      fieldErr.textContent = `The memory limits need a newer daemon: update the daemon on this machine (${hostLabel}).`;
+    }
   };
   const setDisabled = (d: boolean) => {
     box.disabled = d;
-    floor.disabled = d;
-    budget.disabled = d;
+    floor.disabled = d || !limitsSupported;
+    budget.disabled = d || !limitsSupported;
   };
 
   void api
@@ -144,8 +151,8 @@ export function mountHibernationSetting(
     void api
       .updateHibernationSettings(update)
       .then((s) => {
-        show(s);
         fieldErr.textContent = "";
+        show(s);
         hint.textContent = describe();
       })
       .catch((e) => {
@@ -174,7 +181,8 @@ export function mountHibernationSetting(
       fieldFail(`The floor must be a whole number from ${FLOOR_MIN} to ${FLOOR_MAX} percent.`);
       return;
     }
-    apply({ floor_percent: n }, fieldFail);
+    // An older daemon reads a missing `enabled` as false: always send it.
+    apply({ enabled: current?.enabled ?? box.checked, floor_percent: n }, fieldFail);
   });
   budget.addEventListener("change", () => {
     const n = wholeNumber(budget.value);
@@ -183,7 +191,7 @@ export function mountHibernationSetting(
       fieldFail(`The budget must be 0 (none) or ${BUDGET_MIN_MB} to ${BUDGET_MAX_MB} MB.`);
       return;
     }
-    apply({ budget_mb: n }, fieldFail);
+    apply({ enabled: current?.enabled ?? box.checked, budget_mb: n }, fieldFail);
   });
 }
 

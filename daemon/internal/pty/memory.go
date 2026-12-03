@@ -7,16 +7,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // MemInfo is the machine's memory as the sleep rule sees it, in bytes.
-// Available is what can be handed to a new process without swapping:
-// Linux's MemAvailable; on macOS free + inactive + purgeable +
-// speculative pages.
+// Available is what can be handed to new processes: Linux's
+// MemAvailable; on macOS kern.memorystatus_level (the percentage of
+// memory available that the kernel's own pressure logic works from)
+// times the total.
 type MemInfo struct {
 	Total, Available uint64
 }
@@ -24,8 +25,15 @@ type MemInfo struct {
 // readMemInfo is the reader the manager uses unless a test injects one.
 var readMemInfo = ReadMemInfo
 
+// darwinMemsize caches hw.memsize: it does not change while running.
+var darwinMemsize struct {
+	once  sync.Once
+	total uint64
+	err   error
+}
+
 // ReadMemInfo reads the machine's total and available memory. It works
-// on Linux (/proc/meminfo) and macOS (sysctl and vm_stat).
+// on Linux (/proc/meminfo) and macOS (sysctl).
 func ReadMemInfo() (MemInfo, error) {
 	switch runtime.GOOS {
 	case "linux":
@@ -35,19 +43,26 @@ func ReadMemInfo() (MemInfo, error) {
 		}
 		return parseMeminfo(b)
 	case "darwin":
-		size, err := exec.Command("sysctl", "-n", "hw.memsize").Output()
-		if err != nil {
-			return MemInfo{}, fmt.Errorf("sysctl hw.memsize: %w", err)
+		darwinMemsize.once.Do(func() {
+			out, err := exec.Command("sysctl", "-n", "hw.memsize").Output()
+			if err != nil {
+				darwinMemsize.err = fmt.Errorf("sysctl hw.memsize: %w", err)
+				return
+			}
+			darwinMemsize.total, darwinMemsize.err = parseSysctlMemsize(out)
+		})
+		if darwinMemsize.err != nil {
+			return MemInfo{}, darwinMemsize.err
 		}
-		total, err := parseSysctlMemsize(size)
+		out, err := exec.Command("sysctl", "-n", "kern.memorystatus_level").Output()
+		if err != nil {
+			return MemInfo{}, fmt.Errorf("sysctl kern.memorystatus_level: %w", err)
+		}
+		level, err := parseMemorystatusLevel(out)
 		if err != nil {
 			return MemInfo{}, err
 		}
-		vm, err := exec.Command("vm_stat").Output()
-		if err != nil {
-			return MemInfo{}, fmt.Errorf("vm_stat: %w", err)
-		}
-		return parseVmStat(vm, total)
+		return memInfoFromLevel(darwinMemsize.total, level), nil
 	default:
 		return MemInfo{}, fmt.Errorf("reading memory is not supported on %s", runtime.GOOS)
 	}
@@ -93,49 +108,16 @@ func parseSysctlMemsize(b []byte) (uint64, error) {
 	return n, nil
 }
 
-var vmStatPageSize = regexp.MustCompile(`page size of (\d+) bytes`)
-
-// vmStatAvailable are the vm_stat page counts macOS can hand out
-// without paging anything out.
-var vmStatAvailable = map[string]bool{
-	"Pages free":        true,
-	"Pages inactive":    true,
-	"Pages purgeable":   true,
-	"Pages speculative": true,
+// parseMemorystatusLevel reads `sysctl -n kern.memorystatus_level`: a
+// percentage, 0 to 100.
+func parseMemorystatusLevel(b []byte) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || n < 0 || n > 100 {
+		return 0, fmt.Errorf("sysctl kern.memorystatus_level: unexpected %q", strings.TrimSpace(string(b)))
+	}
+	return n, nil
 }
 
-// parseVmStat turns vm_stat output into available bytes; total comes
-// from sysctl hw.memsize.
-func parseVmStat(b []byte, total uint64) (MemInfo, error) {
-	m := vmStatPageSize.FindSubmatch(b)
-	if m == nil {
-		return MemInfo{}, errors.New("vm_stat: no page size")
-	}
-	pageSize, err := strconv.ParseUint(string(m[1]), 10, 64)
-	if err != nil || pageSize == 0 {
-		return MemInfo{}, fmt.Errorf("vm_stat: bad page size %q", m[1])
-	}
-	var pages uint64
-	found := 0
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	for sc.Scan() {
-		key, rest, ok := strings.Cut(sc.Text(), ":")
-		if !ok || !vmStatAvailable[strings.TrimSpace(key)] {
-			continue
-		}
-		n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(rest), "."), 10, 64)
-		if err != nil {
-			return MemInfo{}, fmt.Errorf("vm_stat %s: %w", key, err)
-		}
-		pages += n
-		found++
-	}
-	if found == 0 {
-		return MemInfo{}, errors.New("vm_stat: no page counts")
-	}
-	avail := pages * pageSize
-	if avail > total {
-		avail = total
-	}
-	return MemInfo{Total: total, Available: avail}, nil
+func memInfoFromLevel(total uint64, level int) MemInfo {
+	return MemInfo{Total: total, Available: total / 100 * uint64(level)}
 }

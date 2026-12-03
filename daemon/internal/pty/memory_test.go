@@ -32,46 +32,42 @@ func TestParseMeminfo_MissingAvailableFails(t *testing.T) {
 	}
 }
 
-const vmStatFixture = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
-Pages free:                                     5024.
-Pages active:                                 659270.
-Pages inactive:                               657642.
-Pages speculative:                              1073.
-Pages throttled:                                   0.
-Pages wired down:                             212767.
-Pages purgeable:                               15727.
-"Translation faults":                     4805264251.
-Pages copy-on-write:                       479027056.
-`
-
-func TestParseVmStat(t *testing.T) {
-	const total = 34359738368
-	got, err := parseVmStat([]byte(vmStatFixture), total)
-	if err != nil {
-		t.Fatal(err)
+// macOS: kern.memorystatus_level is the percentage of memory available,
+// the figure the kernel's own memory-pressure logic (and Activity
+// Monitor) works from. It counts compressible and file-backed memory as
+// available, which free+inactive pages do not.
+func TestParseMemorystatusLevel(t *testing.T) {
+	for in, want := range map[string]int{"76\n": 76, "0": 0, "100\n": 100} {
+		got, err := parseMemorystatusLevel([]byte(in))
+		if err != nil || got != want {
+			t.Errorf("%q: got %d, %v; want %d", in, got, err, want)
+		}
 	}
-	// free + inactive + purgeable + speculative, times the page size.
-	want := MemInfo{Total: total, Available: (5024 + 657642 + 15727 + 1073) * 16384}
-	if got != want {
-		t.Fatalf("got %+v, want %+v", got, want)
+	for _, in := range []string{"", "x", "101", "-1"} {
+		if _, err := parseMemorystatusLevel([]byte(in)); err == nil {
+			t.Errorf("%q: want an error", in)
+		}
 	}
 }
 
-func TestParseVmStat_4KPages(t *testing.T) {
-	in := "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n" +
-		"Pages free: 10.\nPages inactive: 20.\nPages speculative: 30.\nPages purgeable: 40.\n"
-	got, err := parseVmStat([]byte(in), 1<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Available != 100*4096 {
-		t.Fatalf("available = %d, want %d", got.Available, 100*4096)
+func TestMemInfoFromLevel(t *testing.T) {
+	const total = 16 << 30
+	got := memInfoFromLevel(total, 76)
+	if got.Total != total || got.Available != total/100*76 {
+		t.Fatalf("got %+v", got)
 	}
 }
 
-func TestParseVmStat_NoPageSizeFails(t *testing.T) {
-	if _, err := parseVmStat([]byte("Pages free: 10.\n"), 1<<30); err == nil {
-		t.Fatal("want an error without a page size")
+// The default floor depends on the machine: Linux stations run earlyoom
+// (acting at 10%), so the floor sits well above it; macOS compresses and
+// swaps instead, and a normal Mac with a browser open sits around 20-50%
+// available, so its floor is low enough not to fire in everyday use.
+func TestPlatformFloors(t *testing.T) {
+	if platformFloorPercent("linux") != 25 || platformEmergencyPercent("linux") != 12 {
+		t.Error("linux: want floor 25, emergency 12")
+	}
+	if platformFloorPercent("darwin") != 10 || platformEmergencyPercent("darwin") != 5 {
+		t.Error("darwin: want floor 10, emergency 5")
 	}
 }
 

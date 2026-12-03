@@ -106,3 +106,15 @@ func TestHibernation_ToggleAtRuntimeGovernsSweep(t *testing.T) {
 		t.Fatalf("state = %q; turning the setting off must not wake sleeping panes", pane.State())
 	}
 }
+
+// Out-of-range limits in the settings file are ignored, not applied.
+func TestHibernation_LoadIgnoresOutOfRangeLimits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hibernation.json")
+	if err := os.WriteFile(path, []byte(`{"enabled":true,"floor_percent":99,"budget_mb":100}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := newSettingManager(t, path, 75*time.Minute).HibernationSettings()
+	if !got.Enabled || got.FloorPercent != DefaultFloorPercent() || got.BudgetMB != 0 {
+		t.Fatalf("settings = %+v, want enabled with default floor and no budget", got)
+	}
+}
