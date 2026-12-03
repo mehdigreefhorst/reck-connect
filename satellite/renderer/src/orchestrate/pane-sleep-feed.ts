@@ -5,9 +5,12 @@
 import type { Chat, Pane } from "@proto/proto";
 
 export function chatsToPanes(chats: Chat[], extra: Pane[] = []): Pane[] {
+  // The orchestrator's chat is listed too (#222); its pane comes in
+  // `extra` with fuller state, so that copy wins.
+  const own = new Set(extra.map((p) => p.id));
   const panes: Pane[] = [];
   for (const c of chats) {
-    if (!c.pane_id) continue;
+    if (!c.pane_id || own.has(c.pane_id)) continue;
     panes.push({
       id: c.pane_id,
       kind: c.kind,

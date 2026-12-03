@@ -29,4 +29,13 @@ describe("chatsToPanes", () => {
     expect(store.get("o")?.hibernated).toBe(true);
     expect(store.get("a")?.hibernated).toBe(false);
   });
+
+  it("counts the orchestrator's pane once when its chat is also listed", () => {
+    const orch = { id: "o", kind: "claude", state: "running", stoplight: "gray" } as Pane;
+    const panes = chatsToPanes(
+      [chat({ pane_id: "a" }), chat({ pane_id: "o", project_id: "__reck_orchestrator__" })],
+      [orch],
+    );
+    expect(panes.map((p) => p.id)).toEqual(["a", "o"]);
+  });
 });
