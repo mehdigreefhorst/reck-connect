@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -192,40 +193,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 	if err != nil {
 		return err
 	}
-	adapter, err := m.adapters.Lookup(proto.PaneKindClaude)
-	if err != nil {
-		return err
-	}
-
-	launch := m.recordedLaunchFor(projectID, proto.PaneKindClaude, &entry)
-	build := func(l *sessions.LaunchSpec) (agent.SpawnPlan, error) {
-		req := agent.SpawnRequest{
-			Project:          proj,
-			DefaultClaudeCmd: m.claudeCmd,
-			Sessions:         m.sessions,
-			Preamble:         m.buildPreambleCtx(proj),
-		}
-		if l != nil {
-			req.ExtraArgs = append([]string(nil), l.ExtraArgs...)
-			req.GlobalPreamble = l.GlobalPreamble
-		}
-		if empty {
-			req.FreshSession = &entry
-		} else {
-			req.ResumeSessionID = entry.SessionID
-			req.ResumeEntry = &entry
-		}
-		return adapter.BuildSpawn(req)
-	}
-	plan, err := build(launch)
-	if err != nil && !launch.IsEmpty() {
-		// Same fallback as the boot restore (issue #191): extras that no
-		// longer validate must not cost the user the session.
-		slog.Warn("wake pane: recorded launch extras rejected — retrying without them",
-			"pane", pane.ID, "err", err)
-		launch = &sessions.LaunchSpec{}
-		plan, err = build(launch)
-	}
+	plan, launch, err := m.claudeResumePlan(proj, entry, empty)
 	if err != nil {
 		return err
 	}
@@ -444,4 +412,79 @@ func (m *Manager) markAwake(pane *Pane, awake bool) {
 	if err := m.sessions.SetAwake(pane.ProjectID, sid, awake); err != nil {
 		slog.Warn("sessions: set awake failed", "err", err, "project", pane.ProjectID, "session", shortSessionID(sid), "awake", awake)
 	}
+}
+
+// claudeResumePlan builds the spawn plan that resumes (or, when empty,
+// freshly starts) a Claude session: the Claude command, the session's
+// recorded launch extras and global preamble, through the Claude adapter.
+// Extras that no longer validate are dropped (issue #191); launch is the
+// spec actually used.
+func (m *Manager) claudeResumePlan(proj config.Project, entry sessions.Entry, empty bool) (plan agent.SpawnPlan, launch *sessions.LaunchSpec, err error) {
+	adapter, err := m.adapters.Lookup(proto.PaneKindClaude)
+	if err != nil {
+		return agent.SpawnPlan{}, nil, err
+	}
+	launch = m.recordedLaunchFor(proj.ID, proto.PaneKindClaude, &entry)
+	build := func(l *sessions.LaunchSpec) (agent.SpawnPlan, error) {
+		req := agent.SpawnRequest{
+			Project:          proj,
+			DefaultClaudeCmd: m.claudeCmd,
+			Sessions:         m.sessions,
+			Preamble:         m.buildPreambleCtx(proj),
+		}
+		if l != nil {
+			req.ExtraArgs = append([]string(nil), l.ExtraArgs...)
+			req.GlobalPreamble = l.GlobalPreamble
+		}
+		if empty {
+			req.FreshSession = &entry
+		} else {
+			req.ResumeSessionID = entry.SessionID
+			req.ResumeEntry = &entry
+		}
+		return adapter.BuildSpawn(req)
+	}
+	plan, err = build(launch)
+	if err != nil && !launch.IsEmpty() {
+		slog.Warn("claude resume: recorded launch extras rejected — retrying without them",
+			"project", proj.ID, "session", shortSessionID(entry.SessionID), "err", err)
+		launch = &sessions.LaunchSpec{}
+		plan, err = build(launch)
+	}
+	return plan, launch, err
+}
+
+// ResumeArgv is the command line and cwd that would resume a Claude
+// session of the project now, as waking its pane would: for a sleeping
+// pane or a closed chat, which have no running command to copy.
+func (m *Manager) ResumeArgv(projectID, sessionID string) ([]string, string, error) {
+	if m.sessions == nil {
+		return nil, "", errors.New("session index unavailable")
+	}
+	m.mu.RLock()
+	proj, ok := m.projects[projectID]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, "", errors.New("project not found")
+	}
+	entry, found, err := m.sessions.Get(projectID, sessionID)
+	if err != nil {
+		return nil, "", fmt.Errorf("sessions lookup: %w", err)
+	}
+	if !found {
+		return nil, "", fmt.Errorf("session %s is not in the index", shortSessionID(sessionID))
+	}
+	entry, _, err = m.resolveClaudeResume(proj.Cwd, entry)
+	if err != nil {
+		return nil, "", err
+	}
+	plan, _, err := m.claudeResumePlan(proj, entry, false)
+	if err != nil {
+		return nil, "", err
+	}
+	cwd := plan.Cwd
+	if cwd == "" {
+		cwd = proj.Cwd
+	}
+	return plan.Argv, cwd, nil
 }

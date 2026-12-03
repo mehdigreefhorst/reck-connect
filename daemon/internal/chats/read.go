@@ -37,6 +37,7 @@ func Read(m *pty.Manager, l *Lister, chatID string, n int) (proto.ChatReadRespon
 		return proto.ChatReadResponse{}, err
 	}
 	out := proto.ChatReadResponse{Chat: chat, Messages: []proto.ChatMessage{}}
+	out.Summaries = l.Summaries3(chat)
 	if chat.Kind == proto.PaneKindClaude && chat.SessionID != "" {
 		if path, found := m.TranscriptPath(chat.ProjectID, chat.SessionID); found {
 			msgs, err := ReadMessages(path, n)

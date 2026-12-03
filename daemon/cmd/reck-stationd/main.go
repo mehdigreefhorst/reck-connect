@@ -29,8 +29,10 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/stoplight"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/usage"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/ws"
+	"github.com/rudie-verweij/reck-connect/proto"
 )
 
 const Version = "0.1.0"
@@ -51,8 +53,6 @@ func main() {
 		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
 
-		reportBackDefault = flag.Bool("report-back-default", true,
-			"chats report to the orchestrator when a turn ends, unless switched off per chat")
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
 	)
@@ -423,15 +423,14 @@ func main() {
 	}
 
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
-		Projects:          reg.Projects,
-		ClaudeCmd:         []string{resolvedClaude},
-		CodexCmd:          codexCmd,
-		DefaultShell:      defaultShellArgv,
-		ConfigPath:        *configPath,
-		Sessions:          sessStore,
-		Mode:              mode,
-		HibernateAfter:    pty.DefaultHibernateAfter,
-		ReportBackDefault: *reportBackDefault,
+		Projects:       reg.Projects,
+		ClaudeCmd:      []string{resolvedClaude},
+		CodexCmd:       codexCmd,
+		DefaultShell:   defaultShellArgv,
+		ConfigPath:     *configPath,
+		Sessions:       sessStore,
+		Mode:           mode,
+		HibernateAfter: pty.DefaultHibernateAfter,
 		// The on/off choice lives beside projects.toml; absent means off.
 		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
 	})
@@ -559,10 +558,16 @@ func main() {
 	}
 	srv.Machine = machine
 	srv.Reports = chats.NewReportLog()
-	mgr.OnPaneEvent(chats.NewEventReporter(mgr, srv.Reports, chats.NewManagerLister(mgr, machine)))
+	reports := srv.Reports
+	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
+	sched.Lifetime = ctx
+	srv.Summaries = sched
+	srv.SummarySettings = summarySettings
+	mgr.OnPaneEvent(chats.NewEventReporter(mgr, sched, machine))
+	startBackground(func(ctx context.Context) { runSummaryScheduler(ctx, sched) })
 	if root, rerr := orchestratorRoot(mode); rerr != nil {
 		logger.Warn("orchestrator unavailable", "err", rerr)
-	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL, Machine: machine}); cerr != nil {
+	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL, Machine: machine, Summaries: sched}); cerr != nil {
 		logger.Warn("orchestrator unavailable", "err", cerr)
 	} else {
 		srv.Orchestrator = ctl
@@ -826,4 +831,64 @@ func resolveProcComm(pid int) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// summaryTick is how often the summaries scheduler checks for chats to
+// summarise and orchestrator turns to report.
+const summaryTick = 15 * time.Second
+
+// newSummaryScheduler builds the chat summaries scheduler: its store
+// under ~/.config/reck/summaries, forks started through the pane
+// launcher, and the sweep of forks a previous run left behind.
+func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, report func(proto.ChatReport)) (*summaries.Scheduler, *summaries.SettingsStore) {
+	stateDir := filepath.Dir(sessions.DefaultDir())
+	projectsDir, err := sessions.DefaultClaudeProjectsDir()
+	if err != nil {
+		logger.Warn("summaries: claude projects dir unknown", "err", err)
+	}
+	historyPath := ""
+	if projectsDir != "" {
+		historyPath = filepath.Join(filepath.Dir(projectsDir), "history.jsonl")
+	}
+	stateFile := filepath.Join(stateDir, "summary-forks.json")
+	if err := summaries.Sweep(stateFile, projectsDir, historyPath); err != nil {
+		logger.Warn("summaries: sweeping leftover forks failed", "err", err)
+	}
+	forker := &summaries.Forker{
+		StateFile: stateFile,
+		Timeout:   summaries.DefaultForkTimeout,
+		Spawn: func(argv []string, cwd string, env []string) (summaries.Proc, error) {
+			return pty.SpawnDetached(argv, cwd, env, 120, 40)
+		},
+	}
+	// The limits are edited in the app's Orchestrator settings and read
+	// on every tick.
+	settings := summaries.NewSettingsStore(filepath.Join(stateDir, "summaries-settings.json"))
+	return &summaries.Scheduler{
+		Panes:       func() []summaries.PaneView { return chats.SummaryViews(mgr, machine) },
+		ResumeArgv:  chats.ResumeArgvFor(mgr),
+		Closed:      chats.ClosedSummaryView(mgr, machine),
+		Store:       summaries.NewStore(filepath.Join(stateDir, "summaries")),
+		Forker:      forker,
+		Report:      func(r proto.ChatReport) { report(r) },
+		Settings:    settings.Get,
+		ProjectsDir: projectsDir,
+		HistoryPath: historyPath,
+	}, settings
+}
+
+// runSummaryScheduler ticks the scheduler until ctx ends, then waits for
+// running forks (cancelled with ctx) to clean up.
+func runSummaryScheduler(ctx context.Context, sched *summaries.Scheduler) {
+	t := time.NewTicker(summaryTick)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			sched.Wait()
+			return
+		case <-t.C:
+			sched.Tick(ctx)
+		}
+	}
 }

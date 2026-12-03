@@ -31,7 +31,9 @@ import type {
   ChatSendResponse,
   ChatOpenRequest,
   ChatResumeRequest,
-  ReportBackRequest,
+  ChatSummariesResponse,
+  ChatSummarizeNowRequest,
+  ChatSummarizeNowResponse,
   OrchestratorOpenRequest,
   OrchestratorSettings,
   OrchestratorSettingsUpdate,
@@ -964,10 +966,23 @@ export class ApiClient {
     return this.fetch<ChatReportsResponse>(`/chats/reports?after=${after}`);
   }
 
-  /** Whether the pane reports to the orchestrator when a turn ends. */
-  setPaneReportBack(paneId: string, on: boolean) {
-    const body: ReportBackRequest = { report_back: on };
-    return this.fetch<unknown>(`/panes/${encodeURIComponent(paneId)}/report-back`, {
+  /** A chat's stored summaries, newest first; `before` pages back. */
+  getChatSummaries(chat: ChatRef, opts: { before?: string; limit?: number } = {}) {
+    const q = new URLSearchParams(chatRefQuery(chat));
+    if (opts.before) q.set("before", opts.before);
+    if (opts.limit) q.set("limit", String(opts.limit));
+    return this.fetch<ChatSummariesResponse>(`/chats/summaries?${q}`);
+  }
+
+  /** Have a Claude chat write a summary now (409 while one is being written). */
+  summarizeNow(chat: ChatRef) {
+    const body: ChatSummarizeNowRequest =
+      typeof chat === "string"
+        ? { chat_id: chat }
+        : chat.session
+          ? { session_id: chat.session }
+          : { pane_id: chat.pane ?? "" };
+    return this.fetch<ChatSummarizeNowResponse>("/chats/summaries/now", {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -1074,3 +1089,15 @@ export class ApiClient {
  * the delimiter; the bearer string follows verbatim.
  */
 export const WS_BEARER_SUBPROTOCOL_PREFIX = "reck-bearer.";
+
+/**
+ * Names a chat for the summaries routes: its chat id, or (cheaper for the
+ * app, which knows them) its session or pane id.
+ */
+export type ChatRef = string | { session?: string; pane?: string };
+
+function chatRefQuery(chat: ChatRef): Record<string, string> {
+  if (typeof chat === "string") return { chat };
+  if (chat.session) return { session: chat.session };
+  return { pane: chat.pane ?? "" };
+}

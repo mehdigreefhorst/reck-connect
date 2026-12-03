@@ -4402,6 +4402,32 @@ textarea.file-viewer-merge-pane {
   margin-top: 0.5rem;
   gap: 0.5rem;
 }
+/* "Summaries and reports" group (ui/orchestrator-summaries-settings.ts). */
+.orch-summaries {
+  margin-top: 1.25rem;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  border-radius: 8px;
+}
+.orch-summaries legend {
+  padding: 0 0.25rem;
+  font-weight: 600;
+  color: var(--app-text);
+}
+.orch-summaries-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.9rem;
+  color: var(--app-text);
+}
+.orch-summaries-number {
+  width: 6.5rem;
+}
 
 /* Settings: file-viewer allowed-roots section. Built-in roots render
    as read-only rows with a label + hint; custom roots get a Remove
@@ -5206,9 +5232,9 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 .pane-controls > .pane-controls-mic { order: 3; }
 .pane-controls > .pane-controls-history { order: 4; }
 .pane-controls > .pane-controls-keep-awake { order: 5; }
-.pane-controls > .pane-controls-report-back { order: 6; }
+.pane-controls > .pane-controls-summaries { order: 6; }
 /* The one corner button. Every button in the stack (mic, History clock,
-   keep-awake, report-back) is a `.pane-control-btn`: 25% larger than a plain
+   keep-awake) is a `.pane-control-btn`: 25% larger than a plain
    icon-btn, no shade shift on hover (that washed the glyph out on the cream
    surface) but a soft orange ring and glow, and the same ring held lit, with
    orange ink, while `aria-pressed` is true. A button's own class adds only
@@ -6240,3 +6266,71 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   line-height: 1.4;
   color: var(--app-text-muted);
 }
+
+/* Summaries panel: anchored left of the corner stack, top aligned. */
+.summaries-panel {
+  position: absolute;
+  top: 6px;
+  right: 52px;
+  z-index: 30;
+  width: 340px;
+  max-height: 70%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated, #fffdf8);
+  color: var(--fg, #1f1e1d);
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  font-size: 12.5px;
+  overflow: hidden;
+}
+.summaries-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.08));
+}
+.summaries-title { font-weight: 600; flex: 1; }
+.summaries-now {
+  font: inherit;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--claude-orange, #d97757);
+  background: transparent;
+  color: var(--claude-orange, #d97757);
+  cursor: pointer;
+}
+.summaries-now:hover { background: rgba(217, 119, 87, 0.08); }
+.summaries-status:empty { display: none; }
+.summaries-writing,
+.summaries-error { padding: 6px 10px; font-style: italic; opacity: 0.8; }
+.summaries-error { color: var(--danger, #b3261e); font-style: normal; }
+.summaries-list { overflow-y: auto; padding: 4px 0; }
+/* Nothing loaded yet: take the panel's full height (its max-height) so
+   the skeleton is the size the summaries will be, not one short row. */
+.summaries-panel.summaries-loading { height: 70%; }
+.summaries-loading .summaries-list { flex: 1; overflow: hidden; }
+.summaries-empty { padding: 12px 10px; opacity: 0.7; }
+.summaries-entry { padding: 8px 10px; border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.06)); }
+.summaries-entry:last-child { border-bottom: none; }
+.summaries-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 11px; opacity: 0.85; }
+.summaries-outcome,
+.summaries-excerpt {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+}
+.summaries-outcome[data-outcome="failed"] { background: rgba(179, 38, 30, 0.12); }
+.summaries-excerpt { font-style: italic; }
+.summaries-text { overflow-wrap: anywhere; line-height: 1.4; }
+/* Rendered markdown (transcript-md): keep it compact inside the panel. */
+.summaries-text > :first-child { margin-top: 0; }
+.summaries-text > :last-child { margin-bottom: 0; }
+.summaries-text table { display: block; overflow-x: auto; }
+/* Lists keep their bullets inside the panel: something resets ul/ol
+   padding to 0, which hung the markers past the panel's left edge. */
+.summaries-text ul,
+.summaries-text ol { margin: 4px 0; padding-left: 1.4em; }
+.summaries-text li + li { margin-top: 2px; }

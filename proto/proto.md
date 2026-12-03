@@ -333,19 +333,42 @@ Case-insensitive search over chat names and over user and assistant
 message text, across every project including archived ones. One hit per
 chat, name matches first, then newest activity first. `limit` defaults to
 20 and is capped at 50; `truncated` is set when more chats matched.
+Stored chat summaries are searched too; a hit whose snippet comes from a
+summary carries `source: "summary"`.
 
-### Report-back
+### Chat summaries
 
-`POST /panes/:pane_id/report-back` with `{"report_back": bool}` sets a
-Claude or Codex chat's override and echoes it. 404 unknown pane, 400 for a
-shell pane. Without an override a chat follows the daemon's
-`--report-back-default` (on). `Pane.report_back` carries the resolved value.
+A Claude chat writes its own summary in a throwaway fork (see
+`docs/summaries.md`). `GET /chats` adds `latest_summary` (a
+`ChatSummary`) and `summarizing` to each Claude chat, and
+`GET /chats/read` adds `summaries`, the newest three.
+
+`GET /chats/summaries?chat=<id>&before=<rfc3339>&limit=<n>` (or
+`session=<session id>` / `pane=<pane id>` instead of `chat=`) →
+`ChatSummariesResponse`: `summaries` newest first (`limit` defaults to 20,
+capped at 50; `before` pages back) and `writing`, set while a summary of
+the chat is being written. 404 for an unknown chat, 400 for a chat that
+is not a Claude chat.
+
+`POST /chats/summaries/now` with `{"chat_id"}` (or `{"session_id"}` /
+`{"pane_id"}`) → `{"started": true}`. Open, sleeping and closed chats can
+be summarised. 409 while a summary of the chat is already being written or
+when the fork limit is reached.
+
+| `ChatSummary` field | Meaning |
+|---|---|
+| `at`, `since` | RFC3339: when it was written, and the start of the work it covers |
+| `trigger` | `report` (a turn the orchestrator started), `settle` (quiet chat), `now` (asked for) |
+| `outcome` | `finished`, `failed` or empty |
+| `kind` | `summary`, or `excerpt` when the fork failed and the start and end of the last reply were kept |
+| `text` | The summary, ending in a "Decisions for you:" line |
+
+### Reports
 
 `GET /chats/reports?after=<seq>` → `ChatReportsResponse`: reports with a
 sequence number above `after`, oldest first, from a ring of the last 256.
-A report is logged when a chat with report-back on finishes a turn
-(`finished`), fails one (`failed`) or asks for permission or input
-(`needs you`). `last` is at most 300 characters.
+Only turns the orchestrator started are reported (see the chat summaries
+section). The per-chat report-back toggle is gone.
 
 ## Orchestrator
 
@@ -414,7 +437,6 @@ operations against its local daemon:
 | `pane.resume` | `ChatResumeRequest` | `POST /chats/resume` | `CreatePaneResponse` |
 | `pane.close` | `OrchPaneCloseArgs` | `DELETE /projects/:id/panes/:pane_id` | `{}` |
 | `pane.input` | `ChatSendRequest` | `POST /chats/send` | `ChatSendResponse` |
-| `pane.report_back` | `OrchPaneReportBackArgs` | `POST /panes/:pane_id/report-back` | `{}` |
 | `project.unarchive` | `OrchProjectArgs` | `POST /projects/:id/unarchive` | `{}` |
 
 ### Orchestrator tools

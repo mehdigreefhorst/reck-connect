@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
-
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -26,7 +24,11 @@ func (s *Server) machineID() string {
 }
 
 func (s *Server) chatLister() *chats.Lister {
-	return chats.NewManagerLister(s.Manager, s.machineID())
+	l := chats.NewManagerLister(s.Manager, s.machineID())
+	if s.Summaries != nil {
+		l.Summaries = s.Summaries
+	}
+	return l
 }
 
 func parseChatStates(raw string) ([]proto.ChatState, bool) {
@@ -147,23 +149,6 @@ func (s *Server) handleChatReports(w nethttp.ResponseWriter, r *nethttp.Request)
 		return
 	}
 	writeJSON(w, proto.ChatReportsResponse{Epoch: s.Reports.Epoch(), Reports: s.Reports.After(after)})
-}
-
-// handlePaneReportBack serves POST /panes/{pane_id}/report-back.
-func (s *Server) handlePaneReportBack(w nethttp.ResponseWriter, r *nethttp.Request) {
-	var req proto.ReportBackRequest
-	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
-		return
-	}
-	if err := s.Manager.SetPaneReportBack(chi.URLParam(r, "pane_id"), req.ReportBack); err != nil {
-		status := nethttp.StatusBadRequest
-		if errors.Is(err, pty.ErrPaneNotFound) {
-			status = nethttp.StatusNotFound
-		}
-		nethttp.Error(w, err.Error(), status)
-		return
-	}
-	writeJSON(w, proto.ReportBackRequest{ReportBack: req.ReportBack})
 }
 
 // handleChatSend serves POST /chats/send.

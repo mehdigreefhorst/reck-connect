@@ -15,6 +15,7 @@ import (
 	"nhooyr.io/websocket"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -67,7 +68,7 @@ func TestOpenAndResetRoutes(t *testing.T) {
 	// The satellite attaches through the ordinary project detail route.
 	var detail proto.ProjectDetail
 	getJSON(t, srv.URL+"/projects/"+orchestrator.ProjectID, &detail)
-	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID || detail.Panes[0].ReportBack {
+	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID {
 		t.Errorf("hidden project detail: %+v", detail.Panes)
 	}
 	var list proto.ChatsListResponse
@@ -354,6 +355,85 @@ func TestSettingsRoute_RoundTrip(t *testing.T) {
 	getJSON(t, srv.URL+"/orchestrator/settings", &got)
 	if got.Prompt != "be brief" {
 		t.Errorf("a rejected put must change nothing: %+v", got)
+	}
+}
+
+func TestSettingsRoute_SummariesGroup(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	path := filepath.Join(t.TempDir(), "summaries-settings.json")
+	s.SummarySettings = summaries.NewSettingsStore(path)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	def := summaries.DefaultSettings()
+	if got.Summaries == nil || got.Summaries.MaxForks != def.MaxForks || got.Summaries.SummaryWords != 150 || !got.Summaries.Enabled {
+		t.Fatalf("summaries defaults: %+v", got.Summaries)
+	}
+	if r := got.SummariesRanges["max_forks"]; r.Min != 1 || r.Max != 8 {
+		t.Fatalf("ranges: %+v", got.SummariesRanges)
+	}
+
+	// Launch settings alone leave the summaries group as it is.
+	if code, raw := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":true}`); code != 200 {
+		t.Fatalf("put without summaries: %d %s", code, raw)
+	}
+	want := *got.Summaries
+	want.Enabled = false
+	want.ReportQuietSeconds = 120
+	want.RealFileEdit = false
+	body, _ := json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: true, Summaries: &want})
+	if code, raw := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(body)); code != 200 {
+		t.Fatalf("put: %d %s", code, raw)
+	}
+	if st := s.SummarySettings.Get(); st.Enabled || st.ReportQuietSeconds != 120 || st.RealFileEdit {
+		t.Fatalf("store after put: %+v", st)
+	}
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if *got.Summaries != want {
+		t.Fatalf("after put: %+v", got.Summaries)
+	}
+
+	// Out of range: 400, and neither group changes.
+	bad := want
+	bad.MaxForks = 50
+	body, _ = json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: false, ExtraArgs: []string{"--chrome"}, Summaries: &bad})
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(body)); code != 400 {
+		t.Fatalf("out of range: want 400, got %d", code)
+	}
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if *got.Summaries != want || !got.UsePaneDefaults {
+		t.Fatalf("a rejected put must change nothing: %+v", got)
+	}
+}
+
+// When the summaries file cannot be written, the launch settings written
+// just before are put back: a PUT changes both groups or neither.
+func TestSettingsRoute_AllOrNothing(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	ro := filepath.Join(t.TempDir(), "ro")
+	if err := os.MkdirAll(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	s.SummarySettings = summaries.NewSettingsStore(filepath.Join(ro, "summaries-settings.json"))
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	sum := summaries.DefaultSettings()
+	sum.MaxForks = 3
+	wire := proto.SummariesSettings(sum)
+	body, _ := json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: false, ExtraArgs: []string{"--chrome"}, Prompt: "new", Summaries: &wire})
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(body)); code != 500 {
+		t.Fatalf("unwritable summaries file: want 500, got %d", code)
+	}
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if !got.UsePaneDefaults || got.Prompt != "" || len(got.ExtraArgs) != 0 || got.Summaries.MaxForks != 2 {
+		t.Fatalf("a failed PUT changed settings: %+v", got)
 	}
 }
 

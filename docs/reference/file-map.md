@@ -37,7 +37,7 @@
 |---|---|
 | `internal/http/router.go` | Chi router, all HTTP/WS routes, `authMiddleware`, `corsMiddleware`, CSWSH origin check, all handlers |
 | `internal/http/hookauth.go` | Per-pane signature check for hook callbacks |
-| `internal/http/chats.go`, `orchestrator.go` | Chat list/search/read/send routes, report-back, the orchestrator's routes and channel |
+| `internal/http/chats.go`, `orchestrator.go` | Chat list/search/read/send routes, reports, the orchestrator's routes and channel |
 
 ### `internal/orchestrator`
 
@@ -56,6 +56,16 @@
 | Path | Description |
 |---|---|
 | `internal/chats/` | One list of chats (running, asleep, closed) across projects; search and read |
+| `internal/chats/summary_views.go`, `summaries.go` | The scheduler's view of each chat, the hook wiring, and summaries in lists, search and read |
+
+### `internal/summaries`
+
+| Path | Description |
+|---|---|
+| `internal/summaries/scheduler.go` | When a chat is summarised and which turns are reported |
+| `internal/summaries/fork.go`, `fork_args.go`, `sweep.go` | Forking a chat for its summary, and cleaning up after forks |
+| `internal/summaries/store.go` | Summaries per session under `~/.config/reck/summaries/` |
+| `internal/summaries/work.go`, `quiet.go`, `transcript.go` | Real work and quiet, measured from the transcript and the pane |
 
 ### `internal/ws`
 
@@ -146,6 +156,7 @@
 | `satellite/renderer/src/restore-candidates.ts` | Restore-candidates prompt logic |
 | `satellite/renderer/src/select-project.ts` | Project selection from the rail |
 | `satellite/renderer/src/ui/` | UI components: rail, pane-layout, dialogs, mode-chooser, etc. |
+| `satellite/renderer/src/summaries/SummariesPanel.ts` | The summaries panel behind a Claude pane's corner button |
 
 ---
 

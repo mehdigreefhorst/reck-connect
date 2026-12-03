@@ -108,10 +108,6 @@ type Entry struct {
 	// bound to this session. Set via SetKeepAwake; Upsert preserves it,
 	// so it survives respawns and daemon restarts.
 	KeepAwake bool `json:"keep_awake,omitempty"`
-	// ReportBack is the user's per-chat override of whether the chat
-	// reports to the orchestrator. Nil means "follow the daemon default".
-	// Set via SetReportBack; Upsert preserves it.
-	ReportBack *bool `json:"report_back,omitempty"`
 	// Awake records whether a Claude session's pane was running (true) or
 	// hibernated (false) the last time either changed. A daemon restart
 	// brings awake rows back running and the rest sleeping. nil = a row
@@ -276,11 +272,6 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 			// knows nothing about it and must not drop it.
 			if e.KeepAwake {
 				entry.KeepAwake = true
-			}
-			// Likewise only SetReportBack changes the report-back override.
-			if entry.ReportBack == nil && e.ReportBack != nil {
-				v := *e.ReportBack
-				entry.ReportBack = &v
 			}
 			// Only SetAwake (or a caller that sets it) changes the
 			// awake flag.
@@ -482,23 +473,6 @@ func (s *Store) RemoveAll(projectID string) error {
 		return err
 	}
 	return s.saveLocked(projectID, []Entry{})
-}
-
-// SetReportBack sets the report-back override on the entry with the given
-// identity; nil clears it. Unknown identities are a no-op.
-func (s *Store) SetReportBack(projectID, identity string, v *bool) error {
-	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
-		if (e.ReportBack == nil) == (v == nil) && (v == nil || *e.ReportBack == *v) {
-			return e, false
-		}
-		if v == nil {
-			e.ReportBack = nil
-		} else {
-			c := *v
-			e.ReportBack = &c
-		}
-		return e, true
-	})
 }
 
 func (s *Store) mutateEntry(projectID, identity string, fn func(Entry) (Entry, bool)) error {

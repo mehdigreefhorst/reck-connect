@@ -239,6 +239,13 @@ func (l *Lister) Search(ctx context.Context, query string, limit int) (hits []pr
 		if ctx.Err() != nil || time.Now().After(deadline) {
 			return hits, true, nil
 		}
+		if snippet := l.summaryMatch(c, q); snippet != "" {
+			if len(hits) == limit {
+				return hits, true, nil
+			}
+			hits = append(hits, proto.ChatSearchHit{Chat: c, Snippet: snippet, Source: "summary"})
+			continue
+		}
 		path, ok := l.Src.TranscriptPath(c.ProjectID, c.SessionID)
 		if !ok {
 			continue

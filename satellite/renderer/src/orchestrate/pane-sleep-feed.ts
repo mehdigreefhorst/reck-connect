@@ -14,8 +14,6 @@ export function chatsToPanes(chats: Chat[], extra: Pane[] = []): Pane[] {
       state: c.state === "asleep" ? "hibernated" : "running",
       stoplight: "gray",
       keep_awake: c.keep_awake === true,
-      // Chat omits the flag when it is off.
-      report_back: c.report_back === true,
     });
   }
   return [...panes, ...extra];

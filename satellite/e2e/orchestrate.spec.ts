@@ -150,24 +150,14 @@ test("opening and leaving Orchestrate leaves the project's saved layout unchange
   expect(saved.filter(([k]) => k === "orchestrate").at(-1)?.[1]).toMatchObject({ format: "single" });
 });
 
-test("the report-back toggle turns off, and reverts with a note when the daemon refuses", async ({ page }) => {
-  await daemons({ local: { refuseReportBack: true } });
+test("chats have no report-back toggle", async ({ page }) => {
+  await daemons({});
   await boot(page);
   await page.locator(".rail-orchestrate").click();
-
   await tab(page, A1.id).click();
-  const stationToggle = page.locator(".pane-controls-report-back:visible");
-  await expect(stationToggle).toHaveAttribute("aria-pressed", "true");
-  await stationToggle.click();
-  await expect(stationToggle).toHaveAttribute("aria-pressed", "false");
-  expect(station.requests.find((r) => /report-back$/.test(r.path))?.body).toEqual({ report_back: false });
-
-  await tab(page, N1.id).click();
-  await expect(tab(page, N1.id)).toHaveClass(/active/);
-  const localToggle = page.locator(".pane-controls-report-back:visible");
-  await localToggle.click();
-  await expect(page.locator(".file-viewer-toast--error")).toContainText("report-back");
-  await expect(localToggle).toHaveAttribute("aria-pressed", "true");
+  await expect(tab(page, A1.id)).toHaveClass(/active/);
+  await expect(page.locator(".pane-controls-history:visible").first()).toBeVisible();
+  await expect(page.locator(".pane-controls-report-back")).toHaveCount(0);
 });
 
 test("a slow orchestrator start still opens the view, not the first project", async ({ page }) => {

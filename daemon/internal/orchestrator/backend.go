@@ -73,10 +73,6 @@ func (b *localBackend) Send(_ context.Context, chatID, text string) (bool, error
 	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{})
 }
 
-func (b *localBackend) SetReportBack(_ context.Context, paneID string, on bool) error {
-	return b.m.SetPaneReportBack(paneID, on)
-}
-
 func (b *localBackend) UnarchiveProject(_ context.Context, projectID string) error {
 	if pty.IsHiddenProjectID(projectID) {
 		return errors.New("internal project")
@@ -146,10 +142,6 @@ func (b *peerBackend) Send(ctx context.Context, chatID, text string) (bool, erro
 	var out proto.ChatSendResponse
 	err := b.call(ctx, proto.OrchOpPaneInput, proto.ChatSendRequest{ChatID: chatID, Text: text}, &out)
 	return out.Queued, err
-}
-
-func (b *peerBackend) SetReportBack(ctx context.Context, paneID string, on bool) error {
-	return b.call(ctx, proto.OrchOpPaneReportBack, proto.OrchPaneReportBackArgs{PaneID: paneID, ReportBack: on}, nil)
 }
 
 func (b *peerBackend) UnarchiveProject(ctx context.Context, projectID string) error {

@@ -41,6 +41,8 @@ type Config struct {
 	HookCommand string
 	// Machine is this daemon's machine id, as it appears in chat ids.
 	Machine string
+	// Summaries, when set, gives the tools each chat's stored summaries.
+	Summaries chats.SummarySource
 }
 
 // Controller starts, finds and resets the orchestrator pane.
@@ -98,7 +100,7 @@ func New(cfg Config) (*Controller, error) {
 	c.peers = NewPeers(c.Snapshot)
 	view.OnChange(c.peers.Broadcast)
 	c.tools = &Tools{
-		Local:  NewLocalBackend(cfg.Manager, chats.NewManagerLister(cfg.Manager, cfg.Machine)),
+		Local:  NewLocalBackend(cfg.Manager, localLister(cfg)),
 		View:   view,
 		Remote: c.remoteBackends,
 	}
@@ -474,4 +476,10 @@ func (c *Controller) Reset() error {
 		return nil
 	}
 	return store.RemoveAll(ProjectID)
+}
+
+func localLister(cfg Config) *chats.Lister {
+	l := chats.NewManagerLister(cfg.Manager, cfg.Machine)
+	l.Summaries = cfg.Summaries
+	return l
 }

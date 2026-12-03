@@ -257,9 +257,6 @@ type Pane struct {
 	// ignore it. The full history lives in the usage SQLite store; this is
 	// only the live glance value.
 	Usage *PaneUsage `json:"usage,omitempty"`
-	// ReportBack is whether this chat reports to the orchestrator when a
-	// turn finishes, fails or needs the user. Always false for shell panes.
-	ReportBack bool `json:"report_back"`
 }
 
 // PaneUsage is the live usage glance for a pane. All fields are optional:
@@ -589,9 +586,12 @@ type Chat struct {
 	LastActiveAt string     `json:"last_active_at"` // RFC3339
 	PaneID       string     `json:"pane_id,omitempty"`
 	SessionID    string     `json:"session_id,omitempty"`
-	ReportBack   bool       `json:"report_back,omitempty"`
 	// KeepAwake mirrors Pane.KeepAwake for a chat that has a pane.
 	KeepAwake bool `json:"keep_awake,omitempty"`
+	// LatestSummary is the chat's newest summary (Claude chats only).
+	LatestSummary *ChatSummary `json:"latest_summary,omitempty"`
+	// Summarizing: a summary of this chat is being written now.
+	Summarizing bool `json:"summarizing,omitempty"`
 }
 
 // ChatsListResponse is the body of GET /chats.
@@ -614,6 +614,8 @@ type ChatReadResponse struct {
 	// Terminal is the recent terminal output of a running pane, with
 	// escape sequences removed. Empty for closed and sleeping chats.
 	Terminal string `json:"terminal,omitempty"`
+	// Summaries are the chat's newest summaries, newest first (at most 3).
+	Summaries []ChatSummary `json:"summaries,omitempty"`
 }
 
 // ChatSearchHit is one chat matching a search, with a snippet around the
@@ -622,6 +624,43 @@ type ChatSearchHit struct {
 	Chat        Chat   `json:"chat"`
 	Snippet     string `json:"snippet"`
 	MatchedName bool   `json:"matched_name,omitempty"`
+	// Source is "summary" when the snippet comes from one of the chat's
+	// summaries rather than its transcript.
+	Source string `json:"source,omitempty"`
+}
+
+// ChatSummary is one stored summary of a chat. Times are RFC 3339.
+type ChatSummary struct {
+	At    string `json:"at"`
+	Since string `json:"since,omitempty"`
+	// Trigger is "report", "settle" or "now".
+	Trigger string `json:"trigger"`
+	// Outcome is "finished", "failed" or "".
+	Outcome string `json:"outcome,omitempty"`
+	// Kind is "summary", or "excerpt" when the summary could not be
+	// written and the start and end of the last reply were kept instead.
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+// ChatSummariesResponse is the body of GET /chats/summaries.
+type ChatSummariesResponse struct {
+	Summaries []ChatSummary `json:"summaries"`
+	// Writing: a summary of the chat is being written now.
+	Writing bool `json:"writing"`
+}
+
+// ChatSummarizeNowRequest is the body of POST /chats/summaries/now.
+type ChatSummarizeNowRequest struct {
+	ChatID string `json:"chat_id,omitempty"`
+	// SessionID or PaneID name the chat instead of ChatID.
+	SessionID string `json:"session_id,omitempty"`
+	PaneID    string `json:"pane_id,omitempty"`
+}
+
+// ChatSummarizeNowResponse answers POST /chats/summaries/now.
+type ChatSummarizeNowResponse struct {
+	Started bool `json:"started"`
 }
 
 // ChatSearchResponse is the body of GET /chats/search.
@@ -638,8 +677,14 @@ type ChatReport struct {
 	Project  string `json:"project"`
 	ChatName string `json:"chat_name"`
 	Outcome  string `json:"outcome"` // "finished" | "needs you" | "failed"
-	Last     string `json:"last"`    // the chat's latest assistant text, cut short
-	At       string `json:"at"`      // RFC3339
+	// Summary is what the chat did: its own summary of the turn
+	// (SummaryKind "summary"), its last reply when the turn was short
+	// ("reply"), an excerpt of its last reply when the summary could not
+	// be written ("excerpt"), or, for "needs you", the pending tool or
+	// question ("").
+	Summary     string `json:"summary"`
+	SummaryKind string `json:"summary_kind,omitempty"`
+	At          string `json:"at"` // RFC3339
 }
 
 // ChatReportsResponse is the body of GET /chats/reports. Epoch changes
@@ -648,12 +693,6 @@ type ChatReport struct {
 type ChatReportsResponse struct {
 	Epoch   string       `json:"epoch"`
 	Reports []ChatReport `json:"reports"`
-}
-
-// ReportBackRequest is the body (and the echoed response) of
-// POST /panes/:pane_id/report-back.
-type ReportBackRequest struct {
-	ReportBack bool `json:"report_back"`
 }
 
 // OrchestratorOpenRequest is the optional body of POST /orchestrator/open:
@@ -672,6 +711,30 @@ type OrchestratorSettingsUpdate struct {
 	UsePaneDefaults bool     `json:"use_pane_defaults"`
 	ExtraArgs       []string `json:"extra_args"`
 	Prompt          string   `json:"prompt"`
+	// Summaries, when present, replaces the summaries and reports group.
+	Summaries *SummariesSettings `json:"summaries,omitempty"`
+}
+
+// SummariesSettings are the limits of chat summaries and reports (see
+// docs/concepts/summaries.md). Every number has a range, given in
+// OrchestratorSettings.SummariesRanges.
+type SummariesSettings struct {
+	Enabled            bool `json:"enabled"`
+	ReportQuietSeconds int  `json:"report_quiet_seconds"`
+	SettleQuietMinutes int  `json:"settle_quiet_minutes"`
+	SettleCapMinutes   int  `json:"settle_cap_minutes"`
+	RealToolCalls      int  `json:"real_tool_calls"`
+	RealFileEdit       bool `json:"real_file_edit"`
+	RealReplyChars     int  `json:"real_reply_chars"`
+	ForkTimeoutSeconds int  `json:"fork_timeout_seconds"`
+	MaxForks           int  `json:"max_forks"`
+	SummaryWords       int  `json:"summary_words"`
+}
+
+// SettingRange is the accepted range of a numeric setting.
+type SettingRange struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
 }
 
 // OrchestratorSettings is the response of GET and PUT
@@ -687,6 +750,10 @@ type OrchestratorSettings struct {
 	// LastStartError describes the orchestrator's last failed start
 	// (it exited right after starting); empty when that went well.
 	LastStartError string `json:"last_start_error,omitempty"`
+	// Summaries is the summaries and reports group; absent when this
+	// daemon does not write summaries.
+	Summaries       *SummariesSettings      `json:"summaries,omitempty"`
+	SummariesRanges map[string]SettingRange `json:"summaries_ranges,omitempty"`
 }
 
 // OrchestratorOpenResponse names the orchestrator pane. The satellite
@@ -798,7 +865,6 @@ const (
 	OrchOpPaneResume       = "pane.resume"       // ChatResumeRequest → CreatePaneResponse
 	OrchOpPaneClose        = "pane.close"        // OrchPaneCloseArgs → {}
 	OrchOpPaneInput        = "pane.input"        // ChatSendRequest → ChatSendResponse
-	OrchOpPaneReportBack   = "pane.report_back"  // OrchPaneReportBackArgs → {}
 	OrchOpProjectUnarchive = "project.unarchive" // OrchProjectArgs → {}
 )
 
@@ -821,11 +887,6 @@ type OrchChatsReadArgs struct {
 type OrchPaneCloseArgs struct {
 	ProjectID string `json:"project_id"`
 	PaneID    string `json:"pane_id"`
-}
-
-type OrchPaneReportBackArgs struct {
-	PaneID     string `json:"pane_id"`
-	ReportBack bool   `json:"report_back"`
 }
 
 type OrchProjectArgs struct {

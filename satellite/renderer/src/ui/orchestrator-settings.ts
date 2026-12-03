@@ -8,6 +8,7 @@
 
 import type { OrchestratorSettings, OrchestratorSettingsUpdate } from "@proto/proto";
 import { tokenizeClaudeArgs } from "@client-core/launch-args/tokenize";
+import { mountSummariesGroup } from "./orchestrator-summaries-settings";
 
 export interface OrchestratorSettingsApi {
   getOrchestratorSettings(): Promise<OrchestratorSettings>;
@@ -51,6 +52,7 @@ const TEMPLATE = `
     <button id="s-orch-prompt-reset" class="secondary" type="button" disabled>Reset to default</button>
     <button id="s-orch-notes" class="secondary" type="button" disabled>Edit notes (CLAUDE.md)</button>
   </div>
+  <div id="s-orch-summaries"></div>
   <div id="s-orch-list" class="orch-settings-list" hidden></div>
   <div class="actions orch-settings-actions">
     <button id="s-orch-save" class="secondary" type="button" disabled>Save orchestrator settings</button>
@@ -75,7 +77,8 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
   const saveBtn = q<HTMLButtonElement>("#s-orch-save");
   const restartBtn = q<HTMLButtonElement>("#s-orch-restart");
   const status = q<HTMLElement>(".orch-settings-status");
-  const controls = [box, flags, prompt, resetBtn, notesBtn, saveBtn, restartBtn];
+  const summaries = mountSummariesGroup(q<HTMLElement>("#s-orch-summaries"));
+  const controls = [box, flags, prompt, resetBtn, notesBtn, saveBtn, restartBtn, ...summaries.controls];
   const setEnabled = (on: boolean) => controls.forEach((c) => (c.disabled = !on));
   const syncFlags = () => {
     flagsRow.hidden = box.checked;
@@ -96,6 +99,7 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
     box.checked = s.use_pane_defaults;
     flags.value = formatClaudeArgs(s.extra_args ?? []);
     prompt.value = s.prompt || s.default_prompt;
+    summaries.show(s.summaries, s.summaries_ranges);
     syncFlags();
   };
 
@@ -130,8 +134,16 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
 
   /** The form as a settings body, or an error message for the flags. */
   const formBody = (): OrchestratorSettingsUpdate | string => {
+    const sum = summaries.read();
+    if (typeof sum === "string") return sum;
     try {
-      return { use_pane_defaults: box.checked, extra_args: tokenizeClaudeArgs(flags.value), prompt: prompt.value };
+      const body: OrchestratorSettingsUpdate = {
+        use_pane_defaults: box.checked,
+        extra_args: tokenizeClaudeArgs(flags.value),
+        prompt: prompt.value,
+      };
+      if (sum) body.summaries = sum;
+      return body;
     } catch (e) {
       return `Orchestrator flags: ${(e as Error).message}.`;
     }
@@ -141,6 +153,7 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
     if (!current) return false;
     const savedPrompt = current.prompt || current.default_prompt;
     return (
+      summaries.isDirty() ||
       body.use_pane_defaults !== current.use_pane_defaults ||
       body.prompt !== savedPrompt ||
       formatClaudeArgs(body.extra_args) !== formatClaudeArgs(current.extra_args ?? [])
@@ -168,7 +181,7 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
     setEnabled(false);
     void save()
       .then((ok) => {
-        if (ok) status.textContent = "Saved. Restart the orchestrator to apply.";
+        if (ok) status.textContent = "Saved. Summary and report limits apply now. Restart the orchestrator to apply its launch settings.";
       })
       .finally(() => setEnabled(true));
   });

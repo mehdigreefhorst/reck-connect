@@ -42,7 +42,8 @@ import { installWikiLinkProvider } from "./viewer/WikiLinkProvider";
 import { installImageMarkerLinkProvider } from "./viewer/ImageMarkerLinkProvider";
 import { showImageOverlay } from "./viewer/ImageOverlay";
 import { openPastedImage } from "./transcript/openPastedImage";
-import { ensurePaneControls } from "./ui/paneControls";
+import { ensurePaneControls, setSummariesButtonActive } from "./ui/paneControls";
+import { SummariesPanel } from "./summaries/SummariesPanel";
 import { resolveActivatePath } from "./viewer/resolveActivatePath";
 import {
   setExtensionlessAllowlist,
@@ -97,6 +98,7 @@ import {
   splitLeaf,
   switchTab,
   tab,
+  type Tab,
   type TreeNode,
 } from "./layout/split-tree";
 import {
@@ -1993,24 +1995,6 @@ export async function boot(splash?: StartupSplashController) {
     // Keep-awake toggle: opt a Claude pane out of idle hibernation. Applied
     // locally first so the button responds at once; rolled back if the
     // daemon refuses.
-    // Report-back toggle: whether this chat tells the orchestrator when a
-    // turn ends. Applied locally first; rolled back, with a note, if the
-    // daemon refuses.
-    onReportBackToggle: (paneId, next) => {
-      const rec = layout.getTerminalRecordByPane(paneId);
-      if (!rec) return;
-      const prev = paneSleep.get(paneId)?.reportBack ?? true;
-      paneSleep.setReportBack(paneId, next);
-      layout.refresh();
-      void apiForHost(rec.tab.host)
-        .setPaneReportBack(paneId, next)
-        .catch((e) => {
-          console.error("setPaneReportBack failed", e);
-          paneSleep.setReportBack(paneId, prev);
-          layout.refresh();
-          showToast(document.body, "Could not change report-back for this chat.", { kind: "error" });
-        });
-    },
     onKeepAwakeToggle: (paneId, next) => {
       const projectId = paneProjectId(paneId);
       const tree = layout.getTree();
@@ -2037,6 +2021,10 @@ export async function boot(splash?: StartupSplashController) {
     onHistoryPane: (paneId) => {
       void transcripts.toggle(paneId);
     },
+    // Summaries: open or close the panel of a Claude tab's chat.
+    onSummariesToggle: (tab, anchor) => {
+      toggleSummaries(tab, anchor);
+    },
     // Voice dictation (#67): the mic button focuses the pane (in the layout)
     // then routes here; the active-pane target is resolved when it starts.
     onDictationToggle: () => {
@@ -2045,6 +2033,39 @@ export async function boot(splash?: StartupSplashController) {
   });
   // Background tab-title sync (issue #174). `selectProject` reconciles
   // titles once on entry; this keeps them current afterwards.
+  // One summaries panel per pane wrapper; the corner button toggles it.
+  const summaryPanels = new Map<HTMLElement, SummariesPanel>();
+  function toggleSummaries(t: Tab, anchor: HTMLElement): void {
+    const open = summaryPanels.get(anchor);
+    if (open) {
+      open.close();
+      return;
+    }
+    // Drop panels whose pane was torn down while they were open.
+    for (const [a, p] of summaryPanels) {
+      if (!a.isConnected) {
+        p.dispose();
+        summaryPanels.delete(a);
+      }
+    }
+    // No chat lookup first: the daemon resolves the chat from its session
+    // (or, for a pane without one yet, the pane), so the panel opens at once.
+    const api = apiForHost(t.host);
+    const chat = t.sessionId ? { session: t.sessionId } : { pane: t.paneId };
+    const panel = new SummariesPanel({
+      anchor,
+      chat,
+      cacheKey: `${t.host}|${t.sessionId ?? `pane:${t.paneId}`}`,
+      api,
+      onClose: () => {
+        summaryPanels.delete(anchor);
+        setSummariesButtonActive(anchor, false);
+      },
+    });
+    summaryPanels.set(anchor, panel);
+    setSummariesButtonActive(anchor, true);
+    void panel.open();
+  }
   // A sleeping Claude pane shows its conversation instead of a dead
   // terminal. Clicking it, or typing into it, continues the chat: the
   // click asks the daemon to wake the pane; a keystroke reaches the daemon
