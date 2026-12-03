@@ -327,3 +327,26 @@ func TestReportBackEndpoint(t *testing.T) {
 		t.Errorf("bad body: want 400, got %d", code)
 	}
 }
+
+// #220: a message typed but not taken is a 409 carrying the explanation,
+// so a peer's Send passes on "do not send it again".
+func TestWriteChatError_NotSubmittedIsConflict(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeChatError(rec, chats.ErrNotSubmitted)
+	if rec.Code != nethttp.StatusConflict {
+		t.Fatalf("status = %d, want 409", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "Do not send it again") {
+		t.Fatalf("body = %q", rec.Body.String())
+	}
+}
+
+func TestWriteChatError_BusyAndDraftAreConflicts(t *testing.T) {
+	for _, err := range []error{chats.ErrChatBusy, chats.ErrChatHasDraft} {
+		rec := httptest.NewRecorder()
+		writeChatError(rec, err)
+		if rec.Code != nethttp.StatusConflict {
+			t.Errorf("%v: status = %d, want 409", err, rec.Code)
+		}
+	}
+}
