@@ -594,6 +594,7 @@ func main() {
 			"skipped", r.Skipped,
 			"read_only", r.ReadOnly,
 			"dormant", r.Dormant,
+			"slept_for_memory", r.MemorySlept,
 		)
 	}
 

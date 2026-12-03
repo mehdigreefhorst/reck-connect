@@ -438,7 +438,7 @@ func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (stri
 func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessage string) (string, error) {
 	name = agent.CleanSessionName(name)
 	if name == "" {
-		return "", errors.New("give the chat a name: a few words in kebab-case saying what it is for, such as fix-login-timeout")
+		return "", errors.New("give the chat a name: 1 to 3 words in kebab-case saying what it is for, such as login-timeout")
 	}
 	found, err := t.findProjects(ctx, project)
 	if err != nil {

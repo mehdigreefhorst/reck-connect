@@ -77,6 +77,15 @@ Codex panes have neither field.
 4. On exit, the sessions store `Touch` fires to update `LastActiveAt`.
 5. On graceful `DeletePane`, `WasLive` is cleared — no restore prompt next time.
 
+### Awake or asleep after a daemon restart
+
+Each Claude session row records `awake`: true while its pane runs, false once it is hibernated (asleep). At boot, rows marked awake come back running and rows marked asleep come back as sleeping panes that start when you type.
+
+- **Rows from before the flag** (no `awake`) follow the hibernation setting. With hibernation off they come back running, as they always did; with it off there is no sleeping state to restore to.
+- **Memory guard (Linux).** Before spawning, the daemon reads available memory once and allows (available − 25% of total) / 400 MB chats to start, newest first. The rest come back asleep. A new Claude takes a while to grow to its 300–500 MB, so the daemon budgets from that one reading rather than re-reading after each spawn. On macOS there is no reading yet, so every awake row starts.
+- **Chats the guard sent to sleep stay asleep** on later restarts, until you type into them: their row now says asleep.
+- **A chat that exited by itself** keeps `awake` true and starts again at the next boot. This is accepted. On the station the service runs with `KillMode=control-group`, so a daemon stop takes its chats down with it while the daemon is still running. The daemon cannot tell those exits from a chat ending on its own, so it does not clear the flag on exit.
+
 ## Shell Pane Lifecycle
 
 1. Fresh create: daemon generates a new `SlotID`, stores `ShellArgv` (the resolved argv) and `Cwd` (the project's cwd at spawn time) in the sessions store with `WasLive=true`.
