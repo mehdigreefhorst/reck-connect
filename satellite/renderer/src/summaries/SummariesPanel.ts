@@ -16,6 +16,9 @@ import { createSkeleton } from "../ui/skeleton";
 export const SUMMARIES_PAGE = 10;
 /** The ones fetched right after the latest. */
 const NEXT_PAGE = 9;
+/** Skeleton rows while nothing has loaded: enough to fill the panel at its
+ *  full height (the list clips the rest). */
+export const LOADING_SKELETON_ROWS = 6;
 /** Skeleton rows standing in for those. */
 const NEXT_SKELETON_ROWS = 2;
 /** How often the panel re-reads while a summary is being written. */
@@ -311,8 +314,9 @@ export class SummariesPanel {
     if (!this.list || !this.status) return;
     this.status.replaceChildren();
     if (this.writing) this.status.appendChild(el("div", "summaries-writing", "Writing summary…"));
+    this.root?.classList.toggle("summaries-loading", !this.loaded);
     if (!this.loaded) {
-      this.list.replaceChildren(entrySkeleton(1));
+      this.list.replaceChildren(entrySkeleton(LOADING_SKELETON_ROWS));
       return;
     }
     if (this.entries.length === 0 && !this.writing) {

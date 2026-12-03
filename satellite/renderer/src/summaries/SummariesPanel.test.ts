@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { ChatSummary, ChatSummariesResponse } from "@proto/proto";
-import { SummariesPanel, SUMMARIES_PAGE, clearSummariesCache } from "./SummariesPanel";
+import { SummariesPanel, SUMMARIES_PAGE, LOADING_SKELETON_ROWS, clearSummariesCache } from "./SummariesPanel";
 import { createTranscriptView } from "../transcript/TranscriptView";
 
 function entry(i: number, over: Partial<ChatSummary> = {}): ChatSummary {
@@ -296,6 +296,23 @@ describe("SummariesPanel", () => {
     btn.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     expect(onClose).not.toHaveBeenCalled();
     expect(panel.isOpen).toBe(true);
+    panel.dispose();
+  });
+  it("while loading, the skeleton fills the panel at its full height", async () => {
+    let resolve!: (r: ChatSummariesResponse) => void;
+    const api = {
+      getChatSummaries: vi.fn(() => new Promise<ChatSummariesResponse>((r) => (resolve = r))),
+      summarizeNow: vi.fn(async () => ({ started: true })),
+    };
+    const panel = new SummariesPanel({ anchor, chat: "c1", api, onClose: () => {} });
+    void panel.open();
+    const root = anchor.querySelector<HTMLElement>(".summaries-panel")!;
+    expect(root.classList.contains("summaries-loading")).toBe(true);
+    const rows = anchor.querySelectorAll(".summaries-list > * > *, .summaries-list [class*=skeleton] > *");
+    expect(rows.length).toBeGreaterThanOrEqual(LOADING_SKELETON_ROWS);
+    resolve({ summaries: [entry(0)], writing: false });
+    await flush();
+    expect(root.classList.contains("summaries-loading")).toBe(false);
     panel.dispose();
   });
 });
