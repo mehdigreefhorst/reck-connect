@@ -25,6 +25,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/dictation"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/httpx"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
@@ -95,6 +96,8 @@ type Server struct {
 	Reports *chats.ReportLog
 	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
 	Orchestrator *orchestrator.Controller
+	// Inbox is the inbox store behind POST /inbox/{name}. Nil: 503.
+	Inbox *inbox.Store
 	WS           *ws.Handler
 	StartedAt    time.Time
 	Version      string
@@ -196,6 +199,9 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/chats/send", s.handleChatSend)
 	r.Post("/chats/open", s.handleChatOpen)
 	r.Post("/chats/resume", s.handleChatResume)
+	// Inboxes: senders on this machine post here with a sender key, not
+	// the daemon bearer. See inbox.go and docs/reference/inbox.md.
+	r.Post("/inbox/{name}", s.handleInboxPost)
 	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
 	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
 	r.Post("/orchestrator/restart", s.handleOrchestratorRestart)
@@ -376,6 +382,12 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 		// bearer. The handler accepts the orchestrator token and nothing
 		// else (see orchestrator.NewMCPHandler).
 		if r.URL.Path == orchestratorMCPPath {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// An inbox post carries a sender key, which the handler checks;
+		// it never carries the daemon bearer.
+		if r.Method == nethttp.MethodPost && isInboxPostPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
