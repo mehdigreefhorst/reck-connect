@@ -109,6 +109,42 @@ describe("settings close", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("a dialog left in the page before Settings opened does not block Esc", async () => {
+    dispose?.();
+    const stale = document.createElement("div");
+    stale.className = "new-pane-dialog";
+    stale.style.display = "none";
+    document.body.appendChild(stale);
+    dispose = installSettingsClose(root, { onClose, confirmDiscard, isDirty: () => dirty });
+    key("Escape");
+    await flush();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("closeOpenSettings('escape') closes, but leaves an open dialog's Esc alone", async () => {
+    const overlay = document.createElement("div");
+    overlay.className = "new-pane-dialog";
+    document.body.appendChild(overlay);
+    expect(closeOpenSettings("escape")).toBe(true);
+    await flush();
+    expect(onClose).not.toHaveBeenCalled();
+    overlay.remove();
+    closeOpenSettings("escape");
+    await flush();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("the forwarded Esc of a key a dialog already took does not close Settings", async () => {
+    const overlay = document.createElement("div");
+    overlay.className = "new-pane-dialog";
+    document.body.appendChild(overlay);
+    key("Escape"); // the dialog's Esc
+    overlay.remove(); // it closed itself
+    closeOpenSettings("escape"); // the same key, forwarded by main
+    await flush();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("stops listening once disposed", async () => {
     dispose?.();
     dispose = null;

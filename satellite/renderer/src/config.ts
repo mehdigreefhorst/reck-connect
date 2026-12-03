@@ -360,6 +360,7 @@ declare global {
       onMenuUpdateToken: (cb: () => void) => void;
       onMenuClaudeLaunch: (cb: () => void) => void;
       onMenuPreferences: (cb: () => void) => void;
+      onEscapeKey?: (cb: () => void) => void;
       // an earlier release: detached pane popouts.
       windows: {
         detachPane(

@@ -17,15 +17,31 @@ export interface SettingsCloseOptions {
 /** Keys with a modifier that keep their editing meaning in form fields. */
 const EDITING_KEYS = new Set(["c", "v", "x", "a", "z", "y"]);
 
-let active: (() => void) | null = null;
+/** An Esc forwarded by the main process within this long of one the page saw is the same key. */
+const SAME_KEY_MS = 500;
+
+interface ActiveSettings {
+  requestClose: () => void;
+  /** When the page itself last saw Esc. */
+  lastDomEscape: () => number;
+  /** True while a dialog opened over Settings should get Esc itself. */
+  dialogOpen: () => boolean;
+}
+
+let active: ActiveSettings | null = null;
 
 /**
  * Close the open Settings view, if there is one. Returns false when none
- * is open, so the caller can open it instead (the menu's ⌘,).
+ * is open, so the caller can open it instead (the menu's ⌘,). With
+ * "escape" (the Esc the main process forwards) a dialog open over
+ * Settings keeps it.
  */
-export function closeOpenSettings(): boolean {
+export function closeOpenSettings(reason: "menu" | "escape" = "menu"): boolean {
   if (!active) return false;
-  active();
+  if (reason === "escape" && (active.dialogOpen() || performance.now() - active.lastDomEscape() < SAME_KEY_MS)) {
+    return true;
+  }
+  active.requestClose();
   return true;
 }
 
@@ -35,6 +51,14 @@ export function closeOpenSettings(): boolean {
  */
 export function installSettingsClose(root: HTMLElement, opts: SettingsCloseOptions): () => void {
   let closing = false;
+  let lastDomEscape = -Infinity;
+  // A dialog already in the page is not one opened over Settings: a stale
+  // or hidden overlay must not keep Esc from working.
+  const before = new Set(document.querySelectorAll(".new-pane-dialog"));
+  const dialogOpen = (): boolean =>
+    Array.from(document.querySelectorAll<HTMLElement>(".new-pane-dialog")).some(
+      (el) => !before.has(el) && !el.hidden && getComputedStyle(el).display !== "none",
+    );
   const requestClose = (): void => {
     if (closing) return;
     closing = true;
@@ -62,8 +86,9 @@ export function installSettingsClose(root: HTMLElement, opts: SettingsCloseOptio
   const onKey = (e: KeyboardEvent): void => {
     const mod = e.metaKey || e.ctrlKey;
     if (!mod && e.key === "Escape") {
+      lastDomEscape = performance.now();
       // A dialog on top handles its own Esc.
-      if (document.querySelector(".new-pane-dialog")) return;
+      if (dialogOpen()) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       requestClose();
@@ -87,9 +112,10 @@ export function installSettingsClose(root: HTMLElement, opts: SettingsCloseOptio
 
   function dispose(): void {
     window.removeEventListener("keydown", onKey, true);
-    if (active === requestClose) active = null;
+    if (active === self) active = null;
   }
-  active = requestClose;
+  const self: ActiveSettings = { requestClose, dialogOpen, lastDomEscape: () => lastDomEscape };
+  active = self;
   return dispose;
 }
 

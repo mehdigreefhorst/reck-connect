@@ -1091,6 +1091,7 @@ export async function boot(splash?: StartupSplashController) {
   // first-boot path.
   // ⌘, again (or Back / Esc) leaves Settings without saving; the reload
   // brings the workspace back.
+  window.reckAPI.onEscapeKey?.(() => void closeOpenSettings("escape"));
   window.reckAPI.onMenuPreferences(() => {
     if (closeOpenSettings()) return;
     void renderSettings(app, () => window.location.reload(), {
