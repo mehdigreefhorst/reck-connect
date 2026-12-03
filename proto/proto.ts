@@ -589,10 +589,31 @@ export interface ReportBackRequest {
   report_back: boolean;
 }
 
-/** Optional body of POST /orchestrator/open. */
+/**
+ * Optional body of POST /orchestrator/open. `extra_args` are the flags the
+ * app starts regular Claude panes with; the daemon uses them only when the
+ * orchestrator's settings say so, and only when it starts the pane.
+ */
 export interface OrchestratorOpenRequest {
   cols?: number;
   rows?: number;
+  extra_args?: string[];
+}
+
+/** Body of PUT /orchestrator/settings. An empty prompt means the built-in one. */
+export interface OrchestratorSettingsUpdate {
+  use_pane_defaults: boolean;
+  extra_args: string[];
+  prompt: string;
+}
+
+/**
+ * GET / PUT /orchestrator/settings response: the stored settings, the
+ * built-in prompt, and the notes file's path on the daemon's machine.
+ */
+export interface OrchestratorSettings extends OrchestratorSettingsUpdate {
+  default_prompt: string;
+  notes_path: string;
 }
 
 /** The orchestrator pane; attach to it like any pane of `project_id`. */

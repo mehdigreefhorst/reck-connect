@@ -67,6 +67,19 @@ describe("OrchestrateController", () => {
     expect(findTab(s.tree(), orchTabId(L))!.tab).toMatchObject({ host: "local", projectId: "notes" });
   });
 
+  it("open() sends the launch flags regular Claude chats get", async () => {
+    const s = setup({ launchExtras: async () => ["--remote-control", "--chrome"] });
+    await s.c.open();
+    expect(s.station.openOrchestrator).toHaveBeenCalledWith({ extra_args: ["--remote-control", "--chrome"] });
+  });
+
+  it("open() still starts the orchestrator when the launch flags cannot be read", async () => {
+    const s = setup({ launchExtras: async () => { throw new Error("no config"); } });
+    await s.c.open();
+    expect(s.station.openOrchestrator).toHaveBeenCalledWith({});
+    expect(s.c.isOpen()).toBe(true);
+  });
+
   it("does not take the split position from a project's layout it replaces", async () => {
     const s = setup();
     s.setTree({ kind: "split", id: "s_project", dir: "vertical", ratio: 0.9, a: { kind: "leaf", id: "x", tabs: [], activeTabId: "" }, b: { kind: "leaf", id: "y", tabs: [], activeTabId: "" } });

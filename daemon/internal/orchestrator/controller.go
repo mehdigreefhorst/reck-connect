@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -50,7 +51,10 @@ type Controller struct {
 	tools    *Tools
 	mcp      http.Handler
 	reporter *Reporter
-	mu       sync.Mutex // serialises Ensure and Reset
+	mu       sync.Mutex // serialises Ensure, Reset and Restart
+
+	settingsMu sync.Mutex
+	settings   Settings
 }
 
 // New registers the hidden project and loads the credential. It starts no
@@ -74,14 +78,20 @@ func New(cfg Config) (*Controller, error) {
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: token: %w", err)
 	}
-	if err := cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", folder, rolePrompt); err != nil {
+	settings, err := LoadSettings(folder)
+	if err != nil {
+		// A damaged settings file must not cost the user their
+		// orchestrator; the defaults apply until settings are saved.
+		slog.Warn("orchestrator: settings unreadable, using defaults", "err", err)
+	}
+	if err := cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", folder, settings.EffectivePrompt()); err != nil {
 		return nil, err
 	}
 	view, err := NewView(filepath.Join(folder, "view.json"))
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: view state: %w", err)
 	}
-	c := &Controller{cfg: cfg, folder: folder, token: token, view: view}
+	c := &Controller{cfg: cfg, folder: folder, token: token, view: view, settings: settings}
 	c.peers = NewPeers(c.Snapshot)
 	view.OnChange(c.peers.Broadcast)
 	c.tools = &Tools{
@@ -210,9 +220,52 @@ func (c *Controller) Pane() (*pty.Pane, bool) {
 	return nil, false
 }
 
-func (c *Controller) launchOptions() pty.CreatePaneOptions {
+// Settings are the orchestrator's launch settings.
+func (c *Controller) Settings() Settings {
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	return c.settings.normalized()
+}
+
+// SetSettings validates, stores and adopts new launch settings. They
+// apply the next time the orchestrator starts.
+func (c *Controller) SetSettings(s Settings) error {
+	s = s.normalized()
+	if err := s.Validate(c.folder); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
+	}
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	if err := SaveSettings(c.folder, s); err != nil {
+		return fmt.Errorf("orchestrator: save settings: %w", err)
+	}
+	c.settings = s
+	return c.cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", c.folder, s.EffectivePrompt())
+}
+
+// ErrInvalidSettings marks settings refused by SetSettings.
+var ErrInvalidSettings = errors.New("invalid orchestrator settings")
+
+// launchOptions builds the pane's flags and environment. The fixed flags
+// and the token come first and always; the user's flags (the app's extras
+// for regular Claude panes, or the orchestrator's own) follow, without
+// the flags the orchestrator never takes. User flags the pane launcher
+// would refuse are left out rather than leave the user with no
+// orchestrator.
+func (c *Controller) launchOptions(appExtras []string) pty.CreatePaneOptions {
+	s := c.Settings()
+	user := appExtras
+	if !s.UsePaneDefaults {
+		user = s.ExtraArgs
+	}
+	user = userLaunchArgs(user)
+	if err := pty.ValidateClaudeExtraArgs(user, c.folder); err != nil {
+		slog.Warn("orchestrator: launch flags refused, starting without them", "err", err)
+		user = nil
+	}
+	args := []string{"--dangerously-skip-permissions", "--mcp-config", filepath.Join(c.folder, "mcp.json")}
 	return pty.CreatePaneOptions{
-		ExtraArgs: []string{"--dangerously-skip-permissions", "--mcp-config", filepath.Join(c.folder, "mcp.json")},
+		ExtraArgs: append(args, user...),
 		ExtraEnv:  []string{TokenEnv + "=" + c.token},
 	}
 }
@@ -247,10 +300,18 @@ func (c *Controller) removeDead() {
 	}
 }
 
-// Ensure returns the orchestrator pane, starting it if needed: resuming
-// the stored conversation when there is one, else a fresh one. Concurrent
-// calls share one start.
+// Ensure returns the orchestrator pane, starting it if needed with no app
+// extras. See EnsureWith.
 func (c *Controller) Ensure(cols, rows int) (*pty.Pane, error) {
+	return c.EnsureWith(cols, rows, nil)
+}
+
+// EnsureWith returns the orchestrator pane, starting it if needed:
+// resuming the stored conversation when there is one, else a fresh one.
+// appExtras are the flags the app launches regular Claude panes with;
+// they are used when the settings say so. A pane already running is
+// returned as it is. Concurrent calls share one start.
+func (c *Controller) EnsureWith(cols, rows int, appExtras []string) (*pty.Pane, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.peers.Broadcast()
@@ -261,7 +322,7 @@ func (c *Controller) Ensure(cols, rows int) (*pty.Pane, error) {
 	if err := writeFiles(c.folder, c.cfg.DaemonURL, c.cfg.HookCommand); err != nil {
 		return nil, fmt.Errorf("orchestrator: write files: %w", err)
 	}
-	opts := c.launchOptions()
+	opts := c.launchOptions(appExtras)
 	if sid := c.lastSession(); sid != "" {
 		resume := opts
 		resume.ResumeSessionID = sid
@@ -279,6 +340,25 @@ func (c *Controller) Ensure(cols, rows int) (*pty.Pane, error) {
 	return p, nil
 }
 
+// Restart closes the orchestrator pane and keeps its conversation, so the
+// next Ensure resumes it with the current settings.
+func (c *Controller) Restart() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer c.peers.Broadcast()
+	return c.closePanes()
+}
+
+func (c *Controller) closePanes() error {
+	for _, p := range c.cfg.Manager.PanesInProject(ProjectID) {
+		if err := c.cfg.Manager.DeletePane(ProjectID, p.ID); err != nil {
+			return fmt.Errorf("orchestrator: close pane: %w", err)
+		}
+		p.WaitForExit(3 * time.Second)
+	}
+	return nil
+}
+
 // Reset ends the current conversation: the pane is closed and the stored
 // sessions are forgotten, so the next Ensure starts fresh. Transcripts on
 // disk are left alone.
@@ -286,11 +366,8 @@ func (c *Controller) Reset() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.peers.Broadcast()
-	for _, p := range c.cfg.Manager.PanesInProject(ProjectID) {
-		if err := c.cfg.Manager.DeletePane(ProjectID, p.ID); err != nil {
-			return fmt.Errorf("orchestrator: close pane: %w", err)
-		}
-		p.WaitForExit(3 * time.Second)
+	if err := c.closePanes(); err != nil {
+		return err
 	}
 	store := c.cfg.Manager.Sessions()
 	if store == nil {

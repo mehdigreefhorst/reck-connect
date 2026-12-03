@@ -50,6 +50,11 @@ export interface OrchDeps {
   /** Switch the app to the Orchestrate view; ends by calling open(). */
   requestOpen: () => Promise<void>;
   confirmReset: () => Promise<boolean>;
+  /**
+   * The flags regular Claude chats are launched with. The daemon starts
+   * the orchestrator with them when its settings say so.
+   */
+  launchExtras?: () => Promise<string[]>;
   persist: (s: OrchSettings) => void;
   initial: OrchSettings;
   /** This satellite's local daemon's machine id, when it has one. */
@@ -116,7 +121,11 @@ export class OrchestrateController {
     const gen = ++this.gen;
     this.opening = true;
     try {
-      const res = await this.deps.api(this.deps.home).openOrchestrator();
+      const extraArgs = this.deps.launchExtras ? await this.launchExtras() : [];
+      if (gen !== this.gen) return;
+      const res = await this.deps
+        .api(this.deps.home)
+        .openOrchestrator(extraArgs.length > 0 ? { extra_args: extraArgs } : {});
       if (gen !== this.gen) return;
       this.paneId = res.pane_id;
       this.opened = true;
@@ -125,6 +134,16 @@ export class OrchestrateController {
       await this.refresh();
     } finally {
       if (gen === this.gen) this.opening = false;
+    }
+  }
+
+  private async launchExtras(): Promise<string[]> {
+    try {
+      return (await this.deps.launchExtras?.()) ?? [];
+    } catch (e) {
+      // Without the flags the orchestrator still starts, with its own.
+      console.warn("[orchestrate] launch flags unavailable", e);
+      return [];
     }
   }
 

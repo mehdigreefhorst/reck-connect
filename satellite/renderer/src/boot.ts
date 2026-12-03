@@ -3665,6 +3665,9 @@ export async function boot(splash?: StartupSplashController) {
         confirmLabel: "New conversation",
         cancelLabel: "Keep",
       }),
+    // The same flags a regular Claude chat gets (machine default; the
+    // hidden project has no per-project override).
+    launchExtras: async () => (await resolveClaudeExtras(ORCHESTRATOR_PROJECT_ID)).tokens,
     persist: (next) => void saveOrchestrateSettings(next),
     initial: orchSettings,
     localMachine: () => localMachine,

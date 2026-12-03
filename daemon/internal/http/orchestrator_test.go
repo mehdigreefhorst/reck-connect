@@ -3,9 +3,11 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"io"
 	nethttp "net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +293,81 @@ func TestChatsSendOpenResumeRoutes(t *testing.T) {
 	}
 	if code, _ := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"station|p1|s:33333333-3333-4333-8333-333333333333"}`); code != 404 {
 		t.Errorf("resuming an unknown chat: want 404, got %d", code)
+	}
+}
+
+func putJSONStatus(t *testing.T, url, body string) (int, string) {
+	t.Helper()
+	req, err := nethttp.NewRequest(nethttp.MethodPut, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func TestSettingsRoute_RoundTrip(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if !got.UsePaneDefaults || got.Prompt != "" || got.DefaultPrompt != orchestrator.DefaultPrompt() {
+		t.Fatalf("defaults: %+v", got)
+	}
+	if got.NotesPath != filepath.Join(s.Orchestrator.Folder(), "CLAUDE.md") {
+		t.Errorf("notes path = %q", got.NotesPath)
+	}
+
+	code, raw := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":false,"extra_args":["--chrome"],"prompt":"be brief"}`)
+	if code != 200 {
+		t.Fatalf("put: %d %s", code, raw)
+	}
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if got.UsePaneDefaults || len(got.ExtraArgs) != 1 || got.ExtraArgs[0] != "--chrome" || got.Prompt != "be brief" {
+		t.Fatalf("after put: %+v", got)
+	}
+
+	long, _ := json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: true, Prompt: strings.Repeat("a", 20_001)})
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(long)); code != 400 {
+		t.Errorf("a prompt over 20,000 characters: want 400, got %d", code)
+	}
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", `{"use_pane_defaults":false,"extra_args":["--add-dir","/etc"]}`); code != 400 {
+		t.Errorf("refused flags: want 400, got %d", code)
+	}
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", `nope`); code != 400 {
+		t.Errorf("bad json: want 400, got %d", code)
+	}
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if got.Prompt != "be brief" {
+		t.Errorf("a rejected put must change nothing: %+v", got)
+	}
+}
+
+func TestOpenRoute_AcceptsExtraArgsAndRestartKeepsSession(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", `{"cols":80,"rows":24,"extra_args":["--remote-control"]}`)
+	if code != 200 {
+		t.Fatalf("open with extras: %d %s", code, raw)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/orchestrator/open", `{"extra_args":"--x"}`); code != 400 {
+		t.Errorf("extra_args must be a list: want 400, got %d", code)
+	}
+	if code, raw := postJSONStatus(t, srv.URL+"/orchestrator/restart", ``); code != 200 {
+		t.Fatalf("restart: %d %s", code, raw)
+	}
+	if _, ok := s.Orchestrator.Pane(); ok {
+		t.Error("restart must close the pane")
 	}
 }
