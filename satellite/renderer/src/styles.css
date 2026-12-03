@@ -5163,36 +5163,54 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 .pane-controls > .pane-controls-mic { order: 3; }
 .pane-controls > .pane-controls-history { order: 4; }
 .pane-controls > .pane-controls-keep-awake { order: 5; }
-/* Keep-awake toggle: lit like the History clock while on. */
-.pane-controls-keep-awake[aria-pressed="true"] {
-  color: var(--claude-orange);
-  border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 10px 2px rgba(232, 135, 92, 0.35);
+.pane-controls > .pane-controls-report-back { order: 6; }
+/* The one corner button. Every button in the stack (mic, History clock,
+   keep-awake, report-back) is a `.pane-control-btn`: 25% larger than a plain
+   icon-btn, no shade shift on hover (that washed the glyph out on the cream
+   surface) but a soft orange ring and glow, and the same ring held lit, with
+   orange ink, while `aria-pressed` is true. A button's own class adds only
+   what is particular to it. */
+.pane-control-btn {
+  /* 28px .icon-btn base × 1.25. */
+  width: 35px;
+  height: 35px;
+  transition: background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth),
+    border-color 0.15s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth);
 }
-/* Voice-dictation mic button (#67). Idle looks like any icon-btn; while
-   recording it goes solid Reck-red with a soft pulse, and amber while the
-   transcript is being produced. */
-/* Idle hover: hold the resting ink and bloom the same soft orange ring the
-   History clock / projects sidebar use — NOT the default cream shift, which
-   washed the glyph out to near-invisible on the cream surface. */
-.pane-controls-mic[data-state="idle"]:hover,
-.pane-controls-mic:not([data-state]):hover {
+.pane-control-btn svg {
+  /* 16px base × 1.25. */
+  width: 20px;
+  height: 20px;
+}
+.pane-control-btn:hover {
   background: transparent;
   color: var(--claude-mid);
   border-color: var(--claude-orange);
   box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.55), 0 0 14px 3px rgba(232, 135, 92, 0.5);
 }
-.pane-controls-mic {
-  transition: background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth),
-    border-color 0.15s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth);
+.pane-control-btn[aria-pressed="true"] {
+  color: var(--claude-orange);
+  border-color: var(--claude-orange);
+  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 10px 2px rgba(232, 135, 92, 0.35);
 }
-.pane-controls-mic[data-state="listening"] {
+.pane-control-btn[aria-pressed="true"]:hover {
+  color: var(--claude-orange);
+  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 14px 3px rgba(232, 135, 92, 0.5);
+}
+/* Voice-dictation mic button (#67). Idle it is a plain corner button; while
+   recording it goes solid Reck-red with a soft pulse, and amber while the
+   transcript is being produced. These win over the base hover and pressed
+   looks, hovered or not. */
+.pane-controls-mic[data-state="listening"],
+.pane-controls-mic[data-state="listening"]:hover {
   color: #fff;
   background: #d4483a;
   animation: dictation-mic-pulse 1.2s var(--ease-smooth) infinite;
 }
 .pane-controls-mic[data-state="transcribing"],
-.pane-controls-mic[data-state="preparing"] {
+.pane-controls-mic[data-state="transcribing"]:hover,
+.pane-controls-mic[data-state="preparing"],
+.pane-controls-mic[data-state="preparing"]:hover {
   color: #fff;
   background: #c9982e;
 }
@@ -5542,45 +5560,10 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   .dictation-blob { animation: none !important; }
 }
 
-/* History (clock) button — the primary per-pane affordance that opens the
-   transcript overlay. Unlike the other icon-btns it does NOT shift shade on
-   hover; it holds its resting fill/ink and instead blooms a soft orange halo
-   around itself, and sits 25% larger so it reads as the lead action. */
-.pane-controls-history {
-  /* 28px .icon-btn base × 1.25. */
-  width: 35px;
-  height: 35px;
-  transition: background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth),
-    border-color 0.15s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth);
-}
+/* History (clock) button: a corner button whose glyph also spins. */
 .pane-controls-history svg {
-  /* 16px base × 1.25. */
-  width: 20px;
-  height: 20px;
   /* Slow enough to read as "winding", fast enough to not lag the overlay. */
   transition: transform 0.5s var(--ease-smooth);
-}
-.pane-controls-history:hover {
-  /* Hold the resting fill/ink (no shade change) — the only hover cue is the
-     orange ring + glow around the button. */
-  background: transparent;
-  color: var(--claude-mid);
-  border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.55), 0 0 14px 3px rgba(232, 135, 92, 0.5);
-}
-/* History mode — the state IS the hue. While the overlay is open the halo
-   that hover only previews stays lit and the clock's ink turns orange, so a
-   glance at the corner answers "am I in history or live?". Keyed off
-   aria-pressed (set by setHistoryButtonActive) so the semantics and the
-   styling can't drift apart. */
-.pane-controls-history[aria-pressed="true"] {
-  color: var(--claude-orange);
-  border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 10px 2px rgba(232, 135, 92, 0.35);
-}
-.pane-controls-history[aria-pressed="true"]:hover {
-  color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 14px 3px rgba(232, 135, 92, 0.5);
 }
 /* Entering history winds the clock one full turn backwards (rewinding time);
    leaving spins it forward again. Full turns, so the glyph always lands
