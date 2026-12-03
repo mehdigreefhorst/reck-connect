@@ -30,6 +30,9 @@ import type {
   ChatSendResponse,
   ChatOpenRequest,
   ChatResumeRequest,
+  ChatSummariesResponse,
+  ChatSummarizeNowRequest,
+  ChatSummarizeNowResponse,
   OrchestratorOpenRequest,
   OrchestratorOpenResponse,
   OrchViewRemoveRequest,
@@ -950,6 +953,23 @@ export class ApiClient {
   /** Reports with a sequence number above `after`. */
   chatReports(after: number) {
     return this.fetch<ChatReportsResponse>(`/chats/reports?after=${after}`);
+  }
+
+  /** A chat's stored summaries, newest first; `before` pages back. */
+  getChatSummaries(chatId: string, opts: { before?: string; limit?: number } = {}) {
+    const q = new URLSearchParams({ chat: chatId });
+    if (opts.before) q.set("before", opts.before);
+    if (opts.limit) q.set("limit", String(opts.limit));
+    return this.fetch<ChatSummariesResponse>(`/chats/summaries?${q}`);
+  }
+
+  /** Have an open Claude chat write a summary now (409 while one is being written). */
+  summarizeNow(chatId: string) {
+    const body: ChatSummarizeNowRequest = { chat_id: chatId };
+    return this.fetch<ChatSummarizeNowResponse>("/chats/summaries/now", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
   }
 
   /** Type a message into a chat and submit it. */

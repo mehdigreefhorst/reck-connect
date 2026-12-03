@@ -519,6 +519,10 @@ export interface Chat {
   session_id?: string;
   /** The user opted this chat's pane out of idle hibernation. */
   keep_awake?: boolean;
+  /** The chat's newest summary (Claude chats only). */
+  latest_summary?: ChatSummary;
+  /** A summary of this chat is being written now. */
+  summarizing?: boolean;
 }
 
 /** Body of GET /chats. */
@@ -540,6 +544,8 @@ export interface ChatReadResponse {
   messages: ChatMessage[];
   /** Recent terminal output of a running pane, escape sequences removed. */
   terminal?: string;
+  /** The chat's newest summaries, newest first (at most 3). */
+  summaries?: ChatSummary[];
 }
 
 /** One chat matching a search. `snippet` is empty when only the name matched. */
@@ -547,6 +553,36 @@ export interface ChatSearchHit {
   chat: Chat;
   snippet: string;
   matched_name?: boolean;
+  /** "summary" when the snippet comes from one of the chat's summaries. */
+  source?: "summary";
+}
+
+/** One stored summary of a chat. Times are RFC 3339. */
+export interface ChatSummary {
+  at: string;
+  since?: string;
+  trigger: "report" | "settle" | "now";
+  outcome?: "finished" | "failed" | "";
+  /** "excerpt" when the summary failed and the last reply was kept. */
+  kind: "summary" | "excerpt";
+  text: string;
+}
+
+/** Body of GET /chats/summaries. */
+export interface ChatSummariesResponse {
+  summaries: ChatSummary[];
+  /** A summary of the chat is being written now. */
+  writing: boolean;
+}
+
+/** Body of POST /chats/summaries/now. */
+export interface ChatSummarizeNowRequest {
+  chat_id: string;
+}
+
+/** Answer of POST /chats/summaries/now. */
+export interface ChatSummarizeNowResponse {
+  started: boolean;
 }
 
 /** Body of GET /chats/search. */

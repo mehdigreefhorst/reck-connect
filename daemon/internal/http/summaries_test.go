@@ -1,0 +1,136 @@
+package http
+
+import (
+	"context"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	nethttp "net/http"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+func TestSummariesRoute_ListAndPaginate(t *testing.T) {
+	s, chatID := newServerWithClosedChat(t)
+	store := summaries.NewStore(filepath.Join(t.TempDir(), "summaries"))
+	s.Summaries = &summaries.Scheduler{Store: store}
+	base := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	for i := 0; i < 5; i++ {
+		if err := store.Append("p1", chatFixtureSID, summaries.Entry{At: base.Add(time.Duration(i) * time.Minute),
+			Trigger: "settle", Kind: "summary", Text: "summary " + string(rune('A'+i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	var page proto.ChatSummariesResponse
+	getJSON(t, srv.URL+"/chats/summaries?chat="+chatID+"&limit=2", &page)
+	if len(page.Summaries) != 2 || page.Summaries[0].Text != "summary E" || page.Summaries[1].Text != "summary D" || page.Writing {
+		t.Fatalf("page 1 = %+v", page)
+	}
+	var page2 proto.ChatSummariesResponse
+	getJSON(t, srv.URL+"/chats/summaries?chat="+chatID+"&limit=2&before="+page.Summaries[1].At, &page2)
+	if len(page2.Summaries) != 2 || page2.Summaries[0].Text != "summary C" {
+		t.Fatalf("page 2 = %+v", page2)
+	}
+	var all proto.ChatSummariesResponse
+	getJSON(t, srv.URL+"/chats/summaries?chat="+chatID, &all)
+	if len(all.Summaries) != 5 {
+		t.Fatalf("default limit: %d", len(all.Summaries))
+	}
+
+	// The chat list and read carry them too.
+	var list proto.ChatsListResponse
+	getJSON(t, srv.URL+"/chats", &list)
+	if len(list.Chats) != 1 || list.Chats[0].LatestSummary == nil || list.Chats[0].LatestSummary.Text != "summary E" {
+		t.Fatalf("chat list = %+v", list.Chats)
+	}
+	var read proto.ChatReadResponse
+	getJSON(t, srv.URL+"/chats/read?chat="+chatID, &read)
+	if len(read.Summaries) != 3 || read.Summaries[0].Text != "summary E" {
+		t.Fatalf("read summaries = %+v", read.Summaries)
+	}
+
+	for _, q := range []string{"", "chat=" + chatID + "&limit=0", "chat=" + chatID + "&limit=x", "chat=" + chatID + "&before=yesterday"} {
+		resp := mustGet(t, srv.URL+"/chats/summaries?"+q)
+		if resp.StatusCode != nethttp.StatusBadRequest {
+			t.Errorf("summaries?%s: want 400, got %d", q, resp.StatusCode)
+		}
+		resp.Body.Close()
+	}
+	resp := mustGet(t, srv.URL+"/chats/summaries?chat=station|p1|s:nope")
+	if resp.StatusCode != nethttp.StatusNotFound {
+		t.Errorf("unknown chat: want 404, got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/summaries/now", `{"chat_id":"`+chatID+`"}`); code != nethttp.StatusConflict {
+		t.Errorf("summarise a closed chat: want 409, got %d", code)
+	}
+}
+
+type blockingRunner struct {
+	mu      sync.Mutex
+	started chan struct{}
+	release chan struct{}
+}
+
+func (r *blockingRunner) Run(ctx context.Context, req summaries.ForkRequest) (summaries.ForkResult, error) {
+	r.mu.Lock()
+	select {
+	case <-r.started:
+	default:
+		close(r.started)
+	}
+	r.mu.Unlock()
+	<-r.release
+	return summaries.ForkResult{Text: "fresh summary"}, nil
+}
+
+func TestSummariesRoute_NowConflictWhileWriting(t *testing.T) {
+	s, pane := newServerWithReporting(t)
+	runner := &blockingRunner{started: make(chan struct{}), release: make(chan struct{})}
+	s.Summaries.Forker = runner
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	sid, _ := pane.CurrentSession()
+	chatID := "station|p1|s:" + sid
+
+	code, body := postJSONStatus(t, srv.URL+"/chats/summaries/now", `{"chat_id":"`+chatID+`"}`)
+	if code != 200 || !strings.Contains(body, `"started":true`) {
+		t.Fatalf("now: %d %s", code, body)
+	}
+	<-runner.started
+	var got proto.ChatSummariesResponse
+	getJSON(t, srv.URL+"/chats/summaries?chat="+chatID, &got)
+	if !got.Writing || got.Summaries == nil {
+		t.Fatalf("while writing: %+v", got)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/summaries/now", `{"chat_id":"`+chatID+`"}`); code != nethttp.StatusConflict {
+		t.Fatalf("second now while writing: want 409, got %d", code)
+	}
+	close(runner.release)
+	s.Summaries.Wait()
+	getJSON(t, srv.URL+"/chats/summaries?chat="+chatID, &got)
+	if got.Writing || len(got.Summaries) != 1 || got.Summaries[0].Text != "fresh summary" || got.Summaries[0].Trigger != "now" {
+		t.Fatalf("after: %+v", got)
+	}
+
+	shell, err := s.Manager.CreatePane("p1", proto.PaneKindShell, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Manager.DeletePane("p1", shell.ID) })
+	// A shell is not a chat at all.
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/summaries/now", `{"chat_id":"station|p1|p:`+shell.ID+`"}`); code != nethttp.StatusNotFound {
+		t.Errorf("shell pane: want 404, got %d", code)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/summaries/now", `not json`); code != nethttp.StatusBadRequest {
+		t.Errorf("bad body: want 400, got %d", code)
+	}
+}

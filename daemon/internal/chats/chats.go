@@ -57,6 +57,9 @@ type Lister struct {
 	// awake unless hibernated. Otherwise, and always for Codex, a chat is
 	// awake when its last activity is within `within`.
 	Awake func() (byState bool, within time.Duration)
+	// Summaries, when set, adds each Claude chat's newest summary and
+	// whether one is being written, and lets search match summaries.
+	Summaries SummarySource
 }
 
 // Filter narrows a List. Zero value lists everything.
@@ -226,7 +229,7 @@ func (l *Lister) List(f Filter) ([]proto.Chat, error) {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at.After(out[j].at) })
 	chats := make([]proto.Chat, len(out))
 	for i, t := range out {
-		chats[i] = t.chat
+		chats[i] = l.withSummary(t.chat)
 	}
 	return chats, nil
 }

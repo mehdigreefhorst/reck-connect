@@ -329,6 +329,9 @@ func (t *Tools) ListChats(ctx context.Context, project string, states []string) 
 			break
 		}
 		b.WriteString(t.chatLine(c) + "\n")
+		if c.LatestSummary != nil {
+			fmt.Fprintf(&b, "    latest summary (%s): %q\n", age(c.LatestSummary.At, time.Now()), clip(flatten(c.LatestSummary.Text), maxListSummaryRunes))
+		}
 	}
 	return strings.TrimRight(b.String(), "\n") + missingNote(missing), nil
 }
@@ -375,7 +378,11 @@ func (t *Tools) SearchChats(ctx context.Context, query string) (string, error) {
 	for _, h := range hits {
 		b.WriteString(t.chatLine(h.Chat))
 		if h.Snippet != "" {
-			fmt.Fprintf(&b, "\n    %q", h.Snippet)
+			from := ""
+			if h.Source == "summary" {
+				from = "in a summary: "
+			}
+			fmt.Fprintf(&b, "\n    %s%q", from, h.Snippet)
 		}
 		b.WriteString("\n")
 	}
@@ -420,6 +427,19 @@ func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (stri
 	}
 	var out strings.Builder
 	out.WriteString(t.chatLine(resp.Chat) + "\n")
+	for i, s := range resp.Summaries {
+		if i == 0 {
+			out.WriteString("\nSummaries, newest first (written by the chat itself):\n")
+		}
+		label := "summary"
+		if s.Kind == "excerpt" {
+			label = "excerpt of the last reply (no summary could be written)"
+		}
+		fmt.Fprintf(&out, "\n[%s, %s]\n%s\n", label, age(s.At, time.Now()), clip(s.Text, maxMessageRunes))
+	}
+	if len(resp.Summaries) > 0 {
+		out.WriteString("\nLatest messages:\n")
+	}
 	if len(resp.Messages) == 0 {
 		out.WriteString("(no messages to show)\n")
 	}
@@ -619,3 +639,6 @@ func (t *Tools) UnarchiveProject(ctx context.Context, machine, project string) (
 	}
 	return "", fmt.Errorf("no project called %q; see list_projects", project)
 }
+
+// maxListSummaryRunes is how much of a chat's latest summary list_chats shows.
+const maxListSummaryRunes = 240

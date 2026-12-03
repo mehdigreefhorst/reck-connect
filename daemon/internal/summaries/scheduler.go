@@ -81,6 +81,9 @@ type Scheduler struct {
 	ProjectsDir, HistoryPath string
 	// ReportWait: zero means DefaultReportWait.
 	ReportWait time.Duration
+	// Lifetime bounds forks started on request (SummariseNow), which must
+	// outlive the request; nil means context.Background().
+	Lifetime context.Context
 
 	mu       sync.Mutex
 	pending  map[string]pendingReport
@@ -333,6 +336,9 @@ func (s *Scheduler) SummariseNow(ctx context.Context, projectID, sessionID strin
 		if s.running[v.key()] || s.runningCountLocked() >= s.maxForks() {
 			return ErrBusy
 		}
+		if s.Lifetime != nil {
+			ctx = s.Lifetime
+		}
 		s.startLocked(ctx, v, "now", "")
 		return nil
 	}
@@ -444,3 +450,11 @@ func (s *Scheduler) wait() { s.wg.Wait() }
 
 // Wait blocks until every running fork has finished.
 func (s *Scheduler) Wait() { s.wait() }
+
+// ListSummaries lists the session's stored summaries, newest first.
+func (s *Scheduler) ListSummaries(projectID, sessionID string, before time.Time, limit int) ([]Entry, error) {
+	if s.Store == nil {
+		return nil, nil
+	}
+	return s.Store.List(projectID, sessionID, before, limit)
+}

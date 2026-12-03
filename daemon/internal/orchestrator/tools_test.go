@@ -25,6 +25,7 @@ type fakeBackend struct {
 	calls    []string
 	// onUnarchive lets a test change state the way a real unarchive does.
 	onUnarchive func()
+	summaries   []proto.ChatSummary
 }
 
 func (f *fakeBackend) log(format string, a ...any) {
@@ -61,7 +62,8 @@ func (f *fakeBackend) ReadChat(_ context.Context, id string, n int) (proto.ChatR
 	f.log("read %s %d", id, n)
 	for _, c := range f.chats {
 		if c.ID == id {
-			return proto.ChatReadResponse{Chat: c, Messages: []proto.ChatMessage{{Role: "user", Text: "fix it"}, {Role: "assistant", Text: "Fixed."}}, Terminal: "$ done"}, nil
+			return proto.ChatReadResponse{Chat: c, Messages: []proto.ChatMessage{{Role: "user", Text: "fix it"}, {Role: "assistant", Text: "Fixed."}}, Terminal: "$ done",
+				Summaries: f.summaries}, nil
 		}
 	}
 	return proto.ChatReadResponse{}, chats.ErrNotFound
@@ -309,6 +311,42 @@ func TestReadChat(t *testing.T) {
 	}
 	if _, err := e.tools.ReadChat(ctx, "garbage", 5); err == nil {
 		t.Error("a malformed id must be an error")
+	}
+}
+
+func TestReadChat_StartsWithSummaries(t *testing.T) {
+	e := newToolEnv(t)
+	e.station.summaries = []proto.ChatSummary{
+		{At: "2026-12-03T10:00:00Z", Trigger: "report", Outcome: "finished", Kind: "summary", Text: "Newest: fixed the dialog.\nDecisions for you: none"},
+		{At: "2026-12-03T09:00:00Z", Trigger: "settle", Kind: "excerpt", Text: "Middle"},
+		{At: "2026-12-03T08:00:00Z", Trigger: "settle", Kind: "summary", Text: "Oldest"},
+	}
+	out, err := e.tools.ReadChat(ctx, "station|web|s:s-escape-fix", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iNew, iOld, iMsg := strings.Index(out, "Newest: fixed the dialog."), strings.Index(out, "Oldest"), strings.Index(out, "user: fix it")
+	if iNew < 0 || iOld < 0 || iMsg < 0 || !(iNew < iOld && iOld < iMsg) {
+		t.Fatalf("summaries must come first, newest first:\n%s", out)
+	}
+	if !strings.Contains(out, "excerpt") {
+		t.Fatalf("an excerpt must say so:\n%s", out)
+	}
+}
+
+func TestListChats_ShowsLatestSummary(t *testing.T) {
+	e := newToolEnv(t)
+	for i := range e.station.chats {
+		if e.station.chats[i].ID == "station|web|s:s-escape-fix" {
+			e.station.chats[i].LatestSummary = &proto.ChatSummary{At: "2026-12-03T10:00:00Z", Kind: "summary", Text: "Fixed the dialog.\nDecisions for you: none"}
+		}
+	}
+	out, err := e.tools.ListChats(ctx, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Fixed the dialog. Decisions for you: none") {
+		t.Fatalf("list lacks the summary on one line:\n%s", out)
 	}
 }
 

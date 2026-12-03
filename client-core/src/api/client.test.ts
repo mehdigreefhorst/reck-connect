@@ -808,6 +808,22 @@ describe("ApiClient", () => {
       expect(res).toEqual({ epoch: "e", reports: [] });
     });
 
+    it("lists a chat's summaries and asks for one now", async () => {
+      const calls = capture({ summaries: [], writing: false });
+      await client().getChatSummaries(CHAT);
+      await client().getChatSummaries(CHAT, { before: "2026-12-03T10:00:00Z", limit: 5 });
+      expect(calls[0].url).toBe("http://x:7315/chats/summaries?chat=station%7Cweb%7Cs%3Aabc");
+      expect(calls[1].url).toBe(
+        "http://x:7315/chats/summaries?chat=station%7Cweb%7Cs%3Aabc&before=2026-12-03T10%3A00%3A00Z&limit=5",
+      );
+      const now = capture({ started: true });
+      const res = await client().summarizeNow(CHAT);
+      expect(now[0].url).toBe("http://x:7315/chats/summaries/now");
+      expect(now[0].init?.method).toBe("POST");
+      expect(bodyOf(now[0])).toEqual({ chat_id: CHAT });
+      expect(res).toEqual({ started: true });
+    });
+
     it("sends a message into a chat", async () => {
       const calls = capture({ queued: true });
       const res = await client().sendChat(CHAT, "hello");

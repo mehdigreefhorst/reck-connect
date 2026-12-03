@@ -333,6 +333,33 @@ Case-insensitive search over chat names and over user and assistant
 message text, across every project including archived ones. One hit per
 chat, name matches first, then newest activity first. `limit` defaults to
 20 and is capped at 50; `truncated` is set when more chats matched.
+Stored chat summaries are searched too; a hit whose snippet comes from a
+summary carries `source: "summary"`.
+
+### Chat summaries
+
+A Claude chat writes its own summary in a throwaway fork (see
+`docs/summaries.md`). `GET /chats` adds `latest_summary` (a
+`ChatSummary`) and `summarizing` to each Claude chat, and
+`GET /chats/read` adds `summaries`, the newest three.
+
+`GET /chats/summaries?chat=<id>&before=<rfc3339>&limit=<n>` →
+`ChatSummariesResponse`: `summaries` newest first (`limit` defaults to 20,
+capped at 50; `before` pages back) and `writing`, set while a summary of
+the chat is being written. 404 for an unknown chat, 400 for a chat that
+is not a Claude chat.
+
+`POST /chats/summaries/now` with `{"chat_id"}` →
+`{"started": true}`. 409 while a summary of the chat is already being
+written, when two forks are running, or when the chat is not open.
+
+| `ChatSummary` field | Meaning |
+|---|---|
+| `at`, `since` | RFC3339: when it was written, and the start of the work it covers |
+| `trigger` | `report` (a turn the orchestrator started), `settle` (quiet chat), `now` (asked for) |
+| `outcome` | `finished`, `failed` or empty |
+| `kind` | `summary`, or `excerpt` when the fork failed and the start and end of the last reply were kept |
+| `text` | The summary, ending in a "Decisions for you:" line |
 
 ### Reports
 

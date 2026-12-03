@@ -24,7 +24,11 @@ func (s *Server) machineID() string {
 }
 
 func (s *Server) chatLister() *chats.Lister {
-	return chats.NewManagerLister(s.Manager, s.machineID())
+	l := chats.NewManagerLister(s.Manager, s.machineID())
+	if s.Summaries != nil {
+		l.Summaries = s.Summaries
+	}
+	return l
 }
 
 func parseChatStates(raw string) ([]proto.ChatState, bool) {

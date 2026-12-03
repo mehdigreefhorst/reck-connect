@@ -572,6 +572,10 @@ type Chat struct {
 	SessionID    string     `json:"session_id,omitempty"`
 	// KeepAwake mirrors Pane.KeepAwake for a chat that has a pane.
 	KeepAwake bool `json:"keep_awake,omitempty"`
+	// LatestSummary is the chat's newest summary (Claude chats only).
+	LatestSummary *ChatSummary `json:"latest_summary,omitempty"`
+	// Summarizing: a summary of this chat is being written now.
+	Summarizing bool `json:"summarizing,omitempty"`
 }
 
 // ChatsListResponse is the body of GET /chats.
@@ -594,6 +598,8 @@ type ChatReadResponse struct {
 	// Terminal is the recent terminal output of a running pane, with
 	// escape sequences removed. Empty for closed and sleeping chats.
 	Terminal string `json:"terminal,omitempty"`
+	// Summaries are the chat's newest summaries, newest first (at most 3).
+	Summaries []ChatSummary `json:"summaries,omitempty"`
 }
 
 // ChatSearchHit is one chat matching a search, with a snippet around the
@@ -602,6 +608,40 @@ type ChatSearchHit struct {
 	Chat        Chat   `json:"chat"`
 	Snippet     string `json:"snippet"`
 	MatchedName bool   `json:"matched_name,omitempty"`
+	// Source is "summary" when the snippet comes from one of the chat's
+	// summaries rather than its transcript.
+	Source string `json:"source,omitempty"`
+}
+
+// ChatSummary is one stored summary of a chat. Times are RFC 3339.
+type ChatSummary struct {
+	At    string `json:"at"`
+	Since string `json:"since,omitempty"`
+	// Trigger is "report", "settle" or "now".
+	Trigger string `json:"trigger"`
+	// Outcome is "finished", "failed" or "".
+	Outcome string `json:"outcome,omitempty"`
+	// Kind is "summary", or "excerpt" when the summary could not be
+	// written and the start and end of the last reply were kept instead.
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
+// ChatSummariesResponse is the body of GET /chats/summaries.
+type ChatSummariesResponse struct {
+	Summaries []ChatSummary `json:"summaries"`
+	// Writing: a summary of the chat is being written now.
+	Writing bool `json:"writing"`
+}
+
+// ChatSummarizeNowRequest is the body of POST /chats/summaries/now.
+type ChatSummarizeNowRequest struct {
+	ChatID string `json:"chat_id"`
+}
+
+// ChatSummarizeNowResponse answers POST /chats/summaries/now.
+type ChatSummarizeNowResponse struct {
+	Started bool `json:"started"`
 }
 
 // ChatSearchResponse is the body of GET /chats/search.
