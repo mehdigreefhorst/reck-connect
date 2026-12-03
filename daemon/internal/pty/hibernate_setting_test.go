@@ -59,12 +59,12 @@ func TestHibernation_EnablePersistsAcrossRestart(t *testing.T) {
 	}
 }
 
-// --hibernate-after=0 is the operator's hard off switch: the setting
-// cannot turn it back on.
+// A manager built without hibernation (HibernateAfter 0) cannot have the
+// setting turned on.
 func TestHibernation_FlagZeroMakesItUnavailable(t *testing.T) {
 	m := newSettingManager(t, filepath.Join(t.TempDir(), "hibernation.json"), 0)
 	if _, err := m.SetHibernationEnabled(true); err == nil {
-		t.Fatal("enabling must fail when the daemon runs with --hibernate-after=0")
+		t.Fatal("enabling must fail on a manager built without hibernation")
 	}
 	if got := m.HibernationSettings(); got.Enabled || got.Available {
 		t.Fatalf("settings = %+v, want disabled and unavailable", got)
@@ -87,6 +87,7 @@ func TestHibernation_ToggleAtRuntimeGovernsSweep(t *testing.T) {
 	e := newHibEnv(t)
 	e.mgr.hibernateAfter = testHibernateAfter
 	e.mgr.hibernateOff.Store(true)
+	withMemory(e.mgr, lowMemory)
 	pane, _ := e.claudePane(t, CreatePaneOptions{})
 	future := time.Now().Add(2 * testHibernateAfter)
 	if n := e.mgr.hibernateSweep(future); n != 0 {
@@ -103,5 +104,17 @@ func TestHibernation_ToggleAtRuntimeGovernsSweep(t *testing.T) {
 	}
 	if pane.State() != proto.PaneStateHibernated {
 		t.Fatalf("state = %q; turning the setting off must not wake sleeping panes", pane.State())
+	}
+}
+
+// Out-of-range limits in the settings file are ignored, not applied.
+func TestHibernation_LoadIgnoresOutOfRangeLimits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hibernation.json")
+	if err := os.WriteFile(path, []byte(`{"enabled":true,"floor_percent":99,"budget_mb":100}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := newSettingManager(t, path, 75*time.Minute).HibernationSettings()
+	if !got.Enabled || got.FloorPercent != DefaultFloorPercent() || got.BudgetMB != 0 {
+		t.Fatalf("settings = %+v, want enabled with default floor and no budget", got)
 	}
 }

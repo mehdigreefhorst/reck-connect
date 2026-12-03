@@ -112,6 +112,12 @@ type Entry struct {
 	// reports to the orchestrator. Nil means "follow the daemon default".
 	// Set via SetReportBack; Upsert preserves it.
 	ReportBack *bool `json:"report_back,omitempty"`
+	// Awake records whether a Claude session's pane was running (true) or
+	// hibernated (false) the last time either changed. A daemon restart
+	// brings awake rows back running and the rest sleeping. nil = a row
+	// written before the flag existed; it is restored sleeping. Set via
+	// SetAwake; Upsert preserves it. Daemon shutdown never touches it.
+	Awake *bool `json:"awake,omitempty"`
 }
 
 // Identity returns the stable identity key for this entry: SlotID for
@@ -275,6 +281,12 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 			if entry.ReportBack == nil && e.ReportBack != nil {
 				v := *e.ReportBack
 				entry.ReportBack = &v
+			}
+			// Only SetAwake (or a caller that sets it) changes the
+			// awake flag.
+			if entry.Awake == nil && e.Awake != nil {
+				v := *e.Awake
+				entry.Awake = &v
 			}
 			entries[i] = entry
 			found = true
@@ -443,6 +455,19 @@ func (s *Store) SetKeepAwake(projectID, identity string, keep bool) error {
 			return e, false
 		}
 		e.KeepAwake = keep
+		return e, true
+	})
+}
+
+// SetAwake records whether the session's pane is running (true) or
+// hibernated (false). Unknown identities are a no-op.
+func (s *Store) SetAwake(projectID, identity string, awake bool) error {
+	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
+		if e.Awake != nil && *e.Awake == awake {
+			return e, false
+		}
+		v := awake
+		e.Awake = &v
 		return e, true
 	})
 }

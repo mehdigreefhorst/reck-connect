@@ -57,6 +57,10 @@ func (m *Manager) HibernatePane(paneID string) error {
 	if err := pane.HibernateIfIdle(hibernateKillTimeout); err != nil {
 		return err
 	}
+	if m.afterHibernateHook != nil {
+		m.afterHibernateHook(pane)
+	}
+	m.markAwake(pane, false)
 	m.recomputeAggregate(pane.ProjectID)
 	return nil
 }
@@ -115,6 +119,7 @@ func (m *Manager) DeliverInput(pane *Pane, data []byte) error {
 // The caller must own the wake (wakeEnqueue returned wakeStart, or
 // wakeBegin returned owner).
 func (m *Manager) runWake(pane *Pane) {
+	m.MakeRoom(NewChatMemoryNeed)
 	err := m.restartClaude(pane)
 	pane.wakeRestartDone(err)
 	if err != nil {
@@ -248,6 +253,9 @@ func (m *Manager) restartClaude(pane *Pane) error {
 	}
 
 	now := time.Now().UTC()
+	// Ordered with markAwake(false): see Pane.awakeMu.
+	pane.awakeMu.Lock()
+	defer pane.awakeMu.Unlock()
 	switch {
 	case plan.NewSessionID != "":
 		pane.setSession(plan.NewSessionID, plan.SessionName)
@@ -260,6 +268,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 			LastActiveAt: now,
 			LastPaneID:   pane.ID,
 			WasLive:      true,
+			Awake:        awakeTrue(),
 			Launch:       launch,
 		}); uerr != nil {
 			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(plan.NewSessionID))
@@ -268,6 +277,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 		entry.LastActiveAt = now
 		entry.LastPaneID = pane.ID
 		entry.WasLive = true
+		entry.Awake = awakeTrue()
 		if uerr := m.sessions.Upsert(projectID, entry); uerr != nil {
 			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(entry.SessionID))
 		}
@@ -374,6 +384,8 @@ func (m *Manager) registerDormant(projectID string, e sessions.Entry) (*Pane, er
 
 	resolved.LastPaneID = pane.ID
 	resolved.WasLive = true
+	asleep := false
+	resolved.Awake = &asleep
 	if uerr := m.sessions.Upsert(projectID, resolved); uerr != nil {
 		slog.Warn("sessions: upsert on dormant restore failed", "err", uerr, "project", projectID, "session", shortSessionID(resolved.SessionID))
 	}
@@ -396,6 +408,40 @@ func (m *Manager) hibernatePaneIfQuietSince(paneID string, measured time.Time) e
 	if err := pane.HibernateIfQuietSince(hibernateKillTimeout, measured); err != nil {
 		return err
 	}
+	if m.afterHibernateHook != nil {
+		m.afterHibernateHook(pane)
+	}
+	m.markAwake(pane, false)
 	m.recomputeAggregate(pane.ProjectID)
 	return nil
+}
+
+// awakeTrue is a fresh pointer for sessions.Entry.Awake = true.
+func awakeTrue() *bool {
+	v := true
+	return &v
+}
+
+// markAwake records on the pane's session row whether the pane is running
+// or hibernated, so a daemon restart brings it back the same way.
+//
+// Marking asleep is skipped when the pane is no longer hibernated: a wake
+// that started after the hibernation has written (or will write) awake,
+// and its write must not be overwritten. Both writes hold pane.awakeMu.
+func (m *Manager) markAwake(pane *Pane, awake bool) {
+	if m.sessions == nil {
+		return
+	}
+	pane.awakeMu.Lock()
+	defer pane.awakeMu.Unlock()
+	if !awake && !pane.IsHibernated() {
+		return
+	}
+	sid, _ := pane.CurrentSession()
+	if sid == "" {
+		return
+	}
+	if err := m.sessions.SetAwake(pane.ProjectID, sid, awake); err != nil {
+		slog.Warn("sessions: set awake failed", "err", err, "project", pane.ProjectID, "session", shortSessionID(sid), "awake", awake)
+	}
 }
