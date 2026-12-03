@@ -18,12 +18,14 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/codexhooks"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
 	httpsrv "github.com/rudie-verweij/reck-connect/daemon/internal/http"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/launcher"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/mountprobe"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/stoplight"
@@ -49,9 +51,19 @@ func main() {
 		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
 
+		reportBackDefault = flag.Bool("report-back-default", true,
+			"chats report to the orchestrator when a turn ends, unless switched off per chat")
+		hibernateAfter = flag.Duration("hibernate-after", pty.DefaultHibernateAfter,
+			"idle time after which a Claude pane's process is stopped (it resumes on the next input) when hibernation is switched on in Settings; hibernation is off until then. 0 makes it unavailable")
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
 	)
+	// The orchestrator's pre-edit hook runs this same binary; it must
+	// start fast and touch nothing else, so it is handled before flags.
+	if len(os.Args) == 3 && os.Args[1] == orchestrator.HookSubcommand {
+		orchestrator.RunPreEditHook(os.Stdin, os.Stdout, os.Args[2], time.Now())
+		return
+	}
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -413,13 +425,17 @@ func main() {
 	}
 
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
-		Projects:     reg.Projects,
-		ClaudeCmd:    []string{resolvedClaude},
-		CodexCmd:     codexCmd,
-		DefaultShell: defaultShellArgv,
-		ConfigPath:   *configPath,
-		Sessions:     sessStore,
-		Mode:         mode,
+		Projects:          reg.Projects,
+		ClaudeCmd:         []string{resolvedClaude},
+		CodexCmd:          codexCmd,
+		DefaultShell:      defaultShellArgv,
+		ConfigPath:        *configPath,
+		Sessions:          sessStore,
+		Mode:              mode,
+		HibernateAfter:    *hibernateAfter,
+		ReportBackDefault: *reportBackDefault,
+		// The on/off choice lives beside projects.toml; absent means off.
+		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
 	})
 	wsH := &ws.Handler{Manager: mgr, Logger: logger}
 	srv := &httpsrv.Server{
@@ -459,6 +475,7 @@ func main() {
 	// prompt has an accurate "running X seconds ago" label when the
 	// daemon subsequently crashes.
 	startBackground(func(ctx context.Context) { mgr.RunLivenessTicker(ctx, 15*time.Second) })
+	startBackground(func(ctx context.Context) { mgr.RunHibernator(ctx, pty.HibernateCheckInterval) })
 	// Flush any usage samples the change-gate withheld under the per-session
 	// rate cap. Writes nothing for idle sessions — no heartbeat rows.
 	startBackground(func(ctx context.Context) { usage.RunSampler(ctx, usageIngester, time.Minute) })
@@ -534,6 +551,27 @@ func main() {
 	daemonURL := daemonURLFromAddr(ln.Addr().String())
 	os.Setenv("RECK_DAEMON_URL", daemonURL)
 
+	// Chats and the orchestrator. The machine id names this daemon in chat
+	// ids; the orchestrator controller exists on every daemon and starts
+	// its pane only when a satellite asks for it.
+	machine, err := orchestrator.MachineID(mode == agent.ModeStation, filepath.Dir(*configPath))
+	if err != nil {
+		logger.Warn("machine id unavailable; using a fixed name", "err", err)
+		machine = "local:00000000"
+	}
+	srv.Machine = machine
+	srv.Reports = chats.NewReportLog()
+	mgr.OnPaneEvent(chats.NewEventReporter(mgr, srv.Reports, chats.NewManagerLister(mgr, machine)))
+	if root, rerr := orchestratorRoot(mode); rerr != nil {
+		logger.Warn("orchestrator unavailable", "err", rerr)
+	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL, Machine: machine}); cerr != nil {
+		logger.Warn("orchestrator unavailable", "err", cerr)
+	} else {
+		srv.Orchestrator = ctl
+		srv.Reports.Subscribe(ctl.Report)
+		startBackground(ctl.Run)
+	}
+
 	// Auto-restore orphaned panes from the previous daemon run (issue
 	// #228). Walks the sessions store for entries the prior daemon
 	// last observed alive but that aren't bound to any pane in this
@@ -551,12 +589,13 @@ func main() {
 	//
 	// CreatePaneWith is goroutine-safe; the call is fast (no per-pane
 	// wait beyond the spawn syscall).
-	if r := mgr.RestoreOrphans(0, 0); r.Restored+r.Failed+r.ReadOnly > 0 {
+	if r := mgr.RestoreOrphans(0, 0); r.Restored+r.Dormant+r.Failed+r.ReadOnly > 0 {
 		logger.Info("restore-orphans complete",
 			"restored", r.Restored,
 			"failed", r.Failed,
 			"skipped", r.Skipped,
 			"read_only", r.ReadOnly,
+			"dormant", r.Dormant,
 		)
 	}
 
@@ -740,6 +779,24 @@ func parseDaemonMode(s string) (agent.DaemonMode, error) {
 //     case and the hook shim's curl would get connection-refused. A Linux
 //     station bound to its Tailscale interface would otherwise silently
 //     drop every agent-event POST, leaving the stoplight stuck on gray.
+//
+// orchestratorRoot is the directory the orchestrator's folder lives in:
+// the managed projects root on a station (so the user reaches it from the
+// Mac through the existing mount), a private directory on a local daemon.
+func orchestratorRoot(mode agent.DaemonMode) (string, error) {
+	if mode == agent.ModeStation {
+		if config.ManagedProjectsRoot == "" {
+			return "", fmt.Errorf("no managed projects root")
+		}
+		return config.ManagedProjectsRoot, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "reck", "orchestrator-root"), nil
+}
+
 func daemonURLFromAddr(a string) string {
 	host, port, err := net.SplitHostPort(a)
 	if err != nil {

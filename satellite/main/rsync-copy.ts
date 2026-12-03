@@ -97,7 +97,11 @@ export async function reserveRemoteSlug(slug: string): Promise<ReserveResult> {
   // a belt-and-braces measure — if SLUG_RE is ever loosened by accident,
   // the quoting is the second layer of defence (with the strict-validation
   // round-trip in `assertValidSlug` being the first).
-  const remoteCmd = `mkdir '${target}'`;
+  // `LC_ALL=C` pins mkdir's error text to English. The classification below
+  // matches on "File exists"; on a station with another locale a collision
+  // would otherwise read as a generic ssh error and the user would never be
+  // offered the folder that is already there.
+  const remoteCmd = `LC_ALL=C mkdir '${target}'`;
   return new Promise<ReserveResult>((resolve) => {
     let stderr = "";
     const p = spawn(

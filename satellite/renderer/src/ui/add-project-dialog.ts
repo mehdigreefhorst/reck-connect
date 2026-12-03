@@ -1,12 +1,26 @@
 import { ApiClient } from "@client-core/api/client";
 import type { Project } from "@proto/proto";
 import { defaultNameFromRemote, parseGitRemote, redactGitUrl } from "./git-remote-url";
+import { findRegisteredProject, promptImportExisting } from "./import-existing-folder";
 
 export type DialogResult =
   | { kind: "new"; name: string; preamble: string }
   | { kind: "existing"; cwd: string; name: string; preamble: string }
   | { kind: "clone"; url: string; name: string; preamble: string }
   | null;
+
+/** Values to reopen the dialog with, so "choose a different name" keeps them. */
+export interface DialogPrefill {
+  name?: string;
+  url?: string;
+  preamble?: string;
+  /** Laptop folder already picked for copying; Create copies it again. */
+  cwd?: string;
+}
+
+/** A flow step's way of saying "go back to the dialog" instead of finishing. */
+const RETRY = Symbol("retry-add-project");
+type FlowOutcome = Project | null | typeof RETRY;
 
 // Vite inlines `import.meta.env.VITE_RECK_STATION_ROOT` at build time.
 // Required — see `project-push.ts` for the full rationale.
@@ -33,23 +47,90 @@ export function slugify(name: string): string {
  *  Satellite reserves first, then register the station-side path with the
  *  daemon — never the laptop one. */
 export async function addProjectFlow(client: ApiClient): Promise<Project | null> {
-  const picked = await promptAddProject();
-  if (picked === null) return null;
+  let prefill: DialogPrefill | undefined;
+  for (;;) {
+    const picked = await promptAddProject(prefill);
+    if (picked === null) return null;
+
+    try {
+      const outcome = await runPicked(client, picked);
+      if (outcome !== RETRY) return outcome;
+      prefill = {
+        name: picked.name,
+        preamble: picked.preamble,
+        ...(picked.kind === "clone" ? { url: picked.url } : {}),
+        ...(picked.kind === "existing" ? { cwd: picked.cwd } : {}),
+      };
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      await alertError(`Failed to add project: ${msg}`);
+      return null;
+    }
+  }
+}
+
+async function runPicked(client: ApiClient, picked: NonNullable<DialogResult>): Promise<FlowOutcome> {
+  if (picked.kind === "existing") {
+    return copyAndRegisterExisting(client, picked);
+  }
+  if (picked.kind === "clone") {
+    return cloneAndRegister(client, picked);
+  }
+  const body: { name: string; preamble?: string } = { name: picked.name };
+  if (picked.preamble) body.preamble = picked.preamble;
+  const resp = await client.createProject(body);
+  return resp.project;
+}
+
+/**
+ * Refuse up front when the slug's folder (or id) is already a Reck Connect
+ * project, naming it the way the rail does — the user is looking for a project
+ * they already have, quite possibly under another name. Returns true when it
+ * refused. Runs before any clone/copy so nothing is fetched for a dead end.
+ */
+async function refuseIfRegistered(client: ApiClient, slug: string): Promise<boolean> {
+  const cwd = `${REMOTE_PROJECTS_ROOT}/${slug}`;
+  const { projects } = await client.listProjects();
+  const existing = findRegisteredProject(projects, slug, cwd);
+  if (!existing) return false;
+  await alertError(
+    `This project is already in Reck Connect as "${existing.name}".\n\n${existing.cwd}`,
+  );
+  return true;
+}
+
+/**
+ * The slug's folder already exists on the station and is not a registered
+ * project. Show what is there and offer to import it as-is.
+ *
+ * Deliberately no rollback anywhere in here: on the other paths the folder is
+ * one this flow just created, so removing it is cleanup. Here it is the user's
+ * existing work, and a failed registration must leave it exactly as it was.
+ */
+async function handleExistingFolder(
+  client: ApiClient,
+  picked: { name: string; preamble: string },
+  slug: string,
+  wantedUrl: string | null,
+): Promise<FlowOutcome> {
+  const path = `${REMOTE_PROJECTS_ROOT}/${slug}`;
+  const inspection = await window.reckAPI.git.inspectExisting(slug);
+  const choice = await promptImportExisting({ path, inspection, wantedUrl });
+  if (choice === "cancel") return null;
+  if (choice === "rename") return RETRY;
 
   try {
-    if (picked.kind === "existing") {
-      return await copyAndRegisterExisting(client, picked);
-    }
-    if (picked.kind === "clone") {
-      return await cloneAndRegister(client, picked);
-    }
-    const body: { name: string; preamble?: string } = { name: picked.name };
+    const body: { name: string; cwd: string; id: string; preamble?: string } = {
+      name: picked.name,
+      cwd: path,
+      id: slug,
+    };
     if (picked.preamble) body.preamble = picked.preamble;
     const resp = await client.createProject(body);
     return resp.project;
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
-    await alertError(`Failed to add project: ${msg}`);
+    await alertError(`Could not import the folder: ${msg}\n\nThe folder was left untouched.`);
     return null;
   }
 }
@@ -57,12 +138,13 @@ export async function addProjectFlow(client: ApiClient): Promise<Project | null>
 async function copyAndRegisterExisting(
   client: ApiClient,
   picked: { cwd: string; name: string; preamble: string },
-): Promise<Project | null> {
+): Promise<FlowOutcome> {
   const slug = slugify(picked.name);
   if (!slug) {
     await alertError("Project name must contain at least one letter or digit.");
     return null;
   }
+  if (await refuseIfRegistered(client, slug)) return null;
 
   const cancelFlag = { canceled: false };
   const overlay = showCopyProgress(picked.cwd, slug, async () => {
@@ -72,23 +154,20 @@ async function copyAndRegisterExisting(
 
   // an audit finding — collision detection lives inside `toStation` now
   // (atomic `mkdir` reservation on the station). A colliding slug surfaces
-  // here as `result.code === "slug-in-use"` and is reported with the same
-  // user-visible wording the old preflight used.
+  // here as `result.code === "slug-in-use"`, and the user is offered the
+  // folder that is already there instead of a dead end.
   const result = await window.reckAPI.rsync.toStation(picked.cwd, slug);
   overlay.remove();
 
   if (!result.ok) {
     if (result.code === "slug-in-use") {
-      await alertError(
-        `A folder already exists on the station at ${REMOTE_PROJECTS_ROOT}/${slug}.\n\nChoose a different name.`,
-      );
-      return null;
+      return handleExistingFolder(client, picked, slug, null);
     }
-    // For non-collision failures the main process has already rolled back
-    // (if a reservation existed) before resolving — calling rollback again
-    // here is harmless (it's `rm -rf` of a now-missing dir) and keeps the
-    // cancel/error UX exactly as it was for users on older builds.
-    await window.reckAPI.rsync.rollback(slug);
+    // No rollback here. The main process already released the reservation
+    // on every failure that happened AFTER it reserved the slug. The failures
+    // that happen BEFORE (ssh timeout on the reservation, another copy in
+    // flight, a bad path) reserved nothing — and the folder at this path may
+    // be the user's own unregistered work, which an `rm -rf` would destroy.
     if (!cancelFlag.canceled) {
       await alertError(`Copy failed: ${result.error}`);
     }
@@ -109,12 +188,13 @@ async function copyAndRegisterExisting(
 async function cloneAndRegister(
   client: ApiClient,
   picked: { url: string; name: string; preamble: string },
-): Promise<Project | null> {
+): Promise<FlowOutcome> {
   const slug = slugify(picked.name);
   if (!slug) {
     await alertError("Project name must contain at least one letter or digit.");
     return null;
   }
+  if (await refuseIfRegistered(client, slug)) return null;
 
   const cancelFlag = { canceled: false };
   const overlay = showCloneProgress(picked.url, slug, async () => {
@@ -127,14 +207,11 @@ async function cloneAndRegister(
 
   if (!result.ok) {
     if (result.code === "slug-in-use") {
-      await alertError(
-        `A folder already exists on the station at ${REMOTE_PROJECTS_ROOT}/${slug}.\n\nChoose a different name.`,
-      );
-      return null;
+      return handleExistingFolder(client, picked, slug, picked.url);
     }
-    // Every other failure path already rolled the reservation back in the
-    // main process; a second rollback is a no-op `rm -rf` of a missing dir.
-    await window.reckAPI.rsync.rollback(slug);
+    // No rollback here — same reasoning as the copy flow above: main has
+    // already released anything it reserved, and a failure before the
+    // reservation must not `rm -rf` a folder this flow never created.
     if (!cancelFlag.canceled) {
       await alertError(result.error);
     }
@@ -279,7 +356,7 @@ function escapeHtml(s: string): string {
  * ⇒ a fresh empty project, a git URL ⇒ clone, the folder picker ⇒ rsync) are
  * the contract `addProjectFlow` branches on.
  */
-export function promptAddProject(): Promise<DialogResult> {
+export function promptAddProject(initial: DialogPrefill = {}): Promise<DialogResult> {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     overlay.className = "new-pane-dialog";
@@ -311,11 +388,27 @@ export function promptAddProject(): Promise<DialogResult> {
     const urlInput = overlay.querySelector("#ap-url") as HTMLInputElement;
     const urlError = overlay.querySelector("#ap-url-error") as HTMLElement;
     const preambleInput = overlay.querySelector("#ap-preamble") as HTMLTextAreaElement;
-    requestAnimationFrame(() => nameInput.focus());
+    nameInput.value = initial.name ?? "";
+    if (initial.cwd) {
+      // Coming back from a name collision in the copy flow: the folder is
+      // already chosen, so Create must copy it — not make an empty project.
+      const picked = document.createElement("div");
+      picked.id = "ap-picked-folder";
+      picked.style.cssText = "margin-top:8px; font-size:11px; opacity:0.75; word-break:break-all;";
+      picked.textContent = `Create will copy ${initial.cwd} to the station under this name.`;
+      nameInput.insertAdjacentElement("afterend", picked);
+    }
+    urlInput.value = initial.url ?? "";
+    preambleInput.value = initial.preamble ?? "";
+    requestAnimationFrame(() => {
+      nameInput.focus();
+      nameInput.select();
+    });
 
     // Prefill the name from the repo, but stop the moment the user takes
-    // the field over — their name always wins.
-    let nameTouched = false;
+    // the field over — their name always wins. A name carried back in from a
+    // previous attempt counts as theirs.
+    let nameTouched = nameInput.value !== "";
     nameInput.addEventListener("input", () => {
       nameTouched = true;
     });
@@ -348,6 +441,10 @@ export function promptAddProject(): Promise<DialogResult> {
         return;
       }
       const preamble = preambleInput.value.trim();
+      if (!remote && initial.cwd) {
+        finish({ kind: "existing", cwd: initial.cwd, name, preamble });
+        return;
+      }
       finish(
         remote
           ? { kind: "clone", url: remote.url, name, preamble }

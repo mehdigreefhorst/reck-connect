@@ -76,6 +76,7 @@ import {
 } from "./search/OverlayScrollbar";
 import { terminalScrollSurface } from "./search/scrollSurfaces";
 import { createTranscriptController } from "./transcript/TranscriptController";
+import { syncSleepOverlays } from "./layout/sleep-overlays";
 import type { TerminalPane } from "@client-core/terminal/terminal-pane";
 import {
   addTab,
@@ -103,6 +104,7 @@ import {
   reconcile,
 } from "./layout/reconcile";
 import { createPaneTitleRefresher } from "./layout/title-sync";
+import { PaneSleepStore } from "./layout/pane-sleep";
 import { sessionTabTitle, tabForNewPane, type NewPaneChoice } from "./layout/new-pane-tab";
 import { SelectSequence, fetchSequenced } from "./select-project";
 import {
@@ -138,7 +140,15 @@ import {
   saveStationToken,
   saveTheme,
   type RailMode,
+  loadOrchestrateSettings,
+  saveOrchestrateSettings,
 } from "./config";
+import { OrchestrateController } from "./orchestrate/controller";
+import { OrchChannel } from "./orchestrate/channel";
+import { handleBridge, ReportRelay } from "./orchestrate/bridge";
+import { chatsToPanes } from "./orchestrate/pane-sleep-feed";
+import { ORCH_LEAF_LEFT } from "./orchestrate/tree";
+import { ORCHESTRATOR_PROJECT_ID } from "./orchestrate/view-model";
 import {
   RAIL_COLLAPSE_AT,
   RAIL_MAX,
@@ -339,17 +349,19 @@ export async function boot(splash?: StartupSplashController) {
   // the one the user is looking at) keep their green dots until the
   // user actually switches to them.
   rightPane.addEventListener("pointerdown", () => {
-    if (!currentProjectId) return;
     const activeLeaf = layout.getActiveLeafId();
     const activeTab = activeLeaf ? layout.getActiveTabForLeaf(activeLeaf) : null;
-    acknowledgeSeen(currentProjectId, activeTab?.paneId);
+    const seenProjectId = paneProjectId(activeTab?.paneId);
+    if (!seenProjectId) return;
+    acknowledgeSeen(seenProjectId, activeTab?.paneId);
   });
 
   rightPane.addEventListener("keydown", () => {
-    if (!currentProjectId) return;
     const activeLeaf = layout.getActiveLeafId();
     const activeTab = activeLeaf ? layout.getActiveTabForLeaf(activeLeaf) : null;
-    acknowledgeSeen(currentProjectId, activeTab?.paneId);
+    const seenProjectId = paneProjectId(activeTab?.paneId);
+    if (!seenProjectId) return;
+    acknowledgeSeen(seenProjectId, activeTab?.paneId);
   });
 
   // --- Rail collapse (expanded ⟷ mini) --------------------------------
@@ -624,6 +636,26 @@ export async function boot(splash?: StartupSplashController) {
   const mountHint = new MountHint(primaryHost);
 
   let currentProjectId: string | null = null;
+  // The Orchestrate view: the orchestrator chat pinned beside the chats
+  // that are awake, across projects. While it is open no project is
+  // selected (`currentProjectId` is null) and a pane's project comes from
+  // the view instead — see paneProjectId.
+  let orch: OrchestrateController | null = null;
+  const orchOpen = (): boolean => orch?.isOpen() === true;
+  /**
+   * The project a pane belongs to: the selected project, or, in the
+   * Orchestrate view, whichever project that chat lives in.
+   */
+  function paneProjectId(paneId: string | null | undefined): string | null {
+    if (orchOpen()) return paneId ? (orch?.projectIdForPane(paneId) ?? null) : null;
+    return currentProjectId;
+  }
+  /** The project of the pane the user is looking at. */
+  function focusedProjectId(): string | null {
+    if (!orchOpen()) return currentProjectId;
+    const leafId = layout.getActiveLeafId();
+    return paneProjectId(leafId ? layout.getActiveTabForLeaf(leafId)?.paneId : null);
+  }
   // Sequencer for selectProject(): aborts the prior in-flight fetch on
   // any newer selection, and carries a monotonic token so stale
   // responses that complete before the abort lands are dropped. See
@@ -697,6 +729,13 @@ export async function boot(splash?: StartupSplashController) {
   // single per-pane baseline and `trackPaneStoplightTransitions`
   // doesn't replay state changes the WS path already handled.
   const paneStoplight = new Map<string, Stoplight>();
+  // Per-pane hibernation state (sleeping / keep-awake), refreshed from the
+  // daemon's pane list on project select and on every background poll.
+  // Drives the tab's sleep icon + dimmed name and the keep-awake toggle.
+  const paneSleep = new PaneSleepStore();
+  // Set when paneSleep changed but the tab bar could not be repainted
+  // (the user was typing a tab name); the next poll repaints.
+  let paneSleepDirty = false;
   // Per-pane mirror of the project-level "unseen green" logic: a pane's
   // tab dot stays visibly green only until the user has focused it (tab
   // switch) or clicked inside its content area. Same acknowledgement
@@ -935,6 +974,7 @@ export async function boot(splash?: StartupSplashController) {
 
   const rail = new Rail({
     root: railEl,
+    onOrchestrate: () => void selectOrchestrate(),
     onSelect: (projectId) => {
       // Clicking an archived project restores it (behind a confirm) rather
       // than selecting an empty, panes-killed view.
@@ -1223,7 +1263,7 @@ export async function boot(splash?: StartupSplashController) {
   // possible way to guarantee that. Read at use time — the active project
   // changes under a long-lived overlay.
   const activeProjectCwd = (): string | null =>
-    currentProjects.find((p) => p.id === currentProjectId)?.cwd ?? null;
+    currentProjects.find((p) => p.id === focusedProjectId())?.cwd ?? null;
   const transcripts = createTranscriptController({
     resolvePane: (paneId) => {
       const rec = layout.getTerminalRecordByPane(paneId);
@@ -1236,8 +1276,11 @@ export async function boot(splash?: StartupSplashController) {
         sessionId: rec.tab.sessionId,
       };
     },
-    projectId: () => currentProjectId,
+    projectId: (paneId) => paneProjectId(paneId),
     api: (host) => apiForHost(host),
+    // Older history is only built for an overlay that is on screen: a
+    // hidden tab's overlay has no boxes.
+    canBackfill: (root) => root.getClientRects().length > 0,
     // Relative image paths in a transcript anchor to the active project's
     // cwd — the same anchor `resolveActivatePath` uses for ⌘+clicked paths
     // in `linkHandlers` below. Station panes get null: their files are
@@ -1289,7 +1332,12 @@ export async function boot(splash?: StartupSplashController) {
     // A hybrid layout can mix station + local panes in the same leaf,
     // so the URL/subprotocols must be resolved per-tab rather than
     // per-layout.
-    buildWsUrl: (paneId, host) => apiForHost(host).wsUrl(currentProjectId!, paneId),
+    buildWsUrl: (paneId, host) => apiForHost(host).wsUrl(paneProjectId(paneId)!, paneId),
+    tabBarMode: () => (orchOpen() ? "orchestrate" : "project"),
+    onTabStripHover: (hovering) => orch?.setStripHover(hovering),
+    onResetOrchestrator: () => {
+      void orch?.reset().catch((e) => console.error("[orchestrate] reset failed", e));
+    },
     // Subprotocol-based bearer auth (see ApiClient.wsSubprotocols); the
     // token never appears in the URL.
     buildWsSubprotocols: (host) => apiForHost(host).wsSubprotocols(),
@@ -1435,7 +1483,7 @@ export async function boot(splash?: StartupSplashController) {
               const rec = layout.getTerminalRecordByPane(id);
               return rec ? { wrapper: rec.wrapper, sessionId: rec.tab.sessionId } : null;
             },
-            projectId: () => currentProjectId,
+            projectId: () => paneProjectId(paneId),
             listSessions: (projectId) => apiForHost(paneHost(paneId) ?? primaryHost).listSessions(projectId),
             getTranscript: (projectId, sessionId, offset) =>
               apiForHost(paneHost(paneId) ?? primaryHost).getTranscript(projectId, sessionId, offset),
@@ -1510,8 +1558,9 @@ export async function boot(splash?: StartupSplashController) {
       // we leave it stale until the next listProjects round-trip
       // recomputes it; the project chip already had this lag Older.
       // The mutation is overwritten cleanly on the next poll cycle.
+      const liveProjectId = paneProjectId(paneId);
       for (const p of currentProjects) {
-        if (p.id !== currentProjectId) continue;
+        if (p.id !== liveProjectId) continue;
         if (!p.pane_ids || !p.pane_stoplights) break;
         if (p.pane_ids.length !== p.pane_stoplights.length) break;
         const idx = p.pane_ids.indexOf(paneId);
@@ -1594,7 +1643,17 @@ export async function boot(splash?: StartupSplashController) {
       }
     },
     onTreeChange: (tree) => {
+      // The Orchestrate view keeps its own layout (format and split
+      // position). It is never written into a project's saved layout.
+      if (orchOpen()) {
+        orch?.noteTree(tree);
+        return;
+      }
       if (!currentProjectId) return;
+      // The mounted tree still belongs to the previous project until the
+      // new selection paints its own; saving now would write that
+      // project's tabs under this one's key (issue #198).
+      if (!selectSeq.isPainted()) return;
       // Suppress persistence while the current selection is inside its
       // retry budget . The tree painted during retry is an
       // incomplete projection — daemon-side pane restore is still in
@@ -1627,7 +1686,8 @@ export async function boot(splash?: StartupSplashController) {
       layout.setTree(switchTab(tree, leafId, tabId));
       layout.focusLeaf(leafId);
       const t = findTab(layout.getTree(), tabId);
-      if (t && currentProjectId) acknowledgeSeen(currentProjectId, t.tab.paneId);
+      const switchedProjectId = t ? paneProjectId(t.tab.paneId) : null;
+      if (t && switchedProjectId) acknowledgeSeen(switchedProjectId, t.tab.paneId);
       // The revealed terminal may have identical geometry to the one it
       // replaced, so nothing triggers its ResizeObserver — the wiggle's
       // trailing refit is what sizes it. Forced: this is a correctness
@@ -1644,6 +1704,11 @@ export async function boot(splash?: StartupSplashController) {
     },
     onSplitRight: (leafId) => {
       if (isRetrying()) return;
+      // In the Orchestrate view this button switches its two layouts.
+      if (orchOpen()) {
+        orch?.toggleFormat();
+        return;
+      }
       void splitLeafAt(leafId, "vertical");
     },
     onSplitDown: (leafId) => {
@@ -1663,7 +1728,10 @@ export async function boot(splash?: StartupSplashController) {
       const tree = layout.getTree();
       if (!tree) return;
       const found = findTab(tree, tabId);
-      if (!found || !currentProjectId) return;
+      const renameProjectId = found ? paneProjectId(found.tab.paneId) : null;
+      if (!found || !renameProjectId) return;
+      // The orchestrator's tab keeps its name.
+      if (found.tab.pinned) return;
       // An ended tab has no pane to rename on the daemon (issue #176);
       // its session keeps whatever name it had.
       if (found.tab.ended) return;
@@ -1683,7 +1751,7 @@ export async function boot(splash?: StartupSplashController) {
       const targetHost = found.tab.host;
       void (async () => {
         try {
-          await apiForHost(targetHost).renamePane(currentProjectId!, paneId, newTitle);
+          await apiForHost(targetHost).renamePane(renameProjectId, paneId, newTitle);
         } catch (e) {
           console.error("renamePane failed", e);
           const current = layout.getTree();
@@ -1694,13 +1762,13 @@ export async function boot(splash?: StartupSplashController) {
       })();
     },
     onReorderTab: (leafId, tabId, newIndex) => {
-      if (isRetrying()) return;
+      if (isRetrying() || orchOpen()) return;
       const tree = layout.getTree();
       if (!tree) return;
       layout.setTree(reorderTab(tree, leafId, tabId, newIndex));
     },
     onMoveTab: (sourceLeafId, tabId, targetLeafId, targetIndex) => {
-      if (isRetrying()) return;
+      if (isRetrying() || orchOpen()) return;
       const tree = layout.getTree();
       if (!tree) return;
       const next = moveTab(tree, tabId, targetLeafId, targetIndex);
@@ -1732,7 +1800,7 @@ export async function boot(splash?: StartupSplashController) {
     // construct the new tab object — the original `Tab` (with its
     // existing paneId, host, kind, title) is reused directly.
     onSplitWithTab: (targetLeafId, draggedLeafId, draggedTabId, dir) => {
-      if (isRetrying()) return;
+      if (isRetrying() || orchOpen()) return;
       const tree = layout.getTree();
       if (!tree) return;
       const found = findTab(tree, draggedTabId);
@@ -1879,7 +1947,8 @@ export async function boot(splash?: StartupSplashController) {
       // build its own WebSocket URL without an extra IPC round-trip.
       // Resolve from the current tree by paneId — same lookup the 1008
       // handler uses for host routing, just keeping the title too.
-      if (!currentProjectId) return;
+      const detachProjectId = paneProjectId(paneId);
+      if (!detachProjectId) return;
       const tree = layout.getTree();
       if (!tree) return;
       const tab = allTabs(tree).find((t) => t.paneId === paneId);
@@ -1898,7 +1967,7 @@ export async function boot(splash?: StartupSplashController) {
           : undefined;
         const res = await window.reckAPI.windows.detachPane(
           paneId,
-          { projectId: currentProjectId!, host: tab.host, title: tab.title },
+          { projectId: detachProjectId, host: tab.host, title: tab.title },
           bounds,
         );
         if (res.ok) layout.markDetached(paneId);
@@ -1913,7 +1982,51 @@ export async function boot(splash?: StartupSplashController) {
       // in-app reattach button take the exact same code path.
       void window.reckAPI.windows.reattachPane(paneId);
     },
+    getPaneSleep: (paneId) => paneSleep.get(paneId),
+    // Keep-awake toggle: opt a Claude pane out of idle hibernation. Applied
+    // locally first so the button responds at once; rolled back if the
+    // daemon refuses.
+    // Report-back toggle: whether this chat tells the orchestrator when a
+    // turn ends. Applied locally first; rolled back, with a note, if the
+    // daemon refuses.
+    onReportBackToggle: (paneId, next) => {
+      const rec = layout.getTerminalRecordByPane(paneId);
+      if (!rec) return;
+      const prev = paneSleep.get(paneId)?.reportBack ?? true;
+      paneSleep.setReportBack(paneId, next);
+      layout.refresh();
+      void apiForHost(rec.tab.host)
+        .setPaneReportBack(paneId, next)
+        .catch((e) => {
+          console.error("setPaneReportBack failed", e);
+          paneSleep.setReportBack(paneId, prev);
+          layout.refresh();
+          showToast(document.body, "Could not change report-back for this chat.", { kind: "error" });
+        });
+    },
+    onKeepAwakeToggle: (paneId, next) => {
+      const projectId = paneProjectId(paneId);
+      const tree = layout.getTree();
+      if (!projectId || !tree) return;
+      const tab = allLeaves(tree)
+        .flatMap((leaf) => leaf.tabs)
+        .find((t) => t.paneId === paneId);
+      if (!tab) return;
+      const prev = paneSleep.get(paneId)?.keepAwake ?? false;
+      paneSleep.setKeepAwake(paneId, next);
+      layout.refresh();
+      void (async () => {
+        try {
+          await apiForHost(tab.host).setPaneKeepAwake(projectId, paneId, next);
+        } catch (e) {
+          console.error("setPaneKeepAwake failed", e);
+          paneSleep.setKeepAwake(paneId, prev);
+          layout.refresh();
+        }
+      })();
+    },
     // "History" (#51): toggle the transcript overlay for a Claude pane.
+    // (A sleeping pane already shows it; the controller ignores the toggle.)
     onHistoryPane: (paneId) => {
       void transcripts.toggle(paneId);
     },
@@ -1925,6 +2038,34 @@ export async function boot(splash?: StartupSplashController) {
   });
   // Background tab-title sync (issue #174). `selectProject` reconciles
   // titles once on entry; this keeps them current afterwards.
+  // A sleeping Claude pane shows its conversation instead of a dead
+  // terminal. Clicking it, or typing into it, continues the chat: the
+  // click asks the daemon to wake the pane; a keystroke reaches the daemon
+  // through the pane's own terminal input, which wakes it too.
+  function wakeSleepingPane(paneId: string): void {
+    const projectId = paneProjectId(paneId);
+    const rec = layout.getTerminalRecordByPane(paneId);
+    if (!projectId || !rec) return;
+    transcripts.markWaking(paneId);
+    rec.term.focus();
+    void apiForHost(rec.tab.host)
+      .wakePane(projectId, paneId)
+      .catch((e) => console.error("wakePane failed", e));
+  }
+  function syncSleepingPanes(): void {
+    const tree = layout.getTree();
+    if (!tree) return;
+    syncSleepOverlays({
+      panes: allLeaves(tree)
+        .flatMap((leaf) => leaf.tabs)
+        .filter((t) => typeof t.paneId === "string")
+        .map((t) => ({ paneId: t.paneId as string, kind: t.kind })),
+      isHibernated: (paneId) => paneSleep.get(paneId)?.hibernated === true,
+      controller: transcripts,
+      onWake: wakeSleepingPane,
+    });
+  }
+
   const paneTitleRefresher = createPaneTitleRefresher({
     getProjectId: () => currentProjectId,
     getTree: () => layout.getTree(),
@@ -1934,8 +2075,21 @@ export async function boot(splash?: StartupSplashController) {
     // that loss permanent. Titles are re-derived from the daemon on every
     // select, so nothing is lost by not saving them here.
     setTree: (tree) => layout.setTree(tree, { persist: false }),
-    fetchPanes: async (host, projectId) =>
-      (await apiForHost(host).getProject(projectId, { autoSpawn: false })).panes,
+    fetchPanes: async (host, projectId) => {
+      const panes = (await apiForHost(host).getProject(projectId, { autoSpawn: false })).panes;
+      // The same poll carries each pane's hibernation state. Repaint the
+      // tab bar when it changed — unless the user is typing a tab name
+      // inline, which a repaint would destroy; then the next poll does it.
+      if (projectId === currentProjectId) {
+        if (paneSleep.update(host, panes)) paneSleepDirty = true;
+        if (paneSleepDirty && document.querySelector(".tab-title-edit") === null) {
+          paneSleepDirty = false;
+          layout.refresh();
+        }
+        syncSleepingPanes();
+      }
+      return panes;
+    },
     // A restore-retry is rebuilding the layout, or the user is typing a
     // tab name inline (repainting the tab bar would destroy that input).
     isBlocked: () => isRetrying() || document.querySelector(".tab-title-edit") !== null,
@@ -2108,8 +2262,10 @@ export async function boot(splash?: StartupSplashController) {
     if (!currentProjectId) return;
     const choice = await pickNewPane();
     if (!choice) return;
+    // Claude launch args go with resumes too: the daemon runs a resumed
+    // session with exactly the args sent here (issue #191).
     const extras =
-      choice.kind === "claude" && !choice.resumeSessionId
+      choice.kind === "claude"
         ? await resolveClaudeExtras(currentProjectId)
         : null;
     // Reck Connect prompt — sent for every Claude pane (including resumes)
@@ -2165,8 +2321,10 @@ export async function boot(splash?: StartupSplashController) {
     if (!tree) return createFirstPane();
     const choice = await pickNewPane();
     if (!choice) return;
+    // Claude launch args go with resumes too: the daemon runs a resumed
+    // session with exactly the args sent here (issue #191).
     const extras =
-      choice.kind === "claude" && !choice.resumeSessionId
+      choice.kind === "claude"
         ? await resolveClaudeExtras(currentProjectId)
         : null;
     // Reck Connect prompt — sent for every Claude pane (including resumes)
@@ -2209,8 +2367,10 @@ export async function boot(splash?: StartupSplashController) {
     if (!currentProjectId) return;
     const choice = await pickNewPane();
     if (!choice) return;
+    // Claude launch args go with resumes too: the daemon runs a resumed
+    // session with exactly the args sent here (issue #191).
     const extras =
-      choice.kind === "claude" && !choice.resumeSessionId
+      choice.kind === "claude"
         ? await resolveClaudeExtras(currentProjectId)
         : null;
     // Reck Connect prompt — sent for every Claude pane (including resumes)
@@ -2285,6 +2445,9 @@ export async function boot(splash?: StartupSplashController) {
         (await findLivePaneForSession(host, projectId, sessionId)) ??
         (await createPaneOrToast(host, projectId, "claude", {
           resumeSessionId: sessionId,
+          // Current launch args: the daemon resumes with exactly these
+          // (issue #191).
+          extraArgs: (await resolveClaudeExtras(projectId)).tokens,
           globalPreamble: await resolveEffectiveReckConnectPrompt(),
         }));
       if (!paneId) return;
@@ -2312,6 +2475,12 @@ export async function boot(splash?: StartupSplashController) {
   }
 
   async function closeTabAt(leafId: string, tabId: string) {
+    // In the Orchestrate view the × takes a chat out of the view. The
+    // chat keeps running under its project.
+    if (orchOpen()) {
+      orch?.removeTab(tabId);
+      return;
+    }
     if (!currentProjectId) return;
     const tree = layout.getTree();
     if (!tree) return;
@@ -2408,6 +2577,10 @@ export async function boot(splash?: StartupSplashController) {
     },
     onSplitVertical: () => {
       if (isRetrying()) return;
+      if (orchOpen()) {
+        orch?.toggleFormat();
+        return;
+      }
       void splitActive("vertical");
     },
     onSplitHorizontal: () => {
@@ -2440,11 +2613,12 @@ export async function boot(splash?: StartupSplashController) {
     // so the shortcut is observably the button's keyboard alias.
     onDetachActive: () => {
       if (isRetrying()) return;
-      if (!currentProjectId) return;
       const leafId = layout.getActiveLeafId();
       if (!leafId) return;
       const tab = layout.getActiveTabForLeaf(leafId);
       if (!tab) return;
+      const detachProjectId = paneProjectId(tab.paneId);
+      if (!detachProjectId) return;
       // Skip if the active pane is already detached — the user pressed
       // the shortcut but there's nothing left to do here. Main-side
       // already focuses the popout in that case via the
@@ -2464,7 +2638,7 @@ export async function boot(splash?: StartupSplashController) {
           : undefined;
         const res = await window.reckAPI.windows.detachPane(
           tab.paneId,
-          { projectId: currentProjectId!, host: tab.host, title: tab.title },
+          { projectId: detachProjectId, host: tab.host, title: tab.title },
           bounds,
         );
         if (res.ok) layout.markDetached(tab.paneId);
@@ -2659,6 +2833,43 @@ export async function boot(splash?: StartupSplashController) {
     });
   }
 
+  /** Drop the live stoplights of the panes about to be unmounted. */
+  function forgetMountedStoplights(): void {
+    const outgoingTree = layout.getTree();
+    if (!outgoingTree) return;
+    for (const t of allTabs(outgoingTree)) paneStoplight.delete(t.paneId);
+  }
+
+  /**
+   * Open the Orchestrate view. It takes the place of a project: nothing
+   * is selected in the rail while it is open, and selecting a project
+   * leaves it.
+   */
+  async function selectOrchestrate(): Promise<void> {
+    if (!orch || orchOpen()) return;
+    const previous = currentProjectId;
+    ttsHandle?.stop();
+    // Abort any project selection still in flight, exactly as a newer
+    // selectProject would.
+    selectSeq.next();
+    if (previous !== null) forgetMountedStoplights();
+    currentProjectId = null;
+    rail.select(null);
+    try {
+      await orch.open();
+    } catch (e) {
+      console.error("[orchestrate] open failed", e);
+      orch.close();
+      statusBar.setMessage(`Could not open the orchestrator: ${describeError(e)}`);
+      if (previous !== null) void selectProject(previous);
+      return;
+    }
+    if (!orchOpen()) return; // a project was selected meanwhile
+    layout.focusLeaf(ORCH_LEAF_LEFT);
+    scheduleProjectSwitchRefit();
+    renderStatus();
+  }
+
   async function selectProject(projectId: string) {
     if (currentProjectId === projectId) return;
 
@@ -2698,14 +2909,8 @@ export async function boot(splash?: StartupSplashController) {
     // entry stays valid forever — it's only ever compared against
     // poll epochs and never read for de-dup, so there's no
     // re-entry hazard to clear it for.
-    if (currentProjectId !== null) {
-      const outgoingTree = layout.getTree();
-      if (outgoingTree) {
-        for (const t of allTabs(outgoingTree)) {
-          paneStoplight.delete(t.paneId);
-        }
-      }
-    }
+    if (currentProjectId !== null || orchOpen()) forgetMountedStoplights();
+    orch?.close();
 
     currentProjectId = projectId;
     rail.select(projectId);
@@ -2803,9 +3008,10 @@ export async function boot(splash?: StartupSplashController) {
       return fetchHostPanes(primary.panes);
     }
     let livePanesByHost = await fetchHostPanes(primaryPanes);
-    for (const panes of Object.values(livePanesByHost)) {
+    for (const [h, panes] of Object.entries(livePanesByHost)) {
       recordPaneCapabilitiesFromHost(panes);
       recordPaneUsageFromHost(panes);
+      paneSleep.update(h as HostRef, panes);
     }
 
     const saved = savedLayouts[projectId] ?? null;
@@ -2822,6 +3028,8 @@ export async function boot(splash?: StartupSplashController) {
     // user edit, so it must not auto-persist and collapse saved
     // splits on restart.
     layout.setTree(reconciled, { persist: false });
+    // From here the mounted tree is this project's own (issue #198).
+    selectSeq.markPainted(mySeq);
     {
       const firstLeaf = reconciled ? allLeaves(reconciled)[0] : null;
       if (firstLeaf) layout.focusLeaf(firstLeaf.id);
@@ -3094,8 +3302,9 @@ export async function boot(splash?: StartupSplashController) {
   function renderStatus() {
     const displayedMount = refreshMountHint();
     statusBar.setInfo({
-      projectName:
-        currentProjects.find((p) => p.id === currentProjectId)?.name ?? "",
+      projectName: orchOpen()
+        ? "Orchestrate"
+        : (currentProjects.find((p) => p.id === currentProjectId)?.name ?? ""),
       paneCount: (() => {
         const tree = layout.getTree();
         return tree ? allPaneIds(tree).length : 0;
@@ -3266,7 +3475,9 @@ export async function boot(splash?: StartupSplashController) {
       renderStatus();
     },
     onResult: async (projects, { firstSuccess, firstNonEmpty }) => {
-      if (!currentProjectId && projects.length > 0) {
+      // No project is selected while the Orchestrate view is open, or
+      // while it is still starting: that is not a reason to pick one.
+      if (!currentProjectId && !orchOpen() && !orch?.isOpening() && projects.length > 0) {
         if (firstNonEmpty) splash?.step("layout");
         await selectProject(projects[0].id);
       }
@@ -3418,6 +3629,86 @@ export async function boot(splash?: StartupSplashController) {
       renderStatus();
     },
   });
+
+  // --- Orchestrate view -------------------------------------------------
+  // The orchestrator runs on the primary daemon. This satellite keeps a
+  // channel open to it from boot, so "show this chat" works from any view.
+  const ORCH_POLL_MS = 2000;
+  const orchHasLocalPeer = primaryHost === "station" && enabledHosts().includes("local");
+  let localMachine: string | null = null;
+  async function learnLocalMachine(): Promise<void> {
+    if (localMachine !== null || !enabledHosts().includes("local")) return;
+    try {
+      localMachine = (await apiForHost("local").health()).machine ?? null;
+      // The channel may already be up and have said hello without it.
+      if (localMachine !== null) orchChannel.announce();
+    } catch {
+      // The local daemon is not up yet; asked again on the next poll.
+    }
+  }
+  // The orchestrator's own pane is in no chat list, so its sleep state is
+  // read from its project.
+  let orchOwnPanes: Pane[] = [];
+  const orchSettings = await loadOrchestrateSettings();
+  orch = new OrchestrateController({
+    home: primaryHost,
+    hosts: () => enabledHosts(),
+    api: (h) => apiForHost(h),
+    setTree: (tree) => layout.setTree(tree, { persist: false }),
+    getTree: () => layout.getTree(),
+    raiseWindow: (paneId) => void window.reckAPI.windows.raise(paneId),
+    requestOpen: () => selectOrchestrate(),
+    confirmReset: () =>
+      confirmDialog(document.body, {
+        title: "Start a new orchestrator conversation?",
+        body: "The orchestrator forgets this conversation. Your other chats are not touched.",
+        confirmLabel: "New conversation",
+        cancelLabel: "Keep",
+      }),
+    persist: (next) => void saveOrchestrateSettings(next),
+    initial: orchSettings,
+    localMachine: () => localMachine,
+    onChats: (host, chats) => {
+      const changed = paneSleep.update(
+        host,
+        chatsToPanes(chats, host === primaryHost ? orchOwnPanes : []),
+      );
+      if (changed && document.querySelector(".tab-title-edit") === null) layout.refresh();
+      syncSleepingPanes();
+    },
+    onState: (state) => {
+      rail.setOrchestrate({ enabled: true, active: state.open, stoplight: state.stoplight });
+    },
+  });
+  const orchChannel = new OrchChannel({
+    url: () => apiForHost(primaryHost).orchestratorWsUrl(),
+    protocols: () => apiForHost(primaryHost).wsSubprotocols(),
+    machine: () => (orchHasLocalPeer ? (localMachine ?? "") : ""),
+    onView: (view, first) => orch?.onView(view, first),
+    // The home daemon reaches this Mac's local daemon through here. With
+    // no second daemon enabled every request is answered "not connected".
+    onBridge: (req) => handleBridge(req, orchHasLocalPeer ? apiForHost("local") : null),
+  });
+  // The local daemon's chats report to the orchestrator too; this
+  // satellite carries their reports across.
+  const reportRelay = orchHasLocalPeer
+    ? new ReportRelay(apiForHost("local"), (reports) => orchChannel.sendReports(reports))
+    : null;
+  void learnLocalMachine().finally(() => orchChannel.start());
+  window.setInterval(() => {
+    void learnLocalMachine();
+    void reportRelay?.tick();
+    if (!orchOpen()) return;
+    void apiForHost(primaryHost)
+      .getProject(ORCHESTRATOR_PROJECT_ID, { autoSpawn: false })
+      .then((detail) => {
+        orchOwnPanes = detail.panes;
+      })
+      .catch(() => {
+        orchOwnPanes = [];
+      })
+      .finally(() => void orch?.refresh());
+  }, ORCH_POLL_MS);
 
   // Start each enabled host's poll loop. Independent setIntervals —
   // a station outage doesn't pause local, and vice versa.

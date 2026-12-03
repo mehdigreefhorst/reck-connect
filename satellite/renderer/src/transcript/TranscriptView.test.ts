@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createTranscriptView, type TranscriptViewHandle } from "./TranscriptView";
 import type { TranscriptTurn } from "./parseTranscript";
 
@@ -176,6 +176,7 @@ describe("TranscriptView", () => {
     expect(view.body.scrollTop).toBe(1000);
 
     view.body.scrollTop = 100; // reader scrolled up — do not yank
+    view.body.dispatchEvent(new Event("scroll"));
     view.render([turn("user", "new"), turn("assistant", "later")], 1);
     expect(view.body.scrollTop).toBe(100);
   });
@@ -513,5 +514,255 @@ describe("TranscriptView", () => {
     const imgs = view.body.querySelectorAll("img");
     expect(imgs).toHaveLength(1);
     expect(imgs[0].getAttribute("src")).toBe(`data:image/png;base64,${b.base64}`);
+  });
+});
+
+describe("TranscriptView on a sleeping pane", () => {
+  let host: HTMLElement;
+  let onClose: ReturnType<typeof vi.fn>;
+  let onWake: ReturnType<typeof vi.fn>;
+  let view: TranscriptViewHandle;
+  const bar = () => view.root.querySelector(".transcript-sleep-bar") as HTMLElement | null;
+  const key = (k: string, init: KeyboardEventInit = {}) =>
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, ...init }));
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    host = document.createElement("div");
+    // Stand-in for the pane's terminal input, which holds focus when the
+    // pane is the active one.
+    const input = document.createElement("textarea");
+    host.appendChild(input);
+    document.body.appendChild(host);
+    onClose = vi.fn();
+    onWake = vi.fn();
+    view = createTranscriptView({ host, onClose, sleeping: { onWake } });
+    view.render([turn("user", "what is this chat about"), turn("assistant", "It is about **x**.")], 0);
+  });
+
+  it("says the chat is asleep and how to continue it", () => {
+    expect(bar()?.textContent).toContain("Sleeping");
+    expect(bar()?.textContent).toContain("click or type");
+    expect(view.root.classList.contains("transcript-view--sleeping")).toBe(true);
+  });
+
+  it("an ordinary overlay has no sleep bar", () => {
+    const other = document.createElement("div");
+    document.body.appendChild(other);
+    const plain = createTranscriptView({ host: other, onClose });
+    expect(plain.root.querySelector(".transcript-sleep-bar")).toBeNull();
+  });
+
+  it("a click anywhere on the transcript wakes the pane", () => {
+    (view.body.querySelector(".transcript-turn") as HTMLElement).click();
+    expect(onWake).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrolling does not wake the pane", () => {
+    view.body.dispatchEvent(new Event("scroll"));
+    view.body.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true }));
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("a click on a link or a button does its own job and does not wake", () => {
+    const a = document.createElement("a");
+    a.setAttribute("href", "https://example.com");
+    const b = document.createElement("button");
+    view.body.append(a, b);
+    a.click();
+    b.click();
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("releasing the mouse after selecting text does not wake", () => {
+    const spy = vi.spyOn(window, "getSelection").mockReturnValue({
+      isCollapsed: false,
+      toString: () => "about",
+    } as unknown as Selection);
+    (view.body.querySelector(".transcript-turn") as HTMLElement).click();
+    spy.mockRestore();
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("typing wakes the pane when this pane holds the focus", () => {
+    (host.querySelector("textarea") as HTMLTextAreaElement).focus();
+    key("h");
+    expect(onWake).toHaveBeenCalledTimes(1);
+  });
+
+  it("typing in another pane does not wake this one", () => {
+    const elsewhere = document.createElement("textarea");
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    key("h");
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("shortcuts and bare modifier keys do not wake", () => {
+    (host.querySelector("textarea") as HTMLTextAreaElement).focus();
+    key("f", { metaKey: true });
+    key("c", { ctrlKey: true });
+    key("Shift");
+    key("Meta");
+    expect(onWake).not.toHaveBeenCalled();
+  });
+
+  it("Escape does not close a sleeping pane's transcript", () => {
+    (host.querySelector("textarea") as HTMLTextAreaElement).focus();
+    key("Escape");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shows that it is waking and stops asking once woken", () => {
+    view.setWaking();
+    expect(bar()?.textContent).toContain("Waking");
+    (view.body.querySelector(".transcript-turn") as HTMLElement).click();
+    (host.querySelector("textarea") as HTMLTextAreaElement).focus();
+    key("h");
+    expect(onWake).not.toHaveBeenCalled();
+  });
+});
+
+describe("TranscriptView bottom-first", () => {
+  let host: HTMLElement;
+  let view: TranscriptViewHandle;
+  const texts = () =>
+    Array.from(view.body.querySelectorAll(".transcript-turn")).map((el) =>
+      (el.textContent ?? "").replace(/^(You|Claude)/, "").trim(),
+    );
+  // jsdom has no layout: give the body a height and a growing content size.
+  function fakeLayout(clientHeight: number, heightPerTurn: number) {
+    Object.defineProperty(view.body, "clientHeight", { configurable: true, get: () => clientHeight });
+    Object.defineProperty(view.body, "scrollHeight", {
+      configurable: true,
+      get: () => view.body.querySelectorAll(".transcript-turn").length * heightPerTurn,
+    });
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createTranscriptView({ host, onClose: vi.fn() });
+  });
+
+  it("opens scrolled to the last message", () => {
+    fakeLayout(100, 80);
+    view.render([turn("user", "a"), turn("assistant", "b"), turn("user", "c")], 0);
+    expect(view.body.scrollTop).toBe(240);
+  });
+
+  it("prepend puts older turns above the ones already shown", () => {
+    view.render([turn("user", "c")], 0);
+    view.prepend([turn("user", "a"), turn("assistant", "b")]);
+    expect(texts()).toEqual(["a", "b", "c"]);
+  });
+
+  it("stays at the bottom while older turns are built above", () => {
+    fakeLayout(100, 80);
+    view.render([turn("user", "c")], 0);
+    view.prepend([turn("user", "a"), turn("assistant", "b")]);
+    expect(view.body.scrollTop).toBe(240);
+  });
+
+  it("keeps the reader's place when they have scrolled up", () => {
+    fakeLayout(100, 80);
+    view.render([turn("user", "c"), turn("user", "d"), turn("user", "e"), turn("user", "f")], 0);
+    view.body.scrollTop = 40; // reading near the top
+    view.body.dispatchEvent(new Event("scroll"));
+    view.prepend([turn("user", "a"), turn("assistant", "b")]);
+    // Two turns (160px) were added above; what they were reading must not move.
+    expect(view.body.scrollTop).toBe(200);
+  });
+
+  it("a later render still updates the right turn after a prepend", () => {
+    view.render([turn("assistant", "c")], 0);
+    view.prepend([turn("user", "a")]);
+    view.render([turn("user", "a"), turn("assistant", "c and more")], 1);
+    expect(texts()).toEqual(["a", "c and more"]);
+  });
+
+  it("says earlier messages are still loading instead of claiming the start", () => {
+    view.setHasEarlier(true);
+    view.render([turn("user", "c")], 0);
+    expect(view.body.querySelector(".transcript-earlier")).not.toBeNull();
+    expect(
+      view.body.querySelector(".transcript-session-start")?.classList.contains("transcript-session-start--hidden"),
+    ).toBe(true);
+    view.setHasEarlier(false);
+    expect(view.body.querySelector(".transcript-earlier")).toBeNull();
+    expect(
+      view.body.querySelector(".transcript-session-start")?.classList.contains("transcript-session-start--hidden"),
+    ).toBe(false);
+  });
+});
+
+describe("TranscriptView stays on the last message while content settles", () => {
+  let host: HTMLElement;
+  let view: TranscriptViewHandle;
+  let height = 0;
+  let resized: (() => void)[] = [];
+  let origRO: unknown;
+
+  beforeEach(() => {
+    document.body.innerHTML = "";
+    resized = [];
+    origRO = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver = class {
+      constructor(cb: () => void) {
+        resized.push(cb);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    view = createTranscriptView({ host, onClose: vi.fn() });
+    height = 0;
+    Object.defineProperty(view.body, "clientHeight", { configurable: true, get: () => 100 });
+    Object.defineProperty(view.body, "scrollHeight", { configurable: true, get: () => height });
+  });
+  afterEach(() => {
+    (globalThis as { ResizeObserver: unknown }).ResizeObserver = origRO;
+  });
+  const settle = () => resized.forEach((cb) => cb());
+
+  it("follows when the last message grows after it was drawn (markdown, images)", () => {
+    height = 300;
+    view.render([turn("assistant", "a very long last message")], 0);
+    expect(view.body.scrollTop).toBe(300);
+    height = 2400; // the message finished laying out: several pages tall
+    settle();
+    expect(view.body.scrollTop).toBe(2400);
+  });
+
+  it("is still at the bottom when older messages arrive after that growth", () => {
+    height = 300;
+    view.render([turn("assistant", "long")], 0);
+    height = 2400; // grew, and no resize notice has been delivered yet
+    view.prepend([turn("user", "older")]);
+    height = 3000;
+    settle();
+    expect(view.body.scrollTop).toBe(3000);
+  });
+
+  it("goes to the bottom when a pane that was hidden while loading is shown", () => {
+    height = 0; // hidden: no layout at all
+    view.render([turn("assistant", "long")], 0);
+    expect(view.body.scrollTop).toBe(0);
+    height = 1800; // tab selected, layout appears
+    settle();
+    expect(view.body.scrollTop).toBe(1800);
+  });
+
+  it("leaves a reader who scrolled up where they are", () => {
+    height = 2400;
+    view.render([turn("assistant", "long")], 0);
+    view.body.scrollTop = 500;
+    view.body.dispatchEvent(new Event("scroll"));
+    height = 3000;
+    settle();
+    expect(view.body.scrollTop).toBe(500);
   });
 });

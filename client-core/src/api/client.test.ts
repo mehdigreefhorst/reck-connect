@@ -662,4 +662,231 @@ describe("ApiClient", () => {
       expect(capturedInitKeys).toContain("signal");
     });
   });
+
+  describe("setPaneKeepAwake", () => {
+    it("posts the flag to the pane's keep-awake route", async () => {
+      const c = new ApiClient({ baseUrl: "http://x:7315" });
+      let capturedUrl = "";
+      let capturedInit: RequestInit | undefined;
+      global.fetch = vi.fn(async (u, init) => {
+        capturedUrl = String(u);
+        capturedInit = init;
+        return new Response(JSON.stringify({ keep_awake: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      const res = await c.setPaneKeepAwake("p 1", "p_1", true);
+      expect(capturedUrl).toBe("http://x:7315/projects/p%201/panes/p_1/keep-awake");
+      expect(capturedInit?.method).toBe("POST");
+      expect(JSON.parse(String(capturedInit?.body))).toEqual({ keep_awake: true });
+      expect(res).toEqual({ keep_awake: true });
+    });
+  });
+
+  describe("hibernation", () => {
+    function capture(body: unknown, status = 200) {
+      const calls: { url: string; init?: RequestInit }[] = [];
+      global.fetch = vi.fn(async (u, init) => {
+        calls.push({ url: String(u), init });
+        return new Response(body === null ? null : JSON.stringify(body), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      return calls;
+    }
+
+    it("reads the station's hibernation setting", async () => {
+      const calls = capture({ enabled: false, available: true, after_seconds: 4500 });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getHibernationSettings();
+      expect(calls[0].url).toBe("http://x:7315/settings/hibernation");
+      expect(res).toEqual({ enabled: false, available: true, after_seconds: 4500 });
+    });
+
+    it("switches hibernation on with a PUT", async () => {
+      const calls = capture({ enabled: true, available: true, after_seconds: 4500 });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).setHibernationEnabled(true);
+      expect(calls[0].init?.method).toBe("PUT");
+      expect(JSON.parse(String(calls[0].init?.body))).toEqual({ enabled: true });
+      expect(res.enabled).toBe(true);
+    });
+
+    it("wakes a pane with a POST and no body", async () => {
+      const calls = capture(null, 204);
+      await new ApiClient({ baseUrl: "http://x:7315" }).wakePane("p 1", "p_1");
+      expect(calls[0].url).toBe("http://x:7315/projects/p%201/panes/p_1/wake");
+      expect(calls[0].init?.method).toBe("POST");
+    });
+  });
+
+  describe("getTranscriptWindow", () => {
+    function respond(body: string, headers: Record<string, string>) {
+      const calls: string[] = [];
+      global.fetch = vi.fn(async (u) => {
+        calls.push(String(u));
+        return new Response(body, { status: 200, headers });
+      }) as unknown as typeof fetch;
+      return calls;
+    }
+
+    it("asks for the end of the transcript and reports where the window starts", async () => {
+      const calls = respond("line\n", {
+        "X-Reck-Transcript-Offset": "300",
+        "X-Reck-Transcript-Start": "200",
+      });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p 1", "sid");
+      expect(calls[0]).toBe("http://x:7315/projects/p%201/sessions/sid/transcript?tail=1");
+      expect(res).toEqual({ chunk: "line\n", start: 200, nextOffset: 300, hasMore: false });
+    });
+
+    it("asks for the window before an offset", async () => {
+      const calls = respond("older\n", {
+        "X-Reck-Transcript-Offset": "200",
+        "X-Reck-Transcript-Start": "0",
+        "X-Reck-Transcript-More": "1",
+      });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p", "sid", 200);
+      expect(calls[0]).toBe("http://x:7315/projects/p/sessions/sid/transcript?before=200");
+      expect(res).toEqual({ chunk: "older\n", start: 0, nextOffset: 200, hasMore: true });
+    });
+
+    it("treats an older daemon's answer as starting at the top", async () => {
+      respond("first\n", { "X-Reck-Transcript-Offset": "50", "X-Reck-Transcript-More": "1" });
+      const res = await new ApiClient({ baseUrl: "http://x:7315" }).getTranscriptWindow("p", "sid");
+      expect(res).toEqual({ chunk: "first\n", start: 0, nextOffset: 50, hasMore: true });
+    });
+  });
+
+  describe("chats and the orchestrator", () => {
+    function capture(body: unknown = {}) {
+      const calls: { url: string; init?: RequestInit }[] = [];
+      global.fetch = vi.fn(async (u, init) => {
+        calls.push({ url: String(u), init });
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      return calls;
+    }
+    const client = () => new ApiClient({ baseUrl: "http://x:7315", token: "sek" });
+    const bodyOf = (c: { init?: RequestInit }) => JSON.parse(String(c.init?.body));
+    const CHAT = "station|web|s:abc";
+
+    it("lists chats, with and without a filter", async () => {
+      const calls = capture({ chats: [] });
+      await client().listChats();
+      await client().listChats({ projectId: "my web", states: ["running", "asleep"], awake: true });
+      expect(calls[0].url).toBe("http://x:7315/chats");
+      expect(calls[1].url).toBe(
+        "http://x:7315/chats?project_id=my+web&state=running%2Casleep&awake=1",
+      );
+      expect(calls[0].init?.method ?? "GET").toBe("GET");
+    });
+
+    it("searches chats", async () => {
+      const calls = capture({ hits: [], truncated: false });
+      await client().searchChats("escape key");
+      await client().searchChats("x", { limit: 5 });
+      expect(calls[0].url).toBe("http://x:7315/chats/search?q=escape+key");
+      expect(calls[1].url).toBe("http://x:7315/chats/search?q=x&limit=5");
+    });
+
+    it("reads a chat", async () => {
+      const calls = capture({ chat: {}, messages: [] });
+      await client().readChat(CHAT);
+      await client().readChat(CHAT, 5);
+      expect(calls[0].url).toBe("http://x:7315/chats/read?chat=station%7Cweb%7Cs%3Aabc");
+      expect(calls[1].url).toBe("http://x:7315/chats/read?chat=station%7Cweb%7Cs%3Aabc&messages=5");
+    });
+
+    it("reads reports after a cursor", async () => {
+      const calls = capture({ epoch: "e", reports: [] });
+      const res = await client().chatReports(7);
+      expect(calls[0].url).toBe("http://x:7315/chats/reports?after=7");
+      expect(res).toEqual({ epoch: "e", reports: [] });
+    });
+
+    it("sets a pane's report-back", async () => {
+      const calls = capture();
+      await client().setPaneReportBack("p 1", false);
+      expect(calls[0].url).toBe("http://x:7315/panes/p%201/report-back");
+      expect(calls[0].init?.method).toBe("POST");
+      expect(bodyOf(calls[0])).toEqual({ report_back: false });
+    });
+
+    it("sends a message into a chat", async () => {
+      const calls = capture({ queued: true });
+      const res = await client().sendChat(CHAT, "hello");
+      expect(calls[0].url).toBe("http://x:7315/chats/send");
+      expect(calls[0].init?.method).toBe("POST");
+      expect(bodyOf(calls[0])).toEqual({ chat_id: CHAT, text: "hello" });
+      expect(res).toEqual({ queued: true });
+    });
+
+    it("opens a new chat and resumes a closed one", async () => {
+      const calls = capture({ pane_id: "pp" });
+      expect(await client().openChat("web")).toEqual({ pane_id: "pp" });
+      await client().resumeChat(CHAT);
+      expect(calls[0].url).toBe("http://x:7315/chats/open");
+      expect(bodyOf(calls[0])).toEqual({ project_id: "web" });
+      expect(calls[1].url).toBe("http://x:7315/chats/resume");
+      expect(bodyOf(calls[1])).toEqual({ chat_id: CHAT });
+      expect(calls[1].init?.method).toBe("POST");
+    });
+
+    it("opens and resets the orchestrator", async () => {
+      const calls = capture({ project_id: "__reck_orchestrator__", pane_id: "po" });
+      const res = await client().openOrchestrator({ cols: 100, rows: 30 });
+      await client().openOrchestrator();
+      await client().resetOrchestrator();
+      expect(res.pane_id).toBe("po");
+      expect(calls[0].url).toBe("http://x:7315/orchestrator/open");
+      expect(calls[0].init?.method).toBe("POST");
+      expect(bodyOf(calls[0])).toEqual({ cols: 100, rows: 30 });
+      expect(bodyOf(calls[1])).toEqual({});
+      expect(calls[2].url).toBe("http://x:7315/orchestrator/reset");
+      expect(calls[2].init?.method).toBe("POST");
+    });
+
+    it("removes a chat from the Orchestrate view", async () => {
+      const calls = capture();
+      await client().removeFromOrchestrateView(CHAT);
+      expect(calls[0].url).toBe("http://x:7315/orchestrator/view/remove");
+      expect(calls[0].init?.method).toBe("POST");
+      expect(bodyOf(calls[0])).toEqual({ chat_id: CHAT });
+    });
+
+    it("builds the orchestrator channel url without the token", () => {
+      expect(client().orchestratorWsUrl()).toBe("ws://x:7315/ws/orchestrator");
+      expect(new ApiClient({ baseUrl: "https://h:1", token: "sek" }).orchestratorWsUrl()).toBe(
+        "wss://h:1/ws/orchestrator",
+      );
+    });
+
+    it("the slow chat calls take a per-call timeout; the others keep the default", async () => {
+      const spy = vi.spyOn(AbortSignal, "timeout");
+      const json = () =>
+        new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      global.fetch = vi.fn(async () => json()) as unknown as typeof fetch;
+      const c = new ApiClient({ baseUrl: "http://x:7315", timeoutMs: 5000 });
+      const slow = { timeoutMs: 14000 };
+
+      await c.sendChat("station|p|s:a", "hi", slow);
+      expect(spy).toHaveBeenLastCalledWith(14000);
+      await c.openChat("p", slow);
+      expect(spy).toHaveBeenLastCalledWith(14000);
+      await c.resumeChat("station|p|s:a", slow);
+      expect(spy).toHaveBeenLastCalledWith(14000);
+      await c.readChat("station|p|s:a", 5, slow);
+      expect(spy).toHaveBeenLastCalledWith(14000);
+      await c.searchChats("x", { limit: 3, timeoutMs: 14000 });
+      expect(spy).toHaveBeenLastCalledWith(14000);
+
+      await c.sendChat("station|p|s:a", "hi");
+      expect(spy).toHaveBeenLastCalledWith(5000);
+      spy.mockRestore();
+    });
+  });
 });

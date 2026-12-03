@@ -558,8 +558,11 @@ export class TerminalPane {
           // backgrounded app's grid.
           if (m.cols > 0 && m.rows > 0) {
             this.term.resize(m.cols, m.rows);
-            if (m.replay) this.term.write(decodeBytes(m.replay));
           }
+          // Written even when the daemon reports no size: a pane restored
+          // asleep has never had a child (cols/rows 0) and its replay is
+          // just the "Sleeping…" line, which must still show.
+          if (m.replay) this.term.write(decodeBytes(m.replay));
           this.props.onStoplight?.(m.stoplight);
           this.scrollDebug("onHello:exit(hidden)", { hadReplay: !!m.replay });
           return;

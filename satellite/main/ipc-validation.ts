@@ -243,3 +243,17 @@ export function redactGitCloneUrl(url: string): string {
   parsed.password = "";
   return parsed.toString().replace("://", "://***@");
 }
+
+export type RaisePaneIdCheck = { ok: true; paneId: string | undefined } | { ok: false };
+
+const PANE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * Argument of `window:raise`: no pane (raise the main window) or a
+ * daemon pane id, used only as a key into the popout-window map.
+ */
+export function checkRaisePaneId(raw: unknown): RaisePaneIdCheck {
+  if (raw === undefined || raw === null) return { ok: true, paneId: undefined };
+  if (typeof raw !== "string" || !PANE_ID_RE.test(raw)) return { ok: false };
+  return { ok: true, paneId: raw };
+}

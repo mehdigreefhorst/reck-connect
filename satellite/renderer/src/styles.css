@@ -723,6 +723,81 @@ html, body, #app {
   transition: opacity 140ms var(--ease-smooth) 40ms, visibility 140ms 40ms;
 }
 
+/* === Orchestrate ===
+   The button sits right of "Projects". It is positioned out of flow so the
+   header's box is the same with it, without it, and in mini mode (where
+   it fades out and the brand mark takes over as the button). */
+.rail-orchestrate {
+  position: absolute;
+  right: 0.9rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 4px 7px;
+  color: var(--wes-rose);
+  background: color-mix(in srgb, var(--wes-rose) 10%, transparent);
+  border: 1px solid var(--wes-rose);
+  border-radius: 5px;
+  cursor: pointer;
+  transition: opacity 140ms var(--ease-smooth) 60ms, visibility 140ms 60ms,
+              background 0.2s var(--ease-smooth), color 0.2s var(--ease-smooth);
+}
+.rail-orchestrate:hover { background: color-mix(in srgb, var(--wes-rose) 20%, transparent); }
+.rail-orchestrate[aria-pressed="true"] { background: var(--wes-rose); color: var(--app-bg); }
+.rail-orchestrate:disabled { opacity: 0.4; cursor: default; }
+.rail-orchestrate:focus-visible,
+.rail-header-mark:focus-visible { outline: 2px solid var(--wes-rose); outline-offset: 3px; }
+.rail.rail-mini .rail-orchestrate {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 100ms var(--ease-smooth), visibility 100ms;
+}
+
+/* The orchestrator's stoplight: the standard dot, ringed in the page
+   colour so a red dot stays visible on the rose button. Gray shows none. */
+.rail-orchestrate-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px var(--app-bg);
+  display: none;
+}
+[data-stoplight="green"] > .rail-orchestrate-dot { display: block; background: var(--sl-green); }
+[data-stoplight="orange"] > .rail-orchestrate-dot { display: block; background: var(--sl-orange); }
+[data-stoplight="red"] > .rail-orchestrate-dot { display: block; background: var(--sl-red); }
+.rail-header-mark > .rail-orchestrate-dot {
+  position: absolute;
+  /* The mark is rotated 45deg; this lands the dot at its upper right. */
+  top: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* In mini mode the mark is the Orchestrate button: a 24px hit area around
+   the 11px diamond, and rose with a ring while the view is open. */
+.rail.rail-mini .rail-header-mark[role="button"] { cursor: pointer; }
+.rail.rail-mini .rail-header-mark[role="button"]::before {
+  content: "";
+  position: absolute;
+  inset: -7px;
+  transform: rotate(-45deg);
+}
+.rail.rail-mini .rail-header-mark[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.rail.rail-orchestrate-active .rail-header-mark {
+  background: var(--wes-rose);
+  box-shadow: 0 0 0 3px var(--app-bg), 0 0 0 4px var(--wes-rose);
+}
+
 /* The divider stays in mini — same vertical metrics as expanded (only
    width/side-margins morph), so the first row sits at an identical y
    in both modes. */
@@ -865,6 +940,7 @@ html, body, #app {
   .rail-item .pane-indicator,
   .rail-header-text,
   .rail-header-mark,
+  .rail-orchestrate,
   .rail-divider,
   .rail-archive,
   .rail-footer,
@@ -1287,6 +1363,68 @@ html, body, #app {
 .tab.tab-ended .tab-title {
   opacity: 0.6;
   font-style: italic;
+}
+/* Orchestrate view. The orchestrator's tab is pinned: rose, and stuck to
+   the left of its strip so the other tabs scroll underneath it and it is
+   always one click away. */
+.tab.tab-pinned {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  color: var(--wes-rose);
+  background: color-mix(in srgb, var(--wes-rose) 9%, var(--app-bg));
+  border-bottom-color: var(--wes-rose);
+  border-right: 1px solid var(--app-border-strong);
+  box-shadow: 5px 0 6px -4px rgba(0, 0, 0, 0.22);
+}
+.tab.tab-pinned:hover,
+.tab.tab-pinned.active {
+  color: var(--wes-rose);
+  background: color-mix(in srgb, var(--wes-rose) 14%, var(--app-bg));
+}
+.tab .tab-reset {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.55;
+  border-radius: 3px;
+  padding: 1px;
+}
+.tab .tab-reset:hover { opacity: 1; background: color-mix(in srgb, var(--wes-rose) 18%, transparent); }
+.tab .tab-reset svg { width: 11px; height: 11px; pointer-events: none; }
+/* Which project a chat belongs to: the same initials the mini rail shows. */
+.tab .tab-project-tag {
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  line-height: 1;
+  padding: 2px 4px;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 4px;
+  color: var(--app-text-dim);
+  flex-shrink: 0;
+}
+.tab .tab-project-tag[data-host="local"] { border-color: var(--claude-orange); }
+
+/* Hibernated pane: the daemon stopped its process to save memory. The
+   name is drawn greyer than a running pane's and a small moon sits before
+   it, so sleeping panes are easy to pick out in the tab strip. Stays
+   readable on the active tab too. */
+.tab.tab-hibernated .tab-title {
+  color: var(--app-text-dim);
+  opacity: 0.6;
+}
+.tab .tab-sleep {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--app-text-dim);
+  opacity: 0.75;
+}
+.tab .tab-sleep svg {
+  width: 11px;
+  height: 11px;
 }
 .pane-detached-card {
   text-align: center;
@@ -4679,6 +4817,43 @@ textarea.file-viewer-merge-pane {
   font-size: 0.72rem;
   color: var(--app-text-dim);
 }
+.transcript-earlier {
+  padding: 4px 0 14px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  color: var(--app-text-dim);
+}
+/* A sleeping pane's stand-in: the conversation, plus a bar saying how to
+   continue it. Three rows: status, transcript, bar. */
+.transcript-view--sleeping {
+  grid-template-rows: auto 1fr auto;
+  cursor: pointer;
+}
+.transcript-view--sleeping .transcript-body {
+  cursor: text;
+}
+.transcript-sleep-bar {
+  padding: 8px 22px;
+  border-top: 1px solid var(--app-border);
+  background: var(--app-bg-raised);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  letter-spacing: 0.04em;
+  color: var(--app-text-dim);
+  text-align: center;
+}
+.transcript-sleep-bar--waking {
+  color: var(--claude-orange);
+  animation: transcript-sleep-pulse 1.2s ease-in-out infinite;
+}
+@keyframes transcript-sleep-pulse {
+  50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-sleep-bar--waking { animation: none; }
+}
 .transcript-status--error {
   color: var(--claude-orange);
 }
@@ -4688,6 +4863,9 @@ textarea.file-viewer-merge-pane {
 .transcript-body {
   position: relative;
   overflow: auto;
+  /* The view keeps its own place when older messages are added above;
+     the browser's scroll anchoring would fight it. */
+  overflow-anchor: none;
   padding: 16px 22px 24px;
   line-height: 1.55;
   /* Hide the native scrollbar — the themed OverlayScrollbar is the only
@@ -4984,30 +5162,55 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 }
 .pane-controls > .pane-controls-mic { order: 3; }
 .pane-controls > .pane-controls-history { order: 4; }
-/* Voice-dictation mic button (#67). Idle looks like any icon-btn; while
-   recording it goes solid Reck-red with a soft pulse, and amber while the
-   transcript is being produced. */
-/* Idle hover: hold the resting ink and bloom the same soft orange ring the
-   History clock / projects sidebar use — NOT the default cream shift, which
-   washed the glyph out to near-invisible on the cream surface. */
-.pane-controls-mic[data-state="idle"]:hover,
-.pane-controls-mic:not([data-state]):hover {
+.pane-controls > .pane-controls-keep-awake { order: 5; }
+.pane-controls > .pane-controls-report-back { order: 6; }
+/* The one corner button. Every button in the stack (mic, History clock,
+   keep-awake, report-back) is a `.pane-control-btn`: 25% larger than a plain
+   icon-btn, no shade shift on hover (that washed the glyph out on the cream
+   surface) but a soft orange ring and glow, and the same ring held lit, with
+   orange ink, while `aria-pressed` is true. A button's own class adds only
+   what is particular to it. */
+.pane-control-btn {
+  /* 28px .icon-btn base × 1.25. */
+  width: 35px;
+  height: 35px;
+  transition: background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth),
+    border-color 0.15s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth);
+}
+.pane-control-btn svg {
+  /* 16px base × 1.25. */
+  width: 20px;
+  height: 20px;
+}
+.pane-control-btn:hover {
   background: transparent;
   color: var(--claude-mid);
   border-color: var(--claude-orange);
   box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.55), 0 0 14px 3px rgba(232, 135, 92, 0.5);
 }
-.pane-controls-mic {
-  transition: background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth),
-    border-color 0.15s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth);
+.pane-control-btn[aria-pressed="true"] {
+  color: var(--claude-orange);
+  border-color: var(--claude-orange);
+  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 10px 2px rgba(232, 135, 92, 0.35);
 }
-.pane-controls-mic[data-state="listening"] {
+.pane-control-btn[aria-pressed="true"]:hover {
+  color: var(--claude-orange);
+  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 14px 3px rgba(232, 135, 92, 0.5);
+}
+/* Voice-dictation mic button (#67). Idle it is a plain corner button; while
+   recording it goes solid Reck-red with a soft pulse, and amber while the
+   transcript is being produced. These win over the base hover and pressed
+   looks, hovered or not. */
+.pane-controls-mic[data-state="listening"],
+.pane-controls-mic[data-state="listening"]:hover {
   color: #fff;
   background: #d4483a;
   animation: dictation-mic-pulse 1.2s var(--ease-smooth) infinite;
 }
 .pane-controls-mic[data-state="transcribing"],
-.pane-controls-mic[data-state="preparing"] {
+.pane-controls-mic[data-state="transcribing"]:hover,
+.pane-controls-mic[data-state="preparing"],
+.pane-controls-mic[data-state="preparing"]:hover {
   color: #fff;
   background: #c9982e;
 }
@@ -5357,45 +5560,10 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   .dictation-blob { animation: none !important; }
 }
 
-/* History (clock) button — the primary per-pane affordance that opens the
-   transcript overlay. Unlike the other icon-btns it does NOT shift shade on
-   hover; it holds its resting fill/ink and instead blooms a soft orange halo
-   around itself, and sits 25% larger so it reads as the lead action. */
-.pane-controls-history {
-  /* 28px .icon-btn base × 1.25. */
-  width: 35px;
-  height: 35px;
-  transition: background 0.15s var(--ease-smooth), color 0.15s var(--ease-smooth),
-    border-color 0.15s var(--ease-smooth), box-shadow 0.2s var(--ease-smooth);
-}
+/* History (clock) button: a corner button whose glyph also spins. */
 .pane-controls-history svg {
-  /* 16px base × 1.25. */
-  width: 20px;
-  height: 20px;
   /* Slow enough to read as "winding", fast enough to not lag the overlay. */
   transition: transform 0.5s var(--ease-smooth);
-}
-.pane-controls-history:hover {
-  /* Hold the resting fill/ink (no shade change) — the only hover cue is the
-     orange ring + glow around the button. */
-  background: transparent;
-  color: var(--claude-mid);
-  border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.55), 0 0 14px 3px rgba(232, 135, 92, 0.5);
-}
-/* History mode — the state IS the hue. While the overlay is open the halo
-   that hover only previews stays lit and the clock's ink turns orange, so a
-   glance at the corner answers "am I in history or live?". Keyed off
-   aria-pressed (set by setHistoryButtonActive) so the semantics and the
-   styling can't drift apart. */
-.pane-controls-history[aria-pressed="true"] {
-  color: var(--claude-orange);
-  border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 10px 2px rgba(232, 135, 92, 0.35);
-}
-.pane-controls-history[aria-pressed="true"]:hover {
-  color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 14px 3px rgba(232, 135, 92, 0.5);
 }
 /* Entering history winds the clock one full turn backwards (rewinding time);
    leaving spins it forward again. Full turns, so the glyph always lands

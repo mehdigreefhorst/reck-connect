@@ -18,7 +18,22 @@ import type {
   ArchiveProjectResponse,
   PaneUploadResponse,
   RenameRequest,
+  KeepAwakeRequest,
+  HibernationSettings,
   DictationProvidersResponse,
+  ChatState,
+  ChatsListResponse,
+  ChatSearchResponse,
+  ChatReadResponse,
+  ChatReportsResponse,
+  ChatSendRequest,
+  ChatSendResponse,
+  ChatOpenRequest,
+  ChatResumeRequest,
+  ReportBackRequest,
+  OrchestratorOpenRequest,
+  OrchestratorOpenResponse,
+  OrchViewRemoveRequest,
 } from "@proto/proto";
 
 export interface ClientConfig {
@@ -30,6 +45,11 @@ export interface ClientConfig {
    * unreachable — the CONN dot stays green for over a minute while the
    * fetch hangs. Defaults to 5000 ms; override via init.signal to bypass.
    */
+  timeoutMs?: number;
+}
+
+/** Per-call overrides. `timeoutMs` replaces the client's default timeout. */
+export interface CallOptions {
   timeoutMs?: number;
 }
 
@@ -51,6 +71,13 @@ export interface TranscriptChunk {
   chunk: string;
   nextOffset: number;
   hasMore: boolean;
+}
+
+/** A slice of a transcript read backwards from its end (or from `before`),
+ *  cut at line boundaries. `start` is where the slice begins; 0 means it
+ *  reaches the top of the conversation. `nextOffset` is where it ends. */
+export interface TranscriptWindow extends TranscriptChunk {
+  start: number;
 }
 
 /** Bin width for `GET /usage/histogram`. Grammar: fixed widths
@@ -540,6 +567,54 @@ export class ApiClient {
   }
 
   /**
+   * The last window of a transcript, or (with `before`) the window that
+   * ends at that byte offset. Lets a long conversation be shown from its
+   * newest message without downloading everything above it first. A daemon
+   * that predates backward reads answers with the top of the file and no
+   * start header; that is reported as `start: 0`, so the caller simply
+   * carries on forwards from `nextOffset`.
+   */
+  async getTranscriptWindow(
+    projectId: string,
+    sessionId: string,
+    before?: number,
+    timeoutMs = 60000,
+  ): Promise<TranscriptWindow> {
+    const headers: Record<string, string> = {};
+    if (this.config.token) {
+      headers["Authorization"] = "Bearer " + this.config.token;
+    }
+    const path =
+      `/projects/${encodeURIComponent(projectId)}` +
+      `/sessions/${encodeURIComponent(sessionId)}/transcript?` +
+      (before === undefined ? "tail=1" : `before=${before}`);
+    const res = await fetch(this.config.baseUrl + path, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      throw new HttpError(res.status, res.statusText, await res.text());
+    }
+    const rawOffset = res.headers.get("X-Reck-Transcript-Offset");
+    const nextOffset = rawOffset === null ? NaN : Number(rawOffset);
+    if (!Number.isFinite(nextOffset)) {
+      throw new HttpContentTypeError(
+        res.status,
+        res.headers.get("content-type"),
+        await res.text(),
+      );
+    }
+    const rawStart = res.headers.get("X-Reck-Transcript-Start");
+    const start = rawStart === null ? 0 : Number(rawStart);
+    return {
+      chunk: await res.text(),
+      start: Number.isFinite(start) && start > 0 ? start : 0,
+      nextOffset,
+      hasMore: res.headers.get("X-Reck-Transcript-More") === "1",
+    };
+  }
+
+  /**
    * Fetch the daemon-computed list of panes to offer for restore.
    *
    * `kinds`, when provided, negotiates which pane kinds the client
@@ -667,6 +742,36 @@ export class ApiClient {
       `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/rename`,
       { method: "POST", body: JSON.stringify(body) },
     );
+  }
+
+  /** Opt a Claude pane in or out of idle hibernation. */
+  setPaneKeepAwake(projectId: string, paneId: string, keepAwake: boolean) {
+    const body: KeepAwakeRequest = { keep_awake: keepAwake };
+    return this.fetch<KeepAwakeRequest>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/keep-awake`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  }
+
+  /** Start a sleeping Claude pane's process without sending it input. */
+  wakePane(projectId: string, paneId: string) {
+    return this.fetch<void>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/wake`,
+      { method: "POST" },
+    );
+  }
+
+  /** Whether this daemon hibernates idle Claude panes. */
+  getHibernationSettings(init?: RequestInit) {
+    return this.fetch<HibernationSettings>("/settings/hibernation", init);
+  }
+
+  /** Switch idle-pane hibernation on or off; applies without a restart. */
+  setHibernationEnabled(enabled: boolean) {
+    return this.fetch<HibernationSettings>("/settings/hibernation", {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
   }
 
   archiveProject(projectId: string) {
@@ -813,6 +918,106 @@ export class ApiClient {
       throw new HttpError(res.status, res.statusText, await res.text());
     }
     return true;
+  }
+
+  // --- Chats: every Claude and Codex conversation on this daemon. ---
+
+  listChats(filter: { projectId?: string; states?: ChatState[]; awake?: boolean } = {}) {
+    const q = new URLSearchParams();
+    if (filter.projectId) q.set("project_id", filter.projectId);
+    if (filter.states?.length) q.set("state", filter.states.join(","));
+    if (filter.awake) q.set("awake", "1");
+    const qs = q.toString();
+    return this.fetch<ChatsListResponse>(qs ? `/chats?${qs}` : "/chats");
+  }
+
+  searchChats(query: string, opts: { limit?: number; timeoutMs?: number } = {}) {
+    const q = new URLSearchParams({ q: query });
+    if (opts.limit) q.set("limit", String(opts.limit));
+    return this.fetch<ChatSearchResponse>(`/chats/search?${q}`, this.within(opts));
+  }
+
+  readChat(chatId: string, messages?: number, opts: CallOptions = {}) {
+    const q = new URLSearchParams({ chat: chatId });
+    if (messages) q.set("messages", String(messages));
+    return this.fetch<ChatReadResponse>(`/chats/read?${q}`, this.within(opts));
+  }
+
+  /** Request init carrying a per-call timeout, when one is asked for. */
+  private within(opts: CallOptions): RequestInit {
+    return opts.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {};
+  }
+
+  /** Reports with a sequence number above `after`. */
+  chatReports(after: number) {
+    return this.fetch<ChatReportsResponse>(`/chats/reports?after=${after}`);
+  }
+
+  /** Whether the pane reports to the orchestrator when a turn ends. */
+  setPaneReportBack(paneId: string, on: boolean) {
+    const body: ReportBackRequest = { report_back: on };
+    return this.fetch<unknown>(`/panes/${encodeURIComponent(paneId)}/report-back`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Type a message into a chat and submit it. */
+  sendChat(chatId: string, text: string, opts: CallOptions = {}) {
+    const body: ChatSendRequest = { chat_id: chatId, text };
+    return this.fetch<ChatSendResponse>("/chats/send", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Start a new Claude chat in a project. */
+  openChat(projectId: string, opts: CallOptions = {}) {
+    const body: ChatOpenRequest = { project_id: projectId };
+    return this.fetch<CreatePaneResponse>("/chats/open", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Bring a closed chat back as a pane. */
+  resumeChat(chatId: string, opts: CallOptions = {}) {
+    const body: ChatResumeRequest = { chat_id: chatId };
+    return this.fetch<CreatePaneResponse>("/chats/resume", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  // --- Orchestrator ---
+
+  /** Start the orchestrator pane, or return the one already running. */
+  openOrchestrator(size: OrchestratorOpenRequest = {}) {
+    return this.fetch<OrchestratorOpenResponse>("/orchestrator/open", {
+      method: "POST",
+      body: JSON.stringify(size),
+    });
+  }
+
+  /** Close the orchestrator and forget its conversation. */
+  resetOrchestrator() {
+    return this.fetch<unknown>("/orchestrator/reset", { method: "POST" });
+  }
+
+  removeFromOrchestrateView(chatId: string) {
+    const body: OrchViewRemoveRequest = { chat_id: chatId };
+    return this.fetch<unknown>("/orchestrator/view/remove", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** URL of the orchestrator channel. The token goes via `wsSubprotocols()`. */
+  orchestratorWsUrl(): string {
+    return `${this.config.baseUrl.replace(/^http/, "ws")}/ws/orchestrator`;
   }
 
   /**

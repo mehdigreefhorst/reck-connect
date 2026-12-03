@@ -42,6 +42,14 @@ export interface Tab {
   // on click instead of silently vanishing from the layout. `paneId` is
   // stale while this is set — never send it to a daemon.
   ended?: boolean;
+  // Orchestrate view only. `pinned`: the orchestrator's tab, which stays
+  // at the left of its strip and cannot be closed, moved or reordered.
+  // `projectId` / `projectTag`: the project a chat tab belongs to, since
+  // that view mixes chats of several projects. Never set on a project's
+  // own layout.
+  pinned?: boolean;
+  projectId?: string;
+  projectTag?: string;
 }
 
 export interface LeafNode {
@@ -184,6 +192,9 @@ function isValidTab(value: unknown): value is Tab {
   if (t.sessionId !== undefined && typeof t.sessionId !== "string") return false;
   if (t.slotId !== undefined && typeof t.slotId !== "string") return false;
   if (t.ended !== undefined && typeof t.ended !== "boolean") return false;
+  if (t.pinned !== undefined && typeof t.pinned !== "boolean") return false;
+  if (t.projectId !== undefined && typeof t.projectId !== "string") return false;
+  if (t.projectTag !== undefined && typeof t.projectTag !== "string") return false;
   return true;
 }
 

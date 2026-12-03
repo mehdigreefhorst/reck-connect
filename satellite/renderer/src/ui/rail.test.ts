@@ -897,4 +897,108 @@ describe("Rail", () => {
       expect(expanded).toBe(1);
     });
   });
+
+  describe("Orchestrate button", () => {
+    function mk(over: Partial<ConstructorParameters<typeof Rail>[0]> = {}) {
+      const calls = { orchestrate: 0, expand: 0, collapse: 0 };
+      const r = new Rail({
+        root,
+        onSelect: () => {},
+        onAddProject: () => {},
+        onOrchestrate: () => calls.orchestrate++,
+        onExpand: () => calls.expand++,
+        onCollapse: () => calls.collapse++,
+        ...over,
+      });
+      const button = () => root.querySelector<HTMLButtonElement>(".rail-header button.rail-orchestrate")!;
+      const mark = () => root.querySelector<HTMLElement>(".rail-header .rail-header-mark")!;
+      return { r, calls, button, mark };
+    }
+
+    it("renders an Orchestrate button in the header, right of the Projects label", () => {
+      const { button } = mk();
+      expect(button().textContent?.trim()).toBe("Orchestrate");
+      expect(button().type).toBe("button");
+      const text = root.querySelector(".rail-header .rail-header-text")!;
+      expect(text.compareDocumentPosition(button()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("is absent when the host did not wire it", () => {
+      new Rail({ root, onSelect: () => {}, onAddProject: () => {} });
+      expect(root.querySelector(".rail-orchestrate")).toBeNull();
+      expect(root.querySelector(".rail-header-mark")!.getAttribute("role")).toBeNull();
+    });
+
+    it("fires onOrchestrate from the button without changing the rail's mode", () => {
+      const { calls, button } = mk();
+      button().click();
+      expect(calls).toEqual({ orchestrate: 1, expand: 0, collapse: 0 });
+    });
+
+    it("in mini mode the header mark is the button, and does not expand the rail", () => {
+      const { r, calls, mark } = mk();
+      r.setMode("mini");
+      expect(mark().getAttribute("role")).toBe("button");
+      expect(mark().getAttribute("aria-label")).toBe("Orchestrate");
+      expect(mark().getAttribute("tabindex")).toBe("0");
+      expect(mark().hasAttribute("aria-hidden")).toBe(false);
+      mark().click();
+      expect(calls).toEqual({ orchestrate: 1, expand: 0, collapse: 0 });
+      mark().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      mark().dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true }));
+      expect(calls.orchestrate).toBe(3);
+    });
+
+    it("in expanded mode the header mark is inert", () => {
+      const { r, calls, mark } = mk();
+      r.setMode("mini");
+      r.setMode("expanded");
+      expect(mark().getAttribute("aria-hidden")).toBe("true");
+      expect(mark().hasAttribute("tabindex")).toBe(false);
+      expect(mark().hasAttribute("role")).toBe(false);
+      mark().click();
+      expect(calls).toEqual({ orchestrate: 0, expand: 0, collapse: 0 });
+    });
+
+    it("active state: pressed, and the rail is marked so the mark turns rose", () => {
+      const { r, button, mark } = mk();
+      expect(button().getAttribute("aria-pressed")).toBe("false");
+      r.setOrchestrate({ enabled: true, active: true, stoplight: "gray" });
+      expect(button().getAttribute("aria-pressed")).toBe("true");
+      expect(root.classList.contains("rail-orchestrate-active")).toBe(true);
+      r.setMode("mini");
+      expect(mark().getAttribute("aria-pressed")).toBe("true");
+      r.setOrchestrate({ enabled: true, active: false, stoplight: "gray" });
+      expect(button().getAttribute("aria-pressed")).toBe("false");
+      expect(root.classList.contains("rail-orchestrate-active")).toBe(false);
+    });
+
+    it("disabled state: says why, and ignores clicks in both modes", () => {
+      const { r, calls, button, mark } = mk();
+      r.setOrchestrate({ enabled: false, active: false, stoplight: "gray", disabledReason: "The station is not connected" });
+      expect(button().disabled).toBe(true);
+      expect(button().title).toBe("The station is not connected");
+      button().click();
+      r.setMode("mini");
+      expect(mark().getAttribute("aria-disabled")).toBe("true");
+      expect(mark().title).toBe("The station is not connected");
+      mark().click();
+      expect(calls).toEqual({ orchestrate: 0, expand: 0, collapse: 0 });
+      r.setOrchestrate({ enabled: true, active: false, stoplight: "gray" });
+      expect(button().disabled).toBe(false);
+      expect(button().title).toBe("Orchestrate");
+      mark().click();
+      expect(calls.orchestrate).toBe(1);
+    });
+
+    it("shows the orchestrator's stoplight on the button and on the mark", () => {
+      const { r, button, mark } = mk();
+      expect(button().getAttribute("data-stoplight")).toBe("gray");
+      r.setOrchestrate({ enabled: true, active: false, stoplight: "red" });
+      expect(button().getAttribute("data-stoplight")).toBe("red");
+      expect(mark().getAttribute("data-stoplight")).toBe("red");
+      expect(button().querySelector(".rail-orchestrate-dot")).not.toBeNull();
+      expect(mark().querySelector(".rail-orchestrate-dot")).not.toBeNull();
+    });
+  });
 });

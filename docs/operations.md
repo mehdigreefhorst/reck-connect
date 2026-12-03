@@ -55,6 +55,62 @@ The Electron app writes to the standard macOS location:
 
 Access via Console.app or `tail -f ~/Library/Logs/reck-satellite/main.log`.
 
+## Pane hibernation
+
+Every Claude pane is a `claude` process of roughly 170–380 MB. To keep that
+from adding up on a small station, the daemon can stop the process of a
+Claude pane that is not being used and start it again when you continue it.
+
+**Off by default.** Turn it on in Settings → Behavior → *Sleep idle Claude
+chats to save memory*. The setting belongs to the daemon of the primary
+host, applies at once without a restart, and is remembered in
+`hibernation.json` beside `projects.toml`. Leave it off on a machine with
+plenty of memory, or if you rely on reaching every chat from the Claude app:
+a sleeping chat has no process, so it is not reachable there until you
+continue it.
+
+**When a pane goes to sleep.** Once a minute the daemon checks each Claude
+pane. It hibernates one only when all of these hold:
+
+- Claude is not mid-turn and has no permission prompt open.
+- The `claude` process has no child processes (no background shell, dev
+  server, monitor or stdio MCP server).
+- Nothing has happened for 75 minutes: no transcript write, no input, and
+  the process was not started or woken in that time.
+- The pane is not marked *keep awake*.
+
+75 minutes is longer than the one-hour prompt cache Claude Code uses, so a
+pane that qualifies has no warm cache left to lose.
+
+**What you see.** The tab keeps its place, shows a moon icon and a greyer
+name, and the pane shows the conversation itself, rebuilt from the
+transcript, with a bar at the bottom: *Sleeping to save memory · click or
+type to continue this chat*. You can scroll and read it without waking
+anything. Clicking the conversation or typing into the pane resumes the
+session with `claude --resume`; what you typed is delivered once Claude is
+up. Scrolling, selecting text, following a link or switching tabs does not
+wake it.
+
+**After a daemon restart.** Claude panes that were live come back asleep
+instead of all being started at once. Shell and Codex panes start as before.
+
+**Keep awake.** The eye button in a Claude pane's top-right controls opts
+that pane out. Use it for a pane that is waiting on an in-session timer
+(`/loop`, a scheduled wakeup): such a pane looks idle to the daemon, and
+hibernating it cancels the timer.
+
+**What is lost when a pane hibernates.** Text typed into Claude's input box
+but not sent, and in-session timers.
+
+**Configuration.** The Settings toggle switches it on and off
+(`GET`/`PUT /settings/hibernation`). `reck-stationd
+--hibernate-after=<duration>` (default `75m`) sets the idle time;
+`--hibernate-after=0` makes the feature unavailable, so the toggle cannot
+turn it on. While it is off, panes are never stopped and a restart spawns
+every previously-live pane again. Turning it off does not wake panes that
+are already asleep. The daemon logs `hibernate pane`, `wake pane` and
+`restore pane dormant`.
+
 ## Cross-cutting concerns
 
 ### Reboot-mount not hardware-tested

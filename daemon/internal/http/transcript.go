@@ -14,6 +14,7 @@ package http
 // JSONL bytes from the requested offset — parsing happens client-side.
 
 import (
+	"bytes"
 	"io"
 	nethttp "net/http"
 	"os"
@@ -32,6 +33,10 @@ const (
 	// TranscriptMoreHeader is set to "1" when bytes remain past this
 	// chunk, so a catch-up client keeps fetching without a poll delay.
 	TranscriptMoreHeader = "X-Reck-Transcript-More"
+	// TranscriptStartHeader is set on a backward read (?tail=1 or
+	// ?before=N): the byte offset the returned window starts at. Zero
+	// means the window reaches the top of the transcript.
+	TranscriptStartHeader = "X-Reck-Transcript-Start"
 	// transcriptMaxChunk caps a single response body so a multi-MB
 	// catch-up is paged instead of buffered wholesale. Kept at 1 MiB:
 	// large enough to be few round-trips, small enough that each fetch
@@ -61,6 +66,21 @@ func (s *Server) handleTranscript(w nethttp.ResponseWriter, r *nethttp.Request) 
 			return
 		}
 		offset = n
+	}
+	// Backward reads, for showing a long conversation bottom-first:
+	// ?tail=1 is the last window of the file, ?before=N the window that
+	// ends at byte N. Both are cut at line boundaries.
+	q := r.URL.Query()
+	backward := q.Get("tail") == "1"
+	before := int64(-1)
+	if raw := q.Get("before"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 0 {
+			nethttp.Error(w, "before must be a non-negative integer", nethttp.StatusBadRequest)
+			return
+		}
+		before = n
+		backward = true
 	}
 	detail, ok := s.Manager.ProjectDetail(id)
 	if !ok {
@@ -101,6 +121,10 @@ func (s *Server) handleTranscript(w nethttp.ResponseWriter, r *nethttp.Request) 
 	// A poller whose offset ran past the file (shouldn't happen for an
 	// append-only transcript, but be safe) resyncs to the real size
 	// instead of getting stuck re-requesting a hole.
+	if backward {
+		serveTranscriptWindowBefore(w, f, size, before)
+		return
+	}
 	start := min(offset, size)
 	chunk := min(size-start, int64(transcriptMaxChunk))
 
@@ -124,4 +148,73 @@ func (s *Server) handleTranscript(w nethttp.ResponseWriter, r *nethttp.Request) 
 	// only truncate the body, which the client detects because the
 	// received length won't reach the promised offset.
 	_, _ = io.Copy(w, io.LimitReader(f, chunk))
+}
+
+// serveTranscriptWindowBefore writes the window of the transcript that
+// ends at `before` (the file size when negative or past the end) and
+// starts on a line boundary at most transcriptMaxChunk earlier. A record
+// larger than the window is served whole rather than cut: the client's
+// parser drops a torn JSON line without a trace.
+func serveTranscriptWindowBefore(w nethttp.ResponseWriter, f *os.File, size, before int64) {
+	end := size
+	if before >= 0 && before < size {
+		end = before
+	}
+	start, err := transcriptLineStartFor(f, end)
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Access-Control-Expose-Headers",
+		TranscriptOffsetHeader+", "+TranscriptMoreHeader+", "+TranscriptStartHeader)
+	w.Header().Set(TranscriptOffsetHeader, strconv.FormatInt(end, 10))
+	w.Header().Set(TranscriptStartHeader, strconv.FormatInt(start, 10))
+	if end < size {
+		w.Header().Set(TranscriptMoreHeader, "1")
+	}
+	if end == start {
+		return
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return
+	}
+	_, _ = io.Copy(w, io.LimitReader(f, end-start))
+}
+
+// transcriptLineStartFor picks where a window ending at `end` begins: the
+// first line start at or after end-transcriptMaxChunk. When that whole
+// span is one record (no newline before its last byte), it walks back to
+// the start of that record instead.
+func transcriptLineStartFor(f *os.File, end int64) (int64, error) {
+	lo := end - int64(transcriptMaxChunk)
+	if lo <= 0 {
+		return 0, nil
+	}
+	const block = 64 << 10
+	buf := make([]byte, block)
+	// Forward: the first newline in [lo-1, end-1) ends the line that
+	// straddles lo (lo-1 covers a line ending exactly there).
+	for pos := lo - 1; pos < end-1; {
+		n := min(int64(block), end-1-pos)
+		if _, err := f.ReadAt(buf[:n], pos); err != nil && err != io.EOF {
+			return 0, err
+		}
+		if i := bytes.IndexByte(buf[:n], '\n'); i >= 0 {
+			return pos + int64(i) + 1, nil
+		}
+		pos += n
+	}
+	// One oversized record: find the newline before it.
+	for pos := lo - 1; pos > 0; {
+		n := min(int64(block), pos)
+		if _, err := f.ReadAt(buf[:n], pos-n); err != nil && err != io.EOF {
+			return 0, err
+		}
+		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
+			return pos - n + int64(i) + 1, nil
+		}
+		pos -= n
+	}
+	return 0, nil
 }

@@ -1,0 +1,230 @@
+package http
+
+// Chat routes: a daemon's Claude and Codex conversations as one list.
+// Served by every daemon, station and local alike; the orchestrator and
+// the satellite's Orchestrate view read them.
+
+import (
+	"errors"
+	nethttp "net/http"
+	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+// machineID is this daemon's name in chat ids.
+func (s *Server) machineID() string {
+	if s.Machine != "" {
+		return s.Machine
+	}
+	return "station"
+}
+
+func (s *Server) chatLister() *chats.Lister {
+	return chats.NewManagerLister(s.Manager, s.machineID())
+}
+
+func parseChatStates(raw string) ([]proto.ChatState, bool) {
+	if raw == "" {
+		return nil, true
+	}
+	var out []proto.ChatState
+	for _, part := range strings.Split(raw, ",") {
+		switch st := proto.ChatState(strings.TrimSpace(part)); st {
+		case proto.ChatStateRunning, proto.ChatStateAsleep, proto.ChatStateClosed:
+			out = append(out, st)
+		default:
+			return nil, false
+		}
+	}
+	return out, true
+}
+
+// handleChats serves GET /chats?project_id=&state=a,b&awake=1.
+func (s *Server) handleChats(w nethttp.ResponseWriter, r *nethttp.Request) {
+	q := r.URL.Query()
+	states, ok := parseChatStates(q.Get("state"))
+	if !ok {
+		nethttp.Error(w, "state must be a comma list of running, asleep, closed", nethttp.StatusBadRequest)
+		return
+	}
+	list, err := s.chatLister().List(chats.Filter{
+		ProjectID: q.Get("project_id"),
+		States:    states,
+		AwakeOnly: q.Get("awake") == "1",
+	})
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	if list == nil {
+		list = []proto.Chat{}
+	}
+	writeJSON(w, proto.ChatsListResponse{Chats: list})
+}
+
+// writeChatError maps a chat lookup or delivery error to a response: 404
+// unknown chat, 400 malformed id or another machine's chat, 409 for a
+// chat that cannot take the action in its current state.
+func writeChatError(w nethttp.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, chats.ErrNotFound):
+		nethttp.Error(w, "chat not found", nethttp.StatusNotFound)
+	case errors.Is(err, chats.ErrOtherMachine):
+		nethttp.Error(w, "chat belongs to another machine", nethttp.StatusBadRequest)
+	case errors.Is(err, chats.ErrChatClosed), errors.Is(err, chats.ErrChatNeedsUser),
+		errors.Is(err, chats.ErrCodexBusy), errors.Is(err, chats.ErrChatNotReady):
+		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
+	case errors.Is(err, chats.ErrMalformedID):
+		nethttp.Error(w, "malformed chat id", nethttp.StatusBadRequest)
+	default:
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+	}
+}
+
+// handleChatRead serves GET /chats/read?chat=<id>&messages=<n>.
+func (s *Server) handleChatRead(w nethttp.ResponseWriter, r *nethttp.Request) {
+	q := r.URL.Query()
+	n := chats.DefaultReadMessages
+	if raw := q.Get("messages"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			nethttp.Error(w, "messages must be a positive integer", nethttp.StatusBadRequest)
+			return
+		}
+		n = min(parsed, chats.MaxReadMessages)
+	}
+	out, err := chats.Read(s.Manager, s.chatLister(), q.Get("chat"), n)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, out)
+}
+
+// handleChatSearch serves GET /chats/search?q=<text>&limit=<n>.
+func (s *Server) handleChatSearch(w nethttp.ResponseWriter, r *nethttp.Request) {
+	q := r.URL.Query()
+	limit := 0
+	if raw := q.Get("limit"); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			nethttp.Error(w, "limit must be a positive integer", nethttp.StatusBadRequest)
+			return
+		}
+		limit = parsed
+	}
+	if strings.TrimSpace(q.Get("q")) == "" {
+		nethttp.Error(w, "q is required", nethttp.StatusBadRequest)
+		return
+	}
+	hits, truncated, err := s.chatLister().Search(r.Context(), q.Get("q"), limit)
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, proto.ChatSearchResponse{Hits: hits, Truncated: truncated})
+}
+
+// handleChatReports serves GET /chats/reports?after=<seq>.
+func (s *Server) handleChatReports(w nethttp.ResponseWriter, r *nethttp.Request) {
+	after := uint64(0)
+	if raw := r.URL.Query().Get("after"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			nethttp.Error(w, "after must be a non-negative integer", nethttp.StatusBadRequest)
+			return
+		}
+		after = n
+	}
+	if s.Reports == nil {
+		writeJSON(w, proto.ChatReportsResponse{Reports: []proto.ChatReport{}})
+		return
+	}
+	writeJSON(w, proto.ChatReportsResponse{Epoch: s.Reports.Epoch(), Reports: s.Reports.After(after)})
+}
+
+// handlePaneReportBack serves POST /panes/{pane_id}/report-back.
+func (s *Server) handlePaneReportBack(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ReportBackRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if err := s.Manager.SetPaneReportBack(chi.URLParam(r, "pane_id"), req.ReportBack); err != nil {
+		status := nethttp.StatusBadRequest
+		if errors.Is(err, pty.ErrPaneNotFound) {
+			status = nethttp.StatusNotFound
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, proto.ReportBackRequest{ReportBack: req.ReportBack})
+}
+
+// handleChatSend serves POST /chats/send.
+func (s *Server) handleChatSend(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ChatSendRequest
+	if err := decodeJSONBody(w, r, maxPaneInputBytes, &req); err != nil {
+		return
+	}
+	if strings.TrimSpace(req.Text) == "" {
+		nethttp.Error(w, "text is required", nethttp.StatusBadRequest)
+		return
+	}
+	queued, err := chats.Send(s.Manager, s.chatLister(), req.ChatID, req.Text, chats.SendOptions{})
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, proto.ChatSendResponse{Queued: queued})
+}
+
+// handleChatOpen serves POST /chats/open.
+func (s *Server) handleChatOpen(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ChatOpenRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if pty.IsHiddenProjectID(req.ProjectID) || !s.Manager.ProjectExists(req.ProjectID) {
+		nethttp.Error(w, "project not found", nethttp.StatusNotFound)
+		return
+	}
+	pane, err := s.Manager.OpenClaude(req.ProjectID)
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+		return
+	}
+	writeJSON(w, proto.CreatePaneResponse{PaneID: pane.ID})
+}
+
+// handleChatResume serves POST /chats/resume.
+func (s *Server) handleChatResume(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ChatResumeRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	chat, err := s.chatLister().Find(req.ChatID)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	if chat.State != proto.ChatStateClosed || chat.SessionID == "" {
+		nethttp.Error(w, "that chat is already open", nethttp.StatusConflict)
+		return
+	}
+	pane, err := s.Manager.ResumeSession(chat.ProjectID, chat.SessionID)
+	if err != nil {
+		status := nethttp.StatusBadRequest
+		if errors.Is(err, pty.ErrSessionAlreadyLive) || errors.Is(err, pty.ErrResumeWorktreeGone) {
+			status = nethttp.StatusConflict
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, proto.CreatePaneResponse{PaneID: pane.ID})
+}

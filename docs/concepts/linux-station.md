@@ -53,6 +53,15 @@ startup: if `xclip` or `$DISPLAY` is missing, panes report `ClipboardImage:false
 and the Satellite falls back to the `/uploads` path-typing route. Fixing it needs
 a daemon restart. Skip the whole backend with `RECK_SKIP_CLIPBOARD=1`.
 
+## Memory on a small station
+
+A Raspberry Pi has little RAM and each Claude pane is a 170–380 MB process.
+With *Sleep idle Claude chats* switched on in Settings (it is off by
+default), the daemon hibernates Claude panes that have been idle for 75
+minutes and restores them asleep after a restart, so only the panes you are
+using hold a process. See [Pane hibernation](../operations.md#pane-hibernation)
+for the rules and the `--hibernate-after` flag.
+
 ## Won't work on the Linux station
 
 - macOS Accessibility / AppleEvents grants (`mcp__computer-use__*`) — TCC is a

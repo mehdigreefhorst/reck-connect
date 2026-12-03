@@ -59,6 +59,14 @@ export interface TranscriptViewOptions {
   /** True for a station-hosted pane: those files are served over SSH and
    *  `reck-img://` only implements the `local` host today. */
   imagesUnsupportedHost?: boolean;
+  /**
+   * Set when the overlay stands in for a sleeping (hibernated) pane rather
+   * than being the History view the user opened. It then shows a bar saying
+   * so, and asks to be woken on a click anywhere in the transcript or on a
+   * keystroke while this pane holds the focus. Scrolling never wakes it.
+   * Escape does not close it: there is no live terminal underneath.
+   */
+  sleeping?: { onWake(): void };
 }
 
 /** Visible overlay state. The overlay must never look silently dead:
@@ -74,6 +82,15 @@ export interface TranscriptViewHandle {
   body: HTMLElement;
   /** (Re)render turns from `firstChanged` onward. */
   render(turns: readonly TranscriptTurn[], firstChanged: number): void;
+  /**
+   * Insert older turns above everything shown. The view stays at the bottom
+   * if it was there, and otherwise keeps what the reader is looking at in
+   * place. After this, `render` indices count from the first prepended turn.
+   */
+  prepend(turns: readonly TranscriptTurn[]): void;
+  /** Whether messages older than the ones shown are still to come. While
+   *  true the top says so instead of marking the start of the session. */
+  setHasEarlier(hasEarlier: boolean): void;
   /** Show/replace/hide the status banner. */
   setStatus(status: TranscriptStatus): void;
   /** Route search-match fractions to the overlay scrollbar's ticks. */
@@ -82,6 +99,9 @@ export interface TranscriptViewHandle {
    *  The window's single TtsController returns this when the overlay is the
    *  focused surface — same MarkdownSurfaceAdapter the file viewer speaks. */
   getSpeakSurface(): SpeakSurfaceAdapter;
+  /** Sleeping overlays only: show that the pane is being woken and stop
+   *  asking for it. No-op otherwise. */
+  setWaking(): void;
   dispose(): void;
 }
 
@@ -99,6 +119,9 @@ interface TurnPaint {
   /** The collapsed tool group, when the turn has tool activity. */
   tools: HTMLElement | null;
 }
+
+const SLEEPING_TEXT = "Sleeping to save memory · click or type to continue this chat";
+const WAKING_TEXT = "Waking this chat…";
 
 /** Placeholder turns drawn while a transcript is loading. */
 const LOADING_SKELETON_TURNS = 4;
@@ -168,8 +191,92 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
   }
   body.appendChild(sessionStart);
 
+  // Bottom-first loading: until the top of the conversation has arrived,
+  // this row stands where the start-of-session divider will be.
+  let hasEarlier = false;
+  let earlier: HTMLElement | null = null;
+  // Whether the view is following the bottom. It starts true, so a chat
+  // opens on the end of its last message, and only the reader scrolling
+  // away turns it off. It deliberately does NOT depend on where the
+  // scroll position happens to be at any instant: a long last message
+  // keeps growing for a while after it is drawn (markdown, images,
+  // diagrams), and a pane loaded while its tab was hidden has no layout at
+  // all, so "is it near the bottom right now" is the wrong question.
+  let pinned = true;
+  // The position we last scrolled to ourselves, so the scroll event that
+  // follows is not mistaken for the reader moving.
+  let autoTop = -1;
+  const nearBottom = (): boolean =>
+    body.scrollTop + body.clientHeight >= body.scrollHeight - FOLLOW_THRESHOLD_PX;
+  function stick(): void {
+    body.scrollTop = body.scrollHeight;
+    autoTop = body.scrollTop;
+  }
+  function onBodyScroll(): void {
+    if (body.scrollTop === autoTop) return;
+    pinned = nearBottom();
+  }
+  body.addEventListener("scroll", onBodyScroll);
+  // Any change in the size of the body or of a turn (content settling, or
+  // the pane becoming visible) while following: go back to the bottom.
+  const resizeObserver: ResizeObserver | null =
+    typeof ResizeObserver === "function"
+      ? new ResizeObserver(() => {
+          if (!disposed && pinned) stick();
+        })
+      : null;
+  resizeObserver?.observe(body);
+  function syncTop(): void {
+    const started = turnEls.length > 0;
+    sessionStart.classList.toggle("transcript-session-start--hidden", !started || hasEarlier);
+    if (hasEarlier && started && !earlier) {
+      earlier = document.createElement("div");
+      earlier.className = "transcript-earlier";
+      earlier.textContent = "Loading earlier messages…";
+      sessionStart.after(earlier);
+    } else if ((!hasEarlier || !started) && earlier) {
+      earlier.remove();
+      earlier = null;
+    }
+  }
+  // Markdown, images and diagrams settle after a render and make the
+  // content taller; follow the bottom through that if we were on it.
+  function repinSoon(): void {
+    if (!pinned) return;
+    const again = (): void => {
+      if (!disposed && pinned) stick();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(again);
+    setTimeout(again, 250);
+  }
+
   root.appendChild(status);
   root.appendChild(body);
+
+  // Sleeping-pane mode.
+  let sleepBar: HTMLElement | null = null;
+  let waking = false;
+  if (opts.sleeping) {
+    root.classList.add("transcript-view--sleeping");
+    sleepBar = document.createElement("div");
+    sleepBar.className = "transcript-sleep-bar";
+    sleepBar.textContent = SLEEPING_TEXT;
+    root.appendChild(sleepBar);
+  }
+  function requestWake(): void {
+    if (!opts.sleeping || waking) return;
+    opts.sleeping.onWake();
+  }
+  // Anywhere in the transcript counts, except controls that have a job of
+  // their own and the mouse-up that ends a text selection.
+  function onSleepClick(ev: MouseEvent): void {
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest?.("a, button, summary, input, textarea, select, [role='button']")) return;
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed && sel.toString() !== "") return;
+    requestWake();
+  }
+  if (opts.sleeping) root.addEventListener("click", onSleepClick);
   opts.host.appendChild(root);
 
   const md: MarkdownRenderer = createMarkdownRenderer({
@@ -191,6 +298,17 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
   let speakSurface: MarkdownSurfaceAdapter | null = null;
 
   function onKeyDown(e: KeyboardEvent): void {
+    if (opts.sleeping) {
+      // Only the pane the user is in: the listener is on the document and
+      // several sleeping panes can be on screen at once. The pane's own
+      // terminal input (which holds the focus) delivers the keystroke; this
+      // only starts the wake and shows it.
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.length !== 1 && e.key !== "Enter" && e.key !== "Backspace") return;
+      if (!opts.host.contains(document.activeElement)) return;
+      requestWake();
+      return;
+    }
     if (e.key !== "Escape") return;
     e.preventDefault();
     opts.onClose();
@@ -504,8 +622,9 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
   function render(turns: readonly TranscriptTurn[], firstChanged: number): void {
     if (disposed) return;
     // Capture follow intent BEFORE mutating: were we reading the tail?
-    const wasNearBottom =
-      body.scrollTop + body.clientHeight >= body.scrollHeight - FOLLOW_THRESHOLD_PX;
+    // A chat always opens on its last message, whatever the skeleton did
+    // to the scroll position while loading.
+    const wasNearBottom = turnEls.length === 0 || pinned;
     if (turns.length > 0) setSkeleton(false);
     for (let i = firstChanged; i < turns.length; i++) {
       let el = turnEls[i];
@@ -513,6 +632,7 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
         el = document.createElement("div");
         turnEls[i] = el;
         body.appendChild(el);
+        resizeObserver?.observe(el);
       }
       renderTurn(el, turns[i], i);
     }
@@ -520,11 +640,43 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
       turnEls.pop()?.remove();
       paints.pop();
     }
-    // Reveal the "Start of session" divider once the conversation has content.
-    sessionStart.classList.toggle("transcript-session-start--hidden", turns.length === 0);
+    // Reveal the "Start of session" divider once the conversation has
+    // content and its top has actually been loaded.
+    syncTop();
     scrollbar.update();
+    pinned = wasNearBottom;
     if (wasNearBottom) {
-      body.scrollTop = body.scrollHeight;
+      stick();
+      repinSoon();
+    }
+  }
+
+  function prepend(turns: readonly TranscriptTurn[]): void {
+    if (disposed || turns.length === 0) return;
+    const follow = pinned;
+    const heightBefore = body.scrollHeight;
+    const topBefore = body.scrollTop;
+    const anchor = turnEls[0] ?? null;
+    const els = turns.map(() => document.createElement("div"));
+    // Shift the bookkeeping first: renderTurn records its paint by index.
+    turnEls.unshift(...els);
+    paints.unshift(...turns.map(() => undefined));
+    for (let i = 0; i < turns.length; i++) {
+      body.insertBefore(els[i], anchor);
+      resizeObserver?.observe(els[i]);
+      renderTurn(els[i], turns[i], i);
+    }
+    setSkeleton(false);
+    syncTop();
+    scrollbar.update();
+    if (follow) {
+      stick();
+      repinSoon();
+    } else {
+      // Keep the reader's place: everything they see moved down by exactly
+      // the height that was added above it.
+      body.scrollTop = topBefore + (body.scrollHeight - heightBefore);
+      autoTop = body.scrollTop;
     }
   }
 
@@ -580,9 +732,23 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
       }
       return speakSurface;
     },
+    prepend,
+    setHasEarlier(next: boolean) {
+      hasEarlier = next;
+      syncTop();
+    },
+    setWaking() {
+      if (!sleepBar) return;
+      waking = true;
+      sleepBar.textContent = WAKING_TEXT;
+      sleepBar.classList.add("transcript-sleep-bar--waking");
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      root.removeEventListener("click", onSleepClick);
+      body.removeEventListener("scroll", onBodyScroll);
+      resizeObserver?.disconnect();
       document.removeEventListener("keydown", onKeyDown);
       body.removeEventListener("click", onBodyClick);
       scrollbar.dispose();

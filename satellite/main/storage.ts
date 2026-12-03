@@ -52,6 +52,8 @@ export const CONFIG_KEYS = [
   // IPC boundary silently rejects the renderer's get/set (the exact
   // failure mode reckConnectPrompt hit before it was allowlisted).
   "railMode",
+  // The Orchestrate view's format and split position.
+  "orchestrate",
   "railWiggleEnabled",
   "railWigglePixels",
   "railWiggleLegMs",

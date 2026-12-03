@@ -2,7 +2,7 @@
 
 export type Stoplight = "gray" | "green" | "orange" | "red";
 export type PaneKind = "claude" | "shell" | "codex";
-export type PaneState = "running" | "exited";
+export type PaneState = "running" | "hibernated" | "exited";
 export type AgentState = "" | "working" | "idle" | "attention";
 
 // Higher = more severe. For project-level aggregation (red > orange > green > gray).
@@ -80,6 +80,8 @@ export interface HealthResponse {
   /** True when the station resolved a codex binary at startup; gates the
    *  "Codex" new-pane button. Absent on older daemons ⇒ treat as false. */
   codex_available?: boolean;
+  /** Names this daemon in chat ids: "station" or "local:<id>". Absent on older daemons. */
+  machine?: string;
 }
 
 export interface Project {
@@ -182,6 +184,11 @@ export interface Pane {
    */
   display_name?: string;
   /**
+   * True when the user has opted this Claude pane out of idle
+   * hibernation. Absent when false.
+   */
+  keep_awake?: boolean;
+  /**
    * Daemon-derived fallback label for Claude panes without a user-set
    * `display_name` . Populated from the latest `custom-title`
    * record in the session's JSONL transcript under
@@ -210,6 +217,12 @@ export interface Pane {
    * the latest value. Additive on the wire — old clients ignore it.
    */
   usage?: PaneUsage;
+  /**
+   * Whether this chat reports to the orchestrator when a turn finishes,
+   * fails or needs the user. Always false for shell panes. Absent from a
+   * daemon that predates the orchestrator.
+   */
+  report_back?: boolean;
 }
 
 /**
@@ -238,6 +251,25 @@ export interface ProjectDetail {
  */
 export interface RenameRequest {
   display_name: string;
+}
+
+/**
+ * Body (and echoed response) for
+ * POST /projects/:id/panes/:pane_id/keep-awake. Claude panes only.
+ */
+export interface KeepAwakeRequest {
+  keep_awake: boolean;
+}
+
+/**
+ * Body of GET and PUT /settings/hibernation. PUT reads only `enabled`.
+ * `available` is false when the daemon runs with --hibernate-after=0, in
+ * which case it cannot be switched on.
+ */
+export interface HibernationSettings {
+  enabled: boolean;
+  available: boolean;
+  after_seconds: number;
 }
 
 export interface ProjectsListResponse {
@@ -463,4 +495,234 @@ export interface DictationProvidersResponse {
 export interface DictationStreamEvent {
   kind: "ready" | "partial" | "final" | "error" | "debug";
   text?: string;
+}
+
+/** Where a chat is in its life, as the orchestrator sees it. */
+export type ChatState = "running" | "asleep" | "closed";
+
+/**
+ * One Claude or Codex conversation on a daemon: a live or sleeping pane,
+ * or a closed Claude session. Shell panes are not chats.
+ *
+ * `id` is stable across daemon restarts for Claude chats
+ * (`<machine>|<project_id>|s:<session_id>`); Codex chats use
+ * `<machine>|<project_id>|p:<pane_id>`.
+ */
+export interface Chat {
+  id: string;
+  machine: string;
+  project_id: string;
+  project_name: string;
+  archived?: boolean;
+  name: string;
+  kind: PaneKind;
+  state: ChatState;
+  agent_state?: AgentState;
+  awake?: boolean;
+  /** RFC3339 */
+  last_active_at: string;
+  pane_id?: string;
+  session_id?: string;
+  report_back?: boolean;
+  /** The user opted this chat's pane out of idle hibernation. */
+  keep_awake?: boolean;
+}
+
+/** Body of GET /chats. */
+export interface ChatsListResponse {
+  chats: Chat[];
+}
+
+/** One user or assistant text message; tool calls and thinking are left out. */
+export interface ChatMessage {
+  role: "user" | "assistant";
+  text: string;
+  /** RFC3339 */
+  at?: string;
+}
+
+/** Body of GET /chats/read. */
+export interface ChatReadResponse {
+  chat: Chat;
+  messages: ChatMessage[];
+  /** Recent terminal output of a running pane, escape sequences removed. */
+  terminal?: string;
+}
+
+/** One chat matching a search. `snippet` is empty when only the name matched. */
+export interface ChatSearchHit {
+  chat: Chat;
+  snippet: string;
+  matched_name?: boolean;
+}
+
+/** Body of GET /chats/search. */
+export interface ChatSearchResponse {
+  hits: ChatSearchHit[];
+  truncated?: boolean;
+}
+
+/** A chat finished or failed a turn, or is waiting on the user. */
+export interface ChatReport {
+  seq: number;
+  chat_id: string;
+  project: string;
+  chat_name: string;
+  outcome: "finished" | "needs you" | "failed";
+  /** The chat's latest assistant text, cut short. */
+  last: string;
+  /** RFC3339 */
+  at: string;
+}
+
+/**
+ * Body of GET /chats/reports. `epoch` changes when the daemon restarts; a
+ * reader holding a different epoch must reset its cursor to 0.
+ */
+export interface ChatReportsResponse {
+  epoch: string;
+  reports: ChatReport[];
+}
+
+/** Body and echoed response of POST /panes/:pane_id/report-back. */
+export interface ReportBackRequest {
+  report_back: boolean;
+}
+
+/** Optional body of POST /orchestrator/open. */
+export interface OrchestratorOpenRequest {
+  cols?: number;
+  rows?: number;
+}
+
+/** The orchestrator pane; attach to it like any pane of `project_id`. */
+export interface OrchestratorOpenResponse {
+  project_id: string;
+  pane_id: string;
+}
+
+/** Daemon → satellite on /ws/orchestrator: the whole Orchestrate view state. */
+export interface OrchViewMessage {
+  type: "view";
+  /** The daemon's own machine id. */
+  machine: string;
+  /** The orchestrator pane; absent while none is running. */
+  pane_id?: string;
+  stoplight: Stoplight;
+  /** Chat ids the orchestrator put in the view. */
+  placed: string[];
+  /**
+   * Latest "show this chat" request. Act on it only when `seq` is higher
+   * than the last one seen on this connection; the first message of a
+   * connection sets that baseline.
+   */
+  show?: OrchShow;
+}
+
+export interface OrchShow {
+  chat_id: string;
+  seq: number;
+}
+
+/** Satellite → daemon: names the satellite's local daemon ("" if none). */
+export interface OrchHello {
+  type: "hello";
+  machine: string;
+}
+
+/** Daemon → satellite: run one operation against the local daemon. */
+export interface OrchBridgeRequest {
+  type: "bridge_request";
+  id: string;
+  op: string;
+  args?: unknown;
+}
+
+/** Satellite → daemon. */
+export interface OrchBridgeResponse {
+  type: "bridge_response";
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}
+
+/** Satellite → daemon: chat reports from the satellite's local daemon. */
+export interface OrchReports {
+  type: "reports";
+  reports: ChatReport[];
+}
+
+/** Body of POST /orchestrator/view/remove. */
+export interface OrchViewRemoveRequest {
+  chat_id: string;
+}
+
+/** Body of POST /chats/send; argument of bridge op "pane.input". */
+export interface ChatSendRequest {
+  chat_id: string;
+  text: string;
+}
+
+/** `queued`: the chat was mid-turn; the message reaches it at its next pause. */
+export interface ChatSendResponse {
+  queued: boolean;
+}
+
+/** Body of POST /chats/open; argument of bridge op "pane.create". */
+export interface ChatOpenRequest {
+  project_id: string;
+}
+
+/** Body of POST /chats/resume; argument of bridge op "pane.resume". */
+export interface ChatResumeRequest {
+  chat_id: string;
+}
+
+/**
+ * Bridge operations: what the home daemon may ask a satellite to run on
+ * its local daemon. The list is closed; a satellite refuses anything else.
+ */
+export const ORCH_BRIDGE_OPS = [
+  "chats.list",
+  "chats.search",
+  "chats.read",
+  "projects.list",
+  "pane.create",
+  "pane.resume",
+  "pane.close",
+  "pane.input",
+  "pane.report_back",
+  "project.unarchive",
+] as const;
+export type OrchBridgeOp = (typeof ORCH_BRIDGE_OPS)[number];
+
+export interface OrchChatsListArgs {
+  project_id?: string;
+  states?: ChatState[];
+  awake_only?: boolean;
+}
+
+export interface OrchChatsSearchArgs {
+  q: string;
+  limit: number;
+}
+
+export interface OrchChatsReadArgs {
+  chat_id: string;
+  messages: number;
+}
+
+export interface OrchPaneCloseArgs {
+  project_id: string;
+  pane_id: string;
+}
+
+export interface OrchPaneReportBackArgs {
+  pane_id: string;
+  report_back: boolean;
+}
+
+export interface OrchProjectArgs {
+  project_id: string;
 }

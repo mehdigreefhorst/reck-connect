@@ -1568,3 +1568,351 @@ describe("PaneLayout ended tabs", () => {
     expect(MockTerminalPane.instances).toHaveLength(2);
   });
 });
+
+describe("PaneLayout hibernated panes", () => {
+  let root: HTMLElement;
+
+  beforeEach(() => {
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    MockTerminalPane.instances.length = 0;
+  });
+
+  afterEach(() => {
+    root.remove();
+  });
+
+  function claudeLeaf(): LeafNode {
+    const leaf = makeLeaf("leafA", ["t1", "t2"]);
+    return { ...leaf, tabs: leaf.tabs.map((t) => ({ ...t, kind: "claude" as const })) };
+  }
+
+  it("marks a hibernated pane's tab with a class and a sleep icon; running tabs get neither", () => {
+    const callbacks = makeCallbacks(root, makeController());
+    callbacks.getPaneSleep = (paneId) =>
+      paneId === "pane-t1"
+        ? { hibernated: true, keepAwake: false }
+        : { hibernated: false, keepAwake: false };
+    const layout = new PaneLayout(callbacks);
+    layout.setTree(claudeLeaf());
+
+    const sleeping = root.querySelector<HTMLElement>('.tab[data-tab-id="t1"]')!;
+    const running = root.querySelector<HTMLElement>('.tab[data-tab-id="t2"]')!;
+    expect(sleeping.classList.contains("tab-hibernated")).toBe(true);
+    expect(sleeping.querySelector(".tab-sleep")).not.toBeNull();
+    expect(sleeping.querySelector(".tab-sleep svg")).not.toBeNull();
+    expect(running.classList.contains("tab-hibernated")).toBe(false);
+    expect(running.querySelector(".tab-sleep")).toBeNull();
+    layout.dispose();
+  });
+
+  it("drops the sleeping mark on refresh once the pane is awake again", () => {
+    const callbacks = makeCallbacks(root, makeController());
+    let hibernated = true;
+    callbacks.getPaneSleep = () => ({ hibernated, keepAwake: false });
+    const layout = new PaneLayout(callbacks);
+    layout.setTree(claudeLeaf());
+    expect(root.querySelector('.tab[data-tab-id="t1"]')!.classList.contains("tab-hibernated")).toBe(true);
+    hibernated = false;
+    layout.refresh();
+    expect(root.querySelector('.tab[data-tab-id="t1"]')!.classList.contains("tab-hibernated")).toBe(false);
+    layout.dispose();
+  });
+
+  it("mounts a keep-awake toggle on Claude panes that reflects and flips the flag", () => {
+    const callbacks = makeCallbacks(root, makeController());
+    let keepAwake = false;
+    callbacks.getPaneSleep = () => ({ hibernated: false, keepAwake });
+    const toggles: Array<[string, boolean]> = [];
+    callbacks.onKeepAwakeToggle = (paneId, next) => {
+      toggles.push([paneId, next]);
+      keepAwake = next;
+    };
+    const layout = new PaneLayout(callbacks);
+    layout.setTree(claudeLeaf());
+
+    const btn = root.querySelector<HTMLButtonElement>(".pane-controls-keep-awake")!;
+    expect(btn).not.toBeNull();
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    btn.click();
+    expect(toggles).toEqual([["pane-t1", true]]);
+    layout.refresh();
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    btn.click();
+    expect(toggles[1]).toEqual(["pane-t1", false]);
+    layout.dispose();
+  });
+
+  it("does not mount the keep-awake toggle on shell panes or when unwired", () => {
+    const wired = makeCallbacks(root, makeController());
+    wired.onKeepAwakeToggle = () => {};
+    const shellLayout = new PaneLayout(wired);
+    shellLayout.setTree(makeLeaf("leafA", ["t1"])); // makeLeaf builds shell tabs
+    expect(root.querySelector(".pane-controls-keep-awake")).toBeNull();
+    shellLayout.dispose();
+
+    const unwired = new PaneLayout(makeCallbacks(root, makeController()));
+    unwired.setTree(claudeLeaf());
+    expect(root.querySelector(".pane-controls-keep-awake")).toBeNull();
+    unwired.dispose();
+  });
+});
+
+describe("PaneLayout tab bar in the Orchestrate view", () => {
+  let root: HTMLElement;
+  beforeEach(() => {
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    MockTerminalPane.instances.length = 0;
+  });
+  afterEach(() => root.remove());
+
+  function orchLeaf(): LeafNode {
+    return {
+      kind: "leaf",
+      id: "l_orch",
+      activeTabId: "o_orchestrator",
+      tabs: [
+        { id: "o_orchestrator", paneId: "p_orch", kind: "claude", title: "Orchestrator", host: "station", pinned: true },
+        { id: "o_a", paneId: "p_a", kind: "claude", title: "video-page", host: "station", projectId: "cy", projectTag: "cy" },
+        { id: "o_b", paneId: "p_b", kind: "codex", title: "triage", host: "local", projectId: "ns", projectTag: "ns" },
+      ],
+    };
+  }
+  function mount(over: Partial<PaneLayoutCallbacks> = {}) {
+    const cb = { ...makeCallbacks(root, makeController()), tabBarMode: () => "orchestrate" as const, ...over };
+    const layout = new PaneLayout(cb);
+    layout.setTree(orchLeaf());
+    const tab = (id: string) => root.querySelector<HTMLElement>(`.tab[data-tab-id="${id}"]`)!;
+    return { layout, tab };
+  }
+
+  it("renders the pinned tab first, marked, with no close button and not draggable", () => {
+    const { layout, tab } = mount();
+    const first = root.querySelector<HTMLElement>(".tab-bar .tab")!;
+    expect(first.getAttribute("data-tab-id")).toBe("o_orchestrator");
+    expect(first.classList.contains("tab-pinned")).toBe(true);
+    expect(first.querySelector(".tab-close")).toBeNull();
+    expect(first.draggable).toBe(false);
+    expect(tab("o_a").classList.contains("tab-pinned")).toBe(false);
+    expect(tab("o_a").querySelector(".tab-close")).not.toBeNull();
+    layout.dispose();
+  });
+
+  it("does not reorder or move tabs by dragging: the order follows activity", () => {
+    const onReorderTab = vi.fn();
+    const onMoveTab = vi.fn();
+    const { layout, tab } = mount({ onReorderTab, onMoveTab });
+    expect(tab("o_a").draggable).toBe(false);
+    // Even a drag that started elsewhere cannot displace anything here.
+    (PaneLayout as unknown as { draggedTab: unknown }).draggedTab = { leafId: "l_orch", tabId: "o_b" };
+    tab("o_orchestrator").dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    tab("o_a").dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    root.querySelector(".tab-bar")!.dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+    (PaneLayout as unknown as { draggedTab: unknown }).draggedTab = null;
+    expect(onReorderTab).not.toHaveBeenCalled();
+    expect(onMoveTab).not.toHaveBeenCalled();
+    layout.dispose();
+  });
+
+  it("renders the project tag on chat tabs, marking a chat on the local daemon", () => {
+    const { layout, tab } = mount();
+    const a = tab("o_a").querySelector<HTMLElement>(".tab-project-tag")!;
+    const b = tab("o_b").querySelector<HTMLElement>(".tab-project-tag")!;
+    expect(a.textContent).toBe("cy");
+    expect(a.hasAttribute("data-host")).toBe(false);
+    expect(b.textContent).toBe("ns");
+    expect(b.getAttribute("data-host")).toBe("local");
+    expect(tab("o_orchestrator").querySelector(".tab-project-tag")).toBeNull();
+    layout.dispose();
+  });
+
+  it("hides the new-tab, split-down and close-pane buttons and turns split into the layout switch", () => {
+    const onSplitRight = vi.fn();
+    const { layout } = mount({ onSplitRight });
+    expect(root.querySelector(".tab-new")).toBeNull();
+    expect(root.querySelector('[data-act="split-down"]')).toBeNull();
+    expect(root.querySelector('[data-act="close-leaf"]')).toBeNull();
+    const sw = root.querySelector<HTMLButtonElement>('[data-act="split-right"]')!;
+    expect(sw.title).toMatch(/layout/i);
+    sw.click();
+    expect(onSplitRight).toHaveBeenCalledWith("l_orch");
+    layout.dispose();
+  });
+
+  it("marks a sleeping chat tab like any sleeping pane", () => {
+    const { layout, tab } = mount({
+      getPaneSleep: (paneId) => ({ hibernated: paneId === "p_a", keepAwake: false }),
+    });
+    expect(tab("o_a").classList.contains("tab-hibernated")).toBe(true);
+    expect(tab("o_b").classList.contains("tab-hibernated")).toBe(false);
+    layout.dispose();
+  });
+
+  it("offers New conversation on the pinned tab only", () => {
+    const onResetOrchestrator = vi.fn();
+    const { layout, tab } = mount({ onResetOrchestrator });
+    const btn = tab("o_orchestrator").querySelector<HTMLElement>(".tab-reset")!;
+    expect(btn.title).toBe("New conversation");
+    btn.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+    expect(onResetOrchestrator).toHaveBeenCalledTimes(1);
+    expect(tab("o_a").querySelector(".tab-reset")).toBeNull();
+    layout.dispose();
+    // Not offered when the host did not wire it.
+    const second = mount();
+    expect(second.tab("o_orchestrator").querySelector(".tab-reset")).toBeNull();
+    second.layout.dispose();
+  });
+
+  it("does not rename the pinned tab on a double click", () => {
+    const { layout, tab } = mount();
+    const title = tab("o_orchestrator").querySelector<HTMLElement>(".tab-title")!;
+    title.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    title.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    return Promise.resolve().then(() => {
+      expect(tab("o_orchestrator").querySelector(".tab-title")!.getAttribute("contenteditable")).not.toBe("true");
+      layout.dispose();
+    });
+  });
+
+  it("reports tab strip hover", () => {
+    const onTabStripHover = vi.fn();
+    const { layout } = mount({ onTabStripHover });
+    const bar = root.querySelector<HTMLElement>(".tab-bar")!;
+    bar.dispatchEvent(new Event("pointerenter"));
+    bar.dispatchEvent(new Event("pointerleave"));
+    expect(onTabStripHover.mock.calls).toEqual([[true], [false]]);
+    layout.dispose();
+  });
+
+  it("leaves project-mode tab bars unchanged", () => {
+    const layout = new PaneLayout(makeCallbacks(root, makeController()));
+    layout.setTree(makeLeaf("leafA", ["t1", "t2"]));
+    expect(root.querySelector(".tab-pinned")).toBeNull();
+    expect(root.querySelector(".tab-project-tag")).toBeNull();
+    expect(root.querySelector(".tab-reset")).toBeNull();
+    expect(root.querySelector(".tab-new")).not.toBeNull();
+    expect(root.querySelector('[data-act="split-down"]')).not.toBeNull();
+    expect(root.querySelector('[data-act="close-leaf"]')).not.toBeNull();
+    expect(root.querySelector<HTMLElement>(".tab")!.draggable).toBe(true);
+    expect(root.querySelector<HTMLElement>('[data-act="split-right"]')!.title).toBe("Split right (⌘D)");
+    layout.dispose();
+  });
+});
+
+describe("PaneLayout report-back toggle", () => {
+  let root: HTMLElement;
+  beforeEach(() => {
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    MockTerminalPane.instances.length = 0;
+  });
+  afterEach(() => root.remove());
+
+  function leaf(): LeafNode {
+    return {
+      kind: "leaf",
+      id: "l",
+      activeTabId: "c",
+      tabs: [
+        { id: "o", paneId: "p_o", kind: "claude", title: "Orchestrator", host: "station", pinned: true },
+        { id: "c", paneId: "p_c", kind: "claude", title: "c", host: "station" },
+        { id: "x", paneId: "p_x", kind: "codex", title: "x", host: "local" },
+        { id: "s", paneId: "p_s", kind: "shell", title: "s", host: "station" },
+      ],
+    };
+  }
+  const button = (layout: PaneLayout, paneId: string) =>
+    layout
+      .getTerminalRecordByPane(paneId)
+      ?.wrapper.querySelector<HTMLButtonElement>(".pane-controls-report-back") ?? null;
+
+  it("shows the toggle on Claude and Codex panes, reflecting the pane's flag", () => {
+    const cb = makeCallbacks(root, makeController());
+    cb.onReportBackToggle = () => {};
+    cb.getPaneSleep = (paneId) => ({ hibernated: false, keepAwake: false, reportBack: paneId === "p_c" });
+    const layout = new PaneLayout(cb);
+    layout.setTree(leaf());
+    expect(button(layout, "p_c")!.getAttribute("aria-pressed")).toBe("true");
+    expect(button(layout, "p_x")!.getAttribute("aria-pressed")).toBe("false");
+    layout.dispose();
+  });
+
+  it("is absent on shell panes and on the orchestrator pane", () => {
+    const cb = makeCallbacks(root, makeController());
+    cb.onReportBackToggle = () => {};
+    const layout = new PaneLayout(cb);
+    layout.setTree(leaf());
+    expect(button(layout, "p_s")).toBeNull();
+    expect(button(layout, "p_o")).toBeNull();
+    layout.dispose();
+  });
+
+  it("is absent when the host did not wire it", () => {
+    const layout = new PaneLayout(makeCallbacks(root, makeController()));
+    layout.setTree(leaf());
+    expect(root.querySelector(".pane-controls-report-back")).toBeNull();
+    layout.dispose();
+  });
+
+  it("a click asks for the opposite value; unknown counts as on", () => {
+    const cb = makeCallbacks(root, makeController());
+    const onReportBackToggle = vi.fn();
+    cb.onReportBackToggle = onReportBackToggle;
+    let flag: boolean | undefined;
+    cb.getPaneSleep = () => ({ hibernated: false, keepAwake: false, reportBack: flag });
+    const layout = new PaneLayout(cb);
+    layout.setTree(leaf());
+    expect(button(layout, "p_c")!.getAttribute("aria-pressed")).toBe("true");
+    button(layout, "p_c")!.click();
+    expect(onReportBackToggle).toHaveBeenLastCalledWith("p_c", false);
+    flag = false;
+    layout.refresh();
+    expect(button(layout, "p_c")!.getAttribute("aria-pressed")).toBe("false");
+    button(layout, "p_c")!.click();
+    expect(onReportBackToggle).toHaveBeenLastCalledWith("p_c", true);
+    layout.dispose();
+  });
+});
+
+describe("PaneLayout: a tab whose pane was replaced", () => {
+  let root: HTMLElement;
+  beforeEach(() => {
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    MockTerminalPane.instances.length = 0;
+  });
+  afterEach(() => root.remove());
+
+  it("re-attaches to the new pane when the tab id stays the same", () => {
+    const cb = makeCallbacks(root, makeController());
+    const urls: string[] = [];
+    cb.buildWsUrl = (paneId, host) => {
+      urls.push(`${host}/${paneId}`);
+      return `ws://x/${paneId}`;
+    };
+    const layout = new PaneLayout(cb);
+    const leaf = (paneId: string, host: HostRef = "station"): LeafNode => ({
+      kind: "leaf", id: "l", activeTabId: "o",
+      tabs: [{ id: "o", paneId, kind: "claude", title: "Orchestrator", host, pinned: true }],
+    });
+    layout.setTree(leaf("p_old"));
+    const first = MockTerminalPane.instances[0];
+    const disposed = vi.spyOn(first as unknown as { dispose(): void }, "dispose");
+    layout.setTree(leaf("p_new"));
+
+    expect(disposed).toHaveBeenCalledTimes(1);
+    expect(MockTerminalPane.instances).toHaveLength(2);
+    expect(layout.getTerminalRecordByPane("p_new")).not.toBeNull();
+    expect(layout.getTerminalRecordByPane("p_old")).toBeNull();
+    expect(root.querySelectorAll(".pane-terminal")).toHaveLength(1);
+
+    // The same pane id on the other host is a different pane too.
+    layout.setTree(leaf("p_new", "local"));
+    expect(MockTerminalPane.instances).toHaveLength(3);
+    // An unchanged tab is left alone.
+    layout.setTree({ ...leaf("p_new", "local"), tabs: [{ ...leaf("p_new", "local").tabs[0], title: "renamed" }] });
+    expect(MockTerminalPane.instances).toHaveLength(3);
+    layout.dispose();
+  });
+});

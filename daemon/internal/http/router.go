@@ -20,7 +20,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/dictation"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/httpx"
@@ -79,6 +81,13 @@ func ApplyTimeouts(srv *nethttp.Server) {
 // Server is the composed HTTP + WS surface.
 type Server struct {
 	Manager   *pty.Manager
+	// Machine names this daemon in chat ids: "station", or "local:<id>"
+	// for a satellite's local daemon. Empty means "station".
+	Machine string
+	// Reports is the log of chat reports for the orchestrator. Nil: none.
+	Reports *chats.ReportLog
+	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
+	Orchestrator *orchestrator.Controller
 	WS        *ws.Handler
 	StartedAt time.Time
 	Version   string
@@ -161,10 +170,29 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/projects/{id}/panes", s.handleCreatePane)
 	r.Delete("/projects/{id}/panes/{pane_id}", s.handleDeletePane)
 	r.Post("/projects/{id}/panes/{pane_id}/rename", s.handleRenamePane)
+	r.Post("/projects/{id}/panes/{pane_id}/keep-awake", s.handlePaneKeepAwake)
+	r.Post("/projects/{id}/panes/{pane_id}/wake", s.handlePaneWake)
+	r.Get("/settings/hibernation", s.handleHibernationSettings)
+	r.Put("/settings/hibernation", s.handleSetHibernationSettings)
 	r.Get("/projects/{id}/sessions", s.handleListSessions)
 	r.Get("/projects/{id}/sessions/{session_id}/transcript", s.handleTranscript)
 	r.Post("/projects/{id}/sessions/dismiss", s.handleDismissSessions)
 	r.Get("/restore-candidates", s.handleRestoreCandidates)
+	// Chats: every Claude/Codex conversation on this daemon, live,
+	// sleeping or closed. See chats.go.
+	r.Get("/chats", s.handleChats)
+	r.Get("/chats/read", s.handleChatRead)
+	r.Get("/chats/search", s.handleChatSearch)
+	r.Get("/chats/reports", s.handleChatReports)
+	r.Post("/chats/send", s.handleChatSend)
+	r.Post("/chats/open", s.handleChatOpen)
+	r.Post("/chats/resume", s.handleChatResume)
+	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
+	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
+	r.Post("/orchestrator/view/remove", s.handleOrchestratorViewRemove)
+	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
+	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
+	r.Post("/panes/{pane_id}/report-back", s.handlePaneReportBack)
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the
@@ -332,6 +360,14 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The orchestrator pane's tools endpoint has a credential of its
+		// own, for the same reason: that pane is never given the daemon
+		// bearer. The handler accepts the orchestrator token and nothing
+		// else (see orchestrator.NewMCPHandler).
+		if r.URL.Path == orchestratorMCPPath {
+			next.ServeHTTP(w, r)
+			return
+		}
 		h := r.Header.Get("Authorization")
 		// WS upgrades: browsers can't set Authorization on `new
 		// WebSocket(...)`. Instead the Satellite offers a
@@ -424,6 +460,7 @@ func (s *Server) handleHealth(w nethttp.ResponseWriter, r *nethttp.Request) {
 		Version:        s.Version,
 		UptimeSec:      int64(time.Since(s.StartedAt).Seconds()),
 		CodexAvailable: s.CodexAvailable,
+		Machine:        s.machineID(),
 	})
 }
 
@@ -852,6 +889,73 @@ func (s *Server) handleRenameProject(w nethttp.ResponseWriter, r *nethttp.Reques
 	writeJSON(w, proto.RenameRequest{DisplayName: req.DisplayName})
 }
 
+// handlePaneKeepAwake sets or clears a Claude pane's keep-awake flag,
+// which opts it out of idle hibernation. 404 for an unknown pane, 400
+// for a pane kind that never hibernates.
+func (s *Server) handlePaneKeepAwake(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projectID := chi.URLParam(r, "id")
+	paneID := chi.URLParam(r, "pane_id")
+	var req proto.KeepAwakeRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if err := s.Manager.SetPaneKeepAwake(projectID, paneID, req.KeepAwake); err != nil {
+		status := nethttp.StatusBadRequest
+		if errors.Is(err, pty.ErrPaneNotFound) {
+			status = nethttp.StatusNotFound
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, proto.KeepAwakeRequest{KeepAwake: req.KeepAwake})
+}
+
+// handlePaneWake starts a hibernated Claude pane's process without
+// sending it any input: the "continue this chat" action. It answers 204
+// at once; the wake itself runs in the background and a failure reaches
+// the pane's subscribers like any other failed wake. Waking a pane that
+// is already running does nothing.
+func (s *Server) handlePaneWake(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projectID := chi.URLParam(r, "id")
+	paneID := chi.URLParam(r, "pane_id")
+	pane, ok := s.Manager.PaneByID(paneID)
+	if !ok || pane.ProjectID != projectID {
+		nethttp.Error(w, "pane not found", nethttp.StatusNotFound)
+		return
+	}
+	go func() {
+		if err := s.Manager.WakePane(paneID); err != nil {
+			slog.Warn("wake pane failed", "pane", paneID, "project", projectID, "err", err)
+		}
+	}()
+	w.WriteHeader(nethttp.StatusNoContent)
+}
+
+// handleHibernationSettings reports whether idle Claude panes are
+// hibernated on this station.
+func (s *Server) handleHibernationSettings(w nethttp.ResponseWriter, _ *nethttp.Request) {
+	writeJSON(w, s.Manager.HibernationSettings())
+}
+
+// handleSetHibernationSettings switches hibernation on or off. Only
+// `enabled` is read. 409 when the daemon runs with --hibernate-after=0.
+func (s *Server) handleSetHibernationSettings(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.HibernationSettings
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	got, err := s.Manager.SetHibernationEnabled(req.Enabled)
+	if err != nil {
+		status := nethttp.StatusInternalServerError
+		if errors.Is(err, pty.ErrHibernationUnavailable) {
+			status = nethttp.StatusConflict
+		}
+		nethttp.Error(w, err.Error(), status)
+		return
+	}
+	writeJSON(w, got)
+}
+
 // handleRenamePane sets (or clears) the user-given display_name override
 // for a single pane. Only claude panes (those with a session_id) are
 // renameable — shell panes have no persistent identity to key against,
@@ -1106,9 +1210,14 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 	}
 	var envelope struct {
 		ProjectID string `json:"project_id"`
-		// SessionID is codex's thread UUID, present on its SessionStart
-		// payload. Ignored for every other agent and event.
+		// SessionID is the agent's own session id: codex's thread UUID on
+		// its SessionStart payload, and Claude Code's session id on every
+		// hook payload.
 		SessionID string `json:"session_id"`
+		// Source and Cwd come from Claude Code's SessionStart payload.
+		// Source is startup | resume | clear | compact.
+		Source string `json:"source"`
+		Cwd    string `json:"cwd"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		// json.Valid passed above so a structural decode failure
@@ -1138,12 +1247,24 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 		Data:      data,
 	}
 	pane.RecordEvent(ev)
+	s.Manager.NotifyPaneEvent(pane, ev)
 	// Capture codex's thread UUID the first time it announces itself. This
 	// is the only place it appears, and it's what a later `codex resume`
 	// needs, so it has to be persisted against the pane's session-index row
 	// now rather than reconstructed later.
 	if agent == "codex" && kind == events.KindSessionStart && envelope.SessionID != "" {
 		s.Manager.RecordCodexThread(pane.ID, envelope.SessionID)
+	}
+	// Follow an in-pane session switch (issue #196): `/resume` or `/clear`
+	// moves the Claude process to another session id. "startup" is left
+	// out on purpose — the pane's own startup reports the id it was
+	// launched with, and a nested `claude` run from the pane's shell
+	// inherits the hook env and must not rebind the pane to its session.
+	if agent == "claude-code" && kind == events.KindSessionStart && envelope.SessionID != "" {
+		switch envelope.Source {
+		case "resume", "clear", "compact":
+			s.Manager.RecordClaudeSession(pane.ID, envelope.SessionID, envelope.Cwd)
+		}
 	}
 	slog.Info("agent-event",
 		"pane", pane.ID,
@@ -1295,7 +1416,7 @@ func (s *Server) handlePaneInput(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if req.Submit {
 		payload += "\r"
 	}
-	if err := pane.Write([]byte(payload)); err != nil {
+	if err := s.Manager.DeliverInput(pane, []byte(payload)); err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
 	}

@@ -38,8 +38,9 @@ func newManagerWithStore(t *testing.T) (*Manager, *sessions.Store, string) {
 	return mgr, store, dir
 }
 
-// writeFakeTranscript creates an empty JSONL file at the path
-// sessions.List uses to filter-out gone Claude transcripts.
+// writeFakeTranscript creates a one-message JSONL transcript at the path
+// sessions.List uses to filter-out gone Claude transcripts. It holds a user
+// record so restore-orphans treats it as resumable (see issue #192).
 func writeFakeTranscript(t *testing.T, projectCwd, sessionID string) {
 	t.Helper()
 	home, _ := os.UserHomeDir()
@@ -47,7 +48,7 @@ func writeFakeTranscript(t *testing.T, projectCwd, sessionID string) {
 	if err := os.MkdirAll(transcriptDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(transcriptDir, sessionID+".jsonl"), []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(transcriptDir, sessionID+".jsonl"), []byte(`{"type":"user"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -325,7 +326,7 @@ func TestRestoreProjectOrphans_gitUnconfirmedKeptReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid := sessions.NewUUID()
-	if err := os.WriteFile(filepath.Join(gone, sid+".jsonl"), []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(gone, sid+".jsonl"), []byte(`{"type":"user"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()

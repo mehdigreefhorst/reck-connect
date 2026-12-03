@@ -497,6 +497,13 @@ contextBridge.exposeInMainWorld("reckAPI", {
         { ok: true } | { ok: false; error: string; code?: string }
       >,
     cancel: () => ipcRenderer.invoke("git:cancel"),
+    // Read-only look at a folder already sitting at the slug's station path,
+    // so the Add-Project flow can offer to import it instead of refusing.
+    inspectExisting: (slug: string) =>
+      ipcRenderer.invoke("git:inspect-existing", slug) as Promise<
+        | { ok: true; kind: "repo" | "plain" | "not-a-directory"; origin: string | null }
+        | { ok: false; error: string }
+      >,
     // Returns an unsubscribe. The progress overlay is created once per
     // Add-Project flow, so a bare `ipcRenderer.on` would leave a live listener
     // — holding a detached overlay — behind on every run.
@@ -535,6 +542,12 @@ contextBridge.exposeInMainWorld("reckAPI", {
       ipcRenderer.invoke("pane:reattach", { paneId }) as Promise<
         { ok: true } | { ok: false; reason: string }
       >,
+    /**
+     * Bring the app to the front. With the id of a pane that lives in
+     * its own popout, that window is raised instead of the main one.
+     */
+    raise: (paneId?: string) =>
+      ipcRenderer.invoke("window:raise", { paneId }) as Promise<{ ok: boolean }>,
     /**
      * Subscribe to popout-closed notifications. Returns an unsubscribe
      * thunk so callers can tear the listener down on dispose without

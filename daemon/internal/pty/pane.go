@@ -67,8 +67,14 @@ type Pane struct {
 	// --name. Empty for shell panes. Wired into the session index so a
 	// daemon restart / pane close doesn't sever the user from the
 	// conversation on disk.
+	//
+	// These start as the launch values and follow in-pane session switches
+	// (`/resume`, `/clear`; see session_switch.go). After the pane is
+	// published, read them through CurrentSession and write them through
+	// setSession — both guarded by sessMu.
 	SessionID   string
 	SessionName string
+	sessMu      sync.RWMutex
 	// Shell-only: the stable slot id this pane belongs to (an earlier release
 	// Scope B). Generated once on fresh create, preserved across respawn
 	// under the same SlotID via RestoreSlotID. Empty for Claude panes.
@@ -111,6 +117,9 @@ type Pane struct {
 	// agent-hook-driven state (for PaneKindClaude and future hooked agents).
 	// Updated via RecordEvent when a lifecycle hook forwards an event.
 	agentState proto.AgentState
+	// agentReady: the current process has reported session_start. See
+	// ReadyForInput.
+	agentReady bool
 	eventLog   *events.Log
 
 	// onExit callbacks fire exactly once when the child exits. Wired by
@@ -164,6 +173,26 @@ type Pane struct {
 	// can coordinate with the helper. Nil for direct-spawn panes (tests
 	// and the legacy path).
 	launcherHandle *launcher.PaneHandle
+
+	// Hibernation (see hibernate.go). hibernating is set by Hibernate
+	// while the child is being stopped, so finalizeExit parks the pane
+	// in PaneStateHibernated instead of tearing it down. readDone is
+	// closed when the current child's readLoop returns. lastInputAt and
+	// startedAt feed the idle policy; launchEnv is the extraEnv the pane
+	// was last started with, reused when it is woken.
+	hibernating bool
+	readDone    chan struct{}
+	lastInputAt time.Time
+	// unsubmitted: text typed since the last submit; see UnsubmittedInputAt.
+	unsubmitted   bool
+	inPaste       bool
+	unsubmittedAt time.Time
+	startedAt   time.Time
+	launchEnv   []string
+
+	// wake holds input queued while a hibernated pane is being woken.
+	// Owned by the Manager (manager_hibernate.go), guarded by mu.
+	wake wakeState
 }
 
 // Subscriber is a single WS connection listening to this pane.
@@ -252,6 +281,23 @@ var envAllowlist = map[string]bool{
 //     in this prefix set and never will be.
 var envAllowlistPrefixes = []string{"LC_", "CLAUDE_CODE_"}
 
+// envDenylist names variables that match an allowlisted prefix but are
+// auth material and must never reach a pane.
+//
+// CLAUDE_CODE_OAUTH_TOKEN is the one-year token `claude setup-token`
+// mints. It sits under the CLAUDE_CODE_ prefix, so without this entry a
+// station operator who exports it (shell profile, `launchctl setenv`,
+// the plist) silently hands every pane a credential that outranks the
+// stored claude.ai login. Claude Code then runs the pane in "bare"
+// credential mode: it never reads or refreshes the keychain login, so
+// that login expires unnoticed, and Remote Control — which needs the
+// stored login, not the token — fails with "login expired, run /login".
+// Observed on a macOS station 2026-09-12/13: every pane answered prompts
+// fine while /remote-control kept demanding a fresh login.
+var envDenylist = map[string]bool{
+	"CLAUDE_CODE_OAUTH_TOKEN": true,
+}
+
 // paneBaseEnv returns the daemon's env filtered through envAllowlist.
 // Used by Spawn to construct the child environment from a known-safe
 // subset rather than inheriting the daemon's own secrets.
@@ -269,6 +315,9 @@ func paneBaseEnv() []string {
 			continue
 		}
 		k := kv[:eq]
+		if envDenylist[k] {
+			continue
+		}
 		if envAllowlist[k] {
 			out = append(out, kv)
 			continue
@@ -350,6 +399,10 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 	if alreadyStarted {
 		return errors.New("pane already started")
 	}
+	// A new process has to report its own session_start.
+	p.mu.Lock()
+	p.agentReady = false
+	p.mu.Unlock()
 
 	env := paneBaseEnv()
 	env = append(env,
@@ -423,9 +476,13 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 	p.Cmd = cmd
 	p.Tty = ttyF
 	p.launcherHandle = launcherHandle
+	p.startedAt = time.Now()
+	p.launchEnv = append([]string(nil), extraEnv...)
+	readDone := make(chan struct{})
+	p.readDone = readDone
 	p.mu.Unlock()
 
-	go p.readLoop()
+	go p.readLoop(ttyF, readDone)
 	go p.waitLoop()
 	return nil
 }
@@ -452,10 +509,11 @@ func (p *Pane) IsStarted() bool {
 	return p.Cmd != nil
 }
 
-func (p *Pane) readLoop() {
+func (p *Pane) readLoop(tty *os.File, done chan struct{}) {
+	defer close(done)
 	buf := make([]byte, 4096)
 	for {
-		n, err := p.Tty.Read(buf)
+		n, err := tty.Read(buf)
 		if n > 0 {
 			chunk := make([]byte, n)
 			copy(chunk, buf[:n])
@@ -480,7 +538,13 @@ func (p *Pane) readLoop() {
 			}
 		}
 		if err != nil {
-			if err != io.EOF {
+			// Hibernate closes the PTY under this read on purpose; the
+			// resulting "file already closed" / EIO is not an error to
+			// show the user above the sleeping line.
+			p.mu.Lock()
+			stopping := p.hibernating
+			p.mu.Unlock()
+			if err != io.EOF && !stopping {
 				p.notifyErr(err.Error())
 			}
 			return
@@ -519,6 +583,11 @@ func (p *Pane) waitLoop() {
 // sidecar-spawn path retired in phase 2.
 func (p *Pane) finalizeExit(code int) {
 	p.mu.Lock()
+	if p.hibernating {
+		p.mu.Unlock()
+		p.finalizeHibernate()
+		return
+	}
 	p.state = proto.PaneStateExited
 	p.exitCode = &code
 	subs := make([]*Subscriber, 0, len(p.subs))
@@ -742,7 +811,15 @@ func (p *Pane) UploadsCtx() context.Context {
 func (p *Pane) Write(data []byte) error {
 	p.mu.Lock()
 	tty := p.Tty
+	hibernated := p.state == proto.PaneStateHibernated
+	if !hibernated && tty != nil {
+		p.lastInputAt = time.Now()
+		p.noteInputLocked(data, p.lastInputAt)
+	}
 	p.mu.Unlock()
+	if hibernated {
+		return ErrPaneHibernated
+	}
 	if tty == nil {
 		return ErrPaneNotStarted
 	}
@@ -762,6 +839,12 @@ func (p *Pane) Write(data []byte) error {
 func (p *Pane) Resize(cols, rows int) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.state == proto.PaneStateHibernated {
+		// No child to signal: remember the size so Restart spawns at it.
+		p.cols = cols
+		p.rows = rows
+		return nil
+	}
 	if p.Tty == nil {
 		// Registered but not started yet. As with Write, the satellite
 		// has no pane ID to resize until CreatePane returns, so this
@@ -803,6 +886,16 @@ func (p *Pane) Resize(cols, rows int) error {
 // All panes are now direct-spawn so this only handles the process-group
 // kill path. If a future spawn variant lands, gate it explicitly.
 func (p *Pane) Kill() {
+	p.mu.Lock()
+	// A kill always wins over a hibernation in flight: the pane must end
+	// up exited, with subscribers told, not parked.
+	p.hibernating = false
+	dormant := p.state == proto.PaneStateHibernated
+	p.mu.Unlock()
+	if dormant {
+		p.finishDormant(0, "")
+		return
+	}
 	if p.Cmd != nil && p.Cmd.Process != nil {
 		pid := p.Cmd.Process.Pid
 		// Resolve pgid SYNCHRONOUSLY here, before launching killGroupAsync
@@ -961,6 +1054,7 @@ func (p *Pane) Unsubscribe(id int) {
 
 // Info returns a snapshot for HTTP responses.
 func (p *Pane) Info() proto.Pane {
+	sessID, sessName := p.CurrentSession()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := proto.Pane{
@@ -968,8 +1062,8 @@ func (p *Pane) Info() proto.Pane {
 		Kind:        p.Kind,
 		State:       p.state,
 		Stoplight:   p.effectiveStoplightLocked(),
-		SessionID:   p.SessionID,
-		SessionName: p.SessionName,
+		SessionID:   sessID,
+		SessionName: sessName,
 		SlotID:      p.SlotID,
 		Capabilities: proto.PaneCapabilities{
 			// phase 2: clipboard-image gated on (a) the pane being
@@ -1177,6 +1271,13 @@ func (p *Pane) RecordEvent(e events.Event) {
 	if p.eventLog != nil {
 		p.eventLog.Append(e)
 	}
+	if e.Kind == events.KindSessionStart {
+		p.mu.Lock()
+		p.agentReady = true
+		p.mu.Unlock()
+		// A pane being woken holds queued input until the agent is up.
+		p.signalWakeReady()
+	}
 	var next proto.AgentState
 	switch e.Kind {
 	case events.KindUserPrompt, events.KindPreTool, events.KindPostTool,
@@ -1275,4 +1376,18 @@ func (r *replayBuffer) tail(n int) []byte {
 	out := make([]byte, n)
 	copy(out, r.buf[len(r.buf)-n:])
 	return out
+}
+
+// ReadyForInput reports whether text typed into the pane now would reach
+// the agent's prompt: the pane is asleep (input wakes it and is held until
+// the agent is up), or its agent has reported session_start since the
+// process started and is not waiting on a question or permission prompt.
+// It keeps automated input out of start-up screens and dialogs.
+func (p *Pane) ReadyForInput() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state == proto.PaneStateHibernated {
+		return true
+	}
+	return p.state == proto.PaneStateRunning && p.agentReady && p.agentState != proto.AgentStateAttention
 }

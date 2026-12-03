@@ -5,8 +5,26 @@ import type { PasteUploadResult } from "@client-core/terminal/terminal-pane";
 import type { PaneWSCloseInfo } from "@client-core/api/ws";
 import type { PaneUsage, Stoplight } from "@proto/proto";
 import type { HostRef } from "../host";
-import { iconClose, iconSplitDown, iconSplitRight, iconDetach, iconHistory, iconMic } from "./icons";
-import { ensureHistoryButton } from "./paneControls";
+import {
+  iconClose,
+  iconSplitDown,
+  iconSplitRight,
+  iconDetach,
+  iconHistory,
+  iconMic,
+  iconSleep,
+  iconNewConversation,
+  iconReportBack,
+  iconKeepAwake,
+} from "./icons";
+import {
+  ensureHistoryButton,
+  ensureKeepAwakeButton,
+  setKeepAwakeButtonActive,
+  ensureReportBackButton,
+  setReportBackButtonActive,
+} from "./paneControls";
+import type { PaneSleepInfo } from "../layout/pane-sleep";
 import { ensureDictationFab } from "../transcription/micOverlay";
 import { installVoiceErrorHint } from "../transcription/voiceErrorHint";
 import { computeReorder } from "./reorder";
@@ -188,6 +206,36 @@ export interface PaneLayoutCallbacks {
    * when the dictation feature isn't wired.
    */
   onDictationToggle?: (paneId: string, leafId: string) => void;
+  /**
+   * Hibernation state for a pane: whether the daemon has put it to sleep
+   * (tab gets a sleep icon and a dimmer name) and whether the user marked
+   * it keep-awake. Undefined when unknown. Optional — omitted by tests and
+   * consumers that don't surface hibernation.
+   */
+  getPaneSleep?: (paneId: string) => PaneSleepInfo | undefined;
+  /**
+   * "orchestrate" while the Orchestrate view is shown: its tab strip
+   * mixes chats of several projects in activity order, so tabs carry a
+   * project tag, cannot be dragged, and the strip has no new-tab button.
+   * Default "project".
+   */
+  tabBarMode?: () => "project" | "orchestrate";
+  /** The pointer entered (true) or left (false) a tab strip. */
+  onTabStripHover?: (hovering: boolean) => void;
+  /** "New conversation" on the pinned orchestrator tab. */
+  onResetOrchestrator?: () => void;
+  /**
+   * The user flipped a Claude pane's keep-awake toggle. When present, the
+   * toggle is mounted in the pane's control stack. `next` is the value
+   * the user wants.
+   */
+  onKeepAwakeToggle?: (paneId: string, next: boolean) => void;
+  /**
+   * The user flipped a chat's "report to orchestrator" toggle. When
+   * present, the toggle is mounted on Claude and Codex panes, except the
+   * orchestrator's own. `next` is the value the user wants.
+   */
+  onReportBackToggle?: (paneId: string, next: boolean) => void;
 }
 
 /**
@@ -613,9 +661,11 @@ export class PaneLayout {
       // button. These are attached once per leaf; per-tab drops call
       // stopPropagation() so they don't fire both. The bar still falls
       // back to appending at the end of its leaf.
+      tabBar.addEventListener("pointerenter", () => this.cb.onTabStripHover?.(true));
+      tabBar.addEventListener("pointerleave", () => this.cb.onTabStripHover?.(false));
       tabBar.addEventListener("dragover", (e) => {
         const dragged = PaneLayout.draggedTab;
-        if (!dragged) return;
+        if (!dragged || this.orchestrateMode()) return;
         // Ignore if the current leaf has no tabs (shouldn't happen —
         // empty leaves are collapsed), or if same-leaf and the only tab
         // in the leaf is the dragged one.
@@ -627,7 +677,7 @@ export class PaneLayout {
       });
       tabBar.addEventListener("drop", (e) => {
         const dragged = PaneLayout.draggedTab;
-        if (!dragged) return;
+        if (!dragged || this.orchestrateMode()) return;
         e.preventDefault();
         const currentLeaf = findLeaf(this.tree, leaf.id);
         if (!currentLeaf) return;
@@ -666,9 +716,14 @@ export class PaneLayout {
       // placeholder (and which placeholder) may have flipped: a popout
       // closed, or an ended tab was resumed. Drop the stale record so
       // the create loop below rebuilds it in the right kind.
+      // The same goes for a tab that now names another pane: the
+      // orchestrator's tab keeps its id across "New conversation", and a
+      // terminal is bound to one pane on one host for its whole life.
       const want = this.placeholderReasonFor(liveTab);
       const have = record.kind === "placeholder" ? record.reason : null;
-      if (want !== have) {
+      const repointed =
+        record.tab.paneId !== liveTab.paneId || record.tab.host !== liveTab.host;
+      if (want !== have || repointed) {
         if (record.kind === "terminal") record.term.dispose();
         record.wrapper.remove();
         view.terminals.delete(tabId);
@@ -792,6 +847,31 @@ export class PaneLayout {
             this.cb.onHistoryPane?.(t.paneId, leaf.id);
           },
         });
+      }
+      // Keep-awake toggle — Claude panes only, same control stack. Its
+      // pressed state follows getPaneSleep and is synced on every tab-bar
+      // render (see renderTabBar).
+      if (this.cb.onKeepAwakeToggle && t.kind === "claude") {
+        ensureKeepAwakeButton(wrapper, {
+          icon: iconKeepAwake,
+          onToggle: () => {
+            const current = this.cb.getPaneSleep?.(t.paneId)?.keepAwake ?? false;
+            this.cb.onKeepAwakeToggle?.(t.paneId, !current);
+          },
+        });
+        setKeepAwakeButtonActive(wrapper, this.cb.getPaneSleep?.(t.paneId)?.keepAwake ?? false);
+      }
+      // Report-back toggle — every Claude and Codex chat except the
+      // orchestrator itself. Unknown counts as on, the daemon's default.
+      if (this.cb.onReportBackToggle && t.kind !== "shell" && !t.pinned) {
+        ensureReportBackButton(wrapper, {
+          icon: iconReportBack,
+          onToggle: () => {
+            const current = this.cb.getPaneSleep?.(t.paneId)?.reportBack ?? true;
+            this.cb.onReportBackToggle?.(t.paneId, !current);
+          },
+        });
+        setReportBackButtonActive(wrapper, this.cb.getPaneSleep?.(t.paneId)?.reportBack ?? true);
       }
       // Voice-dictation mic (issue #67) — Claude panes only: the floating
       // draggable button anchored to the pane's bottom-left (the chosen
@@ -947,13 +1027,43 @@ export class PaneLayout {
     return null;
   }
 
+  private orchestrateMode(): boolean {
+    return this.cb.tabBarMode?.() === "orchestrate";
+  }
+
   private renderTabBar(leaf: LeafNode, view: LeafView) {
     view.tabBarEl.innerHTML = "";
+    const orch = this.orchestrateMode();
     for (const t of leaf.tabs) {
+      // In the Orchestrate view the order follows activity and the pinned
+      // orchestrator tab never moves, so nothing there is dragged.
+      const fixed = orch || !!t.pinned;
       const tabEl = document.createElement("div");
       tabEl.className =
-        "tab" + (t.id === leaf.activeTabId ? " active" : "") + (t.ended ? " tab-ended" : "");
+        "tab" +
+        (t.id === leaf.activeTabId ? " active" : "") +
+        (t.ended ? " tab-ended" : "") +
+        (t.pinned ? " tab-pinned" : "");
       tabEl.setAttribute("data-tab-id", t.id);
+      // Hibernated pane: the daemon stopped its process to save memory.
+      // The tab stays, with a sleep icon and a dimmer name, so sleeping
+      // panes are easy to tell from running ones. An ended tab's paneId
+      // is stale, so it never shows as sleeping.
+      const sleep = t.ended ? undefined : this.cb.getPaneSleep?.(t.paneId);
+      let sleepEl: HTMLElement | null = null;
+      if (sleep?.hibernated) {
+        tabEl.classList.add("tab-hibernated");
+        sleepEl = document.createElement("span");
+        sleepEl.className = "tab-sleep";
+        sleepEl.innerHTML = iconSleep;
+        sleepEl.title = "Sleeping to save memory — type in the pane to resume";
+      }
+      // Keep the pane's keep-awake toggle in step with the latest state.
+      const entry = view.terminals.get(t.id);
+      if (entry?.kind === "terminal") {
+        setKeepAwakeButtonActive(entry.wrapper, sleep?.keepAwake ?? false);
+        setReportBackButtonActive(entry.wrapper, sleep?.reportBack ?? true);
+      }
       const dotEl = document.createElement("span");
       const sl = this.cb.getStoplight(t.paneId);
       dotEl.className = `tab-dot ${sl}`;
@@ -972,6 +1082,29 @@ export class PaneLayout {
       titleEl.className = "tab-title";
       titleEl.textContent = t.title;
       if (t.tooltip) titleEl.title = t.tooltip;
+      // Which project a chat belongs to, where the strip mixes projects.
+      let tagEl: HTMLElement | null = null;
+      if (t.projectTag) {
+        tagEl = document.createElement("span");
+        tagEl.className = "tab-project-tag";
+        tagEl.textContent = t.projectTag;
+        if (t.host === "local") tagEl.setAttribute("data-host", "local");
+      }
+      // The pinned tab cannot be closed; it offers a fresh conversation
+      // instead, when the host wired one.
+      let resetEl: HTMLElement | null = null;
+      if (t.pinned && this.cb.onResetOrchestrator) {
+        resetEl = document.createElement("span");
+        resetEl.className = "tab-reset";
+        resetEl.title = "New conversation";
+        resetEl.innerHTML = iconNewConversation;
+        resetEl.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (this.cb.isRestoring?.()) return;
+          this.cb.onResetOrchestrator?.();
+        });
+      }
       const closeEl = document.createElement("span");
       closeEl.className = "tab-close";
       closeEl.title = "Close tab";
@@ -990,17 +1123,24 @@ export class PaneLayout {
         this.cb.onCloseTab(leaf.id, t.id);
       });
       tabEl.appendChild(dotEl);
+      if (sleepEl) tabEl.appendChild(sleepEl);
       if (hostBadgeEl) tabEl.appendChild(hostBadgeEl);
       tabEl.appendChild(titleEl);
+      if (tagEl) tabEl.appendChild(tagEl);
+      if (resetEl) tabEl.appendChild(resetEl);
       // (Per-tab usage badge removed — it cluttered every tab and repeated
       // the account-level 5h quota on each one. Usage data still collects
       // in the background; a proper usage view is a separate later pass.)
-      tabEl.appendChild(closeEl);
+      if (!t.pinned) tabEl.appendChild(closeEl);
 
       tabEl.addEventListener("mousedown", (e) => e.stopPropagation());
 
-      tabEl.draggable = true;
+      tabEl.draggable = !fixed;
       tabEl.addEventListener("dragstart", (e) => {
+        if (fixed) {
+          e.preventDefault();
+          return;
+        }
         // An earlier release: refuse to begin a drag during selectProject's retry
         // window. Without this the visual move/reorder lands and is
         // then silently reverted by the post-retry reconcile. Killing
@@ -1020,7 +1160,7 @@ export class PaneLayout {
       });
       tabEl.addEventListener("dragover", (e) => {
         const dragged = PaneLayout.draggedTab;
-        if (!dragged) return;
+        if (!dragged || fixed) return;
         // Dropping a tab onto itself is a no-op; skip the indicator.
         if (dragged.leafId === leaf.id && dragged.tabId === t.id) return;
         // an earlier release: detached tabs are not drop targets. Bail before
@@ -1043,7 +1183,7 @@ export class PaneLayout {
         e.stopPropagation();
         const dragged = PaneLayout.draggedTab;
         tabEl.classList.remove("drop-before", "drop-after");
-        if (!dragged) return;
+        if (!dragged || fixed) return;
         if (dragged.leafId === leaf.id && dragged.tabId === t.id) return;
         // an earlier release: refuse drops onto detached tabs (same as the
         // dragover gate above) AND drops where the dragged tab itself
@@ -1092,6 +1232,7 @@ export class PaneLayout {
 
       // Detect double-click on the title via timing on tabId (resilient to DOM re-render).
       titleEl.addEventListener("mousedown", (e) => {
+        if (t.pinned) return; // the orchestrator tab keeps its name
         const now = Date.now();
         if (PaneLayout.lastTitleDownTabId === t.id && now - PaneLayout.lastTitleDownTs < 320) {
           // Treat as rename gesture.
@@ -1121,7 +1262,7 @@ export class PaneLayout {
           e.stopPropagation();
           return;
         }
-        if (target === closeEl) {
+        if (target === closeEl || (resetEl && resetEl.contains(target))) {
           // Close already fired on pointerdown (above), which survives the
           // stoplight-driven tab re-render that a trailing `click` doesn't.
           // Swallow this click so it neither double-closes nor falls through
@@ -1134,13 +1275,16 @@ export class PaneLayout {
       });
       view.tabBarEl.appendChild(tabEl);
     }
-    const plus = document.createElement("button");
-    plus.className = "tab-new";
-    plus.title = "New tab (⌘T)";
-    plus.textContent = "+";
-    plus.addEventListener("mousedown", (e) => e.stopPropagation());
-    plus.addEventListener("click", () => this.cb.onNewTab(leaf.id));
-    view.tabBarEl.appendChild(plus);
+    // The Orchestrate view's chats are opened by the orchestrator, not here.
+    if (!orch) {
+      const plus = document.createElement("button");
+      plus.className = "tab-new";
+      plus.title = "New tab (⌘T)";
+      plus.textContent = "+";
+      plus.addEventListener("mousedown", (e) => e.stopPropagation());
+      plus.addEventListener("click", () => this.cb.onNewTab(leaf.id));
+      view.tabBarEl.appendChild(plus);
+    }
 
     // Right-side pane-box actions. an earlier release: the Detach button is
     // rendered only when the host wired `onDetachPane` (Satellite does;
@@ -1167,7 +1311,15 @@ export class PaneLayout {
     }
     // "History" (#51) now lives in the pane's top-right control stack (created
     // per Claude pane above), not the tab bar — see ensureHistoryButton.
-    actions.innerHTML = `
+    // In the Orchestrate view the split button switches between its two
+    // layouts (orchestrator beside the chats, or one strip); the view has
+    // no free-form splits and its pane-boxes are not closed.
+    actions.innerHTML = orch
+      ? `
+      ${detachButtonHtml}
+      <button class="icon-btn" data-act="split-right" title="Switch layout: side by side or one strip (⌘D)">${iconSplitRight}</button>
+    `
+      : `
       ${detachButtonHtml}
       <button class="icon-btn" data-act="split-right" title="Split right (⌘D)">${iconSplitRight}</button>
       <button class="icon-btn" data-act="split-down" title="Split down (⌘⇧D)">${iconSplitDown}</button>
