@@ -168,3 +168,40 @@ test("a slow orchestrator start still opens the view, not the first project", as
   await expect(page.locator(".tab-pinned")).toBeVisible({ timeout: 10_000 });
   await expect(page.locator(".rail-orchestrate")).toHaveAttribute("aria-pressed", "true");
 });
+
+test("switching orchestrators shows each one's own chats", async ({ page }) => {
+  const RESEARCH = "o-0000000b";
+  // Asleep chats appear only in the view of the orchestrator that placed them.
+  const mine = chat("station", "alpha", "first-only", { state: "asleep", awake: false });
+  const theirs = chat("station", "alpha", "research-only", { state: "asleep", awake: false });
+  await daemons({
+    station: {
+      chats: [A1, mine, theirs],
+      extraOrchestrators: [{ id: RESEARCH, name: "Research", placed: [theirs.id] }],
+    },
+  });
+  await boot(page);
+  station.pushView({ placed: [mine.id] });
+  await page.locator(".rail-orchestrate").click();
+
+  const pinned = page.locator(".tab-pinned");
+  await expect(pinned).toHaveCount(2);
+  await expect(pinned.nth(0)).toContainText("Orchestrator");
+  await expect(pinned.nth(1)).toContainText("Research");
+  await expect(tab(page, mine.id)).toBeVisible();
+  await expect(tab(page, theirs.id)).toHaveCount(0);
+
+  await pinned.nth(1).click();
+  await expect(pinned.nth(1)).toHaveClass(/active/);
+  await expect(tab(page, theirs.id)).toBeVisible();
+  await expect(tab(page, mine.id)).toHaveCount(0);
+  // Chats nobody placed (awake ones) are in both views.
+  await expect(tab(page, A1.id)).toBeVisible();
+  expect(station.requests.filter((r) => r.path === "/orchestrator/open").map((r) => (r.body as { orchestrator?: string })?.orchestrator ?? "main").sort())
+    .toEqual(["main", RESEARCH].sort());
+
+  await pinned.nth(0).click();
+  await expect(tab(page, mine.id)).toBeVisible();
+  await expect(tab(page, theirs.id)).toHaveCount(0);
+});
+

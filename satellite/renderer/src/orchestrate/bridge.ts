@@ -72,6 +72,9 @@ function states(a: Args): ChatState[] | undefined {
   return v as ChatState[];
 }
 
+/** An orchestrator id as the daemon makes them ("main" or "o-" and 8 hex). */
+const ORCH_ID = /^(main|o-[0-9a-f]{8})$/;
+
 // One entry per operation the daemon may ask for. Nothing outside this
 // table can be run, whatever the request says.
 const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> } = {
@@ -89,7 +92,11 @@ const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> 
     await api.deletePane(str(a, "project_id"), str(a, "pane_id"));
     return {};
   },
-  "pane.input": (api, a) => api.sendChat(str(a, "chat_id"), str(a, "text"), SLOW),
+  "pane.input": (api, a) => {
+    const orchestrator = optStr(a, "orchestrator");
+    if (orchestrator !== undefined && !ORCH_ID.test(orchestrator)) throw new InvalidArgs("orchestrator");
+    return api.sendChat(str(a, "chat_id"), str(a, "text"), orchestrator ? { ...SLOW, orchestrator } : SLOW);
+  },
   "project.unarchive": async (api, a) => {
     await api.unarchiveProject(str(a, "project_id"));
     return {};

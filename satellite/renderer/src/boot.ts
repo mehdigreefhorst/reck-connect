@@ -1344,8 +1344,8 @@ export async function boot(splash?: StartupSplashController) {
     buildWsUrl: (paneId, host) => apiForHost(host).wsUrl(paneProjectId(paneId)!, paneId),
     tabBarMode: () => (orchOpen() ? "orchestrate" : "project"),
     onTabStripHover: (hovering) => orch?.setStripHover(hovering),
-    onResetOrchestrator: () => {
-      void orch?.reset().catch((e) => console.error("[orchestrate] reset failed", e));
+    onResetOrchestrator: (tabId) => {
+      void orch?.reset(tabId).catch((e) => console.error("[orchestrate] reset failed", e));
     },
     // Subprotocol-based bearer auth (see ApiClient.wsSubprotocols); the
     // token never appears in the URL.

@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
-import type { Chat, OrchViewMessage } from "@proto/proto";
+import type { Chat, OrchViewEntry, OrchViewMessage } from "@proto/proto";
 import type { HostRef } from "../host";
 import { allTabs, findTab, type LeafNode, type SplitNode, type TreeNode } from "../layout/split-tree";
 import { OrchestrateController, type OrchDeps } from "./controller";
-import { ORCH_LEAF_RIGHT, ORCH_SPLIT, ORCH_TAB_ID, orchTabId } from "./tree";
+import { ORCH_LEAF_RIGHT, ORCH_SPLIT, ORCH_TAB_ID, orchestratorTabId, orchTabId } from "./tree";
 
 const T0 = Date.parse("2026-12-02T10:00:00Z");
 
@@ -417,5 +417,99 @@ describe("OrchestrateController: slow daemons and races", () => {
     s.chats.station[0] = chat(A, { last_active_at: new Date(T0 + 3_660_000).toISOString() });
     await s.c.refresh();
     expect(s.chatIds()).toContain(A);
+  });
+
+  describe("more than one orchestrator", () => {
+    const OB = "o-0000000b";
+    const two = (s: ReturnType<typeof setup>) => {
+      (s.station as Record<string, unknown>).listOrchestrators = vi.fn(async () => ({
+        orchestrators: [
+          { id: "main", name: "Orchestrator", first: true, stoplight: "gray" },
+          { id: OB, name: "Research", first: false, stoplight: "gray" },
+        ],
+      }));
+      s.station.openOrchestrator.mockImplementation(async (body: { orchestrator?: string } = {}) => ({
+        project_id: "__reck_orchestrator__", pane_id: body.orchestrator ? "p_b" : "p_orch", orchestrator: body.orchestrator ?? "main",
+      }));
+    };
+    const multiView = (s: ReturnType<typeof setup>, over: { a?: Partial<OrchViewEntry>; b?: Partial<OrchViewEntry> } = {}, first = false) =>
+      s.view({ orchestrators: [
+        { id: "main", name: "Orchestrator", first: true, pane_id: "p_orch", stoplight: "gray", placed: [], ...over.a },
+        { id: OB, name: "Research", first: false, pane_id: "p_b", stoplight: "gray", placed: [], ...over.b },
+      ] }, first);
+    const pinnedTabs = (s: ReturnType<typeof setup>) => allTabs(s.tree()).filter((t) => t.pinned);
+    const selectTab = (s: ReturnType<typeof setup>, tabId: string) => {
+      const tree = s.tree() as SplitNode;
+      const next = { ...tree, a: { ...(tree.a as LeafNode), activeTabId: tabId } };
+      s.setTree(next);
+      s.c.noteTree(next);
+    };
+
+    it("open() starts every orchestrator and pins one tab for each: the switcher", async () => {
+      const s = setup({ launchExtras: async () => ["--remote-control"] });
+      two(s);
+      await s.c.open();
+      expect(s.station.openOrchestrator).toHaveBeenCalledWith({ extra_args: ["--remote-control"] });
+      expect(s.station.openOrchestrator).toHaveBeenCalledWith({ extra_args: ["--remote-control"], orchestrator: OB });
+      expect(pinnedTabs(s).map((t) => [t.id, t.paneId, t.title])).toEqual([
+        [ORCH_TAB_ID, "p_orch", "Orchestrator"],
+        [orchestratorTabId(OB), "p_b", "Research"],
+      ]);
+      expect(s.c.projectIdForPane("p_b")).toBe("__reck_orchestrator__");
+    });
+
+    it("switching orchestrators shows each one's own chats", async () => {
+      const s = setup();
+      two(s);
+      const onlyA = "station|web|s:only-a";
+      const onlyB = "station|web|s:only-b";
+      s.chats.station.push(chat(onlyA, { state: "asleep", awake: false }), chat(onlyB, { state: "asleep", awake: false }));
+      await s.c.open();
+      multiView(s, { a: { placed: [onlyA] }, b: { placed: [onlyB] } }, true);
+      await s.c.refresh();
+      expect(s.chatIds()).toContain(onlyA);
+      expect(s.chatIds()).not.toContain(onlyB);
+      selectTab(s, orchestratorTabId(OB));
+      expect(s.chatIds()).toContain(onlyB);
+      expect(s.chatIds()).not.toContain(onlyA);
+      expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: orchestratorTabId(OB) });
+      expect(s.deps.persist).toHaveBeenLastCalledWith(expect.objectContaining({ selected: OB }));
+      // Closing a chat's tab takes it out of that orchestrator's view.
+      s.c.removeTab(orchTabId(onlyB));
+      expect(s.station.removeFromOrchestrateView).toHaveBeenCalledWith(onlyB, OB);
+      selectTab(s, ORCH_TAB_ID);
+      expect(s.chatIds()).toContain(onlyA);
+    });
+
+    it("a Show from another orchestrator switches to it and shows the chat", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, { b: { show: { chat_id: A, seq: 1 } } }, true); // baseline
+      multiView(s, { b: { show: { chat_id: B, seq: 2 } } });
+      await vi.waitFor(() => expect(s.right().activeTabId).toBe(orchTabId(B)));
+      expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: orchestratorTabId(OB) });
+    });
+
+    it("New conversation on an orchestrator's tab resets that orchestrator only", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      await s.c.reset(orchestratorTabId(OB));
+      expect(s.station.resetOrchestrator).toHaveBeenCalledWith(OB);
+      await s.c.reset(ORCH_TAB_ID);
+      expect(s.station.resetOrchestrator).toHaveBeenLastCalledWith();
+    });
+
+    it("an orchestrator removed in Settings leaves the switcher", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, {}, true);
+      selectTab(s, orchestratorTabId(OB));
+      s.view({});
+      expect(pinnedTabs(s).map((t) => t.id)).toEqual([ORCH_TAB_ID]);
+      expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: ORCH_TAB_ID });
+    });
   });
 });

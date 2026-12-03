@@ -61,6 +61,12 @@ describe("handleBridge", () => {
     for (const fn of Object.values(api)) expect(fn).not.toHaveBeenCalled();
   });
 
+  it("passes on which orchestrator sends, so the turn is reported back to it", async () => {
+    const api = fakeApi();
+    await handleBridge(req("pane.input", { chat_id: CHAT, text: "go", orchestrator: "o-0123abcd" }), api as unknown as BridgeApi);
+    expect(api.sendChat).toHaveBeenCalledWith(CHAT, "go", { ...SLOW, orchestrator: "o-0123abcd" });
+  });
+
   it("refuses when the other daemon is not enabled", async () => {
     const res = await handleBridge(req("chats.list", {}), null);
     expect(res).toEqual({ type: "bridge_response", id: "1", ok: false, error: "machine not connected" });
@@ -71,6 +77,7 @@ describe("handleBridge", () => {
     const bad: [string, unknown][] = [
       ["pane.input", { chat_id: CHAT }],
       ["pane.input", { chat_id: 7, text: "x" }],
+      ["pane.input", { chat_id: CHAT, text: "x", orchestrator: "../evil" }],
       ["pane.close", { project_id: "notes" }],
       ["chats.read", { chat_id: CHAT, messages: "many" }],
       ["chats.list", { states: "closed" }],
