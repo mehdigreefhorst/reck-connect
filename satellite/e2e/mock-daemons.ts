@@ -19,6 +19,8 @@ export interface MockDaemonOptions {
   machine: string;
   projects: Project[];
   chats: Chat[];
+  /** Answer the report-back toggle with an error. */
+  refuseReportBack?: boolean;
 }
 
 export interface MockDaemon {
@@ -86,6 +88,9 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       const id = (body as { chat_id?: string } | null)?.chat_id;
       view = { ...view, placed: view.placed.filter((c) => c !== id) };
       return {};
+    }
+    if (method === "POST" && /^\/panes\/[^/]+\/report-back$/.test(p)) {
+      return opts.refuseReportBack ? undefined : body;
     }
     const m = /^\/projects\/([^/]+)(\/.*)?$/.exec(p);
     if (m) {
@@ -263,5 +268,6 @@ export const mockChat = (machine: string, projectId: string, n: string, over: Pa
   pane_id: "p_" + n,
   session_id: n,
   report_back: true,
+  awake: true,
   ...over,
 });
