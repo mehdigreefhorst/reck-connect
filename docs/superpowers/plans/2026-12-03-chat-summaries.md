@@ -50,7 +50,7 @@
 **Rules:**
 - `Awake == true` and the row is a Claude session: spawn it at boot (`CreatePaneWith`, as with hibernation off).
 - `Awake == false`: register it sleeping (`registerDormant`).
-- `Awake == nil` (rows written before this fix): sleeping, as today, so the first boot after the upgrade does not start every old chat at once.
+- `Awake == nil` (rows written before this fix): follow the hibernation setting, as before the fix (running with hibernation off; sleeping with it on). Settled in the #214 review: with hibernation off there is no sleeping state to restore to.
 - Daemon shutdown must not touch `Awake`: panes killed because the daemon stops keep the value they had.
 - Memory guard: awake rows are restored newest `LastActiveAt` first; before each spawn, if `MemAvailable` (from `/proc/meminfo`; on macOS skip the check) is below 25% of total memory, the rest come back sleeping and the boot log says how many.
 

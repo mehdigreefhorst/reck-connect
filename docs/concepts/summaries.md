@@ -20,7 +20,7 @@ Hidden projects (the orchestrator's own chat), Codex chats and shells are never 
 
 ## Reports
 
-Only turns the orchestrator started are reported. A prompt counts as the orchestrator's when it was typed by `send_message` or `open_chat`; anything you submit in the pane yourself takes the chat back, and a report still waiting for its quiet minute is dropped.
+Only turns the orchestrator started are reported. A prompt counts as the orchestrator's when it was typed by `send_message` or `open_chat`. A Stop ends the oldest open turn, so text you type while the orchestrator's turn runs (Claude queues it) does not take that turn's report. An orchestrator turn that ended is owed its report: if you submit in the pane before its quiet minute is up, it goes out at once, quoting that turn's own reply, with no fork.
 
 - **Finished or failed:** after a minute of quiet. With real work, the report waits up to 20 seconds for the summary and then goes out with an excerpt of the last reply (its start and end) instead; the summary is still stored when it arrives. Without real work it quotes the last reply.
 - **Needs you:** reported at once, with the pending tool and its input (`Bash: rm -rf build`) or the question. No fork is started: the turn is not over.
@@ -31,15 +31,18 @@ One report per orchestrator prompt. The report line is one line: newlines, contr
 
 The daemon forks the chat. It runs the pane's own launch command with `--resume <session> --fork-session --session-id <new>` and the request below, in the pane's directory, through the pane launcher, with the pane's model (`--model` from the transcript's last assistant line). The fork starts from the same prompt as the pane, so it reads the chat's context from the prompt cache.
 
-> Do not use any tool. Summarise the work in this conversation since *time* for someone who did not watch it, in at most 150 words, in three parts: what was done; the result; "Decisions for you:" followed by a list of the decisions the user still has to make (write "none" if there are none). Plain text only.
+> Do not use any tool. Summarise the work in this conversation since *anchor* for someone who did not watch it, in at most 150 words, in three parts: what was done; the result; "Decisions for you:" followed by a list of the decisions the user still has to make (write "none" if there are none). Plain text only.
+
+*anchor* is `your reply that began "<first 80 characters>"`, the start of the last reply the previous summary covered (stored with each summary), or `the start of this chat`. The model sees no timestamps, so it is anchored on text it can see.
 
 Safety:
 
-- The fork runs without `--dangerously-skip-permissions` or `--permission-mode`, without `--remote-control`, and without any `RECK_*` variable or the orchestrator token.
+- The fork runs without `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--allowedTools`, the pane's `--settings`, `--remote-control`, or any `RECK_*` variable or the orchestrator token.
+- It always gets `--permission-mode default` and `--settings ~/.config/reck/summary-fork-settings.json`, whose `PreToolUse` hook (matcher `*`) exits 2 and so refuses every tool, whatever allow rules the user's or project's settings hold. Measured: neither costs cache.
 - It is killed on its first `tool_use`, and after 90 seconds.
 - Its answer is read from the end-of-turn reply that follows its own request line, not from the copy of the chat its transcript starts with.
 
-Cleanup after every fork, and at daemon start for forks a previous run left behind (`~/.config/reck/summary-forks.json`): the fork's transcript, its session folder and `session-env` entry, and its line in `~/.claude/history.jsonl` (the up-arrow history of every pane in the project) are removed. A leftover process is killed only if its command line still names the fork's session.
+Cleanup after every fork, and at daemon start for forks a previous run left behind (`~/.config/reck/summary-forks.json`): the fork's transcript, its session folder and `session-env` entry, and its line in `~/.claude/history.jsonl` (the up-arrow history of every pane in the project) are removed. The history line is overwritten in place with a blank entry of the same length for a project that does not exist, never by rewriting the file: other panes append to it without a lock, and a rewrite could lose their lines. While a fork runs (seconds), its request is briefly in up-arrow history and in `/resume`. A fork that does not exit after its kill keeps its record, so the next start cleans up after it. A leftover process is killed only if its command line still names the fork's session.
 
 When a fork fails, the start and end of the chat's last reply are stored instead, marked `excerpt`.
 

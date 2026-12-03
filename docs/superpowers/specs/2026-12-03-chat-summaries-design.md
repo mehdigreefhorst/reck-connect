@@ -179,6 +179,10 @@ The 10-minute window keeps the fork well inside the 1-hour prompt cache.
 | Interactive, `--settings {"disableAllHooks":true}` | 28.0k | 38.7k | cache miss: hooks cannot be disabled this way |
 | Headless `claude -p` | 24.6k of 71k | 46.7k | cache miss |
 | Large chat (railway-coworking), pane flags | 348.6k | 2.1k | full hit, twice; no compaction |
+| Guards, chat of 88.6k (obsidian-brain), each after a warming run without guards: none | 58.7k | 29.9k | baseline; the chat's own cache had partly expired |
+| + `--permission-mode default` | 58.8k | 29.8k | no cost |
+| + deny-all `PreToolUse` hook via `--settings <file>` | 58.7k | 30.6k | no cost |
+| Both (production) | 58.8k | 29.8k | no cost |
 
 - A fork writes its request to `~/.claude/history.jsonl`, the up-arrow history of every pane in that project. The daemon must remove that line after each fork.
 - `/btw` leaves no transcript and no session, but its answer exists only as an overlay in the pane's terminal, and it is typed into the user's own input line.
