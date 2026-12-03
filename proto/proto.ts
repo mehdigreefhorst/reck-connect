@@ -672,6 +672,8 @@ export interface ChatSendResponse {
 /** Body of POST /chats/open; argument of bridge op "pane.create". */
 export interface ChatOpenRequest {
   project_id: string;
+  /** The chat's title, as /rename would set it. Optional. */
+  name?: string;
 }
 
 /** Body of POST /chats/resume; argument of bridge op "pane.resume". */

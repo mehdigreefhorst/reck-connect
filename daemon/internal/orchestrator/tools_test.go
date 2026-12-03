@@ -69,13 +69,13 @@ func (f *fakeBackend) ReadChat(_ context.Context, id string, n int) (proto.ChatR
 func (f *fakeBackend) ListProjects(context.Context) ([]proto.Project, error) {
 	return f.projects, f.down
 }
-func (f *fakeBackend) CreatePane(_ context.Context, projectID string) (string, error) {
+func (f *fakeBackend) CreatePane(_ context.Context, projectID, name string) (string, error) {
 	if f.down != nil {
 		return "", f.down
 	}
-	f.log("create %s", projectID)
+	f.log("create %s as %s", projectID, name)
 	c := proto.Chat{ID: chats.MakeID(f.machine, projectID, "", "new-sess"), Machine: f.machine, ProjectID: projectID, ProjectName: projectID,
-		Name: "new chat", Kind: proto.PaneKindClaude, State: proto.ChatStateRunning, PaneID: "new-pane", SessionID: "new-sess", LastActiveAt: time.Now().UTC().Format(time.RFC3339)}
+		Name: name, Kind: proto.PaneKindClaude, State: proto.ChatStateRunning, PaneID: "new-pane", SessionID: "new-sess", LastActiveAt: time.Now().UTC().Format(time.RFC3339)}
 	f.chats = append(f.chats, c)
 	return "new-pane", nil
 }
@@ -453,11 +453,11 @@ func TestPlaceAndRemove(t *testing.T) {
 
 func TestOpenChat_FirstMessage(t *testing.T) {
 	e := newToolEnv(t)
-	out, err := e.tools.OpenChat(ctx, "", "Website", "write the changelog")
+	out, err := e.tools.OpenChat(ctx, "", "Website", "changelog", "write the changelog")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"create web", `send station|web|s:new-sess "write the changelog"`}
+	want := []string{"create web as changelog", `send station|web|s:new-sess "write the changelog"`}
 	if got := e.station.calls; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("want %v, got %v", want, got)
 	}
@@ -469,16 +469,16 @@ func TestOpenChat_FirstMessage(t *testing.T) {
 func TestOpenChat_Routing(t *testing.T) {
 	e := newToolEnv(t)
 	// "web" exists on both machines: without a machine the home daemon wins.
-	if _, err := e.tools.OpenChat(ctx, "", "web", ""); err != nil || len(e.local.calls) != 0 {
+	if _, err := e.tools.OpenChat(ctx, "", "web", "n", ""); err != nil || len(e.local.calls) != 0 {
 		t.Fatalf("home machine first: err=%v local=%v", err, e.local.calls)
 	}
-	if _, err := e.tools.OpenChat(ctx, "local:mbp", "notes", ""); err != nil || len(e.local.calls) != 1 {
+	if _, err := e.tools.OpenChat(ctx, "local:mbp", "notes", "n", ""); err != nil || len(e.local.calls) != 1 {
 		t.Fatalf("explicit machine: err=%v local=%v", err, e.local.calls)
 	}
-	if _, err := e.tools.OpenChat(ctx, "", "attic", ""); err == nil || !strings.Contains(err.Error(), "archived") {
+	if _, err := e.tools.OpenChat(ctx, "", "attic", "n", ""); err == nil || !strings.Contains(err.Error(), "archived") {
 		t.Fatalf("an archived project needs unarchive_project first: %v", err)
 	}
-	if _, err := e.tools.OpenChat(ctx, "", "no-such-project", ""); err == nil {
+	if _, err := e.tools.OpenChat(ctx, "", "no-such-project", "n", ""); err == nil {
 		t.Fatal("unknown project must be an error")
 	}
 }
@@ -486,12 +486,29 @@ func TestOpenChat_Routing(t *testing.T) {
 func TestOpenChat_FirstMessageFailureStillReportsChat(t *testing.T) {
 	e := newToolEnv(t)
 	e.station.sendErr = chats.ErrChatNotReady
-	out, err := e.tools.OpenChat(ctx, "", "web", "go")
+	out, err := e.tools.OpenChat(ctx, "", "web", "n", "go")
 	if err != nil {
 		t.Fatalf("the chat exists; the failure belongs in the text: %v", err)
 	}
 	if !strings.Contains(out, "id: station|web|s:new-sess") || !strings.Contains(out, "was not sent") {
 		t.Fatalf("result: %q", out)
+	}
+}
+
+func TestOpenChat_NamesTheChat(t *testing.T) {
+	e := newToolEnv(t)
+	out, err := e.tools.OpenChat(ctx, "", "web", "  fix login\ntimeout ", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.station.calls; len(got) != 1 || got[0] != "create web as fix login timeout" {
+		t.Fatalf("the cleaned name must reach the backend: %v", got)
+	}
+	if !strings.Contains(out, "fix login timeout") {
+		t.Fatalf("the result names the chat: %q", out)
+	}
+	if _, err := e.tools.OpenChat(ctx, "", "web", "   ", ""); err == nil || !strings.Contains(err.Error(), "name") {
+		t.Fatalf("a chat without a name is refused: %v", err)
 	}
 }
 

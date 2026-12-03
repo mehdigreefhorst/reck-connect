@@ -36,8 +36,8 @@ func (b *localBackend) ListProjects(context.Context) ([]proto.Project, error) {
 	return b.m.Projects(), nil
 }
 
-func (b *localBackend) CreatePane(_ context.Context, projectID string) (string, error) {
-	p, err := b.m.OpenClaude(projectID)
+func (b *localBackend) CreatePane(_ context.Context, projectID, name string) (string, error) {
+	p, err := b.m.OpenClaude(projectID, name)
 	if err != nil {
 		return "", err
 	}
@@ -126,9 +126,9 @@ func (b *peerBackend) ListProjects(ctx context.Context) ([]proto.Project, error)
 	return out.Projects, err
 }
 
-func (b *peerBackend) CreatePane(ctx context.Context, projectID string) (string, error) {
+func (b *peerBackend) CreatePane(ctx context.Context, projectID, name string) (string, error) {
 	var out proto.CreatePaneResponse
-	err := b.call(ctx, proto.OrchOpPaneCreate, proto.ChatOpenRequest{ProjectID: projectID}, &out)
+	err := b.call(ctx, proto.OrchOpPaneCreate, proto.ChatOpenRequest{ProjectID: projectID, Name: name}, &out)
 	return out.PaneID, err
 }
 
