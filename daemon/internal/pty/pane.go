@@ -187,8 +187,10 @@ type Pane struct {
 	unsubmitted   bool
 	inPaste       bool
 	unsubmittedAt time.Time
-	startedAt   time.Time
-	launchEnv   []string
+	// turn: who submitted the last prompt; see turn_origin.go.
+	turn      turnOriginState
+	startedAt time.Time
+	launchEnv []string
 
 	// wake holds input queued while a hibernated pane is being woken.
 	// Owned by the Manager (manager_hibernate.go), guarded by mu.
@@ -983,11 +985,11 @@ func (p *Pane) Kill() {
 //   - pgid == 1:               launchd's group, never ours
 //   - pgid == daemon-pgrp:     would SIGKILL reck-stationd itself
 //   - pgid != pid:             Setsid invariant violation — either
-//                              future spawn variant forgot Setsid, or
-//                              the pid was recycled / moved pgroups
-//                              between Spawn and Kill (the snapshot
-//                              window is tiny but non-zero). Skip
-//                              rather than nuke a stranger's pgroup.
+//     future spawn variant forgot Setsid, or
+//     the pid was recycled / moved pgroups
+//     between Spawn and Kill (the snapshot
+//     window is tiny but non-zero). Skip
+//     rather than nuke a stranger's pgroup.
 func (p *Pane) killGroupAsync(pid, pgid int) {
 	if pid <= 0 || pgid <= 0 {
 		return

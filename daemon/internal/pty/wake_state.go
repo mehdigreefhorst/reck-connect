@@ -169,6 +169,7 @@ func (p *Pane) wakeAbort() {
 	p.mu.Lock()
 	p.wake.inFlight = false
 	p.wake.queue = nil
+	p.turn.queuedSubmit = false
 	p.mu.Unlock()
 }
 
