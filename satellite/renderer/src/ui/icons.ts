@@ -73,6 +73,11 @@ export const iconNewConversation = base(
 );
 
 // Open eye: the per-pane "keep awake" toggle.
+// Summaries: a page with lines, the last one short.
+export const iconSummaries = base(
+  `<rect x="3" y="2" width="10" height="12" rx="1.5"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/>`,
+);
+
 export const iconKeepAwake = base(
   `<path d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8s-2.4 4.2-6.5 4.2S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>`,
 );

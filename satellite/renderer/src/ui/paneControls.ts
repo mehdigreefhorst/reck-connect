@@ -161,6 +161,35 @@ export function ensureKeepAwakeButton(
   });
 }
 
+export interface SummariesButtonOptions {
+  /** Inner SVG markup for the icon. */
+  icon: string;
+  onToggle(): void;
+}
+
+const SUMMARIES_TITLE = "Summaries — what this chat did, written by the chat itself";
+
+/** Ensure a single summaries toggle lives in `anchor`'s control stack.
+ *  Idempotent. Its click never reaches the pane beneath, so it cannot
+ *  resume an ended or sleeping chat. */
+export function ensureSummariesButton(
+  anchor: HTMLElement,
+  opts: SummariesButtonOptions,
+): HTMLButtonElement {
+  return ensureControlButton(anchor, {
+    kind: "summaries", icon: opts.icon, title: SUMMARIES_TITLE, pressed: false, onToggle: opts.onToggle,
+  });
+}
+
+/** Reflect the summaries panel's open state on `anchor`'s toggle. */
+export function setSummariesButtonActive(anchor: HTMLElement, open: boolean): void {
+  const btn = anchor.querySelector<HTMLButtonElement>(
+    ":scope > .pane-controls > .pane-controls-summaries",
+  );
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", open ? "true" : "false");
+}
+
 /** Reflect the keep-awake flag on `anchor`'s toggle (no-op if absent). */
 export function setKeepAwakeButtonActive(anchor: HTMLElement, active: boolean): void {
   const btn = anchor.querySelector<HTMLButtonElement>(

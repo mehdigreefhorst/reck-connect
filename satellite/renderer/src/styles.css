@@ -5163,7 +5163,7 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 .pane-controls > .pane-controls-mic { order: 3; }
 .pane-controls > .pane-controls-history { order: 4; }
 .pane-controls > .pane-controls-keep-awake { order: 5; }
-/* order 6 is kept for the summaries button. */
+.pane-controls > .pane-controls-summaries { order: 6; }
 /* The one corner button. Every button in the stack (mic, History clock,
    keep-awake) is a `.pane-control-btn`: 25% larger than a plain
    icon-btn, no shade shift on hover (that washed the glyph out on the cream
@@ -6197,3 +6197,58 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   line-height: 1.4;
   color: var(--app-text-muted);
 }
+
+/* Summaries panel: anchored left of the corner stack, top aligned. */
+.summaries-panel {
+  position: absolute;
+  top: 6px;
+  right: 52px;
+  z-index: 30;
+  width: 340px;
+  max-height: 70%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elevated, #fffdf8);
+  color: var(--fg, #1f1e1d);
+  border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  font-size: 12.5px;
+  overflow: hidden;
+}
+.summaries-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.08));
+}
+.summaries-title { font-weight: 600; flex: 1; }
+.summaries-now {
+  font: inherit;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--claude-orange, #d97757);
+  background: transparent;
+  color: var(--claude-orange, #d97757);
+  cursor: pointer;
+}
+.summaries-now:hover { background: rgba(217, 119, 87, 0.08); }
+.summaries-status:empty { display: none; }
+.summaries-writing,
+.summaries-error { padding: 6px 10px; font-style: italic; opacity: 0.8; }
+.summaries-error { color: var(--danger, #b3261e); font-style: normal; }
+.summaries-list { overflow-y: auto; padding: 4px 0; }
+.summaries-empty { padding: 12px 10px; opacity: 0.7; }
+.summaries-entry { padding: 8px 10px; border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.06)); }
+.summaries-entry:last-child { border-bottom: none; }
+.summaries-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-size: 11px; opacity: 0.85; }
+.summaries-outcome,
+.summaries-excerpt {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+}
+.summaries-outcome[data-outcome="failed"] { background: rgba(179, 38, 30, 0.12); }
+.summaries-excerpt { font-style: italic; }
+.summaries-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }

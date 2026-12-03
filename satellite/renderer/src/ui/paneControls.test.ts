@@ -8,6 +8,8 @@ import {
   ensureKeepAwakeButton,
   setKeepAwakeButtonActive,
   ensureMicButton,
+  ensureSummariesButton,
+  setSummariesButtonActive,
 } from "./paneControls";
 
 describe("paneControls", () => {
@@ -119,6 +121,7 @@ describe("paneControls: one base button for the corner stack", () => {
       ensureHistoryButton(anchor, { icon, onToggle: noop }),
       ensureKeepAwakeButton(anchor, { icon, onToggle: noop }),
       ensureMicButton(anchor, { icon, onToggle: noop }),
+      ensureSummariesButton(anchor, { icon, onToggle: noop }),
     ];
     for (const btn of all) {
       expect(btn.classList.contains("pane-control-btn")).toBe(true);
@@ -146,9 +149,27 @@ describe("paneControls: one base button for the corner stack", () => {
       ".pane-controls-mic",
       ".pane-controls-history",
       ".pane-controls-keep-awake",
+      ".pane-controls-summaries",
     ]) {
       expect(order(sel)).toBeGreaterThan(bars);
     }
+  });
+
+  it("the summaries button is one toggle, last in the stack", async () => {
+    const anchor = document.createElement("div");
+    const onToggle = vi.fn();
+    const btn = ensureSummariesButton(anchor, { icon, onToggle });
+    expect(ensureSummariesButton(anchor, { icon, onToggle })).toBe(btn);
+    expect(btn.classList.contains("pane-control-btn")).toBe(true);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    btn.click();
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    setSummariesButtonActive(anchor, true);
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    setSummariesButtonActive(anchor, false);
+    expect(btn.getAttribute("aria-pressed")).toBe("false");
+    const css = await readStyles();
+    expect(css).toMatch(/\.pane-controls > \.pane-controls-summaries\s*\{\s*order:\s*6;/);
   });
 });
 

@@ -42,7 +42,8 @@ import { installWikiLinkProvider } from "./viewer/WikiLinkProvider";
 import { installImageMarkerLinkProvider } from "./viewer/ImageMarkerLinkProvider";
 import { showImageOverlay } from "./viewer/ImageOverlay";
 import { openPastedImage } from "./transcript/openPastedImage";
-import { ensurePaneControls } from "./ui/paneControls";
+import { ensurePaneControls, setSummariesButtonActive } from "./ui/paneControls";
+import { SummariesPanel } from "./summaries/SummariesPanel";
 import { resolveActivatePath } from "./viewer/resolveActivatePath";
 import {
   setExtensionlessAllowlist,
@@ -96,6 +97,7 @@ import {
   splitLeaf,
   switchTab,
   tab,
+  type Tab,
   type TreeNode,
 } from "./layout/split-tree";
 import {
@@ -2012,6 +2014,10 @@ export async function boot(splash?: StartupSplashController) {
     onHistoryPane: (paneId) => {
       void transcripts.toggle(paneId);
     },
+    // Summaries: open or close the panel of a Claude tab's chat.
+    onSummariesToggle: (tab, anchor) => {
+      void toggleSummaries(tab, anchor);
+    },
     // Voice dictation (#67): the mic button focuses the pane (in the layout)
     // then routes here; the active-pane target is resolved when it starts.
     onDictationToggle: () => {
@@ -2020,6 +2026,51 @@ export async function boot(splash?: StartupSplashController) {
   });
   // Background tab-title sync (issue #174). `selectProject` reconciles
   // titles once on entry; this keeps them current afterwards.
+  // One summaries panel per pane wrapper; the corner button toggles it.
+  const summaryPanels = new Map<HTMLElement, SummariesPanel>();
+  async function toggleSummaries(t: Tab, anchor: HTMLElement): Promise<void> {
+    const open = summaryPanels.get(anchor);
+    if (open) {
+      open.close();
+      return;
+    }
+    // Drop panels whose pane was torn down while they were open.
+    for (const [a, p] of summaryPanels) {
+      if (!a.isConnected) {
+        p.dispose();
+        summaryPanels.delete(a);
+      }
+    }
+    const api = apiForHost(t.host);
+    let chatId: string | undefined;
+    try {
+      const { chats } = await api.listChats();
+      chatId = chats.find(
+        (c) => (t.sessionId && c.session_id === t.sessionId) || (!t.ended && c.pane_id === t.paneId),
+      )?.id;
+    } catch (e) {
+      console.error("summaries: listing chats failed", e);
+      showToast(document.body, "Could not reach the daemon for this chat's summaries.", { kind: "error" });
+      return;
+    }
+    if (!chatId) {
+      showToast(document.body, "This chat is not known to the daemon yet.", { kind: "error" });
+      return;
+    }
+    if (summaryPanels.has(anchor) || !anchor.isConnected) return;
+    const panel = new SummariesPanel({
+      anchor,
+      chatId,
+      api,
+      onClose: () => {
+        summaryPanels.delete(anchor);
+        setSummariesButtonActive(anchor, false);
+      },
+    });
+    summaryPanels.set(anchor, panel);
+    setSummariesButtonActive(anchor, true);
+    await panel.open();
+  }
   // A sleeping Claude pane shows its conversation instead of a dead
   // terminal. Clicking it, or typing into it, continues the chat: the
   // click asks the daemon to wake the pane; a keystroke reaches the daemon

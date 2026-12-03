@@ -1540,6 +1540,42 @@ describe("PaneLayout ended tabs", () => {
     expect(resume).toHaveBeenCalledWith("t1");
   });
 
+  it("a sleeping or closed Claude pane has the summaries button and clicking it does not resume", () => {
+    const cb = makeCallbacks(root, makeController());
+    const resume = vi.fn();
+    const toggle = vi.fn();
+    cb.onResumeEndedTab = resume;
+    cb.onSummariesToggle = toggle;
+    cb.getPaneSleep = () => ({ hibernated: true, keepAwake: false });
+    const leaf = endedLeaf();
+    const layout = new PaneLayout(cb);
+    layout.setTree({ ...leaf, tabs: leaf.tabs.map((t) => ({ ...t, kind: "claude" as const })) });
+
+    const closed = root.querySelector<HTMLElement>(".pane-ended-placeholder")!;
+    const closedBtn = closed.querySelector<HTMLButtonElement>(":scope > .pane-controls > .pane-controls-summaries");
+    expect(closedBtn).not.toBeNull();
+    closedBtn!.click();
+    expect(toggle).toHaveBeenLastCalledWith(expect.objectContaining({ id: "t1", sessionId: "sess-1" }), closed);
+    expect(resume).not.toHaveBeenCalled();
+
+    const sleeping = Array.from(root.querySelectorAll<HTMLElement>(".pane-terminal")).find((w) => w !== closed)!;
+    const sleepingBtn = sleeping.querySelector<HTMLButtonElement>(":scope > .pane-controls > .pane-controls-summaries");
+    expect(sleepingBtn).not.toBeNull();
+    sleepingBtn!.click();
+    expect(toggle).toHaveBeenLastCalledWith(expect.objectContaining({ id: "t2" }), sleeping);
+    expect(resume).not.toHaveBeenCalled();
+    layout.dispose();
+  });
+
+  it("shell tabs get no summaries button", () => {
+    const cb = makeCallbacks(root, makeController());
+    cb.onSummariesToggle = vi.fn();
+    const layout = new PaneLayout(cb);
+    layout.setTree(endedLeaf());
+    expect(root.querySelector(".pane-controls-summaries")).toBeNull();
+    layout.dispose();
+  });
+
   it("disables Detach while the active tab is ended", () => {
     const cb = makeCallbacks(root, makeController());
     const detach = vi.fn();

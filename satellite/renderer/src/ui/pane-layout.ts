@@ -15,10 +15,12 @@ import {
   iconSleep,
   iconNewConversation,
   iconKeepAwake,
+  iconSummaries,
 } from "./icons";
 import {
   ensureHistoryButton,
   ensureKeepAwakeButton,
+  ensureSummariesButton,
   setKeepAwakeButtonActive,
 } from "./paneControls";
 import type { PaneSleepInfo } from "../layout/pane-sleep";
@@ -227,6 +229,12 @@ export interface PaneLayoutCallbacks {
    * the user wants.
    */
   onKeepAwakeToggle?: (paneId: string, next: boolean) => void;
+  /**
+   * The summaries corner button of a Claude tab — live, sleeping or
+   * ended — was clicked. `anchor` is the pane's wrapper, where the panel
+   * mounts. Optional: no button without it.
+   */
+  onSummariesToggle?: (tab: Tab, anchor: HTMLElement) => void;
 }
 
 /**
@@ -744,6 +752,7 @@ export class PaneLayout {
           e.stopPropagation();
           this.cb.onResumeEndedTab?.(t.id);
         });
+        this.mountSummariesButton(wrapper, t);
         view.termsEl.appendChild(wrapper);
         view.terminals.set(t.id, { kind: "placeholder", reason: "ended", tab: t, wrapper });
         continue;
@@ -852,6 +861,7 @@ export class PaneLayout {
         });
         setKeepAwakeButtonActive(wrapper, this.cb.getPaneSleep?.(t.paneId)?.keepAwake ?? false);
       }
+      this.mountSummariesButton(wrapper, t);
       // Voice-dictation mic (issue #67) — Claude panes only: the floating
       // draggable button anchored to the pane's bottom-left (the chosen
       // design), not the top-right stack. Focuses the pane, then toggles
@@ -1000,6 +1010,16 @@ export class PaneLayout {
    * terminal. "ended" wins: an ended tab's paneId is stale, so its
    * detached-ness is meaningless.
    */
+  private mountSummariesButton(wrapper: HTMLElement, t: Tab): void {
+    if (!this.cb.onSummariesToggle || t.kind !== "claude") return;
+    // The button's own click stops propagation, so it never resumes an
+    // ended tab or wakes a sleeping one.
+    ensureSummariesButton(wrapper, {
+      icon: iconSummaries,
+      onToggle: () => this.cb.onSummariesToggle?.(t, wrapper),
+    });
+  }
+
   private placeholderReasonFor(t: Tab): PlaceholderReason | null {
     if (t.ended) return "ended";
     if (this.detachedPanes.has(t.paneId)) return "detached";
