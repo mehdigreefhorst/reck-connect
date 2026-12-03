@@ -177,3 +177,27 @@ func TestSend_ClosedUnknownAndEmpty(t *testing.T) {
 		t.Errorf("other machine: %v", err)
 	}
 }
+
+func TestSend_RefusedWhileTheUserIsTypingThere(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	if err := p.Write([]byte("half a thou")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := chats.Send(e.mgr, e.lister, id, "run the tests", chats.SendOptions{})
+	if !errors.Is(err, chats.ErrChatHasDraft) {
+		t.Fatalf("want ErrChatHasDraft, got %v", err)
+	}
+	if out := string(p.ReplayTail(1 << 16)); strings.Contains(out, "run the tests") {
+		t.Fatalf("nothing may be typed into a chat with an unsent draft: %q", out)
+	}
+	// Once the user has sent their own text, the chat takes messages again.
+	if err := p.Write([]byte("ght\r")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chats.Send(e.mgr, e.lister, id, "run the tests", chats.SendOptions{}); err != nil {
+		t.Fatalf("after the user's submit: %v", err)
+	}
+	waitTail(t, p, "run the tests")
+}

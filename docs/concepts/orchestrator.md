@@ -50,7 +50,9 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 
 Chats are named by id: `<machine>|<project>|s:<session id>` for Claude, `…|p:<pane id>` for Codex. `<machine>` is `station` or `local:<8 hex>`.
 
-A message sent into a chat that is mid-turn is queued and reaches it at its next pause. A chat that is waiting on a question or permission prompt refuses the message, so the orchestrator cannot answer a prompt on your behalf by accident.
+A message sent into a chat that is mid-turn is queued and reaches it at its next pause. A chat that is waiting on a question or permission prompt refuses the message, so the orchestrator cannot answer a prompt on your behalf by accident. A chat in which you typed something in the last minute and have not sent it refuses too, because submitting would send your half-written text along.
+
+Search reads transcripts for at most eight seconds per machine. On a machine with many large chats the result is then marked incomplete rather than timing out.
 
 ## Reaching the other machine: the bridge
 

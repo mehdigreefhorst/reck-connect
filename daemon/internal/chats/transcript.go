@@ -3,11 +3,13 @@ package chats
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -15,8 +17,12 @@ import (
 const (
 	// DefaultSearchLimit and MaxSearchLimit bound how many chats one
 	// search returns.
-	DefaultSearchLimit = 20
-	MaxSearchLimit     = 50
+	// DefaultSearchBudget is how long a search may read transcripts. It
+	// stays well inside the 15 s a request relayed through a satellite
+	// gets, so a big machine answers "incomplete", not "timed out".
+	DefaultSearchBudget = 8 * time.Second
+	DefaultSearchLimit  = 20
+	MaxSearchLimit      = 50
 	// snippetRunes is the most text a search hit quotes.
 	snippetRunes = 200
 )
@@ -190,7 +196,11 @@ func firstMatch(path, lowerQuery string) string {
 // Search finds chats whose name or message text contains query, ignoring
 // case. Chats in archived projects are included and marked. Name matches
 // come first, then content matches; each group newest first.
-func (l *Lister) Search(query string, limit int) (hits []proto.ChatSearchHit, truncated bool, err error) {
+//
+// Reading transcripts is the slow part. It stops when ctx is done or the
+// search budget is spent, and the result then says it is incomplete, so
+// a search over many large chats answers late rather than not at all.
+func (l *Lister) Search(ctx context.Context, query string, limit int) (hits []proto.ChatSearchHit, truncated bool, err error) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return nil, false, errors.New("search query is empty")
@@ -217,9 +227,17 @@ func (l *Lister) Search(query string, limit int) (hits []proto.ChatSearchHit, tr
 		}
 		hits = append(hits, proto.ChatSearchHit{Chat: c, MatchedName: true})
 	}
+	budget := l.SearchBudget
+	if budget <= 0 {
+		budget = DefaultSearchBudget
+	}
+	deadline := time.Now().Add(budget)
 	for _, c := range rest {
 		if c.Kind != proto.PaneKindClaude || c.SessionID == "" {
 			continue
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			return hits, true, nil
 		}
 		path, ok := l.Src.TranscriptPath(c.ProjectID, c.SessionID)
 		if !ok {

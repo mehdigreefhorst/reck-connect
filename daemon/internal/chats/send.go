@@ -17,6 +17,9 @@ var (
 	// ErrCodexBusy: Codex is mid-turn; what it does with typed input then
 	// has not been established, so nothing is sent.
 	ErrCodexBusy = errors.New("Codex chat is busy; try again when its turn has finished")
+	// ErrChatHasDraft: the user is in the middle of typing into the chat.
+	// Submitting now would send their half-written text along.
+	ErrChatHasDraft = errors.New("The user has unsent text in that chat's input, typed in the last minute. Sending now would submit it too. Nothing was sent: try again once they have sent or cleared it.")
 	// ErrChatNotReady: the agent has not come up within the wait.
 	ErrChatNotReady = errors.New("that chat is still starting, or is waiting on a question in its pane; nothing was sent")
 )
@@ -29,6 +32,10 @@ const (
 	// submitGap separates the pasted text from the Enter that submits it,
 	// so a terminal UI does not take the Enter as part of the paste.
 	submitGap = 150 * time.Millisecond
+	// DraftWindow: unsent text typed this recently means the user is
+	// still writing. Older text is taken to be abandoned (deleted
+	// character by character, which the pane cannot see).
+	DraftWindow = 60 * time.Second
 
 	pasteStart = "\x1b[200~"
 	pasteEnd   = "\x1b[201~"
@@ -101,6 +108,9 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 	working := pane.AgentState() == proto.AgentStateWorking
 	if working && pane.Kind == proto.PaneKindCodex {
 		return false, ErrCodexBusy
+	}
+	if at, typing := pane.UnsubmittedInputAt(); typing && time.Since(at) < DraftWindow {
+		return false, ErrChatHasDraft
 	}
 	if err := m.DeliverInput(pane, []byte(pasteStart+text+pasteEnd)); err != nil {
 		return false, err

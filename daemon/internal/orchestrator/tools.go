@@ -105,8 +105,15 @@ func (t *Tools) findChat(ctx context.Context, chatID string) (Backend, proto.Cha
 
 // peerErr turns a transport failure on another machine into a sentence.
 func (t *Tools) peerErr(b Backend, err error) error {
-	if b.Machine() != t.Local.Machine() && (errors.Is(err, ErrPeerUnavailable) || errors.Is(err, context.DeadlineExceeded)) {
+	if b.Machine() == t.Local.Machine() {
+		return err
+	}
+	switch {
+	case errors.Is(err, ErrPeerUnavailable):
 		return notConnected(b.Machine())
+	case errors.Is(err, context.DeadlineExceeded):
+		// Slow is not gone, and what was asked may have happened anyway.
+		return fmt.Errorf("%s did not answer in time. The request may still have gone through: check before repeating it", b.Machine())
 	}
 	return err
 }

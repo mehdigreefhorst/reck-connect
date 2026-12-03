@@ -551,3 +551,15 @@ func TestErrorsAreReadable(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestPeerTimeout_IsNotReportedAsDisconnected(t *testing.T) {
+	e := newToolEnv(t)
+	e.local.sendErr = context.DeadlineExceeded
+	_, err := e.tools.SendMessage(ctx, "local:mbp|notes|s:s-mac-chat", "x")
+	if err == nil || strings.Contains(err.Error(), "not connected") {
+		t.Fatalf("a slow machine is not a disconnected one: %v", err)
+	}
+	if !strings.Contains(err.Error(), "local:mbp did not answer in time") || !strings.Contains(err.Error(), "may still have gone through") {
+		t.Fatalf("got %v", err)
+	}
+}

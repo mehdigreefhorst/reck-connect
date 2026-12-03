@@ -185,6 +185,7 @@ type Pane struct {
 	lastInputAt time.Time
 	// unsubmitted: text typed since the last submit; see UnsubmittedInputAt.
 	unsubmitted   bool
+	inPaste       bool
 	unsubmittedAt time.Time
 	startedAt   time.Time
 	launchEnv   []string

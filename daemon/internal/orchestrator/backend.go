@@ -24,8 +24,8 @@ func (b *localBackend) ListChats(_ context.Context, f chats.Filter) ([]proto.Cha
 	return b.l.List(f)
 }
 
-func (b *localBackend) SearchChats(_ context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
-	return b.l.Search(q, limit)
+func (b *localBackend) SearchChats(ctx context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
+	return b.l.Search(ctx, q, limit)
 }
 
 func (b *localBackend) ReadChat(_ context.Context, chatID string, n int) (proto.ChatReadResponse, error) {

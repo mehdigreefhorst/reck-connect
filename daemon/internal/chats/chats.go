@@ -50,6 +50,9 @@ type Lister struct {
 	Src     Source
 	Machine string
 	Now     func() time.Time
+	// SearchBudget caps the time one Search spends reading transcripts;
+	// zero means DefaultSearchBudget.
+	SearchBudget time.Duration
 	// Awake reports the current rule, read on every List so a change to
 	// the hibernation setting applies at once. byState: a Claude chat is
 	// awake unless hibernated. Otherwise, and always for Codex, a chat is

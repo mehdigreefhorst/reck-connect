@@ -1,6 +1,7 @@
 package chats
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -106,7 +107,7 @@ func searchSource(t *testing.T, names []string, bodies map[string]string) (*fake
 func TestSearch_NameAndContent(t *testing.T) {
 	fx, _ := os.ReadFile(fixture)
 	src, _ := searchSource(t, []string{"content chat", "the ESCAPE key chat", "unrelated"}, map[string]string{"content chat": string(fx)})
-	hits, truncated, err := listerWith(src, true).Search("escape", 0)
+	hits, truncated, err := listerWith(src, true).Search(context.Background(), "escape", 0)
 	if err != nil || truncated {
 		t.Fatalf("err=%v truncated=%v", err, truncated)
 	}
@@ -130,7 +131,7 @@ func TestSearch_OnlyRealMessageText(t *testing.T) {
 	src, _ := searchSource(t, []string{"c"}, map[string]string{"c": string(fx)})
 	l := listerWith(src, true)
 	for _, q := range []string{"zebra-only-in-tool-output", "quokka-only-in-blob", "hidden reasoning", "sidechain subagent"} {
-		if hits, _, _ := l.Search(q, 0); len(hits) != 0 {
+		if hits, _, _ := l.Search(context.Background(), q, 0); len(hits) != 0 {
 			t.Errorf("%q lives outside user/assistant text and must not match: %+v", q, hits)
 		}
 	}
@@ -143,18 +144,18 @@ func TestSearch_LimitAndTruncation(t *testing.T) {
 	}
 	src, _ := searchSource(t, names, nil)
 	l := listerWith(src, true)
-	hits, truncated, _ := l.Search("NEEDLE", 0)
+	hits, truncated, _ := l.Search(context.Background(), "NEEDLE", 0)
 	if len(hits) != DefaultSearchLimit || !truncated {
 		t.Errorf("default limit: got %d hits, truncated=%v", len(hits), truncated)
 	}
 	if hits[0].Chat.Name != "needle 00" {
 		t.Errorf("most recent first, got %q", hits[0].Chat.Name)
 	}
-	hits, truncated, _ = l.Search("needle", 500)
+	hits, truncated, _ = l.Search(context.Background(), "needle", 500)
 	if len(hits) != MaxSearchLimit || !truncated {
 		t.Errorf("limit is capped at %d: got %d, truncated=%v", MaxSearchLimit, len(hits), truncated)
 	}
-	hits, truncated, _ = l.Search("needle 07", 5)
+	hits, truncated, _ = l.Search(context.Background(), "needle 07", 5)
 	if len(hits) != 1 || truncated {
 		t.Errorf("exact: got %d, truncated=%v", len(hits), truncated)
 	}
@@ -163,7 +164,7 @@ func TestSearch_LimitAndTruncation(t *testing.T) {
 func TestSearch_ArchivedHitsMarked(t *testing.T) {
 	src, _ := searchSource(t, []string{"needle"}, nil)
 	src.projects[0].Archived = true
-	hits, _, _ := listerWith(src, true).Search("needle", 0)
+	hits, _, _ := listerWith(src, true).Search(context.Background(), "needle", 0)
 	if len(hits) != 1 || !hits[0].Chat.Archived {
 		t.Fatalf("archived project chats are searched and marked: %+v", hits)
 	}
@@ -172,7 +173,7 @@ func TestSearch_ArchivedHitsMarked(t *testing.T) {
 func TestSearch_EmptyQueryRejected(t *testing.T) {
 	src, _ := searchSource(t, []string{"a"}, nil)
 	for _, q := range []string{"", "   "} {
-		if _, _, err := listerWith(src, true).Search(q, 0); err == nil {
+		if _, _, err := listerWith(src, true).Search(context.Background(), q, 0); err == nil {
 			t.Errorf("query %q must be rejected", q)
 		}
 	}
@@ -181,8 +182,30 @@ func TestSearch_EmptyQueryRejected(t *testing.T) {
 func TestSearch_MissingTranscriptSkipped(t *testing.T) {
 	src, _ := searchSource(t, []string{"a", "needle in name"}, nil)
 	delete(src.transcripts, "p1/s-00")
-	hits, _, err := listerWith(src, true).Search("needle", 0)
+	hits, _, err := listerWith(src, true).Search(context.Background(), "needle", 0)
 	if err != nil || len(hits) != 1 {
 		t.Fatalf("a chat without a transcript is skipped, not an error: %v %+v", err, hits)
+	}
+}
+
+func TestSearch_StopsWhenCancelledOrOverBudget(t *testing.T) {
+	fx, _ := os.ReadFile(fixture)
+	src, _ := searchSource(t, []string{"content chat", "the ESCAPE key chat"}, map[string]string{"content chat": string(fx)})
+	l := listerWith(src, true)
+
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	hits, truncated, err := l.Search(gone, "escape", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !truncated || len(hits) != 1 || !hits[0].MatchedName {
+		t.Fatalf("a cancelled search returns the name matches and says it is incomplete: truncated=%v hits=%+v", truncated, hits)
+	}
+
+	l.SearchBudget = time.Nanosecond
+	hits, truncated, err = l.Search(context.Background(), "escape", 0)
+	if err != nil || !truncated || len(hits) != 1 {
+		t.Fatalf("over budget: err=%v truncated=%v hits=%+v", err, truncated, hits)
 	}
 }

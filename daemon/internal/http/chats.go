@@ -123,7 +123,7 @@ func (s *Server) handleChatSearch(w nethttp.ResponseWriter, r *nethttp.Request) 
 		nethttp.Error(w, "q is required", nethttp.StatusBadRequest)
 		return
 	}
-	hits, truncated, err := s.chatLister().Search(q.Get("q"), limit)
+	hits, truncated, err := s.chatLister().Search(r.Context(), q.Get("q"), limit)
 	if err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
