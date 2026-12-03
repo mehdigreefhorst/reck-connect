@@ -1,7 +1,9 @@
 package summaries
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,16 +16,13 @@ import (
 )
 
 // SummaryPrompt is the one request a fork gets. %s is the previous
-// summary's time (RFC 3339) or "the start of this chat".
+// summary's anchor (see PromptFor), %d the word limit.
 const SummaryPrompt = `Do not use any tool. Summarise the work in this conversation since %s for someone who did not watch it, in at most %d words, in three parts: what was done; the result; "Decisions for you:" followed by a list of the decisions the user still has to make (write "none" if there are none). Plain text only.`
 
 const (
 	// DefaultForkTimeout bounds one fork.
 	DefaultForkTimeout = 90 * time.Second
 	forkPoll           = 200 * time.Millisecond
-	// forkExitWait is how long a killed fork gets to exit before its
-	// files are removed anyway.
-	forkExitWait = 5 * time.Second
 )
 
 var (
@@ -50,7 +49,9 @@ type ForkRequest struct {
 	SessionID string
 	Model     string
 	// Since is the previous summary's time; zero = the start of the chat.
-	Since       time.Time
+	Since time.Time
+	// Anchor is the start of the last reply the previous summary covered.
+	Anchor      string
 	ProjectsDir string
 	HistoryPath string
 	// Words is the summary length asked for; Timeout bounds this fork.
@@ -73,6 +74,9 @@ type Forker struct {
 	StateFile string
 	Timeout   time.Duration
 	Now       func() time.Time
+	// NoPermissionMode and NoDenyHook leave out a guard (measurement
+	// only; production forks have both).
+	NoPermissionMode, NoDenyHook bool
 
 	stateMu sync.Mutex
 }
@@ -87,12 +91,16 @@ func (f *Forker) now() time.Time {
 // defaultSummaryWords is the summary length asked for by default.
 const defaultSummaryWords = 150
 
+// anchorRunes is how much of a reply names it in the next request.
+const anchorRunes = 80
+
 // PromptFor is the request for a summary of at most words words covering
-// the work since since (zero words: the default).
-func PromptFor(since time.Time, words int) string {
+// the work since the reply that began with anchor ("" = the start of the
+// chat). The model sees no timestamps, so the anchor is text it can find.
+func PromptFor(anchor string, words int) string {
 	s := "the start of this chat"
-	if !since.IsZero() {
-		s = since.UTC().Format(time.RFC3339)
+	if a := strings.Join(strings.Fields(anchor), " "); a != "" {
+		s = `your reply that began "` + strings.ReplaceAll(a, `"`, "'") + `"`
 	}
 	if words <= 0 {
 		words = defaultSummaryWords
@@ -111,16 +119,25 @@ func (f *Forker) Run(ctx context.Context, req ForkRequest) (ForkResult, error) {
 		return ForkResult{}, errors.New("summaries: fork request incomplete")
 	}
 	newID := sessions.NewUUID()
-	prompt := PromptFor(req.Since, req.Words)
-	argv := ForkArgv(req.PaneArgv, req.SessionID, newID, req.Model, prompt)
+	prompt := PromptFor(req.Anchor, req.Words)
+	guard, err := f.guardArgs()
+	if err != nil {
+		return ForkResult{}, fmt.Errorf("fork guard: %w", err)
+	}
+	argv := ForkArgv(req.PaneArgv, req.SessionID, newID, req.Model, prompt, guard...)
 
 	rec := forkRecord{NewID: newID, Cwd: req.Cwd, StartedAt: f.now()}
 	if err := f.addRecord(rec); err != nil {
 		return ForkResult{}, fmt.Errorf("record fork: %w", err)
 	}
+	// stuck: the fork did not exit after its kill. Its record is kept so
+	// the next boot's sweep kills it and removes what it wrote late.
+	stuck := false
 	defer func() {
 		removeForkFiles(req.ProjectsDir, req.HistoryPath, newID, req.Cwd)
-		_ = f.removeRecord(newID)
+		if !stuck {
+			_ = f.removeRecord(newID)
+		}
 	}()
 
 	proc, err := f.Spawn(argv, req.Cwd, req.Env)
@@ -135,6 +152,7 @@ func (f *Forker) Run(ctx context.Context, req ForkRequest) (ForkResult, error) {
 		select {
 		case <-exited:
 		case <-time.After(forkExitWait):
+			stuck = true
 		}
 	}()
 
@@ -246,4 +264,46 @@ func readForkAnswer(paths []string, prompt string) (ForkResult, forkState) {
 		}
 	}
 	return ForkResult{}, forkPending
+}
+
+// forkExitWait is how long a killed fork gets to exit before its files
+// are removed anyway. A var for tests.
+var forkExitWait = 5 * time.Second
+
+// denyHookCommand refuses every tool: exit code 2 blocks a PreToolUse.
+const denyHookCommand = `echo "This is a summary fork: tools are disabled. Answer in text." >&2; exit 2`
+
+// denySettings is the settings file every fork gets: a PreToolUse hook on
+// every tool that refuses it, so an allow rule or a settings mode in the
+// user's or the project's settings cannot let a tool run.
+var denySettings = map[string]any{
+	"hooks": map[string]any{
+		"PreToolUse": []any{map[string]any{
+			"matcher": "*",
+			"hooks":   []any{map[string]any{"type": "command", "command": denyHookCommand}},
+		}},
+	},
+}
+
+// guardArgs are the flags that keep a fork from acting: the default
+// permission mode (whatever the settings say) and the deny hook.
+func (f *Forker) guardArgs() ([]string, error) {
+	var out []string
+	if !f.NoPermissionMode {
+		out = append(out, "--permission-mode", "default")
+	}
+	if !f.NoDenyHook {
+		path := filepath.Join(filepath.Dir(f.StateFile), "summary-fork-settings.json")
+		raw, err := json.MarshalIndent(denySettings, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if cur, err := os.ReadFile(path); err != nil || !bytes.Equal(cur, append(raw, '\n')) {
+			if err := writeFileAtomic(path, denySettings); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, "--settings", path)
+	}
+	return out, nil
 }

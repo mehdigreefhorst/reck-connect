@@ -103,13 +103,20 @@ func (ln line) at() time.Time {
 
 // scan calls fn for every user and assistant line of the transcript, in
 // order, until fn returns false.
-func scan(path string, fn func(line) bool) error {
+func scan(path string, fn func(line) bool) error { return scanN(path, 0, fn) }
+
+// scanN is scan over the first n bytes (all when n <= 0).
+func scanN(path string, n int64, fn func(line) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 256*1024)
+	var src io.Reader = f
+	if n > 0 {
+		src = io.LimitReader(f, n)
+	}
+	r := bufio.NewReaderSize(src, 256*1024)
 	for {
 		raw, err := r.ReadBytes('\n')
 		if len(raw) > 0 {

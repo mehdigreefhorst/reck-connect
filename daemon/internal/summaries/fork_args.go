@@ -15,6 +15,11 @@ var forkDrop = map[string]bool{
 	"--remote-control":               false,
 	"--dangerously-skip-permissions": false,
 	"--permission-mode":              true,
+	// Anything that could let a tool run without a prompt.
+	"--allow-dangerously-skip-permissions": false,
+	"--allowedTools":                       true,
+	"--allowed-tools":                      true,
+	"--settings":                           true,
 	// The fork gets the chat's last model instead.
 	"--model": true,
 }
@@ -26,10 +31,7 @@ var forkKeepValue = map[string]bool{
 	"--system-prompt":        true,
 	"--effort":               true,
 	"--mcp-config":           true,
-	"--settings":             true,
 	"--setting-sources":      true,
-	"--allowedTools":         true,
-	"--allowed-tools":        true,
 	"--disallowedTools":      true,
 	"--disallowed-tools":     true,
 	"--agents":               true,
@@ -40,8 +42,12 @@ var forkKeepValue = map[string]bool{
 // its session: the pane's own flags (so the prompt and the cache match)
 // minus identity, resume, remote control and permission flags, plus the
 // chat's model, the fork of sessionID under newID, and the prompt.
-func ForkArgv(paneArgv []string, sessionID, newID, model, prompt string) []string {
-	out := make([]string, 0, len(paneArgv)+8)
+//
+// guard are flags placed before the resume flags (the permission mode
+// and the tool-refusing settings).
+func ForkArgv(paneArgv []string, sessionID, newID, model, prompt string, guard ...string) []string {
+	out := make([]string, 0, len(paneArgv)+8+len(guard))
+	oneM := false
 	if len(paneArgv) > 0 {
 		out = append(out, paneArgv[0])
 	}
@@ -55,6 +61,15 @@ func ForkArgv(paneArgv []string, sessionID, newID, model, prompt string) []strin
 			}
 		}
 		if takesValue, drop := forkDrop[name]; drop {
+			if name == "--model" {
+				v := ""
+				if hasEq {
+					v = a[len(name)+1:]
+				} else if i+1 < len(paneArgv) {
+					v = paneArgv[i+1]
+				}
+				oneM = oneM || strings.HasSuffix(v, "[1m]")
+			}
 			if takesValue && !hasEq && i+1 < len(paneArgv) && !strings.HasPrefix(paneArgv[i+1], "-") {
 				i++
 			}
@@ -67,7 +82,13 @@ func ForkArgv(paneArgv []string, sessionID, newID, model, prompt string) []strin
 		}
 	}
 	if model != "" {
+		// The transcript records the plain id; a pane on the 1M context
+		// keeps it, or the fork would lose the context and the cache.
+		if oneM && !strings.HasSuffix(model, "[1m]") {
+			model += "[1m]"
+		}
 		out = append(out, "--model", model)
 	}
+	out = append(out, guard...)
 	return append(out, "--resume", sessionID, "--fork-session", "--session-id", newID, prompt)
 }

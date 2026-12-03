@@ -1,10 +1,10 @@
 package summaries
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,51 +168,73 @@ func removeForkFiles(projectsDir, historyPath, newID, cwd string) {
 	}
 }
 
-// removeHistoryLines drops the lines of history.jsonl written by session
-// newID. Other lines are kept byte for byte.
+// removedHistoryProject is the project of a neutralised fork line: no
+// chat runs there, so up-arrow history never shows it.
+const removedHistoryProject = "/nonexistent/reck-summary-fork-removed"
+
+// removeHistoryLines neutralises the lines of history.jsonl written by
+// session newID: each is overwritten in place, at the same length, by a
+// valid entry with no text for a project that does not exist.
+//
+// The file is never rewritten or renamed: other panes append to it at any
+// time without a lock, and a rewrite would lose a line appended between
+// the read and the swap (or written through a descriptor opened before
+// it). An in-place write of the same length cannot touch their bytes.
 func removeHistoryLines(path, newID string) error {
 	historyMu.Lock()
 	defer historyMu.Unlock()
-	b, err := os.ReadFile(path)
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return err
+	}
 	if !bytes.Contains(b, []byte(newID)) {
 		return nil
 	}
-	var out bytes.Buffer
-	r := bufio.NewReader(bytes.NewReader(b))
-	removed := false
-	for {
-		ln, err := r.ReadBytes('\n')
-		if len(ln) > 0 {
-			var h struct {
-				SessionID string `json:"sessionId"`
-			}
-			if bytes.Contains(ln, []byte(newID)) && json.Unmarshal(ln, &h) == nil && h.SessionID == newID {
-				removed = true
-			} else {
-				out.Write(ln)
+	if historyBeforeRename != nil {
+		historyBeforeRename()
+	}
+	for off := 0; off < len(b); {
+		end := bytes.IndexByte(b[off:], '\n')
+		if end < 0 {
+			break // a last line without its newline is still being written
+		}
+		ln := b[off : off+end]
+		var h struct {
+			SessionID string `json:"sessionId"`
+		}
+		if bytes.Contains(ln, []byte(newID)) && json.Unmarshal(ln, &h) == nil && h.SessionID == newID {
+			if repl, ok := neutralHistoryLine(len(ln)); ok {
+				if _, err := f.WriteAt(repl, int64(off)); err != nil {
+					return err
+				}
 			}
 		}
-		if err != nil {
-			break
-		}
+		off += end + 1
 	}
-	if !removed {
-		return nil
-	}
-	info, err := os.Stat(path)
-	mode := os.FileMode(0o600)
-	if err == nil {
-		mode = info.Mode().Perm()
-	}
-	tmp := path + ".reck-tmp"
-	if err := os.WriteFile(tmp, out.Bytes(), mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return nil
 }
+
+// neutralHistoryLine is a valid history entry of exactly n bytes (padded
+// with trailing spaces, which JSON allows), or false when n is too short.
+func neutralHistoryLine(n int) ([]byte, bool) {
+	line, _ := json.Marshal(map[string]any{
+		"display": "", "pastedContents": map[string]any{}, "timestamp": 0,
+		"project": removedHistoryProject, "sessionId": "",
+	})
+	if len(line) > n {
+		return nil, false
+	}
+	return append(line, bytes.Repeat([]byte(" "), n-len(line))...), true
+}
+
+// historyBeforeRename, tests only, runs between the read of history.jsonl
+// and the in-place write.
+var historyBeforeRename func()

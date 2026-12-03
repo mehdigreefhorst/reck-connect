@@ -1,8 +1,11 @@
 package pty
 
 import (
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -98,3 +101,86 @@ func TestTurnOrigin_QueuedSubmitOfASleepingPaneStaysOrchestrator(t *testing.T) {
 }
 
 func pasteOpen2(s string) string { return string(pasteOpen) + s + string(pasteClose) }
+
+// Text the user types while the orchestrator's turn runs is queued by
+// Claude Code and starts a turn of its own after it: the first Stop ends
+// the orchestrator's turn, the next one the user's.
+func TestEndTurn_QueuedUserTextDoesNotStealTheStop(t *testing.T) {
+	p := originPane(t)
+	if err := p.Write([]byte("orchestrator prompt\r")); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	p.MarkOrchestratorTurn(t0)
+	p.RecordEvent(events.Event{Kind: events.KindUserPrompt}) // the turn runs
+	if err := p.Write([]byte("my own follow-up\r")); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := p.TurnOrigin(); o != OriginUser {
+		t.Fatalf("latest submit = %v, want OriginUser", o)
+	}
+	o, at, next := p.EndTurn()
+	if o != OriginOrchestrator || !at.Equal(t0) || !next {
+		t.Fatalf("first Stop ended (%v, %v, next=%v), want the orchestrator's turn with the user's queued", o, at, next)
+	}
+	o, _, next = p.EndTurn()
+	if o != OriginUser || next {
+		t.Fatalf("second Stop ended (%v, next=%v), want the user's turn", o, next)
+	}
+}
+
+// A prompt submitted while nothing runs starts afresh: a turn that ended
+// without a Stop (an interrupt) does not shift later Stops.
+func TestEndTurn_SubmitWhileIdleDropsStaleTurns(t *testing.T) {
+	p := originPane(t)
+	if err := p.Write([]byte("first\r")); err != nil {
+		t.Fatal(err)
+	}
+	p.RecordEvent(events.Event{Kind: events.KindUserPrompt})
+	p.RecordEvent(events.Event{Kind: events.KindUserInterrupt}) // no Stop
+	if err := p.Write([]byte("second\r")); err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Now()
+	p.MarkOrchestratorTurn(t1)
+	if o, at, next := p.EndTurn(); o != OriginOrchestrator || !at.Equal(t1) || next {
+		t.Fatalf("Stop ended (%v, %v, next=%v), want the orchestrator's turn alone", o, at, next)
+	}
+}
+
+// A wake that fails drops the queued input, so the orchestrator's submit
+// never happens: the user's next Enter is the user's.
+func TestTurnOrigin_FailedWakeClearsQueuedSubmit(t *testing.T) {
+	p := originPane(t)
+	p.mu.Lock()
+	p.beginWakeLocked(nil)
+	p.wake.queue = append(p.wake.queue, []byte("queued\r")...)
+	p.mu.Unlock()
+	p.MarkOrchestratorTurn(time.Now())
+	p.wakeRestartDone(errors.New("resume failed"))
+	p.mu.Lock()
+	p.state = proto.PaneStateRunning
+	p.mu.Unlock()
+	if err := p.Write([]byte("mine\r")); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := p.TurnOrigin(); o != OriginUser {
+		t.Fatalf("origin = %v after a failed wake, want OriginUser", o)
+	}
+}
+
+func TestRunningTurn_IsTheOldestOpenTurn(t *testing.T) {
+	p := originPane(t)
+	if err := p.Write([]byte("go\r")); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	p.MarkOrchestratorTurn(t0)
+	p.RecordEvent(events.Event{Kind: events.KindUserPrompt})
+	if err := p.Write([]byte("mine\r")); err != nil {
+		t.Fatal(err)
+	}
+	if o, at := p.RunningTurn(); o != OriginOrchestrator || !at.Equal(t0) {
+		t.Fatalf("running turn = %v %v, want the orchestrator's", o, at)
+	}
+}

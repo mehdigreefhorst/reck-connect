@@ -23,14 +23,14 @@ const searchSummaries = 100
 // SummaryWire converts a stored entry to its wire form.
 func SummaryWire(e summaries.Entry) proto.ChatSummary {
 	out := proto.ChatSummary{
-		At:      e.At.UTC().Format(time.RFC3339),
+		At:      e.At.UTC().Format(time.RFC3339Nano),
 		Trigger: e.Trigger,
 		Outcome: e.Outcome,
 		Kind:    e.Kind,
 		Text:    e.Text,
 	}
 	if !e.Since.IsZero() {
-		out.Since = e.Since.UTC().Format(time.RFC3339)
+		out.Since = e.Since.UTC().Format(time.RFC3339Nano)
 	}
 	return out
 }

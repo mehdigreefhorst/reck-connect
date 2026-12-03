@@ -77,6 +77,28 @@ func LastModel(transcriptPath string) string {
 // LastReplyExcerpt is the start and end of the last assistant text,
 // joined with " … ", at most max runes.
 func LastReplyExcerpt(transcriptPath string, max int) string {
+	return LastReplyExcerptBefore(transcriptPath, 0, max)
+}
+
+// LastReplyExcerptBefore is LastReplyExcerpt over the first n bytes of
+// the transcript (all of it when n <= 0): the reply of a turn that ended
+// when the transcript had that length.
+func LastReplyExcerptBefore(transcriptPath string, n int64, max int) string {
+	last := ""
+	_ = scanN(transcriptPath, n, func(ln line) bool {
+		if ln.Type == "assistant" {
+			if t := strings.TrimSpace(ln.text()); t != "" {
+				last = t
+			}
+		}
+		return true
+	})
+	return excerpt(last, max)
+}
+
+// LastReplyStart is the first n runes of the last assistant reply, on
+// one line.
+func LastReplyStart(transcriptPath string, n int) string {
 	last := ""
 	_ = scan(transcriptPath, func(ln line) bool {
 		if ln.Type == "assistant" {
@@ -86,7 +108,11 @@ func LastReplyExcerpt(transcriptPath string, max int) string {
 		}
 		return true
 	})
-	return excerpt(last, max)
+	r := []rune(strings.Join(strings.Fields(last), " "))
+	if len(r) > n {
+		r = r[:n]
+	}
+	return string(r)
 }
 
 const excerptSep = " … "

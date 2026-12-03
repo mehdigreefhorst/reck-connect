@@ -409,6 +409,34 @@ func TestSettingsRoute_SummariesGroup(t *testing.T) {
 	}
 }
 
+// When the summaries file cannot be written, the launch settings written
+// just before are put back: a PUT changes both groups or neither.
+func TestSettingsRoute_AllOrNothing(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	ro := filepath.Join(t.TempDir(), "ro")
+	if err := os.MkdirAll(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+	s.SummarySettings = summaries.NewSettingsStore(filepath.Join(ro, "summaries-settings.json"))
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	sum := summaries.DefaultSettings()
+	sum.MaxForks = 3
+	wire := proto.SummariesSettings(sum)
+	body, _ := json.Marshal(proto.OrchestratorSettingsUpdate{UsePaneDefaults: false, ExtraArgs: []string{"--chrome"}, Prompt: "new", Summaries: &wire})
+	if code, _ := putJSONStatus(t, srv.URL+"/orchestrator/settings", string(body)); code != 500 {
+		t.Fatalf("unwritable summaries file: want 500, got %d", code)
+	}
+	var got proto.OrchestratorSettings
+	getJSON(t, srv.URL+"/orchestrator/settings", &got)
+	if !got.UsePaneDefaults || got.Prompt != "" || len(got.ExtraArgs) != 0 || got.Summaries.MaxForks != 2 {
+		t.Fatalf("a failed PUT changed settings: %+v", got)
+	}
+}
+
 func TestOpenRoute_AcceptsExtraArgsAndRestartKeepsSession(t *testing.T) {
 	s, _ := newServerWithReporting(t)
 	withOrchestrator(t, s)

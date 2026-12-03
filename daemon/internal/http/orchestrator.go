@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	nethttp "net/http"
 	"path/filepath"
 
@@ -149,7 +150,15 @@ func (s *Server) handleOrchestratorSettingsPut(w nethttp.ResponseWriter, r *neth
 		}
 		sum = &v
 	}
-	err := c.SetSettings(orchestrator.Settings{UsePaneDefaults: req.UsePaneDefaults, ExtraArgs: req.ExtraArgs, Prompt: req.Prompt})
+	launch := orchestrator.Settings{UsePaneDefaults: req.UsePaneDefaults, ExtraArgs: req.ExtraArgs, Prompt: req.Prompt}
+	if err := launch.Validate(c.Folder()); err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+		return
+	}
+	// Both groups are valid: write the launch settings, then the summaries
+	// limits; if the second write fails, the first is put back.
+	prev := c.Settings()
+	err := c.SetSettings(launch)
 	if errors.Is(err, orchestrator.ErrInvalidSettings) {
 		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 		return
@@ -160,7 +169,10 @@ func (s *Server) handleOrchestratorSettingsPut(w nethttp.ResponseWriter, r *neth
 	}
 	if sum != nil {
 		if err := s.SummarySettings.Set(*sum); err != nil {
-			nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+			if rerr := c.SetSettings(prev); rerr != nil {
+				slog.Error("orchestrator settings: could not restore launch settings after a failed save", "err", rerr)
+			}
+			nethttp.Error(w, "settings not saved: "+err.Error(), nethttp.StatusInternalServerError)
 			return
 		}
 	}

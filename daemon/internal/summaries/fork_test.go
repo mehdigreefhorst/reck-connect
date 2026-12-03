@@ -227,7 +227,7 @@ func TestSweep_RemovesLeftovers(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(dir, newID), 0o700)
 	_ = os.WriteFile(filepath.Join(dir, newID+".jsonl"), []byte("{}\n"), 0o600)
 	_ = os.MkdirAll(filepath.Join(filepath.Dir(e.projects), "session-env", newID), 0o700)
-	line, _ := json.Marshal(map[string]any{"display": "Do not use any tool. Summarise", "sessionId": newID})
+	line, _ := json.Marshal(map[string]any{"display": PromptFor("", 150), "pastedContents": map[string]any{}, "timestamp": 1, "project": e.cwd, "sessionId": newID})
 	f, _ := os.OpenFile(e.history, os.O_APPEND|os.O_WRONLY, 0o600)
 	_, _ = f.Write(append(line, '\n'))
 	f.Close()

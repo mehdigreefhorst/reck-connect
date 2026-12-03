@@ -63,30 +63,46 @@ func TestFork_RealClaude(t *testing.T) {
 	beforeProj, beforeEnv := names(t, projDir), names(t, envDir)
 	beforeHist, _ := os.ReadFile(history)
 
-	f := &Forker{
-		StateFile: filepath.Join(t.TempDir(), "forks.json"),
-		Spawn: func(argv []string, cwd string, env []string) (Proc, error) {
-			return pty.SpawnDetached(argv, cwd, env, 120, 40)
-		},
+	// Each guard combination forks once, so the cache cost of each guard
+	// shows. RECK_REAL_VARIANTS=all runs every one; by default only the
+	// production one (both guards).
+	type variant struct {
+		name           string
+		noMode, noHook bool
 	}
-	start := time.Now()
-	res, err := f.Run(context.Background(), ForkRequest{
-		PaneArgv: argv, Cwd: cwd, Env: pty.ForkEnv(), SessionID: session,
-		Model: LastModel(transcript), ProjectsDir: projects, HistoryPath: history,
-	})
-	if err != nil {
-		t.Fatalf("fork: %v", err)
+	variants := []variant{{"both guards", false, false}}
+	if os.Getenv("RECK_REAL_VARIANTS") == "all" {
+		variants = []variant{{"no guards", true, true}, {"permission mode", false, true}, {"deny hook", true, false}, {"both guards", false, false}}
 	}
-	total := res.CacheRead + res.InputTokens + res.CacheWrite
-	t.Logf("answered in %s: cache read %d, input %d, cache write %d (%.1f%% from cache)",
-		time.Since(start).Round(100*time.Millisecond), res.CacheRead, res.InputTokens, res.CacheWrite,
-		100*float64(res.CacheRead)/float64(max(total, 1)))
-	t.Logf("summary:\n%s", res.Text)
-	if strings.TrimSpace(res.Text) == "" {
-		t.Fatal("no answer")
-	}
-	if float64(res.CacheRead) <= 0.9*float64(total) {
-		t.Errorf("cache read %d of %d: under 90%%", res.CacheRead, total)
+	for _, vr := range variants {
+		f := &Forker{
+			StateFile:        filepath.Join(t.TempDir(), "forks.json"),
+			NoPermissionMode: vr.noMode,
+			NoDenyHook:       vr.noHook,
+			Spawn: func(argv []string, cwd string, env []string) (Proc, error) {
+				return pty.SpawnDetached(argv, cwd, env, 120, 40)
+			},
+		}
+		start := time.Now()
+		res, err := f.Run(context.Background(), ForkRequest{
+			PaneArgv: argv, Cwd: cwd, Env: pty.ForkEnv(), SessionID: session,
+			Model: LastModel(transcript), ProjectsDir: projects, HistoryPath: history,
+		})
+		if err != nil {
+			t.Errorf("%s: fork: %v", vr.name, err)
+			continue
+		}
+		total := res.CacheRead + res.InputTokens + res.CacheWrite
+		t.Logf("%s: answered in %s: cache read %d, input %d, cache write %d (%.1f%% from cache)", vr.name,
+			time.Since(start).Round(100*time.Millisecond), res.CacheRead, res.InputTokens, res.CacheWrite,
+			100*float64(res.CacheRead)/float64(max(total, 1)))
+		t.Logf("%s: summary:\n%s", vr.name, res.Text)
+		if strings.TrimSpace(res.Text) == "" {
+			t.Errorf("%s: no answer", vr.name)
+		}
+		if !vr.noMode && !vr.noHook && float64(res.CacheRead) <= 0.9*float64(total) {
+			t.Errorf("%s: cache read %d of %d: under 90%%", vr.name, res.CacheRead, total)
+		}
 	}
 	if got := names(t, projDir); !equal(got, beforeProj) {
 		t.Errorf("fork files left in %s: before %v, after %v", projDir, beforeProj, got)

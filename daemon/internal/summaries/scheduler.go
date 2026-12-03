@@ -58,6 +58,11 @@ type PaneView struct {
 	OriginAt                                                                 time.Time
 	Activity                                                                 Activity
 	Argv, Env                                                                []string
+	// Set on a turn's end only: the transcript's length then (its reply
+	// is the last one before that point), and whether another submitted
+	// prompt has already started.
+	TranscriptLen int64
+	NextStarted   bool
 }
 
 func (v PaneView) key() string { return v.ProjectID + "\x00" + v.SessionID }
@@ -97,9 +102,14 @@ type Scheduler struct {
 	wg       sync.WaitGroup
 }
 
+// pendingReport is an orchestrator turn that ended and is owed a report.
+// It is never dropped: once the chat moves on (a newer prompt, or the chat
+// closed) it is reported at once.
 type pendingReport struct {
 	originAt time.Time
 	outcome  string
+	view     PaneView // as at the turn's end
+	due      bool     // the next prompt has started
 }
 
 type workCache struct {
@@ -149,13 +159,17 @@ func (s *Scheduler) TurnEnded(v PaneView, outcome string) {
 	s.initLocked()
 	k := v.key()
 	if v.Origin != pty.OriginOrchestrator {
-		delete(s.pending, k)
+		// A later turn of the user's ended: an owed report is due now.
+		if p, ok := s.pending[k]; ok {
+			p.due = true
+			s.pending[k] = p
+		}
 		return
 	}
 	if _, waiting := s.pending[k]; !waiting && s.reported[k].Equal(v.OriginAt) {
 		return // this prompt was reported already
 	}
-	s.pending[k] = pendingReport{originAt: v.OriginAt, outcome: outcome}
+	s.pending[k] = pendingReport{originAt: v.OriginAt, outcome: outcome, view: v, due: v.NextStarted}
 }
 
 // NeedsYou reports at once that a chat working on an orchestrator turn
@@ -266,10 +280,14 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings
 		case !ok:
 			s.mu.Unlock()
 			continue
-		case !open || v.Origin != pty.OriginOrchestrator || !v.OriginAt.Equal(p.originAt):
-			// Closed, or the user has submitted a prompt of their own.
+		case p.due || !open || v.Origin != pty.OriginOrchestrator || !v.OriginAt.Equal(p.originAt):
+			// The chat has moved on (a newer prompt, or it closed): report
+			// the owed turn now, with its own reply. No fork: the chat may
+			// be mid-turn.
 			delete(s.pending, k)
+			s.reported[k] = p.originAt
 			s.mu.Unlock()
+			s.reportOwed(p, cfg)
 			continue
 		case s.running[k] || v.Activity.QuietFor(now) < cfg.ReportQuiet():
 			s.mu.Unlock()
@@ -407,6 +425,13 @@ func (s *Scheduler) runFork(ctx context.Context, v PaneView, trigger, outcome st
 	cfg := s.settings()
 	req.Words = cfg.SummaryWords
 	req.Timeout = cfg.ForkTimeout()
+	if s.Store != nil {
+		if prev, ok := s.Store.Latest(v.ProjectID, v.SessionID); ok {
+			req.Anchor = prev.Anchor
+		}
+	}
+	// The last reply this summary covers, named in the next request.
+	anchor := LastReplyStart(v.TranscriptPath, anchorRunes)
 	done := make(chan forkOutcome, 1)
 	go func() {
 		if len(req.PaneArgv) == 0 || s.Forker == nil {
@@ -442,7 +467,7 @@ func (s *Scheduler) runFork(ctx context.Context, v PaneView, trigger, outcome st
 	}
 
 	e := Entry{At: s.now().UTC(), Since: since, Trigger: trigger, Outcome: outcome, Kind: "summary",
-		Text: out.res.Text, Model: req.Model, CacheRead: out.res.CacheRead, InputTokens: out.res.InputTokens}
+		Text: out.res.Text, Model: req.Model, CacheRead: out.res.CacheRead, InputTokens: out.res.InputTokens, Anchor: anchor}
 	if out.err != nil || out.res.Text == "" {
 		slog.Warn("summaries: fork failed; storing an excerpt", "project", v.ProjectID, "chat", v.ChatName, "trigger", trigger, "err", out.err)
 		e.Kind = "excerpt"
@@ -474,4 +499,17 @@ func (s *Scheduler) ListSummaries(projectID, sessionID string, before time.Time,
 		return nil, nil
 	}
 	return s.Store.List(projectID, sessionID, before, limit)
+}
+
+// reportOwed reports a turn the chat has moved on from: the turn's own
+// last reply, marked as an excerpt when the turn did real work (the
+// orchestrator can read the chat for more).
+func (s *Scheduler) reportOwed(p pendingReport, cfg Settings) {
+	v := p.view
+	text := LastReplyExcerptBefore(v.TranscriptPath, v.TranscriptLen, excerptRunes)
+	kind := "reply"
+	if s.workSince(v, s.since(v)).RealBy(cfg) {
+		kind = "excerpt"
+	}
+	s.report(v, p.outcome, text, kind)
 }

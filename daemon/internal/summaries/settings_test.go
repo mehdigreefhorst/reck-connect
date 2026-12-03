@@ -93,7 +93,7 @@ func TestSettingsStore_SaveLoadAndBadFile(t *testing.T) {
 }
 
 func TestPromptFor_UsesWordLimit(t *testing.T) {
-	p := PromptFor(time.Time{}, 80)
+	p := PromptFor("", 80)
 	if !strings.Contains(p, "at most 80 words") || !strings.Contains(p, "the start of this chat") {
 		t.Fatal(p)
 	}

@@ -130,8 +130,19 @@ func NewEventReporter(m *pty.Manager, sched *summaries.Scheduler, machine string
 			return
 		}
 		if outcome == "needs you" {
+			// The turn waiting on the user is the one running, not the
+			// latest typed (text typed meanwhile is queued behind it).
+			v.Origin, v.OriginAt = p.RunningTurn()
 			sched.NeedsYou(v, needsYouDetail(e.Data))
 			return
+		}
+		// A Stop ends the oldest open turn; a prompt typed during it runs
+		// next.
+		v.Origin, v.OriginAt, v.NextStarted = p.EndTurn()
+		if v.TranscriptPath != "" {
+			if st, err := os.Stat(v.TranscriptPath); err == nil {
+				v.TranscriptLen = st.Size()
+			}
 		}
 		sched.TurnEnded(v, outcome)
 	}

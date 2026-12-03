@@ -127,6 +127,8 @@ func (p *Pane) wakeRestartDone(err error) {
 	if err != nil {
 		p.wake.inFlight = false
 		p.wake.queue = nil
+		// The queued orchestrator prompt is dropped with the queue.
+		p.turn.queuedSubmit = false
 	}
 	p.mu.Unlock()
 	close(done)

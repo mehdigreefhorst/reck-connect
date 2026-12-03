@@ -10,6 +10,7 @@ import (
 	"time"
 
 	nethttp "net/http"
+	"net/url"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -132,5 +133,39 @@ func TestSummariesRoute_NowConflictWhileWriting(t *testing.T) {
 	}
 	if code, _ := postJSONStatus(t, srv.URL+"/chats/summaries/now", `not json`); code != nethttp.StatusBadRequest {
 		t.Errorf("bad body: want 400, got %d", code)
+	}
+}
+
+// Summaries written within one second page without skipping any.
+func TestSummariesRoute_PagesWithinOneSecond(t *testing.T) {
+	s, chatID := newServerWithClosedChat(t)
+	store := summaries.NewStore(filepath.Join(t.TempDir(), "summaries"))
+	s.Summaries = &summaries.Scheduler{Store: store}
+	base := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	for i := 0; i < 3; i++ {
+		if err := store.Append("p1", chatFixtureSID, summaries.Entry{At: base.Add(time.Duration(i) * 100 * time.Millisecond),
+			Trigger: "settle", Kind: "summary", Text: "s" + string(rune('A'+i))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	var seen []string
+	before := ""
+	for i := 0; i < 4; i++ {
+		var page proto.ChatSummariesResponse
+		u := srv.URL + "/chats/summaries?chat=" + chatID + "&limit=1"
+		if before != "" {
+			u += "&before=" + url.QueryEscape(before)
+		}
+		getJSON(t, u, &page)
+		if len(page.Summaries) == 0 {
+			break
+		}
+		seen = append(seen, page.Summaries[0].Text)
+		before = page.Summaries[0].At
+	}
+	if strings.Join(seen, ",") != "sC,sB,sA" {
+		t.Fatalf("paged %v, want sC,sB,sA", seen)
 	}
 }

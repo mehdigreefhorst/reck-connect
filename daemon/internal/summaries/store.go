@@ -37,6 +37,9 @@ type Entry struct {
 	Model       string `json:"model,omitempty"`
 	CacheRead   int    `json:"cache_read,omitempty"`
 	InputTokens int    `json:"input_tokens,omitempty"`
+	// Anchor is the start of the last reply this summary covers; the next
+	// summary is asked for the work after that reply.
+	Anchor string `json:"anchor,omitempty"`
 	// Slot is the pane slot the session ran in, so summaries of a chat
 	// can be found across a /clear.
 	Slot string `json:"slot,omitempty"`

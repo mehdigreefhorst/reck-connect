@@ -140,9 +140,32 @@ func (e *schedEnv) work(name string, at time.Time, real bool) {
 		}
 	}
 	write([]any{map[string]any{"type": "text", "text": "Short reply from " + name}}, "end_turn")
+	e.stamp(name, at)
+}
+
+// reply appends one plain assistant reply.
+func (e *schedEnv) reply(name string, at time.Time, text string) {
+	path := filepath.Join(e.dir, name+".jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	b, _ := json.Marshal(map[string]any{"type": "assistant", "timestamp": at.Format(time.RFC3339),
+		"message": map[string]any{"id": fmt.Sprint(at.UnixNano()), "model": "claude-x", "role": "assistant",
+			"content": []any{map[string]any{"type": "text", "text": text}}, "stop_reason": "end_turn"}})
+	_, _ = f.Write(append(b, '\n'))
+	f.Close()
+	e.stamp(name, at)
+}
+
+func (e *schedEnv) stamp(name string, at time.Time) {
+	st, _ := os.Stat(filepath.Join(e.dir, name+".jsonl"))
 	e.update(name, func(v *PaneView) {
 		v.Activity.LastOutput = at
 		v.Activity.TranscriptMod = at
+		if st != nil {
+			v.TranscriptLen = st.Size()
+		}
 	})
 }
 
@@ -331,18 +354,49 @@ func TestScheduler_ReportIgnoresCap(t *testing.T) {
 	}
 }
 
-func TestScheduler_UserTakesOverBeforeTheReport(t *testing.T) {
+// The user submits a prompt of their own inside the quiet minute: the
+// orchestrator's turn is still owed, and is reported with its own reply,
+// not the user's.
+func TestScheduler_UserSubmitWithinQuietWindowStillReports(t *testing.T) {
+	e := newSchedEnv(t)
+	e.view("c", pty.OriginOrchestrator)
+	e.work("c", schedBase, false)
+	e.sched.TurnEnded(e.get("c"), "finished")
+	e.update("c", func(v *PaneView) { v.Origin, v.OriginAt = pty.OriginUser, schedBase.Add(30*time.Second) })
+	e.reply("c", schedBase.Add(40*time.Second), "The user's own answer")
+	e.sched.TurnEnded(e.get("c"), "finished")
+	e.tickAt(schedBase.Add(45 * time.Second))
+	r := e.reportList()
+	if len(r) != 1 || r[0].Outcome != "finished" || !strings.Contains(r[0].Summary, "Short reply from c") || strings.Contains(r[0].Summary, "user's own") {
+		t.Fatalf("want the orchestrator's turn reported with its own reply, got %+v", r)
+	}
+	e.tickAt(schedBase.Add(5 * time.Minute))
+	if len(e.reportList()) != 1 {
+		t.Fatal("reported twice")
+	}
+	if e.runner.count() != 0 {
+		t.Fatal("no fork once the user has taken the chat back")
+	}
+}
+
+// Text the user typed during the orchestrator's turn starts the next turn
+// at once: the orchestrator's turn is reported without waiting, as an
+// excerpt when it did real work.
+func TestScheduler_QueuedUserTurnReportsTheOrchestratorTurnAtOnce(t *testing.T) {
 	e := newSchedEnv(t)
 	e.view("c", pty.OriginOrchestrator)
 	e.work("c", schedBase, true)
-	e.sched.TurnEnded(e.get("c"), "finished")
-	// The user submits a prompt of their own 30 s later.
-	e.update("c", func(v *PaneView) { v.Origin, v.OriginAt = pty.OriginUser, schedBase.Add(30*time.Second) })
-	e.work("c", schedBase.Add(40*time.Second), true)
-	e.sched.TurnEnded(e.get("c"), "finished")
-	e.tickAt(schedBase.Add(3 * time.Minute))
-	if r := e.reportList(); len(r) != 0 {
-		t.Fatalf("the user's turn was reported: %+v", r)
+	v := e.get("c")
+	v.NextStarted = true
+	e.sched.TurnEnded(v, "finished")
+	e.update("c", func(v *PaneView) {
+		v.Origin, v.OriginAt = pty.OriginUser, schedBase.Add(time.Second)
+		v.Activity.Working = true
+	})
+	e.tickAt(schedBase.Add(15 * time.Second))
+	r := e.reportList()
+	if len(r) != 1 || r[0].SummaryKind != "excerpt" || !strings.Contains(r[0].Summary, "Short reply from c") {
+		t.Fatalf("want an immediate excerpt report, got %+v", r)
 	}
 }
 
