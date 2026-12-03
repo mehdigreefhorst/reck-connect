@@ -91,8 +91,14 @@ session with `claude --resume`; what you typed is delivered once Claude is
 up. Scrolling, selecting text, following a link or switching tabs does not
 wake it.
 
-**After a daemon restart.** Claude panes that were live come back asleep
-instead of all being started at once. Shell and Codex panes start as before.
+**After a daemon restart.** Each Claude chat comes back the way it was:
+the daemon records on the chat's session whether it was awake or asleep,
+so a chat that was awake is started again and one that was asleep stays
+asleep. Awake chats are started only as far as memory allows (one reading
+of available memory, about 400 MB per chat); the rest come back asleep
+and the log counts them as `slept_for_memory`. A chat saved by an older
+daemon, which never recorded this, comes back asleep while hibernation is
+on. Shell and Codex panes start as before.
 
 **Keep awake.** The eye button in a Claude pane's top-right controls opts
 that pane out. Use it for a pane that is waiting on an in-session timer
