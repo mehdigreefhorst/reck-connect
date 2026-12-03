@@ -550,8 +550,8 @@ func main() {
 	os.Setenv("RECK_DAEMON_URL", daemonURL)
 
 	// Chats and the orchestrator. The machine id names this daemon in chat
-	// ids; the orchestrator controller exists on every daemon and starts
-	// its pane only when a satellite asks for it.
+	// ids; the orchestrator controller exists on every daemon. Its Run
+	// keeps the orchestrator running once a satellite has opened it here.
 	machine, err := orchestrator.MachineID(mode == agent.ModeStation, filepath.Dir(*configPath))
 	if err != nil {
 		logger.Warn("machine id unavailable; using a fixed name", "err", err)

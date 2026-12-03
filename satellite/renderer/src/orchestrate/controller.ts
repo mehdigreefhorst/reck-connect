@@ -50,6 +50,11 @@ export interface OrchDeps {
   /** Switch the app to the Orchestrate view; ends by calling open(). */
   requestOpen: () => Promise<void>;
   confirmReset: () => Promise<boolean>;
+  /**
+   * The flags regular Claude chats are launched with. The daemon starts
+   * the orchestrator with them when its settings say so.
+   */
+  launchExtras?: () => Promise<string[]>;
   persist: (s: OrchSettings) => void;
   initial: OrchSettings;
   /** This satellite's local daemon's machine id, when it has one. */
@@ -65,6 +70,13 @@ export interface OrchDeps {
  * view. One slow answer must not close every tab on that machine.
  */
 const MISSED_POLLS_BEFORE_DROP = 3;
+
+/**
+ * The least time between two starts the view asks for on its own when
+ * the orchestrator went away, so one that dies at start is not started
+ * again every second.
+ */
+const REOPEN_MIN_MS = 10_000;
 
 /** How long a Show waits for its chat to turn up in the lists. */
 const SHOW_WAIT_MS = 20_000;
@@ -88,6 +100,7 @@ export class OrchestrateController {
   private showSeq = 0;
   private pendingShow: { chatId: string; until: number } | null = null;
   private settings: OrchSettings;
+  private lastAutoReopen = -Infinity;
 
   constructor(private readonly deps: OrchDeps) {
     this.settings = { ...deps.initial };
@@ -116,7 +129,11 @@ export class OrchestrateController {
     const gen = ++this.gen;
     this.opening = true;
     try {
-      const res = await this.deps.api(this.deps.home).openOrchestrator();
+      const extraArgs = this.deps.launchExtras ? await this.launchExtras() : [];
+      if (gen !== this.gen) return;
+      const res = await this.deps
+        .api(this.deps.home)
+        .openOrchestrator(extraArgs.length > 0 ? { extra_args: extraArgs } : {});
       if (gen !== this.gen) return;
       this.paneId = res.pane_id;
       this.opened = true;
@@ -125,6 +142,16 @@ export class OrchestrateController {
       await this.refresh();
     } finally {
       if (gen === this.gen) this.opening = false;
+    }
+  }
+
+  private async launchExtras(): Promise<string[]> {
+    try {
+      return (await this.deps.launchExtras?.()) ?? [];
+    } catch (e) {
+      // Without the flags the orchestrator still starts, with its own.
+      console.warn("[orchestrate] launch flags unavailable", e);
+      return [];
     }
   }
 
@@ -193,10 +220,17 @@ export class OrchestrateController {
     }
     if (this.opened) {
       if (v.pane_id) this.paneId = v.pane_id;
-      else if (!this.opening) void this.open(); // the orchestrator went away: start it again
+      else if (!this.opening) this.reopen(); // the orchestrator went away: start it again
       this.render();
     }
     if (stoplightChanged || first) this.emit();
+  }
+
+  private reopen(): void {
+    const now = this.now();
+    if (now - this.lastAutoReopen < REOPEN_MIN_MS) return;
+    this.lastAutoReopen = now;
+    this.open().catch((e) => console.warn("[orchestrate] could not start the orchestrator again", e));
   }
 
   private async show(chatId: string): Promise<void> {
