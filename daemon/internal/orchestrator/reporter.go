@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -22,27 +24,25 @@ const (
 	HoldRecheck = 2 * time.Second
 	// maxHeldReports caps what is kept while delivery is held.
 	maxHeldReports = 50
-	// submitGap separates the pasted text from the Enter that sends it, so
-	// the agent's input box has taken the paste before it is submitted.
-	submitGap = 150 * time.Millisecond
-
-	pasteStart = "\x1b[200~"
-	pasteEnd   = "\x1b[201~"
 )
 
-// ReportTarget is the orchestrator pane as the reporter needs it.
+// ReportTarget is the orchestrator pane as the reporter needs it: what
+// chats.Submit types into, and what decides whether it may type now.
 type ReportTarget interface {
+	chats.Typist
 	ReadyForInput() bool
 	AgentState() proto.AgentState
 	State() proto.PaneState
-	UnsubmittedInputAt() (time.Time, bool)
+	Waking() bool
 }
 
 // ReporterConfig wires a Reporter. Batch and Recheck default to
 // BatchWindow and HoldRecheck.
 type ReporterConfig struct {
-	Target    func() (ReportTarget, bool)
-	Deliver   func([]byte) error
+	Target func() (ReportTarget, bool)
+	// Wake wakes a sleeping orchestrator. It may block until the new
+	// process has started; flush calls it without holding the lock.
+	Wake      func()
 	Now       func() time.Time
 	AfterFunc func(time.Duration, func()) (stop func())
 	Pause     func(time.Duration)
@@ -87,13 +87,22 @@ func (r *Reporter) Add(rep proto.ChatReport) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.held = append(r.held, rep)
-	if over := len(r.held) - maxHeldReports; over > 0 {
-		r.held = append([]proto.ChatReport(nil), r.held[over:]...)
-		r.dropped += over
-	}
+	r.trimLocked()
 	if !r.armed {
 		r.armed = true
 		r.cfg.AfterFunc(r.cfg.Batch, r.flush)
+	}
+}
+
+// errHeld: the batch could not be typed after all; it goes back to held.
+var errHeld = errors.New("held")
+
+// trimLocked keeps the newest maxHeldReports held reports and counts the
+// rest as dropped. Callers hold r.mu.
+func (r *Reporter) trimLocked() {
+	if over := len(r.held) - maxHeldReports; over > 0 {
+		r.held = append([]proto.ChatReport(nil), r.held[over:]...)
+		r.dropped += over
 	}
 }
 
@@ -101,7 +110,10 @@ func (r *Reporter) Add(rep proto.ChatReport) {
 // empty means they can.
 func (r *Reporter) holdReason(t ReportTarget) string {
 	if t.State() == proto.PaneStateHibernated {
-		return "" // delivering wakes it
+		return "asleep"
+	}
+	if t.Waking() {
+		return "waking"
 	}
 	switch t.AgentState() {
 	case proto.AgentStateWorking:
@@ -121,7 +133,9 @@ func (r *Reporter) holdReason(t ReportTarget) string {
 func (r *Reporter) flush() {
 	t, ok := r.cfg.Target()
 	r.mu.Lock()
-	if !ok {
+	if !ok || t.Exited() {
+		// Nobody is there to read them (a failed wake leaves the pane
+		// exited); an orchestrator opened later starts clean.
 		r.held, r.dropped, r.armed = nil, 0, false
 		r.mu.Unlock()
 		return
@@ -131,9 +145,14 @@ func (r *Reporter) flush() {
 		r.mu.Unlock()
 		return
 	}
-	if r.holdReason(t) != "" {
+	if reason := r.holdReason(t); reason != "" {
 		r.cfg.AfterFunc(r.cfg.Recheck, r.flush)
 		r.mu.Unlock()
+		if reason == "asleep" && r.cfg.Wake != nil {
+			// Outside r.mu: waking blocks until the new process starts,
+			// and Add must not wait on that.
+			r.cfg.Wake()
+		}
 		return
 	}
 	batch, dropped := r.held, r.dropped
@@ -147,10 +166,25 @@ func (r *Reporter) flush() {
 	for _, rep := range batch {
 		lines = append(lines, FormatReport(rep))
 	}
-	err := r.cfg.Deliver([]byte(pasteStart + strings.Join(lines, "\n") + pasteEnd))
-	if err == nil {
-		r.cfg.Pause(submitGap)
-		err = r.cfg.Deliver([]byte("\r"))
+	// Checked again under the input lock: a send may have held it while
+	// the orchestrator started a turn or was left with a stuck message.
+	// With no turn in progress the orchestrator must show it took the batch.
+	err := chats.Submit(t, strings.Join(lines, "\n"), chats.SubmitOptions{
+		Sleep: r.cfg.Pause, Now: r.cfg.Now,
+		Ready: func() (bool, error) {
+			if r.holdReason(t) != "" {
+				return false, errHeld
+			}
+			return true, nil
+		},
+	})
+	if errors.Is(err, errHeld) {
+		r.mu.Lock()
+		r.held, r.dropped = append(batch, r.held...), r.dropped+dropped
+		r.trimLocked()
+		r.cfg.AfterFunc(r.cfg.Recheck, r.flush)
+		r.mu.Unlock()
+		return
 	}
 	if err != nil {
 		slog.Warn("orchestrator: report delivery failed", "err", err, "reports", len(batch))

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -96,14 +97,14 @@ func New(cfg Config) (*Controller, error) {
 			if !ok {
 				return nil, false
 			}
-			return p, true
+			return chats.NewPaneTypist(cfg.Manager, p), true
 		},
-		Deliver: func(b []byte) error {
-			p, ok := c.Pane()
-			if !ok {
-				return errors.New("no orchestrator pane")
+		Wake: func() {
+			if p, ok := c.Pane(); ok {
+				if err := cfg.Manager.WakePane(p.ID); err != nil {
+					slog.Warn("orchestrator: waking for a report failed", "pane", p.ID, "err", err)
+				}
 			}
-			return cfg.Manager.DeliverInput(p, b)
 		},
 		Now:       time.Now,
 		AfterFunc: func(d time.Duration, fn func()) func() { t := time.AfterFunc(d, fn); return func() { t.Stop() } },
