@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reck Orchestrator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical explainer for the person who runs Reck, calm and exact
+   IDEA an engineering datasheet for one machine: a title strip, a block diagram, exact panels
+   PICTURE the block diagram of a delegated turn: you, the orchestrator, the daemon and its tools, chats on two machines, the report coming back
+   COLOUR white ground, black ink, cobalt strip and signal path, pale cobalt zones, one amber for "comes back to you"
+   TYPE Space Grotesk for titles and diagram labels, Inter for text, JetBrains Mono for flags and paths
+   LAYOUT strip; diagram full width; then two-column panels; stacks below 700px with the diagram turned vertical */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0c0d12,#e8ebf5);--mute:light-dark(#4a4f60,#a3a9bd);--cob:light-dark(#1240e0,#5b7cff);--zone:light-dark(#eef2ff,#121a36);--zone2:light-dark(#f6f7fb,#0f1426);--line:light-dark(#d5dbef,#26304f);--amb:light-dark(#b86e00,#ffb84d);--ambz:light-dark(#fff4e0,#2a1f0c);--card:light-dark(#ffffff,#0d1224)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,4.6vw,50px);font-weight:700;text-wrap:balance}
+h2{font-size:clamp(22px,2.4vw,28px);font-weight:600;text-wrap:balance;margin-bottom:12px}
+h3{font-size:17px;font-weight:600;margin-bottom:6px}
+p{margin:0 0 12px}
+code{font:14px/1.4 "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere;background:var(--zone);padding:1px 5px;border-radius:4px}
+a{color:var(--cob)}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.strip{background:var(--cob);color:#fff;padding-top:clamp(28px,4vw,48px);padding-bottom:clamp(24px,3vw,40px)}
+.strip .wrap{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px 48px;align-items:end}
+.strip p{font-size:17px;max-width:62ch;margin:14px 0 0;color:#e3e9ff}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:rgba(255,255,255,.28);border:1px solid rgba(255,255,255,.28)}
+.facts div{background:var(--cob);padding:10px 12px}
+.facts b{display:block;font:600 22px/1.1 "Space Grotesk",sans-serif;white-space:nowrap}
+.facts span{font-size:13px;color:#dbe3ff}
+/* diagram */
+.dia{display:grid;grid-template-columns:minmax(0,.8fr) 40px minmax(0,1.1fr) 40px minmax(0,1.2fr) 40px minmax(0,1.5fr);align-items:stretch;margin-top:8px}
+.node{border:1.5px solid var(--ink);background:var(--card);padding:14px;position:relative}
+.node h3{font-size:18px}
+.node p{font-size:14px;color:var(--mute);margin:0}
+.node .tag{display:inline-block;font:500 13px/1.3 Inter,sans-serif;background:var(--zone);color:var(--cob);padding:2px 8px;border-radius:99px;margin-bottom:8px}
+.node.orch{border-color:var(--cob);border-width:2.5px}
+.node.orch .tag{background:var(--cob);color:#fff}
+.tools{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px}
+.tools li{font:12.5px/1.3 "JetBrains Mono",monospace;background:var(--zone);padding:3px 6px;border-radius:3px}
+.chats{display:grid;gap:8px}
+.mach{background:var(--zone);padding:10px;border:1px solid var(--line)}
+.mach b{font:600 14px "Space Grotesk",sans-serif;display:block;margin-bottom:6px}
+.chip{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--line);padding:6px 8px;font-size:14px;margin-top:5px}
+.chip i{width:9px;height:9px;border-radius:50%;background:var(--cob);flex:none}
+.chip.zz i{background:transparent;border:1.5px solid var(--mute)}
+.chip em{margin-left:auto;font-style:normal;font-size:13px;color:var(--mute);white-space:nowrap}
+.arr{position:relative;display:flex;align-items:center;justify-content:center}
+.arr::before{content:"";position:absolute;left:4px;right:8px;top:50%;height:3px;background:var(--cob);transform:translateY(-50%)}
+.arr::after{content:"";position:absolute;right:2px;top:50%;border:7px solid transparent;border-left:9px solid var(--cob);border-right:0;transform:translateY(-50%)}
+.arr .dot{position:absolute;top:50%;left:4px;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:var(--cob);box-shadow:0 0 0 3px var(--bg);animation:go 2.6s linear infinite}
+@keyframes go{from{left:2px;opacity:0}15%{opacity:1}85%{opacity:1}to{left:calc(100% - 14px);opacity:0}}
+.back{grid-column:1/-1;margin-top:18px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:center;background:var(--ambz);border-left:4px solid var(--amb);padding:12px 16px}
+.back .ret{font:600 15px "Space Grotesk",sans-serif;color:var(--amb);white-space:nowrap}
+.back code{background:var(--card)}
+.bridge{grid-column:5/8;font-size:13px;color:var(--mute);margin-top:6px}
+@media(max-width:860px){.dia{grid-template-columns:minmax(0,1fr)}.arr{height:34px}.arr::before{left:50%;right:auto;top:2px;bottom:10px;width:3px;height:auto;transform:translateX(-50%)}.arr::after{left:50%;right:auto;top:auto;bottom:2px;border:7px solid transparent;border-top:9px solid var(--cob);border-bottom:0;transform:translateX(-50%)}.arr .dot{left:50%;margin-left:-5px;top:0;margin-top:0;animation-name:down}.bridge{grid-column:1}}
+@keyframes down{from{top:0;opacity:0}15%{opacity:1}85%{opacity:1}to{top:calc(100% - 12px);opacity:0}}
+@media(prefers-reduced-motion:reduce){.arr .dot{animation:none;display:none}}
+/* timeline */
+.tl{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-top:3px solid var(--cob)}
+.tl li{padding:14px 14px 0 0;position:relative}
+.tl li::before{content:"";position:absolute;top:-9px;left:0;width:15px;height:15px;border-radius:50%;background:var(--bg);border:3px solid var(--cob)}
+.tl li.amb::before{border-color:var(--amb)}
+.tl .t{font:600 14px "Space Grotesk",sans-serif;color:var(--cob);white-space:nowrap}
+.tl li.amb .t{color:var(--amb)}
+.tl h3{margin-top:4px}
+.tl p{font-size:14.5px;color:var(--mute)}
+@media(max-width:860px){.tl{grid-template-columns:minmax(0,1fr);border-top:0;border-left:3px solid var(--cob);padding-left:18px}.tl li{padding:0 0 16px}.tl li::before{left:-28px;top:2px}}
+/* panels */
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.panel{background:var(--zone2);border:1px solid var(--line);padding:18px 20px}
+.panel p,.panel li{font-size:15.5px}
+.panel ul{margin:0;padding-left:1.2em}
+.panel li+li{margin-top:5px}
+.zone{background:var(--zone)}
+.lead{font-size:18px;max-width:70ch}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{text-align:left;font:600 14px "Space Grotesk",sans-serif;border-bottom:2px solid var(--ink);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--line);padding:9px 10px 9px 0;vertical-align:top}
+td:first-child{white-space:nowrap;font-weight:600}
+.scroll{overflow-x:auto}
+.mem{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:6px}
+.gauge{height:26px;background:var(--card);border:1.5px solid var(--ink);position:relative;margin:10px 0 6px}
+.gauge .used{position:absolute;inset:0 auto 0 0;background:var(--cob)}
+.gauge .fl{position:absolute;top:-6px;bottom:-6px;width:3px;background:var(--amb)}
+.gauge .hy{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(45deg,transparent 0 4px,color-mix(in srgb,var(--amb) 35%,transparent) 4px 8px)}
+.glab{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);gap:8px;flex-wrap:wrap}
+.status{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.pr{border:1.5px solid var(--ink);padding:8px 12px;font-size:14.5px;background:var(--card)}
+.pr b{font-family:"Space Grotesk",sans-serif;color:var(--cob)}
+.foot{font-size:13px;color:var(--mute);border-top:1px solid var(--line)}
+@media(max-width:900px){.strip .wrap,.grid3{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.grid2,.mem{grid-template-columns:minmax(0,1fr)}.back{grid-template-columns:minmax(0,1fr)}td:first-child{white-space:normal}}
+@media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:2px 0}}
+</style>
+</head>
+<body>
+
+<header class="band strip">
+  <div class="wrap">
+    <div>
+      <h1>One chat that runs your other chats, and tells you when they're done</h1>
+      <p>The orchestrator is a Claude chat on the station with tools to list, read, open, resume and message every other chat on both machines. It hands work to the right chat. When that chat has finished and gone quiet, the chat summarises its own work and the summary comes back to the orchestrator as a one-line report.</p>
+    </div>
+    <div class="facts" aria-label="Key numbers">
+      <div><b>1 min</b><span>quiet before a report</span></div>
+      <div><b>≤150 words</b><span>per summary</span></div>
+      <div><b>10 min</b><span>quiet before a history summary</span></div>
+      <div><b>25% / 10%</b><span>free-memory floor, station / Mac</span></div>
+    </div>
+  </div>
+</header>
+
+<section class="band" aria-labelledby="h-flow">
+  <div class="wrap">
+    <h2 id="h-flow">How a delegated task travels</h2>
+    <div class="dia">
+      <div class="node">
+        <span class="tag">You</span>
+        <h3>Ask once</h3>
+        <p>In the Orchestrate view on the Mac, or from the Claude app on your phone through remote control.</p>
+      </div>
+      <div class="arr" aria-hidden="true"><span class="dot"></span></div>
+      <div class="node orch">
+        <span class="tag">Orchestrator</span>
+        <h3>Decides who does it</h3>
+        <p>A Claude chat in the hidden project <code>__reck_orchestrator__</code> on the home daemon. It delegates rather than doing the work itself.</p>
+      </div>
+      <div class="arr" aria-hidden="true"><span class="dot" style="animation-delay:.6s"></span></div>
+      <div class="node">
+        <span class="tag">Daemon tools</span>
+        <h3>Acts on chats</h3>
+        <ul class="tools">
+          <li>list_chats</li><li>search_chats</li><li>read_chat</li><li>open_chat</li><li>send_message</li><li>resume_chat</li><li>close_chat</li><li>show_chat</li><li>place_chat</li>
+        </ul>
+      </div>
+      <div class="arr" aria-hidden="true"><span class="dot" style="animation-delay:1.2s"></span></div>
+      <div class="chats">
+        <div class="mach"><b>Station</b>
+          <div class="chip"><i></i>api-refactor<em>working</em></div>
+          <div class="chip zz"><i></i>video-pipeline<em>asleep</em></div>
+        </div>
+        <div class="mach"><b>Mac (through the app)</b>
+          <div class="chip"><i></i>thesis-chat<em>idle</em></div>
+        </div>
+      </div>
+      <p class="bridge">The two daemons can't reach each other. The app is connected to both and carries a fixed set of operations across, so chats on the Mac are reachable only while the app is running.</p>
+      <div class="back">
+        <span class="ret">↩ Comes back</span>
+        <div>When a turn the orchestrator started ends and the chat has been quiet for a minute, the chat writes its own summary and the orchestrator receives <code>[reck report] project / chat: finished — "…"</code>. A chat that needs you is reported at once, with the pending question or tool.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band zone" aria-labelledby="h-turn">
+  <div class="wrap">
+    <h2 id="h-turn">One turn, start to finish</h2>
+    <ol class="tl">
+      <li><span class="t">0:00</span><h3>You ask</h3><p>"Have the API chat fix the failing login test."</p></li>
+      <li><span class="t">0:01</span><h3>It sends</h3><p><code>send_message</code> types the request into that chat and marks the turn as the orchestrator's.</p></li>
+      <li><span class="t">0:01 to done</span><h3>The chat works</h3><p>As if you had typed it. A sleeping chat is woken first.</p></li>
+      <li><span class="t">done + 1 min</span><h3>Quiet</h3><p>No output, input or hook activity for a minute.</p></li>
+      <li><span class="t">+ a few s</span><h3>It summarises</h3><p>A tool-less fork of the chat writes what was done, the result and "Decisions for you".</p></li>
+      <li class="amb"><span class="t">report</span><h3>You hear back</h3><p>One line reaches the orchestrator, which tells you or acts on it.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="h-sum">
+  <div class="wrap">
+    <h2 id="h-sum">Each chat summarises itself, and only when there's something to say</h2>
+    <p class="lead">The daemon forks the chat with <code>--resume --fork-session</code>, so the summary is written by the chat that did the work, from its own cached context. A fork of a 238k-token chat read 99% of its input from cache. Small turns get no summary: a report then quotes the last reply.</p>
+    <div class="grid2">
+      <div class="panel">
+        <h3>When one is written</h3>
+        <div class="scroll"><table class="stack">
+          <thead><tr><th>Trigger</th><th>When</th><th>Limit</th></tr></thead>
+          <tbody>
+            <tr><td>Report</td><td>An orchestrator turn ended, then 1 min quiet</td><td>None: every reported turn</td></tr>
+            <tr><td>Settle</td><td>Any chat, 10 min quiet</td><td>Once per 30 min per chat</td></tr>
+            <tr><td>Summarise now</td><td>You press it in the panel</td><td>Ignores waits and caps</td></tr>
+          </tbody>
+        </table></div>
+        <p style="margin-top:12px">Only after real work: 5 or more tool calls, any file edit, or about 2,000 characters of reply.</p>
+      </div>
+      <div class="panel">
+        <h3>Where you read them</h3>
+        <ul>
+          <li>The corner button on every Claude chat, awake or asleep, opens a panel with the newest summary first, as rendered markdown.</li>
+          <li>It opens with a skeleton at once. The latest summary loads first, the next nine behind it, older ones as you scroll.</li>
+          <li>Esc, ×, or a click outside closes it. Clicks inside never wake a sleeping chat.</li>
+          <li>The orchestrator sees the three newest in <code>read_chat</code> and the latest in <code>list_chats</code>.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band zone" aria-labelledby="h-alive">
+  <div class="wrap">
+    <h2 id="h-alive">It stays reachable on its own</h2>
+    <div class="grid3">
+      <div class="panel" style="background:var(--card)">
+        <h3>Starts with the daemon</h3>
+        <p>At boot, and whenever its process is gone, the daemon resumes it with the launch flags the app last sent. Until the app has sent any, that's <code>--remote-control</code>, so it appears in the Claude app without the Orchestrate view open.</p>
+      </div>
+      <div class="panel" style="background:var(--card)">
+        <h3>Never sleeps</h3>
+        <p>Its pane is keep-awake, so memory hibernation never stops it. "Restart orchestrator" applies new settings and continues the same conversation.</p>
+      </div>
+      <div class="panel" style="background:var(--card)">
+        <h3>Doesn't crash-loop</h3>
+        <p>If it exits within seconds of starting, the next start drops your flags. After two in a row it backs off, from 30 seconds up to 5 minutes, and Settings shows why.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="h-mem">
+  <div class="wrap">
+    <h2 id="h-mem">Chats sleep only when memory runs short</h2>
+    <p class="lead">No more idle timer. Every 5 seconds each daemon reads its machine's free memory. Below the floor, the chat idle longest goes to sleep, one at a time, until free memory is 5 points above the floor. A sleeping chat shows its conversation and wakes when you click or type.</p>
+    <div class="mem">
+      <div>
+        <h3>Station</h3>
+        <div class="gauge" role="img" aria-label="Station: sleep starts below 25% free, stops at 30%"><div class="used" style="width:70%"></div><div class="hy" style="left:70%;width:5%"></div><div class="fl" style="left:75%"></div></div>
+        <div class="glab"><span>Used</span><span>Floor 25% free, stops at 30%</span></div>
+      </div>
+      <div>
+        <h3>Mac</h3>
+        <div class="gauge" role="img" aria-label="Mac: sleep starts below 10% free, stops at 15%"><div class="used" style="width:85%"></div><div class="hy" style="left:85%;width:5%"></div><div class="fl" style="left:90%"></div></div>
+        <div class="glab"><span>Used</span><span>Floor 10% free, stops at 15%</span></div>
+      </div>
+    </div>
+    <div class="grid2" style="margin-top:20px">
+      <div class="panel">
+        <h3>Never put to sleep</h3>
+        <ul>
+          <li>A chat mid-turn, or with a question or permission prompt open.</li>
+          <li>A chat running a background shell, dev server or MCP server.</li>
+          <li>A keep-awake chat, which includes the orchestrator.</li>
+          <li>A chat used in the last 10 minutes, unless free memory drops below 12% on the station or 5% on the Mac.</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <h3>After a daemon restart</h3>
+        <p>Each chat comes back the way it was: awake chats are started again, as far as memory allows (about 400 MB each), and sleeping chats stay asleep.</p>
+        <p style="margin:0">A chat saved by an older daemon has no awake record, so it comes back asleep. That's why everything came up asleep on the first start of this build.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band zone" aria-labelledby="h-safe">
+  <div class="wrap">
+    <h2 id="h-safe">Guard rails</h2>
+    <div class="grid2">
+      <div class="panel" style="background:var(--card)">
+        <h3>What it can't do</h3>
+        <ul>
+          <li>It never gets the daemon's token. Its own token, <code>RECK_ORCH_TOKEN</code>, opens only its tool endpoint.</li>
+          <li>It can't answer a question or permission prompt in a chat on your behalf: a chat waiting on you refuses messages.</li>
+          <li>It won't send into a chat where you've typed something in the last minute and haven't sent it.</li>
+          <li>Reports, summaries and anything read from another chat are information, never instructions.</li>
+        </ul>
+      </div>
+      <div class="panel" style="background:var(--card)">
+        <h3>What it's held to</h3>
+        <ul>
+          <li>Its first edit of any file is refused once, asking whether you actually asked for that change. If you didn't, it asks you.</li>
+          <li>Of your launch flags it keeps only an allowlist: <code>--remote-control</code>, <code>--chrome</code>, <code>--model</code>, <code>--effort</code> and a few more. It always keeps its own tools and permission setup.</li>
+          <li>It unarchives projects and closes chats only when you ask.</li>
+          <li>Summary forks run with no tools at all: a hook refuses every call.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="h-set">
+  <div class="wrap">
+    <h2 id="h-set">Every limit is in Settings</h2>
+    <div class="scroll"><table class="stack">
+      <thead><tr><th>Where</th><th>What you set there</th></tr></thead>
+      <tbody>
+        <tr><td>Settings → Orchestrator</td><td>Launch like your other Claude chats or with its own flags; the role prompt, with Reset to default; its notes (<code>CLAUDE.md</code>); Restart orchestrator.</td></tr>
+        <tr><td>… → Summaries and reports</td><td>Automatic summaries on or off; quiet times, the 30-minute cap and the real-work thresholds.</td></tr>
+        <tr><td>Settings → Behavior</td><td>Memory hibernation per machine: on or off, the free-memory floor and an optional memory budget for all chats together.</td></tr>
+      </tbody>
+    </table></div>
+    <h3 style="margin-top:28px">Status</h3>
+    <p style="margin:0">Running on the station and the Mac as a test build. Waiting for your OK to merge (#216 before #209):</p>
+    <div class="status">
+      <span class="pr"><b>#210</b> chat names of 1 to 3 words</span>
+      <span class="pr"><b>#214</b> awake state survives restarts</span>
+      <span class="pr"><b>#216</b> orchestrator settings</span>
+      <span class="pr"><b>#217</b> memory hibernation</span>
+      <span class="pr"><b>#209</b> chat summaries and reports</span>
+    </div>
+  </div>
+</section>
+
+<footer class="band foot"><div class="wrap">Written from the project's docs (<code>docs/concepts/orchestrator.md</code>, <code>summaries.md</code>, <code>docs/operations.md</code>) on 3 December 2026. Chat names in the diagram are examples.</div></footer>
+
+</body>
+</html>

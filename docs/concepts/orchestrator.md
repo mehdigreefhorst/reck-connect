@@ -1,5 +1,7 @@
 # Orchestrator
 
+A visual overview of how it works (delegation, reports, summaries, memory hibernation, settings) is in [explainers/orchestrator.html](../explainers/orchestrator.html); open it in a browser.
+
 ## What it is
 
 The orchestrator is one Claude chat that can see and steer every other chat: it lists and searches them, reads them, opens, resumes and closes them, types messages into them, and puts them in front of you on your computer. You talk to it in the **Orchestrate** view, opened with the Orchestrate button in the sidebar header (the diamond mark when the sidebar is minimised).
