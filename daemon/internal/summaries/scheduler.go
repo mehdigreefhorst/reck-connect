@@ -3,6 +3,7 @@ package summaries
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"sort"
@@ -75,7 +76,13 @@ func (v PaneView) eligible() bool {
 // reported. The hook path (TurnEnded, NeedsYou) only records; forks run
 // from Tick, in goroutines.
 type Scheduler struct {
-	Panes  func() []PaneView
+	Panes func() []PaneView
+	// ResumeArgv gives the command and cwd that resume a chat with no
+	// running command (a sleeping pane or a closed chat), built as waking
+	// it would. Read at fork time only.
+	ResumeArgv func(projectID, sessionID string) ([]string, string, error)
+	// Closed is the view of a closed chat, for SummariseNow.
+	Closed func(projectID, sessionID string) (PaneView, bool)
 	Store  *Store
 	Forker Runner
 	Report func(proto.ChatReport)
@@ -365,16 +372,33 @@ func (s *Scheduler) SummariseNow(ctx context.Context, projectID, sessionID strin
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.initLocked()
-		if s.running[v.key()] || s.runningCountLocked() >= s.maxForks() {
-			return ErrBusy
+		return s.startNowLocked(ctx, v)
+	}
+	if s.Closed != nil {
+		if v, ok := s.Closed(projectID, sessionID); ok {
+			if !v.eligible() {
+				return ErrNotSummarisable
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.initLocked()
+			return s.startNowLocked(ctx, v)
 		}
-		if s.Lifetime != nil {
-			ctx = s.Lifetime
-		}
-		s.startLocked(ctx, v, "now", "")
-		return nil
 	}
 	return ErrNoChat
+}
+
+// startNowLocked starts a "now" fork unless the chat or the fork limit
+// is busy. Caller holds s.mu.
+func (s *Scheduler) startNowLocked(ctx context.Context, v PaneView) error {
+	if s.running[v.key()] || s.runningCountLocked() >= s.maxForks() {
+		return ErrBusy
+	}
+	if s.Lifetime != nil {
+		ctx = s.Lifetime
+	}
+	s.startLocked(ctx, v, "now", "")
+	return nil
 }
 
 func (s *Scheduler) runningCountLocked() int {
@@ -434,11 +458,19 @@ func (s *Scheduler) runFork(ctx context.Context, v PaneView, trigger, outcome st
 	anchor := LastReplyStart(v.TranscriptPath, anchorRunes)
 	done := make(chan forkOutcome, 1)
 	go func() {
+		if len(req.PaneArgv) == 0 && s.ResumeArgv != nil {
+			argv, cwd, err := s.ResumeArgv(v.ProjectID, v.SessionID)
+			if err != nil {
+				done <- forkOutcome{err: fmt.Errorf("resume command: %w", err)}
+				return
+			}
+			req.PaneArgv, req.Cwd = argv, cwd
+		}
 		if len(req.PaneArgv) == 0 || s.Forker == nil {
 			done <- forkOutcome{err: errors.New("chat has no launch command to fork")}
 			return
 		}
-		if _, err := os.Stat(v.Cwd); err != nil {
+		if _, err := os.Stat(req.Cwd); err != nil {
 			done <- forkOutcome{err: err}
 			return
 		}

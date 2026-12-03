@@ -867,6 +867,8 @@ func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, 
 	settings := summaries.NewSettingsStore(filepath.Join(stateDir, "summaries-settings.json"))
 	return &summaries.Scheduler{
 		Panes:       func() []summaries.PaneView { return chats.SummaryViews(mgr, machine) },
+		ResumeArgv:  chats.ResumeArgvFor(mgr),
+		Closed:      chats.ClosedSummaryView(mgr, machine),
 		Store:       summaries.NewStore(filepath.Join(stateDir, "summaries")),
 		Forker:      forker,
 		Report:      func(r proto.ChatReport) { report(r) },

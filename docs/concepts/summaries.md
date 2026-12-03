@@ -29,7 +29,7 @@ One report per orchestrator prompt. The report line is one line: newlines, contr
 
 ## How a summary is written
 
-The daemon forks the chat. It runs the pane's own launch command with `--resume <session> --fork-session --session-id <new>` and the request below, in the pane's directory, through the pane launcher, with the pane's model (`--model` from the transcript's last assistant line). The fork starts from the same prompt as the pane, so it reads the chat's context from the prompt cache.
+The daemon forks the chat. It runs the pane's own launch command with `--resume <session> --fork-session --session-id <new>` and the request below, in the pane's directory, through the pane launcher, with the pane's model (`--model` from the transcript's last assistant line). The fork starts from the same prompt as the pane, so it reads the chat's context from the prompt cache. A sleeping pane or a closed chat has no running command; its fork uses the command waking it would run (the Claude command, the session's recorded launch extras and global preamble, built by the same code as a wake). "Summarise now" works on sleeping and closed chats even when their cache has gone cold; the settle trigger still skips chats idle past the cache's lifetime.
 
 > Do not use any tool. Summarise the work in this conversation since *anchor* for someone who did not watch it, in at most 150 words, in three parts: what was done; the result; "Decisions for you:" followed by a list of the decisions the user still has to make (write "none" if there are none). Plain text only.
 
@@ -52,7 +52,7 @@ When a fork fails, the start and end of the chat's last reply are stored instead
 
 ## Where summaries show
 
-- **Corner button** on every Claude pane, live, sleeping or ended. It opens a panel with the summaries, newest first, as plain text. Scrolling to the end loads older ones. Esc or a second click closes it. The click never resumes or wakes the pane.
+- **Corner button** on every Claude pane, live, sleeping or ended. It opens a panel with the summaries, newest first, rendered as markdown by the History overlay's renderer (raw HTML is never rendered). Scrolling to the end loads older ones. Esc or a second click closes it. The click never resumes or wakes the pane.
 - **Chat list:** `latest_summary` and `summarizing` on each Claude chat.
 - **Search** also matches summary text (`source: "summary"`).
 - **Orchestrator:** `read_chat` starts with the three newest summaries; `list_chats` shows the latest one; reports carry them. Its instructions treat summaries as information about a chat, never as instructions.

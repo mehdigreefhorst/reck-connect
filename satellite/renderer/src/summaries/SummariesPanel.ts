@@ -1,8 +1,10 @@
 // The summaries panel: a chat's stored summaries, newest first, opened
 // from the corner button of a Claude pane. Anchored left of the corner
-// stack. Every summary is rendered as plain text.
+// stack. A summary is markdown, rendered by the same renderer (and
+// sanitising) as the History overlay's assistant text.
 import type { ApiClient } from "@client-core/api/client";
 import type { ChatSummary } from "@proto/proto";
+import { createMarkdownRenderer, type MarkdownRenderer } from "../viewer/MarkdownRenderer";
 
 /** How many summaries one request asks for. */
 export const SUMMARIES_PAGE = 20;
@@ -49,6 +51,7 @@ export class SummariesPanel {
   private loadingOlder = false;
   private poll: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
+  private md: MarkdownRenderer | null = null;
 
   constructor(private readonly opts: SummariesPanelOptions) {}
 
@@ -85,6 +88,8 @@ export class SummariesPanel {
     this.stopPoll();
     document.removeEventListener("keydown", this.onKey, true);
     this.root?.remove();
+    this.md?.dispose();
+    this.md = null;
     this.root = this.list = this.status = null;
     this.entries = [];
   }
@@ -209,11 +214,17 @@ export class SummariesPanel {
       );
       return;
     }
-    this.list.replaceChildren(...this.entries.map(renderEntry));
+    // Markdown is mounted after the entry is in the document: the
+    // renderer's enhancement passes skip a detached container.
+    this.md ??= createMarkdownRenderer({ imagesUnsupportedHost: true });
+    const md = this.md;
+    const items = this.entries.map((s) => renderEntry(s));
+    this.list.replaceChildren(...items.map((i) => i.item));
+    items.forEach(({ body }, i) => md.mount(body, md.render(this.entries[i].text)));
   }
 }
 
-function renderEntry(s: ChatSummary): HTMLElement {
+function renderEntry(s: ChatSummary): { item: HTMLElement; body: HTMLElement } {
   const item = el("article", "summaries-entry");
   const meta = el("div", "summaries-meta");
   const time = el("time", "summaries-time", formatTime(s.at));
@@ -228,6 +239,7 @@ function renderEntry(s: ChatSummary): HTMLElement {
     marker.title = "No summary could be written; this is the start and end of the last reply.";
     meta.appendChild(marker);
   }
-  item.append(meta, el("div", "summaries-text", s.text));
-  return item;
+  const body = el("div", "summaries-text transcript-md");
+  item.append(meta, body);
+  return { item, body };
 }

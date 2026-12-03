@@ -78,7 +78,7 @@ func (s *Server) handleChatSummaries(w nethttp.ResponseWriter, r *nethttp.Reques
 }
 
 // handleChatSummarizeNow serves POST /chats/summaries/now {chat_id}: 409
-// while a summary of the chat is being written or the chat is not open.
+// while a summary of the chat is being written or the chat is unknown.
 func (s *Server) handleChatSummarizeNow(w nethttp.ResponseWriter, r *nethttp.Request) {
 	var req proto.ChatSummarizeNowRequest
 	if err := json.NewDecoder(nethttp.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
@@ -100,7 +100,7 @@ func (s *Server) handleChatSummarizeNow(w nethttp.ResponseWriter, r *nethttp.Req
 	case errors.Is(err, summaries.ErrBusy):
 		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
 	case errors.Is(err, summaries.ErrNoChat):
-		nethttp.Error(w, "the chat is not open", nethttp.StatusConflict)
+		nethttp.Error(w, "the chat is not known", nethttp.StatusConflict)
 	case errors.Is(err, summaries.ErrNotSummarisable):
 		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 	default:

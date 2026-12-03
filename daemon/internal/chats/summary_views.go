@@ -147,3 +147,50 @@ func NewEventReporter(m *pty.Manager, sched *summaries.Scheduler, machine string
 		sched.TurnEnded(v, outcome)
 	}
 }
+
+// ResumeArgvFor is the scheduler's ResumeArgv: the command waking the
+// chat would run (pty.Manager.ResumeArgv).
+func ResumeArgvFor(m *pty.Manager) func(projectID, sessionID string) ([]string, string, error) {
+	return m.ResumeArgv
+}
+
+// ClosedSummaryView is the scheduler's Closed: the view of a Claude chat
+// that has only its session row. Its command is built at fork time.
+func ClosedSummaryView(m *pty.Manager, machine string) func(projectID, sessionID string) (summaries.PaneView, bool) {
+	return func(projectID, sessionID string) (summaries.PaneView, bool) {
+		store := m.Sessions()
+		if store == nil || sessionID == "" || pty.IsHiddenProjectID(projectID) {
+			return summaries.PaneView{}, false
+		}
+		e, found, err := store.Get(projectID, sessionID)
+		if err != nil || !found || (e.Kind != "" && e.Kind != proto.PaneKindClaude) {
+			return summaries.PaneView{}, false
+		}
+		var proj proto.Project
+		for _, p := range m.Projects() {
+			if p.ID == projectID {
+				proj = p
+			}
+		}
+		if proj.ID == "" {
+			return summaries.PaneView{}, false
+		}
+		v := summaries.PaneView{
+			ProjectID:   projectID,
+			ProjectName: projectLabel(proj),
+			ChatID:      MakeID(machine, projectID, "", sessionID),
+			ChatName:    e.Name,
+			SessionID:   sessionID,
+			Cwd:         e.Cwd,
+			Claude:      true,
+			Env:         pty.ForkEnv(),
+		}
+		if path, ok := m.TranscriptPath(projectID, sessionID); ok {
+			v.TranscriptPath = path
+			if st, err := os.Stat(path); err == nil {
+				v.Activity.TranscriptMod = st.ModTime()
+			}
+		}
+		return v, true
+	}
+}

@@ -6313,4 +6313,8 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 }
 .summaries-outcome[data-outcome="failed"] { background: rgba(179, 38, 30, 0.12); }
 .summaries-excerpt { font-style: italic; }
-.summaries-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.4; }
+.summaries-text { overflow-wrap: anywhere; line-height: 1.4; }
+/* Rendered markdown (transcript-md): keep it compact inside the panel. */
+.summaries-text > :first-child { margin-top: 0; }
+.summaries-text > :last-child { margin-bottom: 0; }
+.summaries-text table { display: block; overflow-x: auto; }

@@ -44,7 +44,7 @@ describe("SummariesPanel", () => {
     await panel.open();
     const items = anchor.querySelectorAll(".summaries-entry");
     expect(items).toHaveLength(2);
-    expect(items[0].querySelector(".summaries-text")?.textContent).toBe("summary 0");
+    expect(items[0].querySelector(".summaries-text")?.textContent?.trim()).toBe("summary 0");
     expect(items[0].querySelector(".summaries-outcome")?.textContent).toBe("finished");
     expect(items[0].querySelector("time")?.getAttribute("datetime")).toBe(entry(0).at);
     expect(items[1].querySelector(".summaries-excerpt")).not.toBeNull();
@@ -53,12 +53,26 @@ describe("SummariesPanel", () => {
     panel.dispose();
   });
 
-  it("renders summary text as plain text", async () => {
+  it("never turns raw HTML in a summary into elements", async () => {
     const api = fakeApi([{ summaries: [entry(0, { text: '<img src=x onerror="alert(1)">' })], writing: false }]);
     const panel = new SummariesPanel({ anchor, chatId: "c1", api, onClose: () => {} });
     await panel.open();
     expect(anchor.querySelector("img")).toBeNull();
-    expect(anchor.querySelector(".summaries-text")?.textContent).toBe('<img src=x onerror="alert(1)">');
+    expect(anchor.querySelector("[onerror]")).toBeNull();
+    expect(anchor.querySelector(".summaries-text")?.textContent).toContain('<img src=x onerror="alert(1)">');
+    panel.dispose();
+  });
+
+  it("renders a summary's markdown like the History overlay", async () => {
+    const text = "**Done.**\n\n| File | Change |\n|---|---|\n| a.go | fixed |\n\nDecisions for you:\n- merge it\n- deploy";
+    const api = fakeApi([{ summaries: [entry(0, { text })], writing: false }]);
+    const panel = new SummariesPanel({ anchor, chatId: "c1", api, onClose: () => {} });
+    await panel.open();
+    const body = anchor.querySelector(".summaries-text");
+    expect(body?.classList.contains("transcript-md")).toBe(true);
+    expect(body?.querySelector("strong")?.textContent).toBe("Done.");
+    expect(body?.querySelectorAll("table td").length).toBe(2);
+    expect(Array.from(body?.querySelectorAll("li") ?? []).map((li) => li.textContent)).toEqual(["merge it", "deploy"]);
     panel.dispose();
   });
 
