@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Branch `feat/orchestrator`, worktree `.claude/worktrees/orchestrator`, stacked on `feat/hibernate-idle-panes` (PR #203) until that merges. Commit messages: `<type>: <description>`.
+- Branch `feat/orchestrator`, worktree `.claude/worktrees/orchestrator`, based on `main` (it was stacked on `feat/hibernate-idle-panes`, PR #203, which has since merged; the branch was rebased). Commit messages: `<type>: <description>`.
 - Hidden project id, exact: `__reck_orchestrator__`. Orchestrator folder: `.orchestrator/` under the home daemon's project root (`Manager.PermittedProjectPrefix()`).
 - Home daemon: station when `settings.station.enabled`, otherwise local. One orchestrator per satellite; no failover.
 - The orchestrator's tools must not be a child process of its `claude` (a child blocks hibernation). They are an HTTP MCP endpoint in the daemon, server name `reck`.

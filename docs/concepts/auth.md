@@ -5,7 +5,7 @@
 The daemon supports two modes:
 
 1. **No token** — daemon started without `DAEMON_TOKEN` set. All requests pass without authentication. Used in local development only.
-2. **Bearer token** — `DAEMON_TOKEN` is set. Every request must carry `Authorization: Bearer <token>` except for the loopback exemption described below.
+2. **Bearer token** — `DAEMON_TOKEN` is set. Every request must carry `Authorization: Bearer <token>`, except the two endpoints that carry a credential of their own: hook callbacks and the orchestrator's tools (both below).
 
 ## DAEMON_TOKEN
 
@@ -21,7 +21,7 @@ The daemon supports two modes:
 Authorization: Bearer <DAEMON_TOKEN>
 ```
 
-Required on all requests when the daemon is running with a token, except where the loopback exemption applies.
+Required on all requests when the daemon is running with a token, except hook callbacks and the orchestrator's tools endpoint.
 
 ## WebSocket auth via Sec-WebSocket-Protocol
 
@@ -37,17 +37,25 @@ For full detail on the WebSocket upgrade flow see [protocol.md](./protocol.md).
 
 Native clients (Go, curl) may use the standard `Authorization: Bearer <token>` header on WebSocket upgrades instead.
 
-## Loopback exemption
+## Hook callbacks: per-pane signature
 
-`POST /panes/:pane_id/agent-event` is bearer-exempt when the request originates from a loopback address (`127.0.0.1`, `::1`, or IPv4-mapped `::ffff:127.0.0.1`).
+`POST /panes/:pane_id/agent-event` does not take the bearer. Claude Code's lifecycle hook shims run inside a pane and must report back to the daemon, and putting `DAEMON_TOKEN` in a pane's environment would hand it to anything running there (npm scripts, the shell, Claude's own tool calls).
 
-**Why:** Claude Code lifecycle hook shims run inside pane child processes and need to POST events back to the daemon. Injecting `DAEMON_TOKEN` into every pane's environment would expose it to any user code running in that pane (npm scripts, shell, Claude's own tool calls). The loopback exemption lets the shim operate without the token.
+Instead each pane gets a 32-byte secret when it is spawned, in `RECK_HOOK_SECRET`. The shim signs every POST with HMAC-SHA256 over method, path and body, and sends the signature with a timestamp and a nonce (`X-Reck-Hook-Sig`, `X-Reck-Hook-Ts`, `X-Reck-Hook-Nonce`). The daemon rejects a bad signature, a timestamp more than 60 seconds off, and a nonce it has seen before.
 
-**Defense-in-depth:** the shim also sends `?project_id=<id>` and the daemon validates that the declared project matches the pane's registered project. This prevents local processes from forging events for panes in other projects via brute-force pane ID enumeration.
+There is no loopback exemption. An earlier design let any loopback caller post agent events without credentials; that was removed, so a local process without the pane's secret gets a 401.
 
-Remote callers reaching the daemon over Tailscale still require the bearer even for `/panes/:pane_id/agent-event`.
+Source: `daemon/internal/http/hookauth.go`, `router.go:authMiddleware`.
 
-Source: `daemon/internal/http/router.go:isAgentEventPath`, `isLoopbackAddr`, `authMiddleware`.
+## The orchestrator's token
+
+The orchestrator pane is likewise never given `DAEMON_TOKEN`. Its tools endpoint, `POST /orchestrator/mcp`, is skipped by the bearer middleware and checks a token of its own: generated per daemon, stored in the orchestrator's folder, and passed to the pane as `RECK_ORCH_TOKEN`. That token is accepted on `/orchestrator/mcp` and nowhere else, and the daemon bearer is not accepted there.
+
+Everything else the feature adds (`/chats…`, `/orchestrator/open`, `/orchestrator/reset`, `/orchestrator/view/remove`, `/ws/orchestrator`, `/panes/:pane_id/report-back`) takes the normal bearer. See [orchestrator.md](./orchestrator.md).
+
+## The local daemon
+
+The local daemon does not run without a token. The satellite generates a random token each time it starts the daemon, passes it as `DAEMON_TOKEN`, and uses it for its own requests. It is never written to disk and changes on every start.
 
 ## Token rotation
 
@@ -67,6 +75,6 @@ The auth middleware tags each authenticated request with an actor label on the r
 | Actor | How authenticated | Scope |
 |-------|------------------|-------|
 | `"main"` | `DAEMON_TOKEN` | Full access to all endpoints |
-| `""` (empty) | No token set | Full access — only used when `DAEMON_TOKEN` is unset (e.g. local mode on loopback) |
+| `""` (empty) | No token set | Full access — only when `DAEMON_TOKEN` is unset (a daemon started by hand for development; the satellite always sets one) |
 
 Handlers read the actor via `ActorFromRequest(r)` and enforce scope restrictions at the handler level (not in the auth middleware).

@@ -35,7 +35,27 @@
 
 | Path | Description |
 |---|---|
-| `internal/http/router.go` | Chi router, all HTTP/WS routes, `authMiddleware`, `corsMiddleware`, CSWSH origin check, loopback exemption, all handlers |
+| `internal/http/router.go` | Chi router, all HTTP/WS routes, `authMiddleware`, `corsMiddleware`, CSWSH origin check, all handlers |
+| `internal/http/hookauth.go` | Per-pane signature check for hook callbacks |
+| `internal/http/chats.go`, `orchestrator.go` | Chat list/search/read/send routes, report-back, the orchestrator's routes and channel |
+
+### `internal/orchestrator`
+
+| Path | Description |
+|---|---|
+| `internal/orchestrator/controller.go` | Owns the orchestrator pane, its folder and token; wires tools, view and reporter |
+| `internal/orchestrator/tools.go`, `backend.go` | The thirteen tools, over a local backend and (through the bridge) a remote one |
+| `internal/orchestrator/mcp.go` | Serves the tools as an MCP endpoint |
+| `internal/orchestrator/peer.go` | Bridge requests to a connected satellite |
+| `internal/orchestrator/reporter.go` | Batches chat reports and types them into the orchestrator |
+| `internal/orchestrator/view.go` | Placed chats and "show" requests |
+| `internal/orchestrator/files.go`, `prompt.go` | The folder's files, the pre-edit hook, the role prompt |
+
+### `internal/chats`
+
+| Path | Description |
+|---|---|
+| `internal/chats/` | One list of chats (running, asleep, closed) across projects; search and read |
 
 ### `internal/ws`
 
@@ -128,6 +148,16 @@
 | `satellite/renderer/src/ui/` | UI components: rail, pane-layout, dialogs, mode-chooser, etc. |
 
 ---
+
+### Renderer: Orchestrate view
+
+| Path | Description |
+|---|---|
+| `renderer/src/orchestrate/view-model.ts`, `tree.ts` | Which chats are tabs, and the two layouts |
+| `renderer/src/orchestrate/controller.ts` | Opens, refreshes and closes the view; acts on "show" |
+| `renderer/src/orchestrate/channel.ts` | The reconnecting `/ws/orchestrator` connection |
+| `renderer/src/orchestrate/bridge.ts` | Runs bridge operations against the other daemon; relays its reports |
+| `e2e/mock-daemons.ts` | Two stand-in daemons for browser e2e |
 
 ## Shared protocol (`proto/`)
 

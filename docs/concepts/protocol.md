@@ -24,11 +24,24 @@ Base URL: `http://<station-host>:7315`
 | GET | `/projects/:id/sessions` | List Claude sessions for resume picker (Claude-only; shell rows filtered) | Optional |
 | POST | `/projects/:id/sessions/dismiss` | Clear `was_live` on a batch of sessions | Optional |
 | GET | `/restore-candidates` | Cross-project live-but-gone panes for restore prompt | Optional |
-| POST | `/panes/:pane_id/agent-event` | Lifecycle hook POST from shim (loopback-exempt — see [auth](./auth.md)) | Exempt on loopback |
+| POST | `/panes/:pane_id/agent-event` | Lifecycle hook POST from shim | Per-pane signature — see [auth](./auth.md) |
 | GET | `/panes/:pane_id/events` | Debug event log for a pane (not in proto.md — see below) | Optional |
 | POST | `/panes/:pane_id/input` | Inject text into pane stdin | Optional |
 | GET | `/panes/:pane_id/output` | Tail of replay buffer (`?bytes=N`, default 8192) | Optional |
 | WS | `/ws/:project_id/:pane_id` | Per-pane PTY stream | Required |
+| GET | `/chats` | Chats across projects (`?project_id=`, `?state=running,asleep,closed`, `?awake=1`) | Required |
+| GET | `/chats/search` | Find chats by name or content (`?q=`, `?limit=`) | Required |
+| GET | `/chats/read` | Latest messages of a chat, plus its terminal tail (`?chat_id=`, `?messages=`) | Required |
+| GET | `/chats/reports` | Chat reports after a sequence number (`?after=`); `epoch` changes when the daemon restarts | Required |
+| POST | `/chats/send` | Type a message into a chat and submit it; wakes a sleeping chat | Required |
+| POST | `/chats/open` | Start a new Claude chat in a project | Required |
+| POST | `/chats/resume` | Bring a closed chat back | Required |
+| POST | `/panes/:pane_id/report-back` | Turn a chat's report-back on or off | Required |
+| POST | `/orchestrator/open` | Start (or find) the orchestrator pane | Required |
+| POST | `/orchestrator/reset` | Start a new orchestrator conversation | Required |
+| POST | `/orchestrator/view/remove` | Take a placed chat out of the Orchestrate view | Required |
+| POST | `/orchestrator/mcp` | The orchestrator pane's tools (MCP, stateless JSON) | Orchestrator token only |
+| WS | `/ws/orchestrator` | View state, bridge requests and report relay — see below | Required |
 
 "Auth required" rows require `Authorization: Bearer <DAEMON_TOKEN>` when the daemon is running with a token. See [auth](./auth.md) for the full model.
 
@@ -81,6 +94,20 @@ All message bodies are JSON. The `type` field discriminates the shape.
 |------|--------|-------|
 | `input` | `data: string` | Base64-encoded bytes to write to PTY |
 | `resize` | `cols: number`, `rows: number` | Terminal resize |
+
+## The orchestrator channel (`/ws/orchestrator`)
+
+One connection per satellite, to the daemon the orchestrator runs on. See [orchestrator](./orchestrator.md).
+
+| Direction | `type` | Meaning |
+|---|---|---|
+| satellite → daemon | `hello` | Names the satellite's local daemon (`machine`, `""` if it has none) |
+| daemon → satellite | `view` | The whole view state: orchestrator pane, its stoplight, placed chat ids, and the latest `show` request. Act on `show` only when its `seq` is higher than the last one seen; the first message of a connection sets that baseline |
+| daemon → satellite | `bridge_request` | Run one operation (`op`, `args`) against the satellite's other daemon |
+| satellite → daemon | `bridge_response` | The result (`ok`, `result` or `error`), matched by `id` |
+| satellite → daemon | `reports` | Chat reports picked up from the other daemon |
+
+The operations are a fixed list (`ORCH_BRIDGE_OPS` in `proto/`); the satellite refuses anything else.
 
 ## Replay buffer on `hello`
 
