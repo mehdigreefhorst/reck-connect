@@ -18,9 +18,6 @@ import (
 // hibernate threshold of its own.
 const DefaultAwakeWithin = 75 * time.Minute
 
-// hiddenPrefix mirrors pty.IsHiddenProjectID without importing pty here.
-const hiddenPrefix = "__"
-
 // PaneView is what the lister needs to know about one live pane.
 type PaneView struct {
 	ID           string
@@ -156,9 +153,6 @@ func (l *Lister) List(f Filter) ([]proto.Chat, error) {
 	}
 
 	for _, p := range l.Src.Projects() {
-		if strings.HasPrefix(p.ID, hiddenPrefix) {
-			continue
-		}
 		if f.ProjectID != "" && p.ID != f.ProjectID {
 			continue
 		}

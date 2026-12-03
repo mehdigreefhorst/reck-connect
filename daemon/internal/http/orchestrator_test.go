@@ -14,6 +14,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -68,13 +69,6 @@ func TestOpenAndResetRoutes(t *testing.T) {
 	getJSON(t, srv.URL+"/projects/"+orchestrator.ProjectID, &detail)
 	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID || detail.Panes[0].ReportBack {
 		t.Errorf("hidden project detail: %+v", detail.Panes)
-	}
-	var list proto.ChatsListResponse
-	getJSON(t, srv.URL+"/chats", &list)
-	for _, c := range list.Chats {
-		if c.ProjectID == orchestrator.ProjectID {
-			t.Errorf("the orchestrator must not list itself as a chat: %+v", c)
-		}
 	}
 	if code, _ := postJSONStatus(t, srv.URL+"/orchestrator/reset", ``); code != 200 {
 		t.Errorf("reset: want 200, got %d", code)
@@ -243,27 +237,7 @@ func TestChatsSendOpenResumeRoutes(t *testing.T) {
 	if code := postAgentEvent(t, srv.URL, pane, "?kind=session_start&agent=claude-code", []byte(`{"project_id":"p1"}`)); code != 200 {
 		t.Fatalf("session_start: %d", code)
 	}
-	// The stand-in agent shows it took the text, as Claude Code's
-	// UserPromptSubmit hook would; without it the send is "not submitted".
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		wasTyped := false
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-			}
-			if _, typed := pane.UnsubmittedInputAt(); wasTyped && !typed {
-				pane.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
-				pane.RecordEvent(events.Event{Kind: events.KindStop, At: time.Now()})
-				wasTyped = false
-			} else {
-				wasTyped = typed
-			}
-		}
-	}()
+	takeSubmits(t, pane)
 	code, body := postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"hello"}`)
 	if code != 200 || !strings.Contains(body, `"queued":false`) {
 		t.Fatalf("send: %d %s", code, body)
@@ -313,5 +287,84 @@ func TestChatsSendOpenResumeRoutes(t *testing.T) {
 	}
 	if code, _ := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"station|p1|s:33333333-3333-4333-8333-333333333333"}`); code != 404 {
 		t.Errorf("resuming an unknown chat: want 404, got %d", code)
+	}
+}
+
+// takeSubmits plays the agent's side of a submit: when typed text leaves
+// the input box it reports the prompt, as Claude Code's UserPromptSubmit
+// hook would. Without it a send is "not submitted".
+func takeSubmits(t *testing.T, pane *pty.Pane) {
+	t.Helper()
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		wasTyped := false
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			if _, typed := pane.UnsubmittedInputAt(); wasTyped && !typed {
+				pane.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
+				pane.RecordEvent(events.Event{Kind: events.KindStop, At: time.Now()})
+				wasTyped = false
+			} else {
+				wasTyped = typed
+			}
+		}
+	}()
+}
+
+// The orchestrator's chat has a real chat id (#222): it is listed, and a
+// message sent to that id arrives in its pane. Its project stays hidden
+// and its chats stay its controller's to open.
+func TestOrchestratorChat_AddressableByID(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	if code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", `{}`); code != 200 {
+		t.Fatalf("open: %d %s", code, raw)
+	}
+	pane, ok := s.Orchestrator.Pane()
+	if !ok {
+		t.Fatal("no orchestrator pane")
+	}
+	sid, _ := pane.CurrentSession()
+	chatID := s.machineID() + "|" + orchestrator.ProjectID + "|s:" + sid
+
+	var list proto.ChatsListResponse
+	getJSON(t, srv.URL+"/chats", &list)
+	listed := false
+	for _, c := range list.Chats {
+		listed = listed || (c.ID == chatID && c.ProjectName == "Orchestrator")
+	}
+	if !listed {
+		t.Fatalf("GET /chats must list the orchestrator's chat %s: %+v", chatID, list.Chats)
+	}
+
+	if code := postAgentEvent(t, srv.URL, pane, "?kind=session_start&agent=claude-code", []byte(`{"project_id":"`+orchestrator.ProjectID+`"}`)); code != 200 {
+		t.Fatalf("session_start: %d", code)
+	}
+	takeSubmits(t, pane)
+	code, body := postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"hello orchestrator"}`)
+	if code != 200 || !strings.Contains(body, `"queued":false`) {
+		t.Fatalf("a message to the orchestrator's chat id must arrive: %d %s", code, body)
+	}
+	if n := pane.EventsSeen(); n == 0 {
+		t.Error("the orchestrator's pane never took the message")
+	}
+
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"`+orchestrator.ProjectID+`"}`); code != 404 {
+		t.Errorf("chats/open in the orchestrator's project must still refuse: %d", code)
+	}
+	var projects proto.ProjectsListResponse
+	getJSON(t, srv.URL+"/projects", &projects)
+	for _, p := range projects.Projects {
+		if p.ID == orchestrator.ProjectID {
+			t.Errorf("the orchestrator's project must stay off the projects list: %+v", p)
+		}
 	}
 }

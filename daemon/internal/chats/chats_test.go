@@ -119,15 +119,26 @@ func TestList_AwakeWhenHibernationOff(t *testing.T) {
 	}
 }
 
-func TestList_HiddenProjectExcluded(t *testing.T) {
+// The orchestrator lives in a hidden project, but its chats are chats:
+// listed, and found by id, like any other (#222).
+func TestList_OrchestratorChatIsAddressable(t *testing.T) {
 	src := baseSource()
-	src.projects = append(src.projects, proto.Project{ID: "__reck_orchestrator__", Name: "orch"})
+	src.projects = append(src.projects, proto.Project{ID: "__reck_orchestrator__", Name: "Orchestrator"})
 	src.panes["__reck_orchestrator__"] = []PaneView{{ID: "po", SessionID: "s-o", Name: "orchestrator", Kind: proto.PaneKindClaude, State: proto.PaneStateRunning, LastActivity: t0}}
-	cs, _ := listerWith(src, true).List(Filter{})
-	for _, c := range cs {
-		if c.ProjectID == "__reck_orchestrator__" {
-			t.Fatalf("hidden project chat listed: %+v", c)
+	l := listerWith(src, true)
+	cs, _ := l.List(Filter{})
+	var got *proto.Chat
+	for i := range cs {
+		if cs[i].ProjectID == "__reck_orchestrator__" {
+			got = &cs[i]
 		}
+	}
+	const id = "station|__reck_orchestrator__|s:s-o"
+	if got == nil || got.ID != id || got.ProjectName != "Orchestrator" || got.PaneID != "po" {
+		t.Fatalf("the orchestrator's chat must be listed: %+v", got)
+	}
+	if c, err := l.Find(id); err != nil || c.PaneID != "po" {
+		t.Fatalf("Find(%s) = %+v, %v", id, c, err)
 	}
 }
 
