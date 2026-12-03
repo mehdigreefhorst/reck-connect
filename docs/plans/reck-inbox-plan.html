@@ -52,7 +52,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h1>An inbox in the Reck daemon: outside systems post to it, a visible chat picks it up</h1>
 <p><b>Status:</b> all questions answered, go given. Filed: #219 (the series, your words verbatim), #220 (PR 0), #218 (restart kills every chat, separate). The plan had an independent review against the code (2 critical and 3 high findings in PR 0, all taken; details in the written plan). PR 0 is <b>#221</b> (branch <code>fix/confirmed-submit</code>), built, tested and code-reviewed, ready for you to deploy; it was made in a worktree of <code>/home/strijders/projects/reck-connect</code> (at <code>.reck-worktrees/reck-inbox</code>, which the repo ignores). The written plan is <code>docs/plans/reck-inbox.md</code>, and this page's source is <code>docs/plans/reck-inbox-plan.html</code>: the page is republished from that file, so the two never drift (the repo ignores <code>.claude/</code> and keeps its plans in <code>docs/plans/</code>).</p>
 <p>The running daemon was built from the other clone, <code>/home/strijders/src/reck-connect</code>: the binary (18:13) holds PR #207's code, and the projects clone only reached that commit at 18:43. It is built by <code>ops/install-station-linux.sh</code> (<code>go build ./daemon/cmd/reck-stationd</code> into <code>~/.local/bin</code>, then <code>systemctl --user restart</code>), so a deploy is your call, never mine.</p>
-<nav class="nav"><a href="#asked">What you asked</a><a href="#exists">What exists</a><a href="#design">Design</a><a href="#every">Every chat</a><a href="#permission">Permission</a><a href="#view">Inbox view</a><a href="#split">Mine vs CyborgStudio</a><a href="#phases">PRs</a><a href="#bugs">The two bugs</a><a href="#unsure">Unsure</a><a href="#questions">Your answers</a></nav>
+<nav class="nav"><a href="#asked">What you asked</a><a href="#exists">What exists</a><a href="#design">Design</a><a href="#every">Every chat</a><a href="#orch">Orchestrator ids</a><a href="#permission">Permission</a><a href="#view">Inbox view</a><a href="#split">Mine vs CyborgStudio</a><a href="#phases">PRs</a><a href="#bugs">The two bugs</a><a href="#unsure">Unsure</a><a href="#questions">Your answers</a></nav>
 <div class="fig"><svg viewBox="0 0 1000 300" role="img" aria-label="Senders post to a named inbox in the daemon, which stores the message and delivers it to every subscribed chat">
 <g font-family="Inter,sans-serif" font-size="15" fill="#f2f8ef">
 <g stroke="#e6f5c8" stroke-width="4" fill="none" stroke-linecap="round">
@@ -123,13 +123,32 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <p>The orchestrator is a chat like any other here: reached through the same inbox, subscribed the same way, with its own direct address. No delivery path is orchestrator-only.</p>
 <table class="stack"><thead><tr><th>Point</th><th>Today</th><th>In the design</th></tr></thead><tbody>
 <tr><td>Direct</td><td>Only <code>send_message</code>, which types as if you were speaking, with no log and no retry.</td><td>Every chat has a personal inbox, <code>@&lt;session id&gt;</code>, whose only subscriber is that chat. A direct message is a POST to it, so it gets the same log, dedupe, hold rules, resume-if-closed and never-drop as any inbox. No second code path.</td></tr>
-<tr><td>Orchestrator addressable</td><td>No. The chat lister skips hidden projects (<code>chats/chats.go:159</code>), and the orchestrator lives in one, so no chat id resolves to it.</td><td>PR 1 makes its chat id resolve, so it can be messaged and subscribed like any chat.</td></tr>
-<tr><td>Reports</td><td>The <code>[reck report]</code> lines are the orchestrator's own delivery path: in memory, drops past 50.</td><td>PR 2 posts reports to a built-in inbox <code>reports</code>, which the orchestrator is subscribed to by default and any chat can be.</td></tr>
+<tr><td>Orchestrator addressable</td><td>No. The chat lister skips hidden projects (<code>chats/chats.go:159</code>), and the orchestrator lives in one, so no chat id resolves to it.</td><td>PR 1 gives its chats real chat ids: listed and looked up like any chat, messaged and (later) delivered to by id, with their own inbox. Its hidden project and folder stay where they are. <a href="#orch">Which guards stay and which relax</a>.</td></tr>
+<tr><td>Reports</td><td>The <code>[reck report]</code> lines are the orchestrator's own delivery path: in memory, drops past 50.</td><td>PR 3 posts reports to a built-in inbox <code>reports</code>, which the orchestrator is subscribed to by default and any chat can be.</td></tr>
 <tr><td>Permission</td><td>Was: a setting on each subscription.</td><td>One setting per chat, decided: "per chat is indeed good and not per subscription". How it is set and shown is <a href="#permission">below</a>.</td></tr>
 <tr><td>Keys</td><td>Per inbox.</td><td>Per inbox, or a direct key that may post to personal inboxes (all, or listed chats).</td></tr>
-<tr><td>Management</td><td>Only the orchestrator has the <code>mcp__reck__*</code> tools.</td><td>The orchestrator through its tools, and the Inbox view in the Reck app (PR 4). Ordinary chats get no tools to subscribe themselves for now.</td></tr>
+<tr><td>Management</td><td>Only the orchestrator has the <code>mcp__reck__*</code> tools.</td><td>The orchestrator through its tools, and the Inbox view in the Reck app (PR 5). Ordinary chats get no tools to subscribe themselves for now.</td></tr>
 <tr><td>Protection</td><td>The orchestrator's project cannot be removed or archived (<code>pty/manager.go:576</code>, <code>:1034</code>, with a test).</td><td>Kept, and it matters more now: removing it would delete its folder, with its CLAUDE.md and memory. Nothing in this series goes around that guard; the Inbox view offers no remove or archive for it.</td></tr>
 </tbody></table>
+</div></section>
+
+<section class="band" id="orch"><div class="w">
+<h2>PR 1: the orchestrator's chats get real chat ids</h2>
+<p>"well I think the hidden folder is good, so keep the location as is, but [...] no chat id leads to you. you should have chat ids that can be addressed." The hidden project <code>__reck_orchestrator__</code> and its folder <code>/home/strijders/projects/.orchestrator</code> stay as they are, unremovable and unarchivable. Its chats get ids of the usual form, <code>station|__reck_orchestrator__|s:&lt;session&gt;</code>, and are treated as chats wherever chats are found or messaged.</p>
+<div class="two">
+<div class="box"><h3 style="margin-top:0">Relaxed, for addressing</h3><ul>
+<li>The chat lister (<code>chats/chats.go:159</code>): lists its chats, and <code>Find</code> resolves them.</li>
+<li><code>findChat</code> (<code>tools.go:89</code>): <code>read_chat</code>, <code>send_message</code> and the inbox tools accept its id.</li>
+<li><code>list_chats</code> and <code>search_chats</code> (<code>tools.go:316</code>, <code>:358</code>): shown, as project "Orchestrator".</li>
+<li><code>GET /chats</code>: included. The Orchestrate view leaves them out of its tab list, since the orchestrator already has its pinned tab.</li>
+</ul></div>
+<div class="box"><h3 style="margin-top:0">Kept</h3><ul>
+<li>Cannot be removed, archived or unarchived (<code>manager.go:576</code>, <code>:1034</code>, <code>backend.go:81</code>).</li>
+<li>Not in <code>projects.toml</code>, not on the rail, not in <code>list_projects</code>; <code>__</code> ids stay reserved.</li>
+<li>Restored by its own controller, no autospawned pane, no report-back for its own turns.</li>
+<li>Its chats are opened, resumed and closed only by its controller: <code>open_chat</code>, <code>resume_chat</code> and <code>close_chat</code> still refuse them.</li>
+</ul></div></div>
+<p><b>Tests first:</b> a message sent to the orchestrator's chat id through <code>POST /chats/send</code> arrives in its pane; the lister, <code>list_chats</code>, <code>search_chats</code> and <code>read_chat</code> show it; <code>close_chat</code> and <code>resume_chat</code> refuse it; the existing hidden-project tests pass unchanged; the Orchestrate view shows the orchestrator once.</p>
 </div></section>
 
 <section class="band" id="permission"><div class="w">
@@ -149,7 +168,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 </div></div></div></section>
 
 <section class="band" id="view"><div class="w">
-<h2>The Inbox view in the Reck app (PR 4)</h2>
+<h2>The Inbox view in the Reck app (PR 5)</h2>
 <p>"Subscriptions can be setup by the orchestrator, but also there is a user interface where we can see the inboxes, and which chats subscribed to which inbox(es)." A view opened from the app bar next to Usage, one tab per machine. Sketch, with made-up data:</p>
 <div class="mock" role="img" aria-label="Sketch of the Inbox view: a list of inboxes on the left; on the right the selected inbox's subscribed chats with their permission toggles, and its recent deliveries with their state">
 <div class="mock-bar">Inbox<div class="tabs"><span class="on">Station</span><span>This Mac</span></div></div>
@@ -182,20 +201,21 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h2>What is mine, and what is the CyborgStudio chat's</h2>
 <div class="two">
 <div class="box"><h3 style="margin-top:0">Mine (Reck Connect repo)</h3><ul><li>Inbox store, HTTP route, sender keys, rate limit, log</li><li>Delivery into every subscribed chat, hold and retry, restart recovery</li><li>The orchestrator's inbox tools</li><li>The Inbox view in the Reck app</li><li>The open_chat submit bug (b)</li><li>Docs: how a sender posts, with a curl example</li></ul></div>
-<div class="box"><h3 style="margin-top:0">self-hosted-git-hub (CyborgStudio)</h3><ul><li>The git server, issue/PR MCP tools, PR viewer</li><li>Deciding when to post (filed, assigned, PR opened)</li><li>Holding its sender key, and an outbox that retries while the daemon is down</li><li>Ways (1) and (2): the orchestrator asking it, and a schedule</li></ul><p class="small">The contract between us is the POST body and its answers, written down in PR 4 (<code>docs/reference/inbox.md</code>) so the other chat can code against it.</p></div>
+<div class="box"><h3 style="margin-top:0">self-hosted-git-hub (CyborgStudio)</h3><ul><li>The git server, issue/PR MCP tools, PR viewer</li><li>Deciding when to post (filed, assigned, PR opened)</li><li>Holding its sender key, and an outbox that retries while the daemon is down</li><li>Ways (1) and (2): the orchestrator asking it, and a schedule</li></ul><p class="small">The contract between us is the POST body and its answers, written down in PR 5 (<code>docs/reference/inbox.md</code>) so the other chat can code against it.</p></div>
 </div></div></section>
 
 <section class="band" id="phases"><div class="w">
 <h2>Phases, one PR each</h2>
 <table class="stack"><thead><tr><th>PR</th><th>What ships</th><th>Done when</th></tr></thead><tbody>
 <tr><td>0 · #220</td><td>Confirmed submit: one <code>chats.Submit</code> for <code>chats.Send</code> and the Reporter, under a per-chat input lock. After Enter it waits for any hook event from the chat; none after 1.75 s, it presses Enter once more (not if you typed there meanwhile); none after 3.5 s, it says "typed but not submitted, don't resend" and marks the text as a draft. It never pastes twice. A chat going to sleep or waking is waited out, and a sleeping one woken, before the paste. Codex and mid-turn chats keep one Enter. Ready wait 12 s → 8 s, so a relayed send stays under the satellite's 14 s.</td><td>Tests for a swallowed Enter (submitted on the second), a chat that never takes it, mid-turn, a sleeping chat; then the live check once you deploy.</td></tr>
-<tr><td>1</td><td>Inbox store + <code>POST /inbox/{name}</code> for named and personal (<code>@&lt;session id&gt;</code>) inboxes: keys, direct keys, validation, rate limit, dedupe, on-disk log, loopback only. The orchestrator's chat id resolves like any chat's. A chat's row follows its tab across session changes. The sender contract (<code>docs/reference/inbox.md</code>) ships here so the CyborgStudio chat can start. No delivery yet.</td><td>Tests for good key, wrong key, other inbox's key, oversize body, flood, duplicate ref, restart, a non-loopback caller.</td></tr>
-<tr><td>2</td><td>Delivery: Reporter generalised to any chat (nothing in it knows which chat is the orchestrator); report-back becomes the built-in <code>reports</code> inbox; one message fanned out to every subscriber, state kept per subscriber; held, retried, a closed chat resumed and delivered to; redelivery after restart; nothing dropped.</td><td>Today's report tests still pass; new ones for each hold reason.</td></tr>
-<tr><td>3</td><td>Orchestrator tools to create, subscribe and unsubscribe chats (itself included), set a chat's permission, key, pause and read inboxes, named and personal.</td><td>Tool tests; then you create one and curl it once deployed.</td></tr>
-<tr><td>4</td><td>The <a href="#view">Inbox view</a> in the Reck app: inboxes, subscriptions (add and remove), recent deliveries with their state, each chat's permission toggle; and the daemon routes behind it.</td><td>Component tests; then you open it after deploying and change a subscription and a permission.</td></tr>
-<tr><td>5</td><td>Sender docs, completed: delivery, permission and retry behaviour added to the contract from PR 1. A public route can be added later without changing the contract.</td><td>A curl from the station lands in a subscribed chat; the same curl from another machine gets refused.</td></tr>
+<tr><td>1</td><td>The orchestrator's chats get real chat ids: listed, looked up, messaged by id. Its hidden project and folder stay; removal and archive guards stay. <a href="#orch">Details</a>.</td><td>A message sent to the orchestrator's chat id arrives in its pane; close and resume of it still refuse; existing hidden-project tests unchanged.</td></tr>
+<tr><td>2</td><td>Inbox store + <code>POST /inbox/{name}</code> for named and personal (<code>@&lt;session id&gt;</code>) inboxes: keys, direct keys, validation, rate limit, dedupe, on-disk log, loopback only. The orchestrator's chat id resolves like any chat's. A chat's row follows its tab across session changes. The sender contract (<code>docs/reference/inbox.md</code>) ships here so the CyborgStudio chat can start. No delivery yet.</td><td>Tests for good key, wrong key, other inbox's key, oversize body, flood, duplicate ref, restart, a non-loopback caller.</td></tr>
+<tr><td>3</td><td>Delivery: Reporter generalised to any chat (nothing in it knows which chat is the orchestrator); report-back becomes the built-in <code>reports</code> inbox; one message fanned out to every subscriber, state kept per subscriber; held, retried, a closed chat resumed and delivered to; redelivery after restart; nothing dropped.</td><td>Today's report tests still pass; new ones for each hold reason.</td></tr>
+<tr><td>4</td><td>Orchestrator tools to create, subscribe and unsubscribe chats (itself included), set a chat's permission, key, pause and read inboxes, named and personal.</td><td>Tool tests; then you create one and curl it once deployed.</td></tr>
+<tr><td>5</td><td>The <a href="#view">Inbox view</a> in the Reck app: inboxes, subscriptions (add and remove), recent deliveries with their state, each chat's permission toggle; and the daemon routes behind it.</td><td>Component tests; then you open it after deploying and change a subscription and a permission.</td></tr>
+<tr><td>6</td><td>Sender docs, completed: delivery, permission and retry behaviour added to the contract from PR 2. A public route can be added later without changing the contract.</td><td>A curl from the station lands in a subscribed chat; the same curl from another machine gets refused.</td></tr>
 </tbody></table>
-<p class="small">Later, not planned: an inbox page in the satellite; an option per inbox to open a new chat per message instead of delivering to subscribers. Dropped: PR 0b (folder delete on project remove is intended and confirmed by a popup).</p>
+<p class="small">Later, not planned: tools for ordinary chats to subscribe themselves; an option per inbox to open a new chat per message instead of delivering to subscribers. Dropped: PR 0b (folder delete on project remove is intended and confirmed by a popup).</p>
 </div></section>
 
 <section class="band" id="bugs"><div class="w">
@@ -228,7 +248,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <li><b>Bug (a):</b> filed separately, #218.</li>
 <li><b>Project removal deletes the folder:</b> intended, with a confirmation popup. No change.</li>
 <li><b>Which clone:</b> <code>/home/strijders/projects/reck-connect</code>, the registered project. The untracked <code>docs/viewer-updates.md</code> there stays untouched.</li>
-<li><i>Answered: no tools for ordinary chats for now. Subscriptions are set up by the orchestrator, and in an Inbox view in the Reck app (PR 4).</i> <b>Should ordinary chats get their own inbox tools?</b> Today only the orchestrator has <code>mcp__reck__*</code>, so it does the subscribing, itself included. A small tool set in every chat (subscribe myself, read my inbox) would let a chat register itself, as in your first words ("a chat can register to the endpoint"). My proposal: orchestrator-managed in this series, self-registration later if you want it.</li>
+<li><i>Answered: no tools for ordinary chats for now. Subscriptions are set up by the orchestrator, and in an Inbox view in the Reck app (PR 5).</i> <b>Should ordinary chats get their own inbox tools?</b> Today only the orchestrator has <code>mcp__reck__*</code>, so it does the subscribing, itself included. A small tool set in every chat (subscribe myself, read my inbox) would let a chat register itself, as in your first words ("a chat can register to the endpoint"). My proposal: orchestrator-managed in this series, self-registration later if you want it.</li>
 </ol>
 <p>Order of work: issue with your words verbatim first (#219), plan in <code>docs/plans/</code>, an independent review, tests first, one PR per phase. I won't restart or reinstall the daemon; I'll tell you when a PR is ready to deploy.</p>
 </div></section>

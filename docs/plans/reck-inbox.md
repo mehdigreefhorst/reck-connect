@@ -33,15 +33,15 @@ subscribes the same way, and has its own direct address. No delivery path is orc
   post to personal inboxes (all of them, or a listed set of chats). Granted with `add_sender`.
 - **The orchestrator must become addressable.** Today `chats.Lister` skips hidden projects
   (`daemon/internal/chats/chats.go:159`) and the orchestrator lives in one (`__reck_orchestrator__`),
-  so no chat id resolves to it: it could not be subscribed or messaged. Phase 1 makes `Find`
-  resolve the orchestrator's chat id; listings keep showing it apart, as today.
+  so no chat id resolves to it: it could not be subscribed or messaged. Phase 1 gives its chats
+  real, addressable chat ids; its hidden project and folder stay where they are.
 - **Reports become an inbox.** The orchestrator's `[reck report]` lines are today its own
-  delivery path (`orchestrator/reporter.go`, in memory, drops past 50). In Phase 2 reports are
+  delivery path (`orchestrator/reporter.go`, in memory, drops past 50). In Phase 3 reports are
   posted by the daemon itself to a built-in inbox `reports`, which the orchestrator is subscribed
   to by default and any other chat can be. The Reporter's rules become the generic deliverer's.
 - **Permission is per chat, not per subscription** (decided; see "The permission setting" below).
 - **Management: the orchestrator and the Inbox view.** Subscriptions are set up by the
-  orchestrator through its tools, and in an Inbox view in the Reck app (Phase 4). Ordinary chats
+  orchestrator through its tools, and in an Inbox view in the Reck app (Phase 5). Ordinary chats
   get no tools to subscribe themselves for now.
 - **The orchestrator's project stays protected.** `RemoveProject` and `ArchiveProject` already
   refuse hidden projects (`pty/manager.go:576`, `:1034`; `TestHiddenProject_CannotBeRemovedOrArchived`).
@@ -184,7 +184,49 @@ Integration tests that send into an idle stand-in agent now run a fake hook that
 **Live check (after the user deploys):** `open_chat` with a long multi-line first message; and a
 `send_message` to a sleeping chat.
 
-## Phase 1 — inbox store and `POST /inbox/{name}` (named and personal)
+## Phase 1 — the orchestrator's chats get real chat ids
+
+User's words: "well I think the hidden folder is good, so keep the location as is, but [...] no
+chat id leads to you. you should have chat ids that can be addressed."
+
+The orchestrator keeps its hidden project `__reck_orchestrator__` and its folder
+`/home/strijders/projects/.orchestrator`, unremovable and unarchivable. What changes is that its
+chats are chats: they have ids of the usual form (`station|__reck_orchestrator__|s:<session>`),
+they show up where chats are listed or looked up, and a message or (from Phase 3) an inbox
+delivery can be sent to them by id. Their personal inbox follows from that in Phase 2.
+
+Hidden-project guards, every one in the code at 3e715d8, and what happens to each:
+
+| Guard | Where | Kept or relaxed |
+| --- | --- | --- |
+| Chat lister skips hidden projects | `chats/chats.go:159` | **Relaxed**: lists the orchestrator's chats; `Find` resolves them |
+| `findChat` refuses hidden chat ids | `orchestrator/tools.go:89` | **Relaxed** for `read_chat`, `send_message` and the inbox tools; `close_chat` and `resume_chat` still refuse (only the orchestrator's controller opens and closes its chats) |
+| `list_chats` drops hidden chats | `orchestrator/tools.go:316` | **Relaxed**, shown with the project name "Orchestrator" |
+| `search_chats` drops hidden hits | `orchestrator/tools.go:358` | **Relaxed** |
+| `GET /chats` (via the lister) | `http/chats.go` | **Relaxed**; the satellite's Orchestrate view leaves them out of its tab list, because the orchestrator already has its pinned tab |
+| Reserved ids for new projects | `pty/manager.go:456` | Kept |
+| Not written to `projects.toml`, not replaced by a satellite push | `pty/manager.go:906` | Kept |
+| Not on the projects rail or in `list_projects` | `pty/manager.go:1004`, `orchestrator/tools.go:203`, `:240` | Kept |
+| Cannot be removed | `pty/manager.go:576` | Kept |
+| Cannot be archived or unarchived | `pty/manager.go:1034`, `orchestrator/backend.go:81` | Kept |
+| Not restored by the generic boot restore (its controller does it) | `pty/manager.go:2078` | Kept |
+| No autospawned default pane | `pty/manager.go:2454` | Kept |
+| No report-back for its own turns | `pty/manager.go:2564`, `:2605` | Kept (it would report to itself) |
+| Chats not opened, resumed or closed from outside | `pty/manager.go:2653`, `:2663`, `http/chats.go:195`, `orchestrator/backend.go:66` | Kept |
+| `EnsureHiddenProject` only for `__` ids | `pty/manager.go:2625` | Kept |
+
+Tests first:
+
+- A message addressed to the orchestrator's chat id arrives: `POST /chats/send` with
+  `station|__reck_orchestrator__|s:<session>` types it into the orchestrator's pane and returns 200
+  (stand-in agent, as in the other send tests).
+- The lister lists the orchestrator's chat and `Find` resolves it; `list_chats`, `search_chats`
+  and `read_chat` show it; `send_message` to it works; `close_chat` and `resume_chat` on it refuse.
+- The kept guards keep holding: `TestHiddenProject_CannotBeRemovedOrArchived` and
+  `TestHiddenProject_NotListedNotPersisted` pass unchanged; `list_projects` still leaves it out.
+- The satellite's Orchestrate view shows the orchestrator once (its pinned tab), not twice.
+
+## Phase 2 — inbox store and `POST /inbox/{name}` (named and personal)
 
 - Store: one daemon-owned file next to the sessions store, written atomically (temp file + rename),
   as the session store does. Per inbox: name, subscriptions (chat ids), sender keys (SHA-256 of a
@@ -213,14 +255,13 @@ Integration tests that send into an idle stand-in agent now run a fake hook that
 - Route matched exactly (`/inbox/{name}`, `name` in `[a-z0-9-]+`, or `@` followed by a session id
   or `p:<pane id>`), not as a prefix. A personal inbox of a chat that does not exist is the same
   `401` as an unknown inbox.
-- `chats.Lister.Find` resolves the orchestrator's chat id, so it can be addressed and subscribed.
 - A chat's row (subscriptions, permission, personal inbox) follows its tab: moved on an in-pane
   session switch and on the orchestrator's "New conversation" (see "The permission setting").
 - `docs/reference/inbox.md`, the sender contract, ships here so the CyborgStudio chat can start.
 - Loopback is not proof of "on this station" if a tunnel (`tailscale serve`, cloudflared) forwards
   to the daemon from 127.0.0.1. The sender key is the real protection; loopback only narrows it.
 
-## Phase 2 — delivery to subscribed chats
+## Phase 3 — delivery to subscribed chats
 
 - The Reporter is generalised into a deliverer per target chat, keeping its rules: batched over
   10 s, never into a turn, a prompt, or a fresh draft; submitted with `chats.Submit`. It serves
@@ -246,7 +287,7 @@ Integration tests that send into an idle stand-in agent now run a fake hook that
   written into the line; the daemon cannot enforce it beyond that, so the chat's own Claude Code
   permissions still apply.
 
-## Phase 3 — orchestrator tools
+## Phase 4 — orchestrator tools
 
 `create_inbox`, `list_inboxes`, `subscribe_chat` / `unsubscribe_chat` (any chat, the orchestrator
 included), `set_inbox_permission` (per chat), `add_sender` / `revoke_sender` (key shown once; a
@@ -254,7 +295,7 @@ direct key may post to personal inboxes), `pause_inbox`, `read_inbox` (the log, 
 newest first, with per-subscriber state). They sit next to the existing `mcp__reck__*` tools in
 `daemon/internal/orchestrator/tools.go`.
 
-## Phase 4 — the Inbox view in the Reck app
+## Phase 5 — the Inbox view in the Reck app
 
 User's words: "Subscriptions can be setup by the orchestrator, but also there is a user interface
 where we can see the inboxes, and which chats subscribed to which inbox(es)".
@@ -280,10 +321,10 @@ Daemon routes behind the daemon bearer (the satellite's credential), typed in `p
 built from small components (inbox list, subscriber table, delivery list, permission toggle) and
 refreshes on the daemon's websocket events rather than polling.
 
-## Phase 5 — sender docs and the contract
+## Phase 6 — sender docs and the contract
 
-Moved forward: the contract doc ships with Phase 1, so the CyborgStudio chat can code against it
-as soon as the route exists. Phase 5 is what is left once delivery and the view are in:
+Moved forward: the contract doc ships with Phase 2, so the CyborgStudio chat can code against it
+as soon as the route exists. Phase 6 is what is left once delivery and the view are in:
 
 `docs/reference/inbox.md`: the POST contract for named and personal inboxes, answers, retry advice (a sender keeps its own outbox
 and retries while the daemon is down), and a curl example. This is what the CyborgStudio
