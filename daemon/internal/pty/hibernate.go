@@ -114,6 +114,15 @@ func (p *Pane) HibernateIfQuietSince(timeout time.Duration, measured time.Time) 
 var getpgid = syscall.Getpgid
 
 func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince time.Time) error {
+	if requireIdle {
+		// A writer holds the input lock from its checks to its last Enter;
+		// stopping the agent in between would queue its text for the next
+		// one. Taken before p.mu, as writers do.
+		if !p.inputMu.TryLock() {
+			return errors.New("cannot hibernate: a message is being typed into it")
+		}
+		defer p.inputMu.Unlock()
+	}
 	p.mu.Lock()
 	if p.state != proto.PaneStateRunning || p.Cmd == nil || p.hibernating {
 		state := p.state
