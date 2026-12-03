@@ -34,6 +34,8 @@ import type {
   ChatSummarizeNowRequest,
   ChatSummarizeNowResponse,
   OrchestratorOpenRequest,
+  OrchestratorSettings,
+  OrchestratorSettingsUpdate,
   OrchestratorOpenResponse,
   OrchViewRemoveRequest,
 } from "@proto/proto";
@@ -1006,10 +1008,27 @@ export class ApiClient {
   // --- Orchestrator ---
 
   /** Start the orchestrator pane, or return the one already running. */
-  openOrchestrator(size: OrchestratorOpenRequest = {}) {
+  openOrchestrator(body: OrchestratorOpenRequest = {}) {
     return this.fetch<OrchestratorOpenResponse>("/orchestrator/open", {
       method: "POST",
-      body: JSON.stringify(size),
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Close the orchestrator and keep its conversation; the next open resumes it. */
+  restartOrchestrator() {
+    return this.fetch<unknown>("/orchestrator/restart", { method: "POST" });
+  }
+
+  getOrchestratorSettings() {
+    return this.fetch<OrchestratorSettings>("/orchestrator/settings");
+  }
+
+  /** Store the orchestrator's launch settings; they apply at its next start. */
+  setOrchestratorSettings(body: OrchestratorSettingsUpdate) {
+    return this.fetch<OrchestratorSettings>("/orchestrator/settings", {
+      method: "PUT",
+      body: JSON.stringify(body),
     });
   }
 

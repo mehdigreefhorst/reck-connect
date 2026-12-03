@@ -677,10 +677,36 @@ type ChatReportsResponse struct {
 }
 
 // OrchestratorOpenRequest is the optional body of POST /orchestrator/open:
-// the terminal size to start the pane with.
+// the terminal size to start the pane with, and the flags the app starts
+// regular Claude panes with. The flags are used only when the
+// orchestrator's settings say so, and only when the pane is started.
 type OrchestratorOpenRequest struct {
-	Cols int `json:"cols,omitempty"`
-	Rows int `json:"rows,omitempty"`
+	Cols      int      `json:"cols,omitempty"`
+	Rows      int      `json:"rows,omitempty"`
+	ExtraArgs []string `json:"extra_args,omitempty"`
+}
+
+// OrchestratorSettingsUpdate is the body of PUT /orchestrator/settings.
+// An empty prompt means the built-in one.
+type OrchestratorSettingsUpdate struct {
+	UsePaneDefaults bool     `json:"use_pane_defaults"`
+	ExtraArgs       []string `json:"extra_args"`
+	Prompt          string   `json:"prompt"`
+}
+
+// OrchestratorSettings is the response of GET and PUT
+// /orchestrator/settings: the stored settings, the built-in prompt (for
+// "Reset to default"), the last start failure and the path of the orchestrator's notes file on
+// the daemon's machine.
+type OrchestratorSettings struct {
+	UsePaneDefaults bool     `json:"use_pane_defaults"`
+	ExtraArgs       []string `json:"extra_args"`
+	Prompt          string   `json:"prompt"`
+	DefaultPrompt   string   `json:"default_prompt"`
+	NotesPath       string   `json:"notes_path"`
+	// LastStartError describes the orchestrator's last failed start
+	// (it exited right after starting); empty when that went well.
+	LastStartError string `json:"last_start_error,omitempty"`
 }
 
 // OrchestratorOpenResponse names the orchestrator pane. The satellite

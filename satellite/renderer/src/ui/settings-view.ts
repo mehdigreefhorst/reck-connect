@@ -41,6 +41,7 @@ import type { DictationProviderStatus } from "@proto/proto";
 import { setDictationFabsVisible } from "../transcription/micOverlay";
 import { confirmDialog } from "./new-pane-dialog";
 import { mountHibernationSetting } from "./hibernation-setting";
+import { mountOrchestratorSettings } from "./orchestrator-settings";
 import { apiForHost } from "../api-for-host";
 
 function escapeAttr(s: string): string {
@@ -277,6 +278,12 @@ export async function renderSettings(
           <button id="s-reck-prompt-reset" class="secondary" type="button">Reset to defaults</button>
         </div>
         <div class="divider" style="margin-top:1.5rem;"></div>
+        <h3>Orchestrator</h3>
+        <p style="margin-top:0.4rem;color:var(--text-secondary);font-size:0.85rem;">
+          The chat in the Orchestrate view that steers your other chats. These settings live on the daemon it runs on and have their own Save.
+        </p>
+        <div id="s-orch-slot"></div>
+        <div class="divider" style="margin-top:1.5rem;"></div>
         <h3>File viewer allowed paths</h3>
         <p style="margin-top:0.4rem;color:var(--text-secondary);font-size:0.85rem;">
           Cmd+click on a file path in a pane opens a popup viewer. Paths are only
@@ -421,6 +428,20 @@ export async function renderSettings(
   if (hibernationSlot) {
     const hibernationHost = existing ? primaryHost(existing) : "local";
     mountHibernationSetting(hibernationSlot, () => apiForHost(hibernationHost), hibernationHost);
+  }
+
+  // Orchestrator: also daemon-side, on the home daemon (the primary host).
+  const orchSlot = root.querySelector("#s-orch-slot") as HTMLElement | null;
+  if (orchSlot) {
+    const orchHost = existing ? primaryHost(existing) : "local";
+    mountOrchestratorSettings(orchSlot, {
+      getApi: () => apiForHost(orchHost),
+      hostLabel: orchHost,
+      openNotes: async (path) => {
+        const r = await window.reckAPI.files.openInViewer(path, { sourceHost: orchHost });
+        if (!r || r.ok !== true) throw new Error(r && "error" in r ? r.error : "the file viewer refused it");
+      },
+    });
   }
 
   const btn = root.querySelector("#s-save") as HTMLButtonElement;

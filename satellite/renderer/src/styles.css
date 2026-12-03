@@ -4360,6 +4360,42 @@ textarea.file-viewer-merge-pane {
   border-color: var(--claude-orange);
 }
 
+/* Settings: Orchestrator section (ui/orchestrator-settings.ts). The
+   toggle and hints match the inline-styled rows of the Behavior section. */
+.orch-settings-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  font-family: var(--font-body);
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.95rem;
+  color: var(--app-text);
+  font-weight: 500;
+}
+.orch-settings-toggle input {
+  width: auto;
+}
+.orch-settings-hint {
+  margin-top: 0.25rem;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+.orch-settings-flags {
+  margin-left: 1.5rem;
+}
+.orch-settings-prompt {
+  margin-top: 0.5rem;
+  resize: vertical;
+  font-family: var(--font-mono);
+  line-height: 1.5;
+}
+.orch-settings-actions {
+  margin-top: 0.5rem;
+  gap: 0.5rem;
+}
+
 /* Settings: file-viewer allowed-roots section. Built-in roots render
    as read-only rows with a label + hint; custom roots get a Remove
    button. The Add button uses the existing dialog.pickFolder IPC. */
