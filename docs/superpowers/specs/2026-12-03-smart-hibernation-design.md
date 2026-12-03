@@ -1,6 +1,6 @@
 # Smart hibernation (exploration)
 
-Date: 2026-12-03. Status: owner chose options 1 and 2 combined (2026-12-03); time rule still open.
+Date: 2026-12-03. Status: decided 2026-12-03; plan Part B.
 
 ## Why
 
@@ -65,5 +65,6 @@ budget keeps chats from crowding out other work.
 ## Open for the owner
 
 - Option: **decided, 1 and 2 combined** (floor 25% of RAM; chat budget to be set per machine).
-- Keep the time rule as a fallback, and how long.
-- Same behaviour on the Mac's local daemon, or station only.
+- Time rule: **decided, removed.** Chats stay awake as long as memory allows, so they stay reachable from the Claude app.
+- Scope: **decided, station and the Mac's local daemon.**
+- Interval: every 5 seconds, plus before a chat starts or wakes.

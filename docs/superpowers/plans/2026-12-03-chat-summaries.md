@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-03-chat-summaries-design.md`
 
-**Execution order:** Task 0 first (a bug fix the owner asked for now; it ships on its own branch and PR), then Tasks 1 to 10. Smart hibernation is explored in `docs/superpowers/specs/2026-12-03-smart-hibernation-design.md` and gets its own plan once the owner picks an option.
+**Execution order:** Task 0 first (a bug fix the owner asked for now; it ships on its own branch and PR), then Tasks 1 to 10. Then Part B (smart hibernation, Tasks B1 to B2) and Part C (orchestrator settings and extra orchestrators, Tasks C1 to C3), each on its own branch and PR off `main`. Part C's turn origin (Task C3) extends Task 2, so Part C goes after Tasks 1 to 10.
 
 **Branch / worktree:** `feat/chat-summaries` in `~/reck-work/reck-connect/.claude/worktrees/summaries`, draft PR #209 (closes #208).
 
@@ -292,3 +292,124 @@
 - [ ] **Step 1:** Add `TestFork_RealClaude`, gated by `RECK_REAL_CLAUDE=1`. It forks a given session id (`RECK_REAL_SESSION`, `RECK_REAL_CWD`) and asserts: an answer arrives, `CacheRead > 0.9 * (CacheRead + InputTokens + cache write)`, and no fork file or history line remains.
 - [ ] **Step 2:** Run it on the station: `ssh strijders@cyborgstudio` in `~/src/reck-connect` on this branch, against a warm chat. Expected: PASS. Record the numbers in the PR.
 - [ ] **Step 3:** After the user's OK, deploy: build the daemon, keep a backup binary, `systemctl --user restart reck-stationd.service` (this interrupts station chats), and rebuild the app with `./ops/build-app.sh`. Then check with computer use: the summaries button and panel on a Claude chat, a summary appearing 10 minutes after real work, and an orchestrator turn reported once, after 1 minute of quiet, with its summary.
+
+---
+
+## Part B: Smart hibernation (station and local daemon)
+
+**Spec:** `docs/superpowers/specs/2026-12-03-smart-hibernation-design.md`. Owner decisions (2026-12-03): free-memory floor plus a chat memory budget; both daemons (station and Mac); no time rule; checked on an interval. **Branch:** `feat/smart-hibernation`.
+
+### Task B1: Memory reader and the sleep decision
+
+**Files:**
+- Create: `daemon/internal/pty/memory.go` (`type MemInfo struct { Total, Available uint64 }`; `func ReadMemInfo() (MemInfo, error)`: Linux from `/proc/meminfo` `MemTotal`/`MemAvailable`; macOS from `sysctl hw.memsize` plus `vm_stat` free + inactive + purgeable + speculative pages times the page size), `daemon/internal/pty/memory_sleep.go`
+- Modify: `daemon/internal/pty/hibernator.go` (the sweep loses the time rule and uses the memory rule; `ShouldHibernate` keeps every check except the idle time), `daemon/internal/pty/hibernate_setting.go` (`HibernationSettings` gets `FloorPercent int` and `BudgetMB int`; the `--hibernate-after` flag is removed; the existing on/off switch stays)
+- Test: `daemon/internal/pty/memory_test.go`, `daemon/internal/pty/memory_sleep_test.go`
+
+**Interfaces:**
+- Produces: `type SleepCandidate struct { PaneID string; LastActivity time.Time; RSS uint64 }`; `func PickToSleep(mem MemInfo, chats []SleepCandidate, floorPct int, budget uint64, need uint64) []string` (pane ids, longest idle first, until `Available - need >= floorPct% of Total` and the chats' total RSS + `need` <= `budget`); `func (m *Manager) chatRSS(p *Pane) uint64` (sum over the pane's process tree, from the existing `processTable`); `func (m *Manager) MakeRoom(need uint64)`.
+- Values: floor `25`% of total memory; budget default `0` = no budget (set per machine in Settings); `need` for a new chat `400 << 20`; interval `5 * time.Second`.
+
+- [ ] **Step 1:** Tests:
+  - `TestParseMeminfo` and `TestParseVmStat` (fixtures).
+  - `TestPickToSleep_AboveFloorNone`.
+  - `TestPickToSleep_BelowFloorOldestFirstUntilAbove`.
+  - `TestPickToSleep_OverBudget`.
+  - `TestPickToSleep_NeedMakesRoom`.
+  - `TestSweep_NeverSleepsBusy`: working, prompt showing, child processes running and keep-awake panes are never picked, even far below the floor.
+  - `TestSweep_NoTimeRule`: a pane idle for 10 hours with memory above the floor stays awake.
+- [ ] **Step 2:** `cd daemon && go test ./internal/pty -run 'Meminfo|VmStat|PickToSleep|Sweep_'`. Expected: FAIL.
+- [ ] **Step 3:** Implement. `CreatePaneWith` and `runWake` call `MakeRoom(400<<20)` before spawning. When nothing can sleep, log once per minute and go on; never stop a working chat.
+- [ ] **Step 4:** `go test ./...`. Expected: PASS apart from the known flakes.
+- [ ] **Step 5:** Commit `feat(daemon): hibernate by memory, not by idle time`.
+
+### Task B2: Settings and docs
+
+**Files:**
+- Modify: `daemon/internal/http/router.go` (the hibernation settings route accepts `floor_percent` 10 to 60 and `budget_mb` 0 or 512 to 65536), `proto/proto.go`, `proto/proto.ts`, `client-core/src/api/client.ts`, `satellite/renderer/src/ui/hibernation-setting.ts` (floor and budget fields per host; text: "Chats sleep when free memory drops below the floor or chats use more than the budget, longest idle first."), `docs/concepts/` (hibernation page), `ops/` service templates (drop `--hibernate-after`)
+- Test: `daemon/internal/http/hibernation_test.go`, `satellite/renderer/src/ui/hibernation-setting.test.ts`
+
+- [ ] **Step 1:** Tests: the route rejects out-of-range values and persists valid ones across a manager restart; the settings view shows and saves both fields for the station and for the local host.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Go suite, `pnpm typecheck`, vitest. Expected: PASS apart from the known failures.
+- [ ] **Step 5:** Commit, push, PR (`Closes #<issue>`). Deploying to the station needs the owner's OK.
+
+---
+
+## Part C: Orchestrator settings and extra orchestrators
+
+**Facts (2026-12-03):**
+- Regular Claude panes get their launch flags from the app: `resolveClaudeExtras` in `satellite/renderer/src/boot.ts` sends them as `extraArgs` (including `--remote-control`, `--chrome`, `--effort`) with each create request.
+- The orchestrator pane is started by the daemon (`Controller.Ensure`, `daemon/internal/orchestrator/controller.go`) with only `--dangerously-skip-permissions --mcp-config <folder>/mcp.json`. `POST /orchestrator/open` carries no flags, so the orchestrator never gets remote control.
+- Its role prompt is the constant `rolePrompt` in `daemon/internal/orchestrator/prompt.go`, and cannot be changed without a rebuild. Its notes are `<projects>/.orchestrator/CLAUDE.md`.
+- There is exactly one orchestrator (`ProjectID = "__reck_orchestrator__"`, one pane).
+
+**Branch:** `feat/orchestrator-settings`.
+
+### Task C1: Launch settings and editable prompt
+
+**Files:**
+- Create: `daemon/internal/orchestrator/settings.go` (stored at `<projects>/.orchestrator/settings.json`, mode 0600)
+- Modify: `controller.go` (`launchOptions` builds the flags from the settings), `daemon/internal/http/orchestrator.go` (`GET` and `PUT /orchestrator/settings`; `POST /orchestrator/open` accepts `extra_args`), `proto/proto.go`, `proto/proto.ts`, `client-core/src/api/client.ts`, the app's orchestrator open call (sends `resolveClaudeExtras` tokens)
+- Test: `daemon/internal/orchestrator/settings_test.go`, `daemon/internal/http/orchestrator_test.go`
+
+**Interfaces:**
+- Produces: `type Settings struct { UsePaneDefaults bool; ExtraArgs []string; Prompt string }` (`Prompt == ""` means the built-in `rolePrompt`); `func LoadSettings(folder string) (Settings, error)`; `func SaveSettings(folder string, s Settings) error`; `func (c *Controller) Settings() Settings`; `func (c *Controller) SetSettings(s Settings) error`; `func DefaultPrompt() string`.
+- Rules:
+  - `UsePaneDefaults` is the default (true). The flags are the extras the app sends with `/orchestrator/open`, which are the same ones regular Claude panes get, including `--remote-control`. When false, `ExtraArgs` from the settings are used instead.
+  - The orchestrator's own flags (`--dangerously-skip-permissions`, `--mcp-config`) and env (`RECK_ORCH_TOKEN`) are always added, and a user flag cannot remove them. `--permission-mode` and `--resume`/`--session-id` given by the user are dropped.
+  - A changed prompt or flags apply at the next start; the settings page offers "Restart orchestrator" (the existing reset).
+- [ ] **Step 1:** Tests:
+  - `TestSettings_DefaultsUsePaneDefaults`.
+  - `TestLaunchOptions_IncludesAppExtras`: open with `["--remote-control","--chrome"]` gives argv containing both, plus the fixed flags.
+  - `TestLaunchOptions_FixedFlagsCannotBeRemoved`.
+  - `TestPrompt_EmptyUsesBuiltIn` and `TestPrompt_CustomIsPassedAsPreamble`.
+  - `TestSettingsRoute_RoundTrip` (PUT then GET; prompt over 20,000 characters is rejected).
+- [ ] **Step 2:** `go test ./internal/orchestrator ./internal/http -run 'Settings|LaunchOptions|Prompt_'`. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Go suite. Expected: PASS apart from the known flakes.
+- [ ] **Step 5:** Commit `feat(orchestrator): launch settings and an editable prompt`.
+
+### Task C2: Orchestrator settings page
+
+**Files:**
+- Create: `satellite/renderer/src/ui/orchestrator-settings.ts`, `orchestrator-settings.test.ts`
+- Modify: `satellite/renderer/src/ui/settings-view.ts` (an "Orchestrator" section, mounted like `mountHibernationSetting`), `styles.css`
+
+**Contents of the section:**
+- "Launch like my other Claude chats" (on by default). When off, a flags field.
+- Prompt: a text area holding the current prompt, with "Reset to default".
+- "Edit notes (CLAUDE.md)" opens the notes file in the existing file viewer.
+- The list of orchestrators (Task C3) with name, "Add orchestrator" and "Remove".
+- "Restart orchestrator" applies changes.
+
+- [ ] **Step 1:** Tests: renders the saved settings; saving sends `PUT /orchestrator/settings`; "Reset to default" restores `DefaultPrompt`; turning off "Launch like my other Claude chats" shows the flags field.
+- [ ] **Step 2:** `npx vitest run renderer/src/ui/orchestrator-settings.test.ts`. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** typecheck and vitest. Expected: PASS.
+- [ ] **Step 5:** Commit `feat(satellite): orchestrator settings page`.
+
+### Task C3: More than one orchestrator
+
+**Rules:**
+- An orchestrator is a chat in the hidden orchestrator project, each with its own name and session.
+- All share the role prompt, the notes and the tools.
+- Each gets its own id (`RECK_ORCH_ID`, sent by its MCP config as a header), so the daemon knows which orchestrator made a call.
+- A turn started by an orchestrator is reported to that orchestrator only. This extends Task 2: `MarkOrchestratorTurn(at, orchID)`; `TurnOrigin` also returns the orchestrator id.
+- The Orchestrate view gets a switcher (tabs) between orchestrators. Each has its own on-screen view of chats.
+- The first orchestrator keeps today's id, so existing setups keep working.
+
+**Files:** `daemon/internal/orchestrator/{controller.go,mcp.go,reporter.go,view.go,files.go}`, `daemon/internal/pty/turn_origin.go`, `daemon/internal/http/orchestrator.go` (`GET /orchestrator/list`, `POST /orchestrator/create {name}`, `DELETE /orchestrator/{id}`, and `open`/`reset` take an id), `proto/*`, `client-core`, `satellite/renderer/src/orchestrate/*`, e2e `orchestrate.spec.ts`.
+
+- [ ] **Step 1:** Tests:
+  - `TestCreateSecondOrchestrator`.
+  - `TestReportGoesToStartingOrchestrator`: two orchestrators; a turn started by B is reported only into B's pane.
+  - `TestMCPCallCarriesOrchestratorID`.
+  - `TestRemoveOrchestratorKeepsOthers`.
+  - `TestFirstOrchestratorKeepsLegacyID`.
+  - In e2e: `switching orchestrators shows each one's own chats`.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** All suites. Expected: PASS apart from the known failures.
+- [ ] **Step 5:** Commit, push, PR (`Closes #<issue>`), then a real check: the orchestrator starts with remote control on and shows up in the Claude app.
