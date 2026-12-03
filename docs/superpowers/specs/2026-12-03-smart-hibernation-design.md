@@ -1,6 +1,6 @@
 # Smart hibernation (exploration)
 
-Date: 2026-12-03. Status: exploring; no option chosen yet.
+Date: 2026-12-03. Status: owner chose options 1 and 2 combined (2026-12-03); time rule still open.
 
 ## Why
 
@@ -64,6 +64,6 @@ budget keeps chats from crowding out other work.
 
 ## Open for the owner
 
-- Which option (recommended: 1, with the floor at 25%).
+- Option: **decided, 1 and 2 combined** (floor 25% of RAM; chat budget to be set per machine).
 - Keep the time rule as a fallback, and how long.
 - Same behaviour on the Mac's local daemon, or station only.
