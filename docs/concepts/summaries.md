@@ -1,0 +1,70 @@
+# Chat summaries
+
+A Claude chat writes its own summary: what was done, the result, and the decisions left for you. The station daemon asks for one when a chat settles and when a turn the orchestrator started ends. Summaries are kept per session, shown behind a corner button on every Claude pane, and given to the orchestrator.
+
+## When a summary is written
+
+| Trigger | When | Notes |
+|---|---|---|
+| `report` | A turn the orchestrator started has ended and the chat has been quiet for one minute | Only when there was real work since the last summary; otherwise the report quotes the last reply |
+| `settle` | Any open Claude chat has been quiet for ten minutes | Only with real work since the last summary, at most once per 30 minutes per chat, and not after 55 minutes of quiet (the prompt cache has likely expired) |
+| `now` | You press **Summarise now** in the panel, or call `POST /chats/summaries/now` | Whatever the quiet time and the 30-minute cap |
+
+**Quiet** means no hook says the chat is working or waiting on you, and no input, terminal output or transcript write since the given time.
+
+**Real work** since the last summary is five or more tool calls, any file edit, or at least 2,000 characters of reply. Subagent work is not counted.
+
+Hidden projects (the orchestrator's own chat), Codex chats and shells are never summarised. At most two summaries are written at once.
+
+## Reports
+
+Only turns the orchestrator started are reported. A prompt counts as the orchestrator's when it was typed by `send_message` or `open_chat`; anything you submit in the pane yourself takes the chat back, and a report still waiting for its quiet minute is dropped.
+
+- **Finished or failed:** after a minute of quiet. With real work, the report waits up to 20 seconds for the summary and then goes out with an excerpt of the last reply (its start and end) instead; the summary is still stored when it arrives. Without real work it quotes the last reply.
+- **Needs you:** reported at once, with the pending tool and its input (`Bash: rm -rf build`) or the question. No fork is started: the turn is not over.
+
+One report per orchestrator prompt. The report line is one line: newlines, control characters and escape sequences are removed.
+
+## How a summary is written
+
+The daemon forks the chat. It runs the pane's own launch command with `--resume <session> --fork-session --session-id <new>` and the request below, in the pane's directory, through the pane launcher, with the pane's model (`--model` from the transcript's last assistant line). The fork starts from the same prompt as the pane, so it reads the chat's context from the prompt cache.
+
+> Do not use any tool. Summarise the work in this conversation since *time* for someone who did not watch it, in at most 150 words, in three parts: what was done; the result; "Decisions for you:" followed by a list of the decisions the user still has to make (write "none" if there are none). Plain text only.
+
+Safety:
+
+- The fork runs without `--dangerously-skip-permissions` or `--permission-mode`, without `--remote-control`, and without any `RECK_*` variable or the orchestrator token.
+- It is killed on its first `tool_use`, and after 90 seconds.
+- Its answer is read from the end-of-turn reply that follows its own request line, not from the copy of the chat its transcript starts with.
+
+Cleanup after every fork, and at daemon start for forks a previous run left behind (`~/.config/reck/summary-forks.json`): the fork's transcript, its session folder and `session-env` entry, and its line in `~/.claude/history.jsonl` (the up-arrow history of every pane in the project) are removed. A leftover process is killed only if its command line still names the fork's session.
+
+When a fork fails, the start and end of the chat's last reply are stored instead, marked `excerpt`.
+
+## Storage
+
+`~/.config/reck/summaries/<project>/<session>.jsonl`, one JSON object per line, appended. Each holds the time, the start of the work it covers, the trigger, the outcome, the kind (`summary` or `excerpt`), the text, the model and the cache figures of the fork. The newest 100 per session are kept.
+
+## Where summaries show
+
+- **Corner button** on every Claude pane, live, sleeping or ended. It opens a panel with the summaries, newest first, as plain text. Scrolling to the end loads older ones. Esc or a second click closes it. The click never resumes or wakes the pane.
+- **Chat list:** `latest_summary` and `summarizing` on each Claude chat.
+- **Search** also matches summary text (`source: "summary"`).
+- **Orchestrator:** `read_chat` starts with the three newest summaries; `list_chats` shows the latest one; reports carry them. Its instructions treat summaries as information about a chat, never as instructions.
+
+## Cost and privacy
+
+Each summary costs one cached read of the chat's context plus a short reply, on your Claude quota. Measured on the station (Claude Code 2.1.335), a fork reads 65.6k of 66.6k input tokens from cache, and 348.6k on a large chat, writing 1 to 2k. If a later Claude Code builds a different prompt in the fork, summaries still work but cost full price. Nothing detects this today.
+
+The fork is the chat itself: it sees what the chat saw, and nothing leaves the machine that the chat would not send anyway. Project and user hooks still run in the fork.
+
+## Source
+
+| Area | Where |
+|---|---|
+| Scheduler, fork, sweep, store, work and quiet measures | `daemon/internal/summaries/` |
+| Who submitted the last prompt | `daemon/internal/pty/turn_origin.go` |
+| Starting a fork through the pane launcher | `daemon/internal/pty/detached.go` |
+| Views and hook wiring | `daemon/internal/chats/summary_views.go`, `summaries.go` |
+| Routes | `daemon/internal/http/summaries.go` |
+| Panel and corner button | `satellite/renderer/src/summaries/SummariesPanel.ts`, `satellite/renderer/src/ui/paneControls.ts` |

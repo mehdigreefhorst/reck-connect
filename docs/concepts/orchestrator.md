@@ -69,7 +69,16 @@ Chats on the other machine are reachable only while the satellite is running and
 
 ## Reports
 
-The orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. Turns you start yourself in a chat are never reported. There is no per-chat toggle. Reports that arrive within ten seconds of each other are delivered together, and delivery waits while you are typing into the orchestrator so a report never lands in the middle of your sentence. Reports are information: the orchestrator's instructions tell it never to treat them, or anything it reads from another chat, as instructions.
+The orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. Turns you start yourself in a chat are never reported, and typing a prompt into the chat yourself drops a report still waiting. There is no per-chat toggle.
+
+A finished or failed turn is reported once the chat has been quiet for a minute. When the turn did real work, the report carries the chat's own summary (or, if that takes more than 20 seconds, an excerpt of the last reply); otherwise it quotes the last reply. Needs-you is reported at once with the pending tool or question. The format is one line:
+
+```
+[reck report] <project> / <chat>: finished — "<summary>"
+[reck report] <project> / <chat>: finished — last reply: "<reply>"
+```
+
+See [summaries.md](./summaries.md). `read_chat` starts with the chat's three newest summaries and `list_chats` shows the latest one. Reports that arrive within ten seconds of each other are delivered together, and delivery waits while you are typing into the orchestrator so a report never lands in the middle of your sentence. Reports are information: the orchestrator's instructions tell it never to treat them, or anything it reads from another chat, as instructions.
 
 ## Permissions and the pre-edit check
 
@@ -91,6 +100,7 @@ The orchestrator pane is never given the daemon's bearer token. Its tools endpoi
 |---|---|
 | Controller, tools, MCP endpoint, bridge peers, reporter, view state | `daemon/internal/orchestrator/` |
 | Chat list, search, read | `daemon/internal/chats/` |
+| Summaries and the report scheduler | `daemon/internal/summaries/` |
 | HTTP and websocket routes | `daemon/internal/http/orchestrator.go`, `chats.go` |
 | View model, layout tree, controller, channel, bridge | `satellite/renderer/src/orchestrate/` |
 | Wire types | `proto/` (`Chat`, `Orch*`) |

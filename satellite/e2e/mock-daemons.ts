@@ -7,7 +7,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Page } from "@playwright/test";
-import type { Chat, OrchViewMessage, Pane, Project } from "../../proto/proto";
+import type { Chat, ChatSummary, OrchViewMessage, Pane, Project } from "../../proto/proto";
 
 export interface Recorded {
   method: string;
@@ -21,6 +21,8 @@ export interface MockDaemonOptions {
   chats: Chat[];
   /** Hold the answer to POST /orchestrator/open this long (a cold start). */
   openDelayMs?: number;
+  /** Stored summaries by chat id, newest first. */
+  summaries?: Record<string, ChatSummary[]>;
 }
 
 export interface MockDaemon {
@@ -54,6 +56,9 @@ function panesOf(chats: Chat[], projectId: string): Pane[] {
 
 export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaemon> {
   let chats = opts.chats;
+  const summaries: Record<string, ChatSummary[]> = { ...(opts.summaries ?? {}) };
+  // Chats asked to summarise now: the next read finishes the summary.
+  const writing = new Set<string>();
   const requests: Recorded[] = [];
   const unhandled: Recorded[] = [];
   const channelMessages: unknown[] = [];
@@ -75,6 +80,23 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     // The satellite pushes its saved local project list; the mock keeps its own.
     if (method === "PUT" && p === "/projects") return { projects: opts.projects };
     if (method === "GET" && p === "/chats/reports") return { epoch: "e2e", reports: [] };
+    if (method === "GET" && p === "/chats/summaries") {
+      const id = url.searchParams.get("chat") ?? "";
+      const before = url.searchParams.get("before");
+      const limit = Number(url.searchParams.get("limit") ?? 20);
+      const wasWriting = writing.delete(id);
+      if (wasWriting) {
+        const at = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+        summaries[id] = [{ at, trigger: "now", kind: "summary", text: "Fresh summary." }, ...(summaries[id] ?? [])];
+      }
+      const all = summaries[id] ?? [];
+      const page = (before ? all.filter((s) => s.at < before) : all).slice(0, limit);
+      return { summaries: page, writing: false };
+    }
+    if (method === "POST" && p === "/chats/summaries/now") {
+      writing.add((body as { chat_id?: string } | null)?.chat_id ?? "");
+      return { started: true };
+    }
     if (method === "GET" && p === "/chats") {
       const states = url.searchParams.get("state")?.split(",") ?? url.searchParams.getAll("states");
       const wanted = states.flatMap((s) => s.split(",")).filter(Boolean);
