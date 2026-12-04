@@ -216,8 +216,9 @@ func TestLaunchOverrides(t *testing.T) {
 }
 
 func TestToolActions_EveryToolHasExactlyOne(t *testing.T) {
-	want := []string{"close_chat", "list_chats", "list_projects", "open_chat", "place_chat", "read_chat", "remove_chat",
-		"resume_chat", "search_chats", "send_message", "show_chat", "unarchive_project"}
+	want := []string{"add_sender", "close_chat", "create_inbox", "inbox_log", "list_chats", "list_inboxes", "list_projects",
+		"open_chat", "pause_inbox", "place_chat", "read_chat", "remove_chat", "resume_chat", "revoke_sender", "search_chats",
+		"send_message", "set_inbox_permission", "show_chat", "subscribe_chat", "unarchive_project", "unsubscribe_chat"}
 	var got []string
 	for name, a := range toolActions {
 		got = append(got, name)
