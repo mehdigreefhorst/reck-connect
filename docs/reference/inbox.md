@@ -181,4 +181,5 @@ sudo install -D -m 0644 ~/src/reck-connect/ops/claude-plugin/reck-channels.json 
 The file sets `channelsEnabled: true` and allows only the Reck plugin
 (`{"plugin": "reck", "marketplace": "reck"}`). It replaces Claude Code's default list of approved
 channel plugins on this machine. Chats started before it was installed pick it up when they are
-next started.
+next started. Without it, Claude Code ignores the channel's notices: when a notice is still unread
+after 3 minutes, Reck types the messages into that chat instead, and keeps typing into it.

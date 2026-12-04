@@ -322,7 +322,15 @@ Tests first:
   - A sleeping chat is woken, a closed one resumed. An orchestrator's chat is left to its
     controller, which keeps it running. A chat that can no longer be found is left unread.
   - No repeat notice without a new message. After a daemon restart every chat with unread
-    messages is told again.
+    messages is told again. A message that arrives while a notice is going out starts a new
+    gather.
+  - A channel notice still unread after 3 minutes (the channel not allowlisted, a notice lost
+    between the daemon and the chat) is followed by the messages typed in, and that chat is typed
+    into for the rest of the daemon's run.
+  - Typing that never reached the chat leaves the messages unread and is tried again in 30 s.
+- **Upgrading.** A store from Phase 2 has no read positions; on the first start they are all set to
+  its last message, so no chat is handed the history. Personal messages sent to a chat's old id
+  (before `/clear` or `/resume`) still reach it under the new one.
 - **Reports become messages.** #225 sends each chat's report to the orchestrator that started the
   turn, so a report is posted into **that orchestrator's personal inbox** (not a shared `reports`
   inbox), with the reporting chat's id as `sender_chat` and its outcome as `status`. Without an
@@ -331,7 +339,9 @@ Tests first:
   (`ops/claude-plugin`, marketplace `reck`). It long-polls `POST /panes/{id}/inbox/wait` (25 s,
   inside the daemon's write timeout, so no streaming connection) and offers `read_inbox`
   (`POST /panes/{id}/inbox/read`). Both routes are signed with the pane's hook secret, like
-  agent events, and answer only on loopback. It is hand-written: the go-sdk cannot send the
+  agent events, and answer only on loopback. A pane with no secret is refused. The secret is in
+  the chat's own environment, so the chat (or a process it starts) can read its own inbox: the
+  same exposure the agent-event route already has. It is hand-written: the go-sdk cannot send the
   custom notification. Outside a Reck pane it offers nothing.
 - **Starting chats with it.** With the plugin installed, Claude chats start with
   `--channels plugin:reck@reck --allowedTools mcp__plugin_reck_reck__read_inbox` (`read_inbox`
