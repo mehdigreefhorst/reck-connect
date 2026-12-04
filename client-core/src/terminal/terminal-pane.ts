@@ -12,8 +12,12 @@ import {
 import { installOscFilter } from "./osc-filter";
 import type { Stoplight } from "@proto/proto";
 import { createOscLinkHandler } from "./web-link";
+import { sharedWebglBudget, type WebglBudget, type WebglBudgetHolder } from "./webgl-budget";
 
 export type PaneTheme = "light" | "dark";
+
+/** Which xterm renderer draws a pane right now. */
+export type PaneRenderer = "webgl" | "dom";
 
 /**
  * Mouse-wheel scroll sensitivity for the NORMAL buffer (scrollback).
@@ -211,6 +215,11 @@ export interface TerminalPaneProps {
     ext: string;
     sizeBytes: number;
   }) => void;
+  /**
+   * The WebGL budget this pane draws its slot from. Defaults to the one
+   * shared by every pane in the window; tests pass their own.
+   */
+  webglBudget?: WebglBudget;
 }
 
 function themeFor(t: PaneTheme): ITheme {
@@ -287,7 +296,7 @@ export function __resetScrollDebugCacheForTests() {
   scrollDebugEnabledCache = undefined;
 }
 
-export class TerminalPane {
+export class TerminalPane implements WebglBudgetHolder {
   public readonly container: HTMLElement;
   // Stable handle for devtools use: a short label like "term-3" that shows
   // up in every [scroll-debug] log line from this pane. Also the key under
@@ -314,6 +323,19 @@ export class TerminalPane {
   // (rapid tab-switch → close, or layout.dispose() before the next
   // frame). Without this, xterm throws on the disposed instance.
   private disposed = false;
+
+  // WebGL renderer state (issue #252). A pane holds a WebglAddon only
+  // while it is shown and the budget has given it a slot; otherwise xterm
+  // draws with its DOM renderer. See setVisible().
+  private readonly webglBudget: WebglBudget;
+  private webgl: WebglAddon | null = null;
+  // The WebGL2 canvas the addon added, kept so its context can be lost
+  // explicitly on release (xterm only detaches it).
+  private webglCanvas: HTMLCanvasElement | null = null;
+  // Set when loading the addon threw (no WebGL2): stay on DOM for good.
+  private webglUnsupported = false;
+  private visible = true;
+  private mounted = false;
 
   // True while the container actually occupies pixels. Ancestor display:none
   // makes clientWidth/clientHeight both 0; fitting or sending resize in that
@@ -437,44 +459,22 @@ export class TerminalPane {
     });
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
-    if (!isIOS()) {
-      try {
-        const webgl = new WebglAddon();
-        this.term.loadAddon(webgl);
-        // WebGL context loss leaves the canvas permanently blank/white —
-        // xterm's WebGL renderer does not recover on its own. Chromium
-        // drops the GPU context on display sleep/wake, GPU switching
-        // (dual-GPU Macs), driver resets, and memory pressure. Dispose
-        // the addon so xterm falls back to its DOM renderer, then force a
-        // full repaint so the fallback paints immediately instead of
-        // waiting for the next PTY write. Without this the pane stays
-        // white until the user nudges it (resize handle / Enter). See #30.
-        webgl.onContextLoss(() => {
-          if (this.disposed) return;
-          try {
-            webgl.dispose();
-          } catch {
-            /* addon already torn down */
-          }
-          this.forceRepaint();
-        });
-        // WebGL-renderer workaround: with some TUIs' redraw + scroll-region
-        // pattern, the GPU renderer leaves cell colours painted at their
-        // pre-scroll rows while the text scrolls — colours visibly detach
-        // from their characters. Forcing a full viewport re-render on each
-        // scroll repaints every cell at its current row and keeps colour
-        // aligned with text. refresh() only marks rows dirty (the actual
-        // paint is rAF-coalesced), so this is cheap. The DOM/canvas
-        // fallback doesn't ghost, so the handler is scoped to the WebGL
-        // path.
-        this.term.onScroll(() => {
-          if (this.disposed) return;
-          this.term.refresh(0, this.term.rows - 1);
-        });
-      } catch {
-        /* fallback to canvas */
-      }
-    }
+    this.webglBudget = props.webglBudget ?? sharedWebglBudget;
+    // The WebGL addon itself is loaded in mount() / setVisible(true), once
+    // the pane is on screen — see acquireWebgl().
+    //
+    // WebGL-renderer workaround: with some TUIs' redraw + scroll-region
+    // pattern, the GPU renderer leaves cell colours painted at their
+    // pre-scroll rows while the text scrolls — colours visibly detach
+    // from their characters. Forcing a full viewport re-render on each
+    // scroll repaints every cell at its current row and keeps colour
+    // aligned with text. refresh() only marks rows dirty (the actual
+    // paint is rAF-coalesced), so this is cheap. The DOM fallback doesn't
+    // ghost, so the handler does nothing while WebGL is not loaded.
+    this.term.onScroll(() => {
+      if (this.disposed || !this.webgl) return;
+      this.term.refresh(0, this.term.rows - 1);
+    });
     installOscFilter(this.term.parser, {
       // Route OSC 52 copy-on-select through Electron's main-process clipboard
       // (via the preload bridge) when available — it isn't focus-gated like
@@ -637,6 +637,10 @@ export class TerminalPane {
 
   mount() {
     this.term.open(this.container);
+    this.mounted = true;
+    // Load WebGL before the first fit: the fit measures cells with the
+    // active renderer, and a shown pane draws with WebGL.
+    if (this.visible) this.acquireWebgl();
     if (isIOS()) {
       this.term.resize(IOS_COLS, IOS_ROWS);
     } else if (this.isLaidOut()) {
@@ -666,12 +670,131 @@ export class TerminalPane {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.dropWebgl();
+    this.webglBudget.release(this);
     detachDebugHooks(this);
     this.hiddenClassObserver?.disconnect();
     this.resizeObserver?.disconnect();
     this.ws.close();
     this.term.dispose();
     this.container.remove();
+  }
+
+  /**
+   * Tell the pane whether it is on screen. Only shown panes hold a WebGL
+   * renderer (issue #252): Chromium allows 16 live WebGL contexts per
+   * window and drops the oldest past that, so a view with many tabs must
+   * not keep one per hidden tab. Hiding drops to xterm's DOM renderer
+   * (cheap: xterm doesn't paint a hidden terminal); showing loads a fresh
+   * WebGL renderer and repaints.
+   *
+   * Panes start out shown. Callers that mount a pane hidden call
+   * `setVisible(false)` before `mount()` so it never creates a context.
+   */
+  setVisible(visible: boolean): void {
+    if (this.disposed) return;
+    this.visible = visible;
+    if (!this.mounted) return;
+    if (visible) {
+      this.acquireWebgl();
+    } else {
+      this.dropWebgl();
+      this.webglBudget.release(this);
+    }
+  }
+
+  /** The renderer drawing this pane right now. */
+  getRenderer(): PaneRenderer {
+    return this.webgl ? "webgl" : "dom";
+  }
+
+  /** @internal WebglBudgetHolder: another pane took this pane's slot. */
+  onWebglEvicted(): void {
+    this.dropWebgl();
+  }
+
+  /** @internal WebglBudgetHolder: a slot freed while this pane waited. */
+  onWebglSlotFree(): void {
+    this.acquireWebgl();
+  }
+
+  // Take a budget slot and load a WebGL renderer, or just mark the slot
+  // most recently shown when the pane already has one.
+  private acquireWebgl(): void {
+    if (this.disposed || !this.mounted || !this.visible) return;
+    if (isIOS() || this.webglUnsupported) return;
+    this.webglBudget.acquire(this);
+    if (this.webgl) return;
+    const screen = this.container.querySelector(".xterm-screen");
+    const before = new Set(screen ? Array.from(screen.querySelectorAll("canvas")) : []);
+    let addon: WebglAddon;
+    try {
+      addon = new WebglAddon();
+      this.term.loadAddon(addon);
+    } catch (err) {
+      // No WebGL2 on this GPU/driver: it won't appear later, so stay on
+      // the DOM renderer for this pane's life.
+      this.webglUnsupported = true;
+      this.webglBudget.release(this);
+      this.markRenderer();
+      try {
+        // eslint-disable-next-line no-console
+        console.warn(`[terminal] ${this.debugId}: WebGL unavailable, using the DOM renderer`, err);
+      } catch { /* console stubbed */ }
+      return;
+    }
+    this.webgl = addon;
+    // The renderer adds two canvases: a 2D one for link underlines, then
+    // the WebGL2 one. Asking a canvas that already has a context for a
+    // different kind returns null, so this picks the WebGL2 canvas without
+    // creating any context.
+    this.webglCanvas =
+      (screen ? Array.from(screen.querySelectorAll("canvas")) : []).find(
+        (c) => !before.has(c) && c.getContext("webgl2") !== null,
+      ) ?? null;
+    // Chromium drops a context on display sleep/wake, GPU switching,
+    // driver resets and memory pressure (and past its context limit).
+    // xterm waits 3 s for a restore, then fires this; its WebGL renderer
+    // never recovers on its own and would leave the pane blank/white.
+    // Fall back to DOM now and take WebGL again the next time the pane
+    // is shown or a slot frees. See #30 and #252.
+    addon.onContextLoss(() => {
+      if (this.disposed || this.webgl !== addon) return;
+      this.dropWebgl();
+      this.webglBudget.release(this);
+      if (this.visible) this.webglBudget.wait(this);
+    });
+    this.markRenderer();
+    this.forceRepaint();
+  }
+
+  // Unload the WebGL renderer (if any) and lose its context so Chromium
+  // stops counting it. Leaves the budget slot to the caller.
+  private dropWebgl(): void {
+    const addon = this.webgl;
+    const canvas = this.webglCanvas;
+    this.webgl = null;
+    this.webglCanvas = null;
+    if (!addon) return;
+    try {
+      addon.dispose();
+    } catch {
+      /* addon already torn down */
+    }
+    // xterm's dispose only detaches the canvas: the context lives until
+    // garbage collection and keeps counting toward the limit meanwhile.
+    try {
+      const gl = canvas?.getContext("webgl2") as WebGL2RenderingContext | null | undefined;
+      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    } catch {
+      /* context already lost */
+    }
+    this.markRenderer();
+    this.forceRepaint();
+  }
+
+  private markRenderer(): void {
+    this.container.dataset.reckRenderer = this.getRenderer();
   }
 
   focus() {
