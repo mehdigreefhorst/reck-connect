@@ -195,6 +195,8 @@ type Pane struct {
 	turn      turnOriginState
 	startedAt time.Time
 	launchEnv []string
+	// earlyRetry is the one-shot resume fallback (resume_fallback.go).
+	earlyRetry *earlyExitRetry
 
 	// wake holds input queued while a hibernated pane is being woken.
 	// Owned by the Manager (manager_hibernate.go), guarded by mu.
@@ -591,6 +593,13 @@ func (p *Pane) waitLoop() {
 // sidecar-spawn path retired in phase 2.
 func (p *Pane) finalizeExit(code int) {
 	p.mu.Lock()
+	if r := p.takeEarlyExitRetryLocked(code); r != nil {
+		p.mu.Unlock()
+		if p.retryAfterEarlyExit(r, code) {
+			return
+		}
+		p.mu.Lock()
+	}
 	if p.hibernating {
 		p.mu.Unlock()
 		p.finalizeHibernate()
@@ -898,6 +907,7 @@ func (p *Pane) Kill() {
 	// A kill always wins over a hibernation in flight: the pane must end
 	// up exited, with subscribers told, not parked.
 	p.hibernating = false
+	p.earlyRetry = nil // a deliberate kill is never retried
 	dormant := p.state == proto.PaneStateHibernated
 	p.mu.Unlock()
 	if dormant {

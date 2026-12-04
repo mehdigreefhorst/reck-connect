@@ -1743,6 +1743,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 	m.byID[pane.ID] = pane
 	m.mu.Unlock()
 
+	pane.armResumeFallback(plan, spawnCwd, opts.ExtraEnv)
 	if err := pane.Start(plan.Argv, spawnCwd, cols, rows, opts.ExtraEnv); err != nil {
 		m.mu.Lock()
 		delete(m.byID, pane.ID)

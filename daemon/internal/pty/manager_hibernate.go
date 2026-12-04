@@ -215,6 +215,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 		"project", projectID,
 		"argv", redactArgv(plan.Argv),
 		"cwd", cwd)
+	pane.armResumeFallback(plan, cwd, pane.launchEnvCopy())
 	if err := pane.Restart(plan.Argv, cwd, pane.launchEnvCopy()); err != nil {
 		undoSetAside()
 		return err
