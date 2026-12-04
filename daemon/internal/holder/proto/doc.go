@@ -58,8 +58,9 @@
 //
 //   - The frame header layout, hello (0x01) and stop (0x02) never change
 //     meaning. The hello fields proto_major, proto_minor, holder_version,
-//     capabilities and pid are frozen. stop always means "terminate the
-//     child's process group, then SIGKILL it, then exit". Any future daemon can
+//     capabilities and pid are frozen. stop always means "SIGTERM the
+//     child's session (its process group and any job-control groups), SIGKILL
+//     what is left after the grace period, then exit". Any future daemon can
 //     therefore identify and stop any holder ever shipped.
 //   - A minor bump only adds frame kinds, optional JSON fields or
 //     capabilities. Both sides skip frame kinds and ignore JSON fields they
