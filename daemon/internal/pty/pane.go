@@ -543,7 +543,7 @@ func (p *Pane) readLoop(tty io.Reader, done chan struct{}) {
 			p.mu.Lock()
 			// A tty the pane no longer owns was closed on purpose (a
 			// fallback retry let go of it): not an error either.
-			stopping := p.hibernating || p.retrying || p.Tty != tty
+			stopping := p.hibernating || p.retrying || p.backend != tty
 			p.mu.Unlock()
 			if err != io.EOF && !stopping {
 				p.notifyErr(err.Error())
@@ -566,8 +566,10 @@ func (p *Pane) finalizeExit(code int) {
 		// Let go of the dead child under the same lock, so a Kill or a
 		// sleep arriving now sees no process to stop (and the retry
 		// sees the Kill) instead of acting on a reaped pid.
+		// (A holder-backed child has no Tty: its Wait returned after the
+		// holder went away and the read loop's pipe closed.)
 		old := retiredChild{tty: p.Tty, readDone: p.readDone}
-		p.Cmd, p.Tty, p.launcherHandle = nil, nil, nil
+		p.Cmd, p.Tty, p.launcherHandle, p.backend = nil, nil, nil, nil
 		p.retrying, p.retryCancelled = true, false
 		p.mu.Unlock()
 		if p.retryAfterEarlyExit(r, code, old) {
