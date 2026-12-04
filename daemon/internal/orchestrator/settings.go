@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -99,7 +100,7 @@ func allowedFlagList() string {
 // normalized stores the built-in prompt as empty, so it follows updates
 // to the built-in one, and never returns a nil flag list.
 func (s Settings) normalized() Settings {
-	out := Settings{UsePaneDefaults: s.UsePaneDefaults, Prompt: s.Prompt, ChatStart: s.ChatStart}
+	out := Settings{UsePaneDefaults: s.UsePaneDefaults, Prompt: s.Prompt, ChatStart: tidyChatStart(s.ChatStart)}
 	if strings.TrimSpace(out.Prompt) == "" || out.Prompt == rolePrompt {
 		out.Prompt = ""
 	}
@@ -123,6 +124,11 @@ func LoadSettings(folder string) (Settings, error) {
 	}
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return DefaultSettings(), fmt.Errorf("orchestrator settings: %w", err)
+	}
+	// A bad start configuration costs only itself, not the prompt and flags.
+	if err := validateChatStartSettings(s.ChatStart); err != nil {
+		slog.Warn("orchestrator settings: start configuration dropped", "err", err)
+		s.ChatStart = nil
 	}
 	if err := s.Validate(folder); err != nil {
 		return DefaultSettings(), fmt.Errorf("orchestrator settings: %w", err)

@@ -37,7 +37,9 @@ func withChatStart(opts CreatePaneOptions, start *proto.ChatStart) CreatePaneOpt
 			args = append(args, "--remote-control")
 		}
 	case "off":
-		args = slices.DeleteFunc(args, func(a string) bool { return a == "--remote-control" })
+		args = slices.DeleteFunc(args, func(a string) bool {
+			return a == "--remote-control" || strings.HasPrefix(a, "--remote-control=")
+		})
 	}
 	out.ExtraArgs, out.PinnedFlags = args, pinned
 	return out

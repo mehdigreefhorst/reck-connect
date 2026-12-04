@@ -60,3 +60,10 @@ func TestOpenClaude_startsWithTheConfiguration(t *testing.T) {
 		t.Error("an invalid start is refused")
 	}
 }
+
+func TestWithChatStart_remoteControlWithValueTurnedOff(t *testing.T) {
+	got := withChatStart(CreatePaneOptions{ExtraArgs: []string{"--remote-control=x", "--chrome"}}, &proto.ChatStart{RemoteControl: "off"})
+	if !slices.Equal(got.ExtraArgs, []string{"--chrome"}) {
+		t.Errorf("%v", got.ExtraArgs)
+	}
+}
