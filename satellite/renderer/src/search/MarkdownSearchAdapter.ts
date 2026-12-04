@@ -11,6 +11,11 @@
 // intact. The API ships in Electron 30 (Chromium); where it's absent
 // (jsdom) registration is skipped — the Ranges are still built so the
 // adapter's behaviour stays testable.
+//
+// Match ranges are `StaticRange`s, not live `Range`s: a live Range is
+// registered with the document and updated on every DOM mutation, so a
+// 1-letter query over a long transcript (10k matches) froze the renderer.
+// A live Range is only made on demand, for one match at a time.
 
 import type { OffsetRange } from "./matcher";
 import type { SearchSurfaceAdapter, SurfaceKind } from "./SearchSurfaceAdapter";
@@ -52,8 +57,11 @@ export class MarkdownSearchAdapter implements SearchSurfaceAdapter {
 
   private nodeOffsets: NodeOffset[] = [];
   private indexBuilt = false;
-  private matchRanges: Range[] = [];
+  private matchRanges: StaticRange[] = [];
   private activeIdx = -1;
+  /** One reusable live Range for layout reads (ticks, scrolling), so
+   *  measuring 10k matches doesn't register 10k live Ranges. */
+  private probeRange: Range | null = null;
 
   constructor(opts: MarkdownSearchAdapterOptions) {
     this.container = opts.container;
@@ -76,7 +84,7 @@ export class MarkdownSearchAdapter implements SearchSurfaceAdapter {
     this.matchRanges = [];
     this.activeIdx = -1;
     for (let i = 0; i < ranges.length; i++) {
-      const range = this.rangeFor(ranges[i]);
+      const range = this.staticRangeFor(ranges[i]);
       if (!range) continue;
       if (i === activeIndex) this.activeIdx = this.matchRanges.length;
       this.matchRanges.push(range);
@@ -165,6 +173,7 @@ export class MarkdownSearchAdapter implements SearchSurfaceAdapter {
     this.activeIdx = -1;
     this.nodeOffsets = [];
     this.indexBuilt = false;
+    this.probeRange = null;
   }
 
   /** Test introspection: number of DOM ranges built for the last match set. */
@@ -175,7 +184,11 @@ export class MarkdownSearchAdapter implements SearchSurfaceAdapter {
   /** Test introspection: text of the active match range (or null). */
   __activeRangeText(): string | null {
     if (this.activeIdx < 0 || this.activeIdx >= this.matchRanges.length) return null;
-    return this.matchRanges[this.activeIdx].toString();
+    const r = this.matchRanges[this.activeIdx];
+    const live = document.createRange();
+    live.setStart(r.startContainer, r.startOffset);
+    live.setEnd(r.endContainer, r.endOffset);
+    return live.toString();
   }
 
   // ── Internals ─────────────────────────────────────────────────────
@@ -218,12 +231,24 @@ export class MarkdownSearchAdapter implements SearchSurfaceAdapter {
     return parts.join("");
   }
 
+  private staticRangeFor(r: OffsetRange): StaticRange | null {
+    const start = this.locateAnchor(r.start);
+    const end = this.locateAnchor(r.end);
+    if (!start || !end) return null;
+    return new StaticRange({
+      startContainer: start.node,
+      startOffset: start.offset,
+      endContainer: end.node,
+      endOffset: end.offset,
+    });
+  }
+
   private rangeFor(r: OffsetRange): Range | null {
     const start = this.locateAnchor(r.start);
     const end = this.locateAnchor(r.end);
     if (!start || !end) return null;
     try {
-      const range = document.createRange();
+      const range = (this.probeRange ??= document.createRange());
       range.setStart(start.node, start.offset);
       range.setEnd(end.node, end.offset);
       return range;
@@ -232,13 +257,29 @@ export class MarkdownSearchAdapter implements SearchSurfaceAdapter {
     }
   }
 
+  /** Binary search over the (sorted, non-overlapping) node spans. The
+   *  first span containing `charIndex` wins, so an offset on a boundary
+   *  shared by two adjacent nodes anchors at the END of the earlier one —
+   *  same result as the old linear scan, but O(log n): a 1-letter query
+   *  maps 10k matches across a long transcript without freezing. */
   private locateAnchor(charIndex: number): { node: Text; offset: number } | null {
-    for (const n of this.nodeOffsets) {
-      if (charIndex >= n.start && charIndex <= n.end) {
-        return { node: n.node, offset: charIndex - n.start };
+    const spans = this.nodeOffsets;
+    let lo = 0;
+    let hi = spans.length - 1;
+    let found = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (spans[mid].end >= charIndex) {
+        found = mid;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
       }
     }
-    return null;
+    if (found < 0) return null;
+    const n = spans[found];
+    if (charIndex < n.start) return null; // fell in a synthetic "\n" gap
+    return { node: n.node, offset: charIndex - n.start };
   }
 
   private applyHighlights(): void {
@@ -260,8 +301,8 @@ function highlightRegistry(): HighlightRegistry | null {
   return css?.highlights ?? null;
 }
 
-function highlightConstructor(): (new (...ranges: Range[]) => unknown) | null {
-  const ctor = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown })
+function highlightConstructor(): (new (...ranges: AbstractRange[]) => unknown) | null {
+  const ctor = (globalThis as unknown as { Highlight?: new (...ranges: AbstractRange[]) => unknown })
     .Highlight;
   return typeof ctor === "function" ? ctor : null;
 }
