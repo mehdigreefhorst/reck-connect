@@ -2717,11 +2717,15 @@ const (
 // extras the project's most recent Claude chat was launched with, so a
 // chat opened on the user's behalf behaves like the ones they open. A
 // non-empty name becomes the chat's title (see CreatePaneOptions.Name).
-func (m *Manager) OpenClaude(projectID, name string) (*Pane, error) {
+func (m *Manager) OpenClaude(projectID, name string, start *proto.ChatStart) (*Pane, error) {
 	if IsHiddenProjectID(projectID) {
 		return nil, errors.New("internal project")
 	}
+	if err := ValidateChatStart(start); err != nil {
+		return nil, err
+	}
 	opts := withLaunch(CreatePaneOptions{Name: name}, m.recordedLaunchFor(projectID, proto.PaneKindClaude, nil))
+	opts = withChatStart(opts, start)
 	return m.CreatePaneWith(projectID, proto.PaneKindClaude, defaultAgentCols, defaultAgentRows, opts)
 }
 

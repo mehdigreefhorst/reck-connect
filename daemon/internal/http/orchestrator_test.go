@@ -615,3 +615,33 @@ func TestOrchestratorChat_AddressableByID(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsRoute_ChatStart(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	url := srv.URL + "/orchestrator/settings"
+
+	var got proto.OrchestratorSettings
+	getJSON(t, url, &got)
+	if got.ChatStart == nil || got.ChatStart.Default.Model != "opus" || got.ChatStart.Default.RemoteControl != "on" {
+		t.Fatalf("default: %+v", got.ChatStart)
+	}
+	if code, raw := putJSONStatus(t, url, `{"use_pane_defaults":true,"chat_start":{"default":{"model":"sonnet"},"projects":{"web":{"effort":"high"}}}}`); code != 200 {
+		t.Fatalf("put: %d %s", code, raw)
+	}
+	// An older app sends no chat_start: the configuration stays.
+	if code, raw := putJSONStatus(t, url, `{"use_pane_defaults":true,"prompt":"be brief"}`); code != 200 {
+		t.Fatalf("older put: %d %s", code, raw)
+	}
+	getJSON(t, url, &got)
+	if got.ChatStart == nil || got.ChatStart.Default.Model != "sonnet" || got.ChatStart.Projects["web"].Effort != "high" || got.Prompt != "be brief" {
+		t.Fatalf("after puts: %+v", got.ChatStart)
+	}
+	for _, bad := range []string{`{"default":{"model":"a b"}}`, `{"default":{},"projects":{"web":{"remote_control":"yes"}}}`, `{"default":{"effort":"huge"}}`} {
+		if code, _ := putJSONStatus(t, url, `{"use_pane_defaults":true,"chat_start":`+bad+`}`); code != 400 {
+			t.Errorf("%s: want 400, got %d", bad, code)
+		}
+	}
+}

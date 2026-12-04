@@ -30,6 +30,7 @@ import type {
   ChatSendRequest,
   ChatSendResponse,
   ChatOpenRequest,
+  ChatStart,
   ChatResumeRequest,
   ChatSummariesResponse,
   ChatSummarizeNowRequest,
@@ -1013,9 +1014,10 @@ export class ApiClient {
   }
 
   /** Start a new Claude chat in a project, optionally under a name (its title). */
-  openChat(projectId: string, opts: CallOptions & { name?: string } = {}) {
+  openChat(projectId: string, opts: CallOptions & { name?: string; start?: ChatStart } = {}) {
     const body: ChatOpenRequest = { project_id: projectId };
     if (opts.name) body.name = opts.name;
+    if (opts.start) body.start = opts.start;
     return this.fetch<CreatePaneResponse>("/chats/open", {
       ...this.within(opts),
       method: "POST",

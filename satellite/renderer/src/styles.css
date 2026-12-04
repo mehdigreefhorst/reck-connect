@@ -4517,13 +4517,15 @@ textarea.file-viewer-merge-pane {
   margin-right: auto;
 }
 /* "Summaries and reports" group (ui/orchestrator-summaries-settings.ts). */
-.orch-summaries {
+.orch-summaries,
+.orch-chat-start {
   margin-top: 1.25rem;
   padding: 0.75rem 1rem 1rem;
   border: 1px solid var(--border, rgba(0, 0, 0, 0.12));
   border-radius: 8px;
 }
-.orch-summaries legend {
+.orch-summaries legend,
+.orch-chat-start legend {
   padding: 0 0.25rem;
   font-weight: 600;
   color: var(--app-text);
@@ -4538,6 +4540,19 @@ textarea.file-viewer-merge-pane {
   letter-spacing: 0;
   font-size: 0.9rem;
   color: var(--app-text);
+}
+.chat-start-row {
+  display: grid;
+  grid-template-columns: 9rem 1fr 7rem 5rem auto;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.9rem;
+  color: var(--app-text);
+}
+.chat-start-add {
+  margin-top: 0.75rem;
+  max-width: 14rem;
 }
 .orch-summaries-number {
   width: 6.5rem;

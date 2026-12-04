@@ -212,12 +212,38 @@ describe("orchestrator settings", () => {
     mount(api());
     expect(root.querySelector("#s-orch-list")).not.toBeNull();
   });
-});
+  it("saves the New chats group with the rest, and sends none to a daemon without it", async () => {
+    const a = api(saved({ chat_start: { default: { model: "opus", remote_control: "on" }, projects: {} } }));
+    mount({ ...a, listProjects: vi.fn(async () => ({ projects: [{ id: "web", name: "Website" }] })) });
+    await flush();
+    expect(q('[data-start-row="*"] .chat-start-name').textContent).toBe("Every project");
+    q<HTMLInputElement>('[data-start-row="*"] input').value = "sonnet";
+    click("#s-orch-save");
+    await flush();
+    expect(a.setOrchestratorSettings.mock.calls[0][0].chat_start).toEqual({ default: { model: "sonnet", remote_control: "on" }, projects: {} });
 
-describe("formatClaudeArgs", () => {
-  it("round-trips through the tokenizer", () => {
-    const args = ["--a", "b c", `q"uote`, "back\\slash", "it's", ""];
-    expect(tokenizeClaudeArgs(formatClaudeArgs(args))).toEqual(args);
+    document.body.innerHTML = "";
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    const old = api();
+    mount(old);
+    await flush();
+    prompt().value = "be brief";
+    click("#s-orch-save");
+    await flush();
+    expect(old.setOrchestratorSettings.mock.calls[0][0]).not.toHaveProperty("chat_start");
+
+    // Unchanged, the group is not sent: the daemon keeps what it has.
+    document.body.innerHTML = "";
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    const same = api(saved({ chat_start: { default: { model: "opus" }, projects: {} } }));
+    mount(same);
+    await flush();
+    prompt().value = "be brief";
+    click("#s-orch-save");
+    await flush();
+    expect(same.setOrchestratorSettings.mock.calls[0][0]).not.toHaveProperty("chat_start");
   });
 });
 
@@ -238,4 +264,13 @@ describe("orchestrator settings: notes errors", () => {
     await flush();
     expect(root.querySelector(".orch-settings-status")!.textContent).toContain("unreachable");
   });
+});
+
+describe("formatClaudeArgs", () => {
+  it("round-trips through the tokenizer", () => {
+    const args = ["--a", "b c", `q"uote`, "back\\slash", "it's", ""];
+    expect(tokenizeClaudeArgs(formatClaudeArgs(args))).toEqual(args);
+  });
+
+
 });

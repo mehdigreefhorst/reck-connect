@@ -52,7 +52,8 @@ func (c *Controller) newInstance(id string) (*instance, error) {
 	inst := &instance{id: id, token: token, view: view, starts: c.newStartGuard()}
 	inst.tools = &Tools{Local: c.local, View: view, Remote: c.remoteBackends, Orchestrator: id,
 		Perms: func() Permissions { return c.permsFor(id) },
-		Inbox: c.cfg.Inbox, Self: func() string { return c.chatIDFor(id) }}
+		Inbox: c.cfg.Inbox, Self: func() string { return c.chatIDFor(id) },
+		ChatStart: func() *proto.ChatStartSettings { return c.Settings().ChatStart }}
 	inst.handler = newToolsHandler(inst.tools)
 	inst.reporter = NewReporter(ReporterConfig{
 		// Its permissions may change while a report waits.

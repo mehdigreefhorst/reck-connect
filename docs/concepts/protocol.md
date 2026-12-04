@@ -36,7 +36,7 @@ Base URL: `http://<station-host>:7315`
 | GET | `/chats/summaries` | A chat's summaries, newest first (`?chat=`, `?before=`, `?limit=`), and whether one is being written | Required |
 | POST | `/chats/summaries/now` | Have an open Claude chat write a summary now; 409 while one is being written | Required |
 | POST | `/chats/send` | Type a message into a chat and submit it; wakes a sleeping chat | Required |
-| POST | `/chats/open` | Start a new Claude chat in a project | Required |
+| POST | `/chats/open` | Start a new Claude chat in a project; optional `start` (`model`, `effort`, `remote_control`) | Required |
 | POST | `/chats/resume` | Bring a closed chat back | Required |
 | POST | `/inbox/:name` | A sender posts a message (`:name` or `@<session id>`); see [`docs/reference/inbox.md`](../reference/inbox.md) | Sender key, from this machine only |
 | GET | `/inboxes` | Every inbox with its subscribers, read positions and permissions (the Inbox view) | Required |

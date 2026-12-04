@@ -175,6 +175,11 @@ func (s *Server) orchestratorSettingsResponse(c *orchestrator.Controller) proto.
 		DefaultPrompt:   orchestrator.DefaultPrompt(),
 		NotesPath:       filepath.Join(c.Folder(), "CLAUDE.md"),
 		LastStartError:  c.LastStartError(),
+		ChatStart:       st.ChatStart,
+	}
+	if out.ChatStart == nil {
+		def := orchestrator.DefaultChatStart()
+		out.ChatStart = &def
 	}
 	if s.SummarySettings != nil {
 		wire := proto.SummariesSettings(s.SummarySettings.Get())
@@ -222,7 +227,11 @@ func (s *Server) handleOrchestratorSettingsPut(w nethttp.ResponseWriter, r *neth
 		}
 		sum = &v
 	}
-	launch := orchestrator.Settings{UsePaneDefaults: req.UsePaneDefaults, ExtraArgs: req.ExtraArgs, Prompt: req.Prompt}
+	launch := orchestrator.Settings{UsePaneDefaults: req.UsePaneDefaults, ExtraArgs: req.ExtraArgs, Prompt: req.Prompt,
+		ChatStart: req.ChatStart}
+	if launch.ChatStart == nil {
+		launch.ChatStart = c.Settings().ChatStart
+	}
 	if err := launch.Validate(c.Folder()); err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 		return
