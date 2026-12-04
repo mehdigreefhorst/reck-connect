@@ -3,6 +3,7 @@ package pty
 import (
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -68,30 +69,73 @@ func (p *Pane) takeEarlyExitRetryLocked(code int) *earlyExitRetry {
 	return r
 }
 
+// retiredChild is what finalizeExit took off the pane for the exited
+// child: its tty (closed here) and its read loop's done channel.
+type retiredChild struct {
+	tty      *os.File
+	readDone chan struct{}
+}
+
 // retryAfterEarlyExit starts the fallback in place of the child that just
-// exited. It reports false when the fallback could not start; the caller
-// then finishes the exit as usual.
-func (p *Pane) retryAfterEarlyExit(r *earlyExitRetry, code int) bool {
-	p.mu.Lock()
-	readDone, tty := p.readDone, p.Tty
-	cols, rows := p.cols, p.rows
-	p.mu.Unlock()
-	if readDone != nil {
+// exited. It reports false when the fallback must not or could not start
+// (a Kill or a sleep came in meanwhile, or Start failed); the caller then
+// finishes the exit as usual. p.retrying is set on entry and cleared here.
+func (p *Pane) retryAfterEarlyExit(r *earlyExitRetry, code int, old retiredChild) bool {
+	p.runRetryHook("taken")
+	if old.readDone != nil {
 		select {
-		case <-readDone:
+		case <-old.readDone:
 		case <-time.After(time.Second):
 		}
 	}
-	if tty != nil {
-		_ = tty.Close()
+	if old.tty != nil {
+		_ = old.tty.Close()
 	}
+	p.mu.Lock()
+	cols, rows := p.cols, p.rows
+	if p.retryCancelled || p.hibernating {
+		p.retrying = false
+		p.mu.Unlock()
+		return false
+	}
+	p.mu.Unlock()
+
 	slog.Warn("resume: claude exited at once with the session's model/effort — retrying with the launch flags",
 		"pane", p.ID, "project", p.ProjectID, "code", code, "override", strings.Join(r.override, " "))
-	notice := []byte(fmt.Sprintf("\r\n[reck] Claude exited right away with %s (this chat's last settings); starting it with your launch flags instead.\r\n",
-		strings.Join(r.override, " ")))
+	p.broadcastOutput([]byte(fmt.Sprintf("\r\n[reck] Claude exited right away with %s (this chat's last settings); starting it with your launch flags instead.\r\n",
+		strings.Join(r.override, " "))))
+	if cols <= 0 {
+		cols = defaultCols
+	}
+	if rows <= 0 {
+		rows = defaultRows
+	}
+	p.runRetryHook("beforeStart")
+	if err := p.Start(r.argv, r.cwd, cols, rows, r.env); err != nil {
+		slog.Warn("resume: fallback start failed", "pane", p.ID, "err", err)
+		p.mu.Lock()
+		p.retrying = false
+		p.mu.Unlock()
+		return false
+	}
 	p.mu.Lock()
-	p.Cmd, p.Tty, p.launcherHandle = nil, nil, nil
-	p.replay.write(notice)
+	cancelled := p.retryCancelled
+	p.retrying, p.retryCancelled = false, false
+	p.mu.Unlock()
+	if cancelled {
+		// A Kill landed before the new child was published and found
+		// nothing to signal. Stop the new child; its exit ends the pane
+		// the normal way.
+		slog.Info("resume: pane killed during the fallback start — stopping it", "pane", p.ID)
+		p.Kill()
+	}
+	return true
+}
+
+// broadcastOutput appends b to the replay buffer and sends it to viewers.
+func (p *Pane) broadcastOutput(b []byte) {
+	p.mu.Lock()
+	p.replay.write(b)
 	subs := make([]*Subscriber, 0, len(p.subs))
 	for _, s := range p.subs {
 		subs = append(subs, s)
@@ -99,19 +143,17 @@ func (p *Pane) retryAfterEarlyExit(r *earlyExitRetry, code int) bool {
 	p.mu.Unlock()
 	for _, s := range subs {
 		select {
-		case s.Output <- notice:
+		case s.Output <- b:
 		default:
 		}
 	}
-	if cols <= 0 {
-		cols = defaultCols
+}
+
+func (p *Pane) runRetryHook(stage string) {
+	p.mu.Lock()
+	h := p.retryHook
+	p.mu.Unlock()
+	if h != nil {
+		h(stage)
 	}
-	if rows <= 0 {
-		rows = defaultRows
-	}
-	if err := p.Start(r.argv, r.cwd, cols, rows, r.env); err != nil {
-		slog.Warn("resume: fallback start failed", "pane", p.ID, "err", err)
-		return false
-	}
-	return true
 }

@@ -197,6 +197,12 @@ type Pane struct {
 	launchEnv []string
 	// earlyRetry is the one-shot resume fallback (resume_fallback.go).
 	earlyRetry *earlyExitRetry
+	// retrying is set while finalizeExit hands the pane to a fallback
+	// start; retryCancelled records a Kill that landed meanwhile.
+	retrying       bool
+	retryCancelled bool
+	// retryHook, test-only, is called at stages of a fallback retry.
+	retryHook func(stage string)
 
 	// wake holds input queued while a hibernated pane is being woken.
 	// Owned by the Manager (manager_hibernate.go), guarded by mu.
@@ -552,7 +558,9 @@ func (p *Pane) readLoop(tty *os.File, done chan struct{}) {
 			// resulting "file already closed" / EIO is not an error to
 			// show the user above the sleeping line.
 			p.mu.Lock()
-			stopping := p.hibernating
+			// A tty the pane no longer owns was closed on purpose (a
+			// fallback retry let go of it): not an error either.
+			stopping := p.hibernating || p.retrying || p.Tty != tty
 			p.mu.Unlock()
 			if err != io.EOF && !stopping {
 				p.notifyErr(err.Error())
@@ -594,8 +602,14 @@ func (p *Pane) waitLoop() {
 func (p *Pane) finalizeExit(code int) {
 	p.mu.Lock()
 	if r := p.takeEarlyExitRetryLocked(code); r != nil {
+		// Let go of the dead child under the same lock, so a Kill or a
+		// sleep arriving now sees no process to stop (and the retry
+		// sees the Kill) instead of acting on a reaped pid.
+		old := retiredChild{tty: p.Tty, readDone: p.readDone}
+		p.Cmd, p.Tty, p.launcherHandle = nil, nil, nil
+		p.retrying, p.retryCancelled = true, false
 		p.mu.Unlock()
-		if p.retryAfterEarlyExit(r, code) {
+		if p.retryAfterEarlyExit(r, code, old) {
 			return
 		}
 		p.mu.Lock()
@@ -908,6 +922,9 @@ func (p *Pane) Kill() {
 	// up exited, with subscribers told, not parked.
 	p.hibernating = false
 	p.earlyRetry = nil // a deliberate kill is never retried
+	if p.retrying {
+		p.retryCancelled = true
+	}
 	dormant := p.state == proto.PaneStateHibernated
 	p.mu.Unlock()
 	if dormant {
