@@ -8,9 +8,35 @@ It is an ordinary Claude pane. Everything a pane can do (history, dictation, kee
 
 ## More than one orchestrator
 
-Every daemon has one orchestrator, the first. In **Settings → Orchestrator → Orchestrators** you can add more (each under a name of 1 to 40 characters), rename any of them, and remove any but the first. All of them share the role prompt, the notes (`CLAUDE.md`), the launch settings and the tools. Each has its own name, its own conversation, its own credential and its own chats in the Orchestrate view, and each gets the reports of the turns it started, and no others.
+Every daemon has one orchestrator, the first. You can add more (each under a name of 1 to 40 characters) from the orchestrator tab bar or in **Settings → Orchestrator → Orchestrators**. All of them share the role prompt, the notes (`CLAUDE.md`), the launch settings and the tools. Each has its own name, its own conversation, its own credential, its own chats in the Orchestrate view and its own [permissions](#what-each-orchestrator-may-do), and each gets the reports of the turns it started, and no others.
 
-Every orchestrator launches like a regular Claude chat (including `--remote-control`, so each shows in the Claude app under its name), is started again by the daemon whenever its process is gone, and is keep-awake. Removing one closes its pane, revokes its credential at once and stops it being started again; its conversation stays on disk.
+Every orchestrator launches like a regular Claude chat (including `--remote-control`, so each shows in the Claude app under its name), is started again by the daemon whenever its process is gone, and is keep-awake.
+
+**Closing** an orchestrator stops its process and hides its tab, and keeps everything else: its conversation, credential, view and permissions stay in the list, marked closed, and neither the daemon (at boot or later) nor the app starts it until you open it again, which resumes its conversation. **Deleting** one takes it off the list: its pane closes, its credential stops working at once, and its view and permissions are gone; its conversation stays on disk but it no longer continues it, and the chats it started are untouched. Deleting is deliberately hard to do by accident: it is only in the orchestrator's settings pop-up, behind a confirm that names what is lost and does not accept Enter. The first orchestrator can be neither closed nor deleted; the daemon refuses both.
+
+### Menus
+
+- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *New orchestrator…* (asks for a name, then starts it), *Close orchestrator* (greyed out on the first).
+- **Right-click the empty part of the bar that holds the orchestrator tabs:** *New orchestrator…*, and *Open <name>* for each closed orchestrator.
+- **Double-click an orchestrator's name** on its tab to rename it in place: Enter or clicking away saves, Escape cancels; an empty name is ignored.
+- In **Settings → Orchestrator → Orchestrators**, each row has *Change…* (the same pop-up) and, for a closed one, *Open*.
+
+### What each orchestrator may do
+
+*Settings…* (or *Change…*) opens one pop-up for that orchestrator: its name, and
+
+| Setting | Effect | Applies |
+|---|---|---|
+| Projects | All projects, or only those you tick, per machine (the station's and this Mac's projects are listed) | next tool call |
+| Actions | *Read chats* (`list_projects`, `list_chats`, `search_chats`, `read_chat`), *Send messages* (`send_message`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Reports | Whether it receives the reports of the chats it started | next report |
+| Launch | Its own model, effort and remote control (*as the shared settings say*, on, off), over the shared launch settings | next start |
+| Extra instructions | Text added to the shared role prompt for this orchestrator only | next start |
+| Inbox | Reserved; available once the Reck inbox exists | — |
+
+The defaults allow everything, so an orchestrator you never changed (and every one from before this existed) behaves as before. The daemon stores them in that orchestrator's entry of `orchestrators.json` and enforces them in its tool layer, keyed by the token the calling pane presents, never by anything the model sends: a tool whose action is off is not listed to the model and is refused if called anyway; chats and projects outside the allowed ones are left out of lists and searches and refused by every chat tool, on both machines. Stored permissions that cannot be read allow nothing until they are saved again. Launch preferences go through the same flag allow-list as the shared launch settings, and never remove the fixed flags or the token.
+
+**The limit:** these rules bind the Reck tools only. The orchestrator's own shell (Bash, file edits) is not sandboxed: with `--dangerously-skip-permissions` it can still read files and run commands on the home machine, including in projects it is not allowed to use through the tools. Treat the permissions as a way to keep an orchestrator focused, not as a security boundary.
 
 The first orchestrator keeps the id (`main`) and files it always had (`.token`, `view.json`), so a folder from before there could be more than one works unchanged: with no list file, the first orchestrator continues the folder's most recent conversation, as it always did.
 
@@ -33,9 +59,9 @@ The orchestrators run on the **home daemon**: the station when one is configured
 | `CLAUDE.md` | you | Your notes to the orchestrator. Written once from a template, never overwritten. The orchestrator adds to it when you tell it to remember something. |
 | `.claude/settings.json`, `mcp.json` | daemon | The pre-edit hook and the tools endpoint. Rewritten on every start. |
 | `settings.json` | you, through Settings | Launch settings: whether to launch like your other Claude chats or with its own flags, and the role prompt (empty means the built-in one). Mode 0600. |
-| `orchestrators.json` | daemon | The list: each orchestrator's id, name and conversation. Mode 0600. Absent until a second orchestrator is added or the first has started. |
+| `orchestrators.json` | daemon | The list: each orchestrator's id, name, conversation, permissions and whether it is closed. Mode 0600. Absent until a second orchestrator is added or the first has started. |
 | `.token`, `view.json` | daemon | The first orchestrator's tools credential (0600) and placed chats. |
-| `.token-<id>`, `view-<id>.json` | daemon | The same for each other orchestrator (`o-` and 8 hex). Deleted when it is removed. |
+| `.token-<id>`, `view-<id>.json` | daemon | The same for each other orchestrator (`o-` and 8 hex). Kept when it is closed, deleted when it is deleted. |
 | `.hook-state/` | daemon | Which edits the pre-edit check has already asked about. |
 
 The first time it starts, Claude Code asks inside the pane whether this new folder is trusted. Answer it there; the daemon does not pre-accept it.
@@ -50,7 +76,9 @@ The daemon keeps every orchestrator running on its own: at boot, and whenever on
 
 If it exits within a few seconds of starting, the next start goes without your flags; after two such starts in a row it waits (30 seconds, doubling up to 5 minutes) before starting again, and Settings shows why. Restarting it, resetting it or saving its settings clears this.
 
-Routes: `GET` and `PUT /orchestrator/settings`, `POST /orchestrator/restart` (every orchestrator, or `{"orchestrator": id}`); `POST /orchestrator/open` takes `extra_args` and `orchestrator`; `GET /orchestrator/list`, `POST /orchestrator/create {name}`, `PATCH /orchestrator/{id} {name}`, `DELETE /orchestrator/{id}`.
+Routes: `GET` and `PUT /orchestrator/settings`, `POST /orchestrator/restart` (every orchestrator, or `{"orchestrator": id}`); `POST /orchestrator/open` takes `extra_args` and `orchestrator`; `GET /orchestrator/list`, `POST /orchestrator/create {name}`, `PATCH /orchestrator/{id} {name}`, `DELETE /orchestrator/{id}`, `POST /orchestrator/{id}/close` and `/reopen`, `GET` and `PUT /orchestrator/{id}/permissions`. Opening a closed orchestrator is 409 until it is reopened; closing or deleting the first is 400. See [proto.md](../../proto/proto.md#orchestrator).
+
+The daemon keeps every open orchestrator running; a closed one is not started.
 
 ## Tools
 
@@ -94,7 +122,7 @@ Chats on the other machine are reachable only while the satellite is running and
 
 ## Reports
 
-An orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. The turn remembers which orchestrator sent it and the machine that orchestrator runs on (on the other machine too: the bridge's `pane.input` names both), and the report goes to that orchestrator alone: every daemon has a first orchestrator, so a daemon delivers only reports whose machine is its own, though the satellite relays all of them. A report for an orchestrator that has been removed is dropped. A report from an older daemon names no machine; the home daemon gives it to its first orchestrator only if the first was the last to send into that chat over the bridge, and drops it otherwise. Turns you start yourself in a chat are never reported, and typing a prompt into the chat yourself drops a report still waiting. There is no per-chat toggle.
+An orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. The turn remembers which orchestrator sent it and the machine that orchestrator runs on (on the other machine too: the bridge's `pane.input` names both), and the report goes to that orchestrator alone: every daemon has a first orchestrator, so a daemon delivers only reports whose machine is its own, though the satellite relays all of them. A report for an orchestrator that has been deleted, or whose *Reports* setting is off, is dropped. A report from an older daemon names no machine; the home daemon gives it to its first orchestrator only if the first was the last to send into that chat over the bridge, and drops it otherwise. Turns you start yourself in a chat are never reported, and typing a prompt into the chat yourself drops a report still waiting. There is no per-chat toggle.
 
 A finished or failed turn is reported once the chat has been quiet for a minute. When the turn did real work, the report carries the chat's own summary (or, if that takes more than 20 seconds, an excerpt of the last reply); otherwise it quotes the last reply. Needs-you is reported at once with the pending tool or question. The format is one line:
 
@@ -117,7 +145,7 @@ Two more rules are in its instructions rather than enforced: it unarchives a pro
 
 ## Credentials
 
-No orchestrator pane is ever given the daemon's bearer token. Each orchestrator has its own token, generated by the daemon and passed to its pane as `RECK_ORCH_TOKEN`; the tools endpoint accepts these tokens and nothing else, and they open nothing else. The token is how the daemon knows which orchestrator made a tool call: the model cannot name another one, so its sends, placements and reports are always its own. An orchestrator's tools cannot read, message, close or show any orchestrator's chat, its own included (the hidden project is refused). Whatever the flags, each orchestrator always starts with `--dangerously-skip-permissions`, `--mcp-config <folder>/mcp.json` and its own token. See [auth.md](./auth.md).
+No orchestrator pane is ever given the daemon's bearer token. Each orchestrator has its own token, generated by the daemon and passed to its pane as `RECK_ORCH_TOKEN`; the tools endpoint accepts these tokens and nothing else, and they open nothing else. The token is how the daemon knows which orchestrator made a tool call: the model cannot name another one, so its sends, placements and reports are always its own. An orchestrator's tools cannot read, message, close or show any orchestrator's chat, its own included (the hidden project is refused). Whatever the flags, each orchestrator always starts with `--dangerously-skip-permissions`, `--mcp-config <folder>/mcp.json` and its own token; its launch preferences cannot change that. See [auth.md](./auth.md).
 
 ## Source
 
@@ -126,6 +154,8 @@ No orchestrator pane is ever given the daemon's bearer token. Each orchestrator 
 | Controller, tools, MCP endpoint, bridge peers, reporter, view state | `daemon/internal/orchestrator/` |
 | Chat list, search, read | `daemon/internal/chats/` |
 | Summaries and the report scheduler | `daemon/internal/summaries/` |
-| HTTP and websocket routes | `daemon/internal/http/orchestrator.go`, `chats.go` |
-| View model, layout tree, controller, channel, bridge | `satellite/renderer/src/orchestrate/` |
+| Permissions: model, enforcement in the tools, close and reopen | `daemon/internal/orchestrator/permissions*.go`, `tools_perms.go` |
+| HTTP and websocket routes | `daemon/internal/http/orchestrator*.go`, `chats.go` |
+| View model, layout tree, controller, channel, bridge, tab-bar menus | `satellite/renderer/src/orchestrate/` |
+| Settings pop-up, shared context menu | `satellite/renderer/src/ui/orchestrator-dialog.ts`, `orchestrator-permissions-form.ts`, `context-menu.ts` |
 | Wire types | `proto/` (`Chat`, `Orch*`) |

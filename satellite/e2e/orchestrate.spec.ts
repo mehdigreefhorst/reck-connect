@@ -205,3 +205,90 @@ test("switching orchestrators shows each one's own chats", async ({ page }) => {
   await expect(tab(page, theirs.id)).toHaveCount(0);
 });
 
+test.describe("orchestrator tab menus", () => {
+  const RESEARCH = "o-0000000b";
+  const withResearch = () => daemons({ station: { extraOrchestrators: [{ id: RESEARCH, name: "Research" }] } });
+  const menuItem = (page: Page, label: string) => page.locator(".context-menu button", { hasText: label });
+
+  test("right-click → Settings… → limit to one project → Save stores it on the home daemon", async ({ page }) => {
+    await withResearch();
+    await boot(page);
+    await page.locator(".rail-orchestrate").click();
+    const pinned = page.locator(".tab-pinned");
+    await expect(pinned).toHaveCount(2);
+
+    await pinned.nth(1).click({ button: "right" });
+    await expect(page.locator(".context-menu button")).toHaveText(["Settings…", "New orchestrator…", "Close orchestrator"]);
+    await menuItem(page, "Settings…").click();
+
+    const dialog = page.locator(".orch-dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('input[name="name"]')).toHaveValue("Research");
+    // Both daemons' projects are offered.
+    await expect(dialog.locator('input[name="project"]')).toHaveCount(4);
+    await dialog.locator('input[name="projects-mode"][value="list"]').check();
+    await dialog.locator('input[name="project"][value="mac:beta"]').check();
+    await dialog.locator('input[name="action-send"]').uncheck();
+    await dialog.locator('[data-action="save"]').click();
+    await expect(dialog).toHaveCount(0);
+
+    const put = station.requests.find((r) => r.method === "PUT" && r.path === `/orchestrator/${RESEARCH}/permissions`);
+    expect(put?.body).toMatchObject({
+      projects: { mode: "list", list: [{ machine: "mac", project_id: "beta" }] },
+      actions: { read: true, send: false },
+    });
+    expect(local.requests.some((r) => r.path.includes("/permissions"))).toBe(false);
+  });
+
+  test("the first orchestrator cannot be closed or deleted from the menus", async ({ page }) => {
+    await withResearch();
+    await boot(page);
+    await page.locator(".rail-orchestrate").click();
+    await page.locator(".tab-pinned").first().click({ button: "right" });
+    await expect(menuItem(page, "Close orchestrator")).toBeDisabled();
+    await menuItem(page, "Settings…").click();
+    await expect(page.locator(".orch-dialog")).toBeVisible();
+    await expect(page.locator('.orch-dialog [data-action="delete"]')).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".orch-dialog")).toHaveCount(0);
+  });
+
+  test("Close hides the tab and keeps it; the empty bar offers Open, which brings it back", async ({ page }) => {
+    await withResearch();
+    await boot(page);
+    await page.locator(".rail-orchestrate").click();
+    const pinned = page.locator(".tab-pinned");
+    await expect(pinned).toHaveCount(2);
+    await pinned.nth(1).click({ button: "right" });
+    await menuItem(page, "Close orchestrator").click();
+    await expect(pinned).toHaveCount(1);
+    expect(station.requests.some((r) => r.method === "DELETE")).toBe(false);
+
+    // The empty part of the bar that holds the orchestrator tabs.
+    const bar = page.locator(".tab-bar").first();
+    const tabBox = (await pinned.first().boundingBox())!;
+    const barBox = (await bar.boundingBox())!;
+    await page.mouse.click(tabBox.x + tabBox.width + 30, barBox.y + barBox.height / 2, { button: "right" });
+    await expect(page.locator(".context-menu button")).toHaveText(["New orchestrator…", "Open Research"]);
+    await menuItem(page, "Open Research").click();
+    await expect(pinned).toHaveCount(2);
+    expect(station.requests.some((r) => r.path === `/orchestrator/${RESEARCH}/reopen`)).toBe(true);
+  });
+
+  test("Delete asks first; Enter does not confirm and the orchestrator stays", async ({ page }) => {
+    await withResearch();
+    await boot(page);
+    await page.locator(".rail-orchestrate").click();
+    await page.locator(".tab-pinned").nth(1).click({ button: "right" });
+    await menuItem(page, "Settings…").click();
+    await page.locator('.orch-dialog [data-action="delete"]').click();
+    const confirm = page.locator('.new-pane-dialog [role="alertdialog"]');
+    await expect(confirm).toContainText("Research");
+    await expect(confirm).toContainText("chats it started are kept");
+    await page.keyboard.press("Enter"); // not the default: cancels
+    await expect(confirm).toHaveCount(0);
+    await expect(page.locator(".orch-dialog")).toBeVisible();
+    expect(station.requests.some((r) => r.method === "DELETE")).toBe(false);
+  });
+});
+
