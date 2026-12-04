@@ -6,7 +6,7 @@
 // the adapter builds for each match (verified via test-introspection
 // hooks). Real highlight rendering is verified manually in the Electron
 // renderer (Electron 30 / Chromium ships the Highlight API).
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { MarkdownSearchAdapter } from "./MarkdownSearchAdapter";
 
 let container: HTMLElement;
@@ -154,5 +154,32 @@ describe("MarkdownSearchAdapter — mermaid foreignObject labels", () => {
   it("excludes foreignObject HTML labels from the index", () => {
     // The real shape mermaid v11 emits for flowchart nodes.
     expect(adapter.getText()).not.toContain("alpha label");
+  });
+});
+
+describe("MarkdownSearchAdapter — large documents", () => {
+  it("maps thousands of matches without per-match live Ranges", () => {
+    const body = document.createElement("div");
+    const paras: string[] = [];
+    for (let i = 0; i < 1500; i++) paras.push(`<p>Line ${i} has <b>some</b> text</p>`);
+    body.innerHTML = paras.join("");
+    document.body.appendChild(body);
+    const adapter = new MarkdownSearchAdapter({ container: body, body });
+    const text = adapter.getText();
+    const ranges: { start: number; end: number }[] = [];
+    for (let i = text.indexOf("e"); i >= 0; i = text.indexOf("e", i + 1)) {
+      ranges.push({ start: i, end: i + 1 });
+    }
+    expect(ranges.length).toBeGreaterThan(4000);
+    const createRange = vi.spyOn(document, "createRange");
+    const t = performance.now();
+    adapter.highlightMatches(ranges, 0);
+    expect(performance.now() - t).toBeLessThan(2000);
+    expect(createRange).not.toHaveBeenCalled();
+    expect(adapter.__matchCount()).toBe(ranges.length);
+    expect(adapter.__activeRangeText()).toBe("e");
+    createRange.mockRestore();
+    adapter.dispose();
+    body.remove();
   });
 });

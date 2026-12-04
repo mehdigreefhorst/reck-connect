@@ -51,6 +51,16 @@ export interface SearchBar {
   dispose(): void;
 }
 
+/**
+ * Typing debounce. Short queries (1–3 chars) match almost everything, so
+ * searching on every keystroke just thrashes highlights: wait until the
+ * user pauses for SHORT_QUERY_DEBOUNCE_MS. From SHORT_QUERY_MAX_LEN + 1
+ * chars on, the query is specific enough to search on every keystroke.
+ * Clearing the input (0 chars) applies immediately.
+ */
+export const SHORT_QUERY_MAX_LEN = 3;
+export const SHORT_QUERY_DEBOUNCE_MS = 500;
+
 const SVG_PREV =
   '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 4l4 5H4z" fill="currentColor"/></svg>';
 const SVG_NEXT =
@@ -180,8 +190,27 @@ export function createSearchBar(opts: SearchBarOptions): SearchBar {
   }
   for (const spec of TOGGLE_SPECS) reflectToggle(spec.key);
 
-  input.addEventListener("input", () => {
+  let pendingQueryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function cancelPendingQuery(): void {
+    if (pendingQueryTimer === null) return;
+    clearTimeout(pendingQueryTimer);
+    pendingQueryTimer = null;
+  }
+
+  function emitQuery(): void {
+    cancelPendingQuery();
     opts.callbacks.onQueryChange(input.value);
+  }
+
+  input.addEventListener("input", () => {
+    cancelPendingQuery();
+    const len = input.value.length;
+    if (len === 0 || len > SHORT_QUERY_MAX_LEN) {
+      emitQuery();
+      return;
+    }
+    pendingQueryTimer = setTimeout(emitQuery, SHORT_QUERY_DEBOUNCE_MS);
   });
 
   // Handle the keys the bar owns on the input itself (bubble phase) and
@@ -191,11 +220,18 @@ export function createSearchBar(opts: SearchBarOptions): SearchBar {
     if (e.key === "Enter") {
       e.preventDefault();
       e.stopPropagation();
+      // A short query still waiting on its debounce: run it now. That
+      // already lands on the first match, so don't also step past it.
+      if (pendingQueryTimer !== null) {
+        emitQuery();
+        return;
+      }
       if (e.shiftKey) opts.callbacks.onPrevious();
       else opts.callbacks.onNext();
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      cancelPendingQuery();
       opts.callbacks.onClose();
     }
   });
@@ -248,6 +284,7 @@ export function createSearchBar(opts: SearchBarOptions): SearchBar {
     },
     getQuery: () => input.value,
     setQuery: (query: string) => {
+      cancelPendingQuery();
       input.value = query;
     },
     setMatchInfo,
@@ -260,6 +297,7 @@ export function createSearchBar(opts: SearchBarOptions): SearchBar {
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      cancelPendingQuery();
       root.remove();
     },
   };
