@@ -821,6 +821,9 @@ type OrchestratorSettingsUpdate struct {
 	Prompt          string   `json:"prompt"`
 	// Summaries, when present, replaces the summaries and reports group.
 	Summaries *SummariesSettings `json:"summaries,omitempty"`
+	// ChatStart, when present, replaces the start configuration; absent
+	// keeps it (an older app does not send it).
+	ChatStart *ChatStartSettings `json:"chat_start,omitempty"`
 }
 
 // SummariesSettings are the limits of chat summaries and reports (see
@@ -862,6 +865,9 @@ type OrchestratorSettings struct {
 	// daemon does not write summaries.
 	Summaries       *SummariesSettings      `json:"summaries,omitempty"`
 	SummariesRanges map[string]SettingRange `json:"summaries_ranges,omitempty"`
+	// ChatStart is how the chats the orchestrators open start. Absent
+	// from an older daemon.
+	ChatStart *ChatStartSettings `json:"chat_start,omitempty"`
 }
 
 // OrchestratorOpenResponse names the orchestrator pane. The satellite
@@ -983,6 +989,24 @@ type ChatOpenRequest struct {
 	// Name is the chat's title, as /rename would set it. Optional; the
 	// daemon cleans it and falls back to its "<project>/<id>" seed.
 	Name string `json:"name,omitempty"`
+	// Start is how the chat starts; nil keeps the project's last launch
+	// flags (and so Claude Code's saved default model).
+	Start *ChatStart `json:"start,omitempty"`
+}
+
+// ChatStart is how a new chat starts. An empty field leaves that part to
+// the next layer (project, then default, then the launch flags).
+type ChatStart struct {
+	Model         string `json:"model,omitempty"`          // e.g. "opus"
+	Effort        string `json:"effort,omitempty"`         // low | medium | high | xhigh | max
+	RemoteControl string `json:"remote_control,omitempty"` // "on" | "off"
+}
+
+// ChatStartSettings is the start configuration for chats the
+// orchestrator opens: a default and per-project overrides by project id.
+type ChatStartSettings struct {
+	Default  ChatStart            `json:"default"`
+	Projects map[string]ChatStart `json:"projects"`
 }
 
 // ChatResumeRequest is the body of POST /chats/resume ("pane.resume").
