@@ -38,6 +38,10 @@ import type {
   OrchestratorSettings,
   OrchestratorSettingsUpdate,
   OrchestratorOpenResponse,
+  OrchestratorTarget,
+  OrchestratorInfo,
+  OrchestratorList,
+  OrchestratorNameRequest,
   OrchViewRemoveRequest,
 } from "@proto/proto";
 
@@ -989,8 +993,10 @@ export class ApiClient {
   }
 
   /** Type a message into a chat and submit it. */
-  sendChat(chatId: string, text: string, opts: CallOptions = {}) {
+  sendChat(chatId: string, text: string, opts: CallOptions & { orchestrator?: string; orchestratorMachine?: string } = {}) {
     const body: ChatSendRequest = { chat_id: chatId, text };
+    if (opts.orchestrator) body.orchestrator = opts.orchestrator;
+    if (opts.orchestratorMachine) body.orchestrator_machine = opts.orchestratorMachine;
     return this.fetch<ChatSendResponse>("/chats/send", {
       ...this.within(opts),
       method: "POST",
@@ -1029,9 +1035,37 @@ export class ApiClient {
     });
   }
 
-  /** Close the orchestrator and keep its conversation; the next open resumes it. */
-  restartOrchestrator() {
-    return this.fetch<unknown>("/orchestrator/restart", { method: "POST" });
+  /**
+   * Close an orchestrator (every one when `id` is absent) and keep its
+   * conversation; the next start resumes it.
+   */
+  restartOrchestrator(id?: string) {
+    const body: OrchestratorTarget = id ? { orchestrator: id } : {};
+    return this.fetch<unknown>("/orchestrator/restart", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  /** Every orchestrator, the first one first. */
+  listOrchestrators() {
+    return this.fetch<OrchestratorList>("/orchestrator/list");
+  }
+
+  /** Add an orchestrator; the daemon starts it. */
+  createOrchestrator(name: string) {
+    const body: OrchestratorNameRequest = { name };
+    return this.fetch<OrchestratorInfo>("/orchestrator/create", { method: "POST", body: JSON.stringify(body) });
+  }
+
+  renameOrchestrator(id: string, name: string) {
+    const body: OrchestratorNameRequest = { name };
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** Remove an orchestrator: its pane closes, its conversation stays on disk. */
+  removeOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
   getOrchestratorSettings() {
@@ -1046,13 +1080,15 @@ export class ApiClient {
     });
   }
 
-  /** Close the orchestrator and forget its conversation. */
-  resetOrchestrator() {
-    return this.fetch<unknown>("/orchestrator/reset", { method: "POST" });
+  /** Close an orchestrator (the first when `id` is absent) and forget its conversation. */
+  resetOrchestrator(id?: string) {
+    const body: OrchestratorTarget = id ? { orchestrator: id } : {};
+    return this.fetch<unknown>("/orchestrator/reset", { method: "POST", body: JSON.stringify(body) });
   }
 
-  removeFromOrchestrateView(chatId: string) {
+  removeFromOrchestrateView(chatId: string, orchestrator?: string) {
     const body: OrchViewRemoveRequest = { chat_id: chatId };
+    if (orchestrator) body.orchestrator = orchestrator;
     return this.fetch<unknown>("/orchestrator/view/remove", {
       method: "POST",
       body: JSON.stringify(body),

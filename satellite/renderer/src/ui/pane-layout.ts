@@ -221,8 +221,8 @@ export interface PaneLayoutCallbacks {
   tabBarMode?: () => "project" | "orchestrate";
   /** The pointer entered (true) or left (false) a tab strip. */
   onTabStripHover?: (hovering: boolean) => void;
-  /** "New conversation" on the pinned orchestrator tab. */
-  onResetOrchestrator?: () => void;
+  /** "New conversation" on a pinned orchestrator tab; `tabId` says which. */
+  onResetOrchestrator?: (tabId: string) => void;
   /**
    * The user flipped a Claude pane's keep-awake toggle. When present, the
    * toggle is mounted in the pane's control stack. `next` is the value
@@ -1100,7 +1100,7 @@ export class PaneLayout {
           e.preventDefault();
           e.stopPropagation();
           if (this.cb.isRestoring?.()) return;
-          this.cb.onResetOrchestrator?.();
+          this.cb.onResetOrchestrator?.(t.id);
         });
       }
       const closeEl = document.createElement("span");

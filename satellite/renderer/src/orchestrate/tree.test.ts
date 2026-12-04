@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { allTabs, isValidTreeNode, type LeafNode, type SplitNode } from "../layout/split-tree";
-import { buildOrchTree, orchTabId, ORCH_LEAF_LEFT, ORCH_LEAF_RIGHT, ORCH_SPLIT, ORCH_TAB_ID } from "./tree";
+import { buildOrchTree, orchestratorOfTab, orchestratorTabId, orchTabId, ORCH_LEAF_LEFT, ORCH_LEAF_RIGHT, ORCH_SPLIT, ORCH_TAB_ID } from "./tree";
 import type { OrchTab } from "./view-model";
 
 function ot(id: string, over: Partial<OrchTab> = {}): OrchTab {
@@ -9,7 +9,7 @@ function ot(id: string, over: Partial<OrchTab> = {}): OrchTab {
     paneId: "p_" + id, title: id, kind: "claude", sleeping: false, lastActiveAt: 0, placed: false, ...over,
   };
 }
-const base = { orchestratorPaneId: "p_orch", home: "station" as const, previous: null, ratio: 0.42 };
+const base = { orchestrators: [{ id: "main", paneId: "p_orch", title: "Orchestrator" }], selected: "main", home: "station" as const, previous: null, ratio: 0.42 };
 
 describe("buildOrchTree", () => {
   it("split: left leaf holds only the pinned orchestrator tab, right leaf the chats", () => {
@@ -76,5 +76,22 @@ describe("buildOrchTree", () => {
     const tree = buildOrchTree({ ...base, tabs: [ot("a", { sessionId: "sid" })], format: "single" });
     expect(allTabs(tree)[1]).toMatchObject({ sessionId: "sid" });
     expect(allTabs(tree).some((t) => t.ended)).toBe(false);
+  });
+
+  it("gives every orchestrator a pinned tab, the switcher, with the selected one active", () => {
+    const two = { ...base, orchestrators: [...base.orchestrators, { id: "o-0000000b", paneId: "p_b", title: "Research" }], selected: "o-0000000b" };
+    const split = buildOrchTree({ ...two, tabs: [ot("a")], format: "split" }) as SplitNode;
+    const left = split.a as LeafNode;
+    expect(left.tabs.map((t) => [t.id, t.paneId, t.title, t.pinned])).toEqual([
+      [ORCH_TAB_ID, "p_orch", "Orchestrator", true],
+      [orchestratorTabId("o-0000000b"), "p_b", "Research", true],
+    ]);
+    expect(left.activeTabId).toBe(orchestratorTabId("o-0000000b"));
+    const single = buildOrchTree({ ...two, tabs: [ot("a")], format: "single", previous: { ...left, activeTabId: ORCH_TAB_ID } }) as LeafNode;
+    expect(single.tabs.map((t) => t.id)).toEqual([ORCH_TAB_ID, orchestratorTabId("o-0000000b"), orchTabId("a")]);
+    expect(single.activeTabId).toBe(orchestratorTabId("o-0000000b"));
+    expect(orchestratorOfTab(orchestratorTabId("o-0000000b"))).toBe("o-0000000b");
+    expect(orchestratorOfTab(ORCH_TAB_ID)).toBe("main");
+    expect(orchestratorOfTab(orchTabId("station|web|s:a"))).toBeNull();
   });
 });

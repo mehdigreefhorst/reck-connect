@@ -247,6 +247,34 @@ func TestSend_RefusedWhileTheUserIsTypingThere(t *testing.T) {
 	waitTail(t, p, "run the tests")
 }
 
+func TestSend_RecordsWhichOrchestratorSent(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	agentTakesSubmits(t, p)
+	if _, err := chats.Send(e.mgr, e.lister, id, "do the thing", chats.SendOptions{Orchestrator: pty.Sender{ID: "o-b", Machine: "station"}}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if got := p.LastTurn(); got.Origin != pty.OriginOrchestrator || got.Orchestrator != (pty.Sender{ID: "o-b", Machine: "station"}) {
+		t.Fatalf("turn = %+v, want orchestrator o-b", got)
+	}
+}
+
+// A turn counts as the orchestrator's only once the chat took it: text
+// typed but never submitted leaves the turn unmarked.
+func TestSend_NotSubmittedDoesNotMarkTheTurn(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	opts := chats.SendOptions{SubmitBudget: 200 * time.Millisecond, Orchestrator: pty.Sender{ID: "o-b", Machine: "station"}}
+	if _, err := chats.Send(e.mgr, e.lister, id, "never taken", opts); !errors.Is(err, chats.ErrNotSubmitted) {
+		t.Fatalf("want ErrNotSubmitted, got %v", err)
+	}
+	if got := p.LastTurn(); got.Origin == pty.OriginOrchestrator {
+		t.Fatalf("turn = %+v, want it not marked as the orchestrator's", got)
+	}
+}
+
 // #220: the chat never shows it took the text. Send says so instead of
 // "sent", the text is typed once, and the next send does not append to it.
 func TestSend_ReportsNotSubmittedWhenTheChatNeverTakesIt(t *testing.T) {

@@ -9,10 +9,12 @@
 import type { OrchestratorSettings, OrchestratorSettingsUpdate } from "@proto/proto";
 import { tokenizeClaudeArgs } from "@client-core/launch-args/tokenize";
 import { mountSummariesGroup } from "./orchestrator-summaries-settings";
+import { mountOrchestratorList, type OrchestratorListApi } from "./orchestrator-list-settings";
 
-export interface OrchestratorSettingsApi {
+export interface OrchestratorSettingsApi extends Partial<OrchestratorListApi> {
   getOrchestratorSettings(): Promise<OrchestratorSettings>;
   setOrchestratorSettings(body: OrchestratorSettingsUpdate): Promise<OrchestratorSettings>;
+  /** With no id: every orchestrator. */
   restartOrchestrator(): Promise<unknown>;
 }
 
@@ -23,6 +25,8 @@ export interface OrchestratorSettingsDeps {
   hostLabel: string;
   /** Open the notes file (a path on the home daemon's machine). */
   openNotes: (path: string) => void | Promise<void>;
+  /** Asks before an orchestrator is removed; absent means no question. */
+  confirmRemove?: (name: string) => Promise<boolean>;
 }
 
 const SAFE_TOKEN = /^[^\s"'\\]+$/;
@@ -56,14 +60,14 @@ const TEMPLATE = `
   <div id="s-orch-list" class="orch-settings-list" hidden></div>
   <div class="actions orch-settings-actions">
     <button id="s-orch-save" class="secondary" type="button" disabled>Save orchestrator settings</button>
-    <button id="s-orch-restart" class="secondary" type="button" disabled>Restart orchestrator</button>
+    <button id="s-orch-restart" class="secondary" type="button" disabled>Restart orchestrators</button>
   </div>
   <p class="orch-settings-hint orch-settings-status"></p>
 `;
 
 /**
- * Render the section into `root`. `#s-orch-list` is the place for the
- * list of orchestrators once there can be more than one.
+ * Render the section into `root`, the list of orchestrators included
+ * (`#s-orch-list`).
  */
 export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorSettingsDeps): void {
   root.innerHTML = TEMPLATE;
@@ -91,6 +95,19 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
   } catch {
     status.textContent = `Not available: the ${deps.hostLabel} daemon is not connected yet.`;
     return;
+  }
+
+  const { listOrchestrators, createOrchestrator, renameOrchestrator, removeOrchestrator } = api;
+  if (listOrchestrators && createOrchestrator && renameOrchestrator && removeOrchestrator) {
+    mountOrchestratorList(q<HTMLElement>("#s-orch-list"), {
+      api: {
+        listOrchestrators: () => listOrchestrators.call(api),
+        createOrchestrator: (name) => createOrchestrator.call(api, name),
+        renameOrchestrator: (id, name) => renameOrchestrator.call(api, id, name),
+        removeOrchestrator: (id) => removeOrchestrator.call(api, id),
+      },
+      confirm: deps.confirmRemove ?? (async () => true),
+    });
   }
 
   let current: OrchestratorSettings | null = null;
@@ -198,7 +215,7 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
         try {
           await api.restartOrchestrator();
           status.textContent =
-            "Orchestrator restarted. It continues the same conversation with the saved settings when the Orchestrate view opens.";
+            "Orchestrators restarted. Each continues its own conversation with the saved settings.";
         } catch (e) {
           console.error("[orchestrator-settings] restart failed", e);
           status.textContent = "Could not restart the orchestrator. Try again.";

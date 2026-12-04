@@ -102,22 +102,41 @@ func newMCPServer(t *Tools) *mcp.Server {
 	return s
 }
 
-// NewMCPHandler serves the orchestrator's tools as an MCP endpoint:
-// streamable HTTP in stateless mode with plain JSON responses, so no
-// request outlives the server's write timeout. Only the orchestrator
-// pane's own token is accepted.
+// NewMCPHandler serves one orchestrator's tools as an MCP endpoint. Only
+// that orchestrator's own token is accepted.
 func NewMCPHandler(t *Tools, token func() string) http.Handler {
-	server := newMCPServer(t)
-	inner := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	tools := newToolsHandler(t)
+	return newBearerMCPHandler(func(bearer string) http.Handler {
 		want := token()
-		got := r.Header.Get("Authorization")
-		if want == "" || subtle.ConstantTimeCompare([]byte(got), []byte("Bearer "+want)) != 1 {
+		if want == "" || subtle.ConstantTimeCompare([]byte(bearer), []byte("Bearer "+want)) != 1 {
+			return nil
+		}
+		return tools
+	})
+}
+
+// newToolsHandler serves t as streamable HTTP in stateless mode with
+// plain JSON responses, so no request outlives the server's write
+// timeout.
+func newToolsHandler(t *Tools) http.Handler {
+	server := newMCPServer(t)
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+}
+
+// newBearerMCPHandler serves the tools of whichever orchestrator the
+// request's credential belongs to. The credential is the only thing that
+// says which orchestrator is calling: nothing the model writes into a
+// request can change it. A request whose credential matches none is
+// refused.
+func newBearerMCPHandler(lookup func(authorization string) http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tools := lookup(r.Header.Get("Authorization"))
+		if tools == nil {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="reck-orchestrator"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		inner.ServeHTTP(w, r)
+		tools.ServeHTTP(w, r)
 	})
 }

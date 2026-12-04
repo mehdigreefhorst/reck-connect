@@ -373,7 +373,7 @@ func TestReporter_OneReportPerFinishedTurn(t *testing.T) {
 	log := chats.NewReportLog()
 	log.Subscribe(e.ctl.Report)
 	chatDone := func() {
-		log.Add(proto.ChatReport{ChatID: "station|p1|s:x", Project: "P1", ChatName: "c", Outcome: "finished"})
+		log.Add(proto.ChatReport{ChatID: "station|p1|s:x", OrchestratorMachine: "station", Project: "P1", ChatName: "c", Outcome: "finished"})
 	}
 
 	// The orchestrator's own instructions mention "[reck report]"; count

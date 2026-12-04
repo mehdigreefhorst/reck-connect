@@ -453,6 +453,13 @@ export async function renderSettings(
         const r = await window.reckAPI.files.openInViewer(path, { sourceHost: orchHost });
         if (!r || r.ok !== true) throw new Error(r && "error" in r ? r.error : "the file viewer refused it");
       },
+      confirmRemove: (name) =>
+        confirmDialog(document.body, {
+          title: `Remove ${name}?`,
+          body: "Its pane closes and it is not started again. Its conversation stays on disk. Your other chats are not touched.",
+          confirmLabel: "Remove",
+          cancelLabel: "Keep",
+        }),
     });
   }
 

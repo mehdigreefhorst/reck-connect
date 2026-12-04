@@ -4402,6 +4402,30 @@ textarea.file-viewer-merge-pane {
   margin-top: 0.5rem;
   gap: 0.5rem;
 }
+/* The list of orchestrators (ui/orchestrator-list-settings.ts). */
+.orch-settings-list {
+  margin-top: 1.25rem;
+}
+.orch-list-title {
+  margin: 0;
+  font-weight: 600;
+  color: var(--app-text);
+}
+.orch-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+.orch-list-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+.orch-list-row .orch-list-name,
+.orch-settings-list #s-orch-new-name {
+  flex: 1;
+}
 /* "Summaries and reports" group (ui/orchestrator-summaries-settings.ts). */
 .orch-summaries {
   margin-top: 1.25rem;

@@ -7,7 +7,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Page } from "@playwright/test";
-import type { Chat, ChatSummary, OrchViewMessage, Pane, Project } from "../../proto/proto";
+import type { Chat, ChatSummary, OrchViewEntry, OrchViewMessage, Pane, Project } from "../../proto/proto";
 
 export interface Recorded {
   method: string;
@@ -23,6 +23,11 @@ export interface MockDaemonOptions {
   openDelayMs?: number;
   /** Stored summaries by chat id, newest first. */
   summaries?: Record<string, ChatSummary[]>;
+  /**
+   * Orchestrators after the first, which every daemon has. Each one's pane
+   * is `p_orch_<id>`; set, the view message lists them all.
+   */
+  extraOrchestrators?: { id: string; name: string; placed?: string[] }[];
 }
 
 export interface MockDaemon {
@@ -69,6 +74,23 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     stoplight: "gray",
     placed: [],
   };
+  const extras = opts.extraOrchestrators ?? [];
+  const paneOf = (id: string) => (id === "main" ? ORCH_PANE : `${ORCH_PANE}_${id}`);
+  const started = new Set<string>();
+  /** The view as sent: every orchestrator listed when there is more than one. */
+  const withOrchestrators = (v: OrchViewMessage): OrchViewMessage => {
+    if (extras.length === 0) return v;
+    const entry = (id: string, name: string, first: boolean, placed: string[]): OrchViewEntry => ({
+      id, name, first, stoplight: "gray", placed, ...(started.has(id) ? { pane_id: paneOf(id) } : {}),
+    });
+    return {
+      ...v,
+      orchestrators: v.orchestrators ?? [
+        entry("main", "Orchestrator", true, v.placed),
+        ...extras.map((o) => entry(o.id, o.name, false, o.placed ?? [])),
+      ],
+    };
+  };
 
   const route = (method: string, path: string, body: unknown): unknown | undefined => {
     const url = new URL(path, "http://x");
@@ -109,9 +131,19 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       const wanted = states.flatMap((s) => s.split(",")).filter(Boolean);
       return { chats: wanted.length ? chats.filter((c) => wanted.includes(c.state)) : chats };
     }
+    if (method === "GET" && p === "/orchestrator/list") {
+      return {
+        orchestrators: [
+          { id: "main", name: "Orchestrator", first: true, stoplight: "gray" },
+          ...extras.map((o) => ({ id: o.id, name: o.name, first: false, stoplight: "gray" })),
+        ],
+      };
+    }
     if (method === "POST" && p === "/orchestrator/open") {
-      view = { ...view, pane_id: ORCH_PANE };
-      return { project_id: ORCH_PROJECT, pane_id: ORCH_PANE };
+      const id = (body as { orchestrator?: string } | null)?.orchestrator || "main";
+      started.add(id);
+      if (id === "main") view = { ...view, pane_id: ORCH_PANE };
+      return { project_id: ORCH_PROJECT, pane_id: paneOf(id), orchestrator: id };
     }
     if (method === "POST" && p === "/orchestrator/view/remove") {
       const id = (body as { chat_id?: string } | null)?.chat_id;
@@ -126,7 +158,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         if (id === ORCH_PROJECT) {
           return {
             id, name: "Orchestrator", cwd: "/orch",
-            panes: [{ id: ORCH_PANE, kind: "claude", state: "running", stoplight: "gray" }],
+            panes: ["main", ...extras.map((o) => o.id)].map((o) => ({ id: paneOf(o), kind: "claude", state: "running", stoplight: "gray" })),
           };
         }
         const proj = opts.projects.find((x) => x.id === id);
@@ -189,7 +221,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
           channelMessages.push(String(d));
         }
       });
-      ws.send(JSON.stringify(view));
+      ws.send(JSON.stringify(withOrchestrators(view)));
       return;
     }
     ws.send(JSON.stringify({ type: "hello", replay: "", cols: 80, rows: 24, stoplight: "gray" }));
@@ -206,7 +238,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     channelMessages,
     pushView(v) {
       view = { ...view, ...v };
-      for (const ws of channels) ws.send(JSON.stringify(view));
+      for (const ws of channels) ws.send(JSON.stringify(withOrchestrators(view)));
     },
     setChats(next) {
       chats = next;

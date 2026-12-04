@@ -257,7 +257,7 @@ func TestAgentEvent_ReportsOnlyOrchestratorTurns(t *testing.T) {
 		t.Fatalf("a user's turn must not report; want epoch and empty list, got %+v", first)
 	}
 
-	pane.MarkOrchestratorTurn(time.Now())
+	pane.MarkOrchestratorTurn(time.Now(), pty.Sender{})
 	perm := []byte(`{"project_id":"p1","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}`)
 	if code := postAgentEvent(t, srv.URL, pane, "?kind=permission_request&agent=claude-code", perm); code != 200 {
 		t.Fatalf("permission_request: %d", code)
