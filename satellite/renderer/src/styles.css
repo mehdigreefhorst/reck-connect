@@ -2340,7 +2340,7 @@ html, body, #app {
   border-color: var(--claude-orange);
 }
 
-.rail-context-menu {
+.context-menu {
   position: fixed;
   z-index: 1000;
   min-width: 180px;
@@ -2352,7 +2352,7 @@ html, body, #app {
   font-size: 13px;
   color: var(--app-text);
 }
-.rail-context-menu button {
+.context-menu button {
   display: block;
   width: 100%;
   background: transparent;
@@ -2363,11 +2363,23 @@ html, body, #app {
   border-radius: 4px;
   cursor: pointer;
 }
-.rail-context-menu button:hover {
+.context-menu button:hover {
   background: var(--app-hover);
 }
-.rail-context-menu button.danger {
+.context-menu button.danger {
   color: var(--wes-rose);
+}
+.context-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.context-menu button:disabled:hover {
+  background: transparent;
+}
+.context-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--app-border);
 }
 
 /* === Dictation context menu (right-click the mic): Language ▸ submenu === */
