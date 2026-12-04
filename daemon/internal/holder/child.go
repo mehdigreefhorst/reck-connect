@@ -25,6 +25,10 @@ type child struct {
 
 	reapOnce    sync.Once
 	sessionGone atomic.Bool // pid may be reused: never signal its group/session
+
+	// Seams for tests: wait for exit without reaping, and reap.
+	waitExit func(pid int) (proto.ExitStatus, error)
+	waitReap func() error
 }
 
 func startChild(cfg Config) (*child, error) {
@@ -36,7 +40,8 @@ func startChild(cfg Config) (*child, error) {
 	if err != nil {
 		return nil, fmt.Errorf("holder: start %q: %w", cfg.Argv[0], err)
 	}
-	return &child{cmd: cmd, pid: cmd.Process.Pid, master: master}, nil
+	return &child{cmd: cmd, pid: cmd.Process.Pid, master: master,
+		waitExit: waitExitNoReap, waitReap: cmd.Wait}, nil
 }
 
 // exitStatus blocks until the child exits and returns its real status
@@ -44,10 +49,10 @@ func startChild(cfg Config) (*child, error) {
 // sent later (stop, the linger timeout) can't reach an unrelated process that
 // was given the recycled pid. reap() releases it once stop is done.
 //
-// If the no-reap wait fails, it falls back to reaping now; the session is
-// then marked gone (never signalled again) if nothing is left in it.
+// If the no-reap wait fails, it falls back to reaping now, which marks the
+// session gone: it is never signalled again.
 func (c *child) exitStatus() proto.ExitStatus {
-	st, err := waitExitNoReap(c.pid)
+	st, err := c.waitExit(c.pid)
 	if err == nil {
 		return st
 	}
@@ -58,14 +63,18 @@ func (c *child) exitStatus() proto.ExitStatus {
 	} else {
 		st = statusOf(ps.Sys().(syscall.WaitStatus))
 	}
-	if !c.sessionAlive() {
-		c.sessionGone.Store(true)
-	}
 	return st
 }
 
-// reap collects the zombie. Call only after the session has been terminated.
-func (c *child) reap() { c.reapOnce.Do(func() { _ = c.cmd.Wait() }) }
+// reap collects the zombie and, from then on, never signals its pid, group
+// or session again (the pid may be reused). Call it only once the child has
+// exited, or it blocks until it does.
+func (c *child) reap() {
+	c.reapOnce.Do(func() {
+		c.sessionGone.Store(true)
+		_ = c.waitReap()
+	})
+}
 
 func statusOf(ws syscall.WaitStatus) proto.ExitStatus {
 	if ws.Signaled() {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/proto"
@@ -41,8 +42,10 @@ type Config struct {
 	Version    string        // holder build version, reported in hello
 	Logger     *log.Logger   // default: discard
 
-	allowedUID   int // peer uid to accept; 0 means os.Getuid() (tests override)
-	pendingLimit int // output bytes a client may lag; 0 means RingSize + 1 MiB
+	allowedUID   int           // peer uid to accept; 0 means os.Getuid() (tests override)
+	pendingLimit int           // output bytes a client may lag; 0 means RingSize + 1 MiB
+	killWait     time.Duration // how long stop waits for the child after SIGKILL
+	childHook    func(*child)  // tests: replace the child's wait/reap seams
 }
 
 // Holder is a running holder. Create it with Start.
@@ -52,7 +55,7 @@ type Holder struct {
 	ln      *net.UnixListener
 	sockFI  os.FileInfo // the socket we bound, to unlink only our own
 	child   *child
-	input   chan []byte // input frames waiting for the pty writer
+	input   chan inputItem // input and signals, applied in order
 	inputN  atomic.Int64
 	started time.Time
 
@@ -93,9 +96,12 @@ func Start(cfg Config) (*Holder, error) {
 		_ = os.Remove(cfg.SocketPath)
 		return nil, err
 	}
+	if cfg.childHook != nil {
+		cfg.childHook(ch)
+	}
 	h := &Holder{
 		cfg: cfg, log: cfg.Logger, ln: ln, sockFI: sockFI, child: ch, started: time.Now(),
-		input: make(chan []byte, 256),
+		input: make(chan inputItem, 256),
 		ring:  newRing(cfg.RingSize), conns: map[*conn]struct{}{},
 		cols: cfg.Cols, rows: cfg.Rows,
 		exited: make(chan struct{}), done: make(chan struct{}),
@@ -131,6 +137,9 @@ func withDefaults(cfg Config) Config {
 	}
 	if cfg.allowedUID == 0 {
 		cfg.allowedUID = os.Getuid()
+	}
+	if cfg.killWait <= 0 {
+		cfg.killWait = 5 * time.Second
 	}
 	if cfg.pendingLimit <= 0 {
 		cfg.pendingLimit = cfg.RingSize + 1<<20
@@ -264,12 +273,15 @@ func (h *Holder) stop(grace time.Duration) {
 	grace = min(grace, MaxStopGrace)
 	h.log.Printf("stopping (grace %v)", grace)
 	h.child.terminate(grace, h.exited)
+	// Reap only a child that has exited: a leader stuck in uninterruptible
+	// I/O would block Wait forever. Left unreaped, it is reaped by init or
+	// launchd once the holder exits.
 	select {
 	case <-h.exited:
-	case <-time.After(5 * time.Second):
-		h.log.Printf("child %d did not exit after SIGKILL", h.child.pid)
+		h.child.reap()
+	case <-time.After(h.cfg.killWait):
+		h.log.Printf("child %d did not exit after SIGKILL; leaving it unreaped", h.child.pid)
 	}
-	h.child.reap()
 	_ = h.ln.Close()
 	h.removeOwnSocket()
 	h.mu.Lock()
@@ -297,14 +309,29 @@ func (h *Holder) removeOwnSocket() {
 	}
 }
 
-// inputLoop writes queued input to the pty, so a child that doesn't read its
-// input blocks only this goroutine, never a connection's control frames.
+// inputItem is input for the pty or, when sig is set, a signal for the
+// child's process group. Both go through one queue so a signal never
+// overtakes input sent before it.
+type inputItem struct {
+	data []byte
+	sig  syscall.Signal
+}
+
+// inputLoop applies queued input and signals in order, so a child that
+// doesn't read its input blocks only this goroutine, never a connection's
+// control frames.
 func (h *Holder) inputLoop() {
 	for {
 		select {
-		case b := <-h.input:
-			h.inputN.Add(-int64(len(b)))
-			if _, err := h.child.master.Write(b); err != nil {
+		case it := <-h.input:
+			if it.sig != 0 {
+				if err := h.child.signalGroup(it.sig); err != nil {
+					h.log.Printf("signal %v: %v", it.sig, err)
+				}
+				continue
+			}
+			h.inputN.Add(-int64(len(it.data)))
+			if _, err := h.child.master.Write(it.data); err != nil {
 				h.log.Printf("write pty: %v", err)
 			}
 		case <-h.done:
@@ -313,17 +340,18 @@ func (h *Holder) inputLoop() {
 	}
 }
 
-// queueInput hands input to inputLoop, or fails when too much is queued.
-func (h *Holder) queueInput(b []byte) error {
-	if h.inputN.Add(int64(len(b))) > maxQueuedInput {
-		h.inputN.Add(-int64(len(b)))
+// queueInput hands input or a signal to inputLoop, or fails when too much is
+// queued.
+func (h *Holder) queueInput(it inputItem) error {
+	if h.inputN.Add(int64(len(it.data))) > maxQueuedInput {
+		h.inputN.Add(-int64(len(it.data)))
 		return errors.New("input queue full")
 	}
 	select {
-	case h.input <- b:
+	case h.input <- it:
 		return nil
 	default:
-		h.inputN.Add(-int64(len(b)))
+		h.inputN.Add(-int64(len(it.data)))
 		return errors.New("input queue full")
 	}
 }

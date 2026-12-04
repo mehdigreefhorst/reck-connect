@@ -238,7 +238,7 @@ func (h *Holder) attach(cn *conn) {
 func (h *Holder) control(f proto.Frame) *proto.Error {
 	switch f.Kind {
 	case proto.KindInput:
-		if err := h.queueInput(f.Payload); err != nil {
+		if err := h.queueInput(inputItem{data: f.Payload}); err != nil {
 			e := errorf(f.Kind, "%v", err)
 			return &e
 		}
@@ -261,8 +261,9 @@ func (h *Holder) control(f proto.Frame) *proto.Error {
 			e := errorf(f.Kind, "invalid signal %d (%v)", s.Signal, err)
 			return &e
 		}
-		if err := h.child.signalGroup(syscall.Signal(s.Signal)); err != nil {
-			e := errorf(f.Kind, "kill: %v", err)
+		// Queued behind earlier input, so "input then signal" keeps its order.
+		if err := h.queueInput(inputItem{sig: syscall.Signal(s.Signal)}); err != nil {
+			e := errorf(f.Kind, "%v", err)
 			return &e
 		}
 	case proto.KindSetMeta:
