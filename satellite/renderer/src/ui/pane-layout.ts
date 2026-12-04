@@ -1035,6 +1035,8 @@ export class PaneLayout {
       }
     }
 
+    // Runs on every refresh; setVisible(true) on an already-shown pane is
+    // a no-op, so refreshes never shuffle WebGL slots between panes.
     for (const term of shown) term.setVisible(true);
 
     // Render tab bar

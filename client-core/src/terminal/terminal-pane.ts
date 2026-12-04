@@ -32,6 +32,18 @@ const SCROLL_SENSITIVITY = 0.5;
 const FAST_SCROLL_SENSITIVITY = 3;
 
 /**
+ * WebGL failure handling (issue #252). A context loss or a failed addon
+ * load counts as a failure. After a loss the pane retries after these
+ * delays (by how many failures are recent), so an idle pane recovers
+ * from a display sleep or GPU switch without waiting to be re-shown.
+ */
+const WEBGL_RETRY_DELAYS_MS = [1_000, 5_000, 30_000];
+/** Failures within this window count toward degrading the pane. */
+const WEBGL_FAILURE_WINDOW_MS = 5 * 60_000;
+/** This many recent failures and the pane stays on the DOM renderer. */
+const WEBGL_MAX_RECENT_FAILURES = 3;
+
+/**
  * MIME types the station accepts as image-paste uploads
  * (phase 1 — must match `allowedUploadMIMEs` in
  * `daemon/internal/http/uploads.go`). Kept as a Set for O(1)
@@ -332,8 +344,12 @@ export class TerminalPane implements WebglBudgetHolder {
   // The WebGL2 canvas the addon added, kept so its context can be lost
   // explicitly on release (xterm only detaches it).
   private webglCanvas: HTMLCanvasElement | null = null;
-  // Set when loading the addon threw (no WebGL2): stay on DOM for good.
-  private webglUnsupported = false;
+  // When recent WebGL failures (context losses, failed loads) happened.
+  private webglFailures: readonly number[] = [];
+  // Set after WEBGL_MAX_RECENT_FAILURES: a GPU this flaky would blank the
+  // pane for xterm's 3 s restore wait each time, so stay on DOM for good.
+  private webglDegraded = false;
+  private webglRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private visible = true;
   private mounted = false;
 
@@ -461,7 +477,7 @@ export class TerminalPane implements WebglBudgetHolder {
     this.term.loadAddon(this.fit);
     this.webglBudget = props.webglBudget ?? sharedWebglBudget;
     // The WebGL addon itself is loaded in mount() / setVisible(true), once
-    // the pane is on screen — see acquireWebgl().
+    // the pane is on screen — see loadWebgl().
     //
     // WebGL-renderer workaround: with some TUIs' redraw + scroll-region
     // pattern, the GPU renderer leaves cell colours painted at their
@@ -640,7 +656,7 @@ export class TerminalPane implements WebglBudgetHolder {
     this.mounted = true;
     // Load WebGL before the first fit: the fit measures cells with the
     // active renderer, and a shown pane draws with WebGL.
-    if (this.visible) this.acquireWebgl();
+    if (this.visible) this.loadWebgl("evict");
     if (isIOS()) {
       this.term.resize(IOS_COLS, IOS_ROWS);
     } else if (this.isLaidOut()) {
@@ -670,6 +686,7 @@ export class TerminalPane implements WebglBudgetHolder {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.cancelWebglRetry();
     this.dropWebgl();
     this.webglBudget.release(this);
     detachDebugHooks(this);
@@ -693,14 +710,21 @@ export class TerminalPane implements WebglBudgetHolder {
    */
   setVisible(visible: boolean): void {
     if (this.disposed) return;
+    const changed = visible !== this.visible;
     this.visible = visible;
     if (!this.mounted) return;
-    if (visible) {
-      this.acquireWebgl();
-    } else {
+    if (!visible) {
+      this.cancelWebglRetry();
       this.dropWebgl();
       this.webglBudget.release(this);
+      return;
     }
+    // The layout re-asserts visibility on every refresh. Only a real
+    // hidden→shown change may take a slot from another pane; otherwise
+    // panes past the budget would evict each other on every refresh.
+    if (!changed) return;
+    this.cancelWebglRetry();
+    this.loadWebgl("evict");
   }
 
   /** The renderer drawing this pane right now. */
@@ -715,16 +739,22 @@ export class TerminalPane implements WebglBudgetHolder {
 
   /** @internal WebglBudgetHolder: a slot freed while this pane waited. */
   onWebglSlotFree(): void {
-    this.acquireWebgl();
+    this.loadWebgl("free-slot-only");
   }
 
-  // Take a budget slot and load a WebGL renderer, or just mark the slot
-  // most recently shown when the pane already has one.
-  private acquireWebgl(): void {
+  // Load a WebGL renderer into a budget slot. "evict" (a real show) may
+  // take the least recently shown pane's slot; "free-slot-only" (a grant
+  // or a retry) only takes a free one and otherwise waits for one.
+  private loadWebgl(mode: "evict" | "free-slot-only"): void {
     if (this.disposed || !this.mounted || !this.visible) return;
-    if (isIOS() || this.webglUnsupported) return;
-    this.webglBudget.acquire(this);
-    if (this.webgl) return;
+    if (isIOS() || this.webglDegraded || this.webgl) return;
+    if (mode === "evict") {
+      this.webglBudget.acquire(this);
+    } else if (!this.webglBudget.tryAcquire(this)) {
+      this.webglBudget.wait(this);
+      return;
+    }
+    this.cancelWebglRetry();
     const screen = this.container.querySelector(".xterm-screen");
     const before = new Set(screen ? Array.from(screen.querySelectorAll("canvas")) : []);
     let addon: WebglAddon;
@@ -732,15 +762,11 @@ export class TerminalPane implements WebglBudgetHolder {
       addon = new WebglAddon();
       this.term.loadAddon(addon);
     } catch (err) {
-      // No WebGL2 on this GPU/driver: it won't appear later, so stay on
-      // the DOM renderer for this pane's life.
-      this.webglUnsupported = true;
+      // No WebGL2 right now (unsupported, or a transient driver failure).
+      // Stay on DOM; the next show tries again, until the failure cap.
       this.webglBudget.release(this);
+      this.recordWebglFailure("load failed", err);
       this.markRenderer();
-      try {
-        // eslint-disable-next-line no-console
-        console.warn(`[terminal] ${this.debugId}: WebGL unavailable, using the DOM renderer`, err);
-      } catch { /* console stubbed */ }
       return;
     }
     this.webgl = addon;
@@ -756,15 +782,66 @@ export class TerminalPane implements WebglBudgetHolder {
     // driver resets and memory pressure (and past its context limit).
     // xterm waits 3 s for a restore, then fires this; its WebGL renderer
     // never recovers on its own and would leave the pane blank/white.
-    // Fall back to DOM now and take WebGL again the next time the pane
-    // is shown or a slot frees. See #30 and #252.
+    // Fall back to DOM now, then take WebGL again after a back-off delay,
+    // when a slot frees, or on the next show. See #30 and #252.
     addon.onContextLoss(() => {
       if (this.disposed || this.webgl !== addon) return;
       this.dropWebgl();
       this.webglBudget.release(this);
-      if (this.visible) this.webglBudget.wait(this);
+      this.recordWebglFailure("context lost");
+      if (this.visible && !this.webglDegraded) {
+        this.webglBudget.wait(this);
+        this.scheduleWebglRetry();
+      }
     });
     this.markRenderer();
+    this.refitAfterRendererSwap();
+  }
+
+  private recordWebglFailure(what: string, err?: unknown): void {
+    const now = Date.now();
+    this.webglFailures = [
+      ...this.webglFailures.filter((t) => now - t < WEBGL_FAILURE_WINDOW_MS),
+      now,
+    ];
+    if (this.webglFailures.length >= WEBGL_MAX_RECENT_FAILURES) this.webglDegraded = true;
+    try {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `[terminal] ${this.debugId}: WebGL ${what}; using the DOM renderer` +
+          (this.webglDegraded ? " for good (too many WebGL failures)" : ""),
+        err ?? "",
+      );
+    } catch { /* console stubbed */ }
+  }
+
+  private scheduleWebglRetry(): void {
+    this.cancelWebglRetry();
+    const i = Math.min(this.webglFailures.length, WEBGL_RETRY_DELAYS_MS.length) - 1;
+    this.webglRetryTimer = setTimeout(() => {
+      this.webglRetryTimer = null;
+      this.loadWebgl("free-slot-only");
+    }, WEBGL_RETRY_DELAYS_MS[Math.max(0, i)]);
+  }
+
+  private cancelWebglRetry(): void {
+    if (this.webglRetryTimer === null) return;
+    clearTimeout(this.webglRetryTimer);
+    this.webglRetryTimer = null;
+  }
+
+  // WebGL floors the cell width to device pixels while the DOM renderer
+  // uses the exact width, so a renderer swap can change how many columns
+  // fit. Refit (and resize the PTY if that changed); a hidden pane just
+  // repaints, and the layout refits it when shown.
+  private refitAfterRendererSwap(): void {
+    if (this.disposed) return;
+    if (!isIOS() && this.isLaidOut()) {
+      try {
+        this.fit.fit();
+        this.sendResizeIfChanged();
+      } catch { /* not measurable */ }
+    }
     this.forceRepaint();
   }
 
@@ -790,7 +867,7 @@ export class TerminalPane implements WebglBudgetHolder {
       /* context already lost */
     }
     this.markRenderer();
-    this.forceRepaint();
+    this.refitAfterRendererSwap();
   }
 
   private markRenderer(): void {
