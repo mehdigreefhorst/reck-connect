@@ -7,7 +7,9 @@
 //
 //	reck-pane-holder [flags] -- command [args...]
 //
-// The child inherits the holder's environment. The holder never exits because
+// The holder starts a new session (or drops the controlling terminal it was
+// started with), so the launcher's pty going away doesn't touch it. The child
+// inherits the holder's environment. The holder never exits because
 // its client went away; it exits after a stop frame, SIGTERM/SIGINT, or when
 // an exit status has not been collected within --exit-linger.
 package main
@@ -20,6 +22,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -65,7 +68,7 @@ func parse(args []string, stdout io.Writer) (options, error) {
 	fs := flag.NewFlagSet("reck-pane-holder", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&sock, "socket", "", "socket path (overrides --dir/--id)")
-	fs.StringVar(&o.dir, "dir", "", "holder socket dir (default: per-user runtime dir)")
+	fs.StringVar(&o.dir, "dir", "", "holder socket dir (default: ~/.reck/holders)")
 	fs.StringVar(&id, "id", "", "pane id; the socket is <dir>/<id>.sock")
 	fs.StringVar(&o.cfg.Dir, "cwd", "", "child working directory")
 	fs.IntVar(&o.cfg.Cols, "cols", 80, "initial pty columns")
@@ -118,9 +121,13 @@ func setupStdio(logPath string) (*log.Logger, error) {
 	}
 	errOut := null
 	if logPath != "" {
-		f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+		// O_NOFOLLOW: never write through a symlink planted at the log path.
+		f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 		if err != nil {
 			return nil, fmt.Errorf("open log: %w", err)
+		}
+		if err := f.Chmod(0o600); err != nil { // fchmod on the open fd
+			return nil, fmt.Errorf("chmod log: %w", err)
 		}
 		errOut = f
 	}
@@ -132,17 +139,34 @@ func setupStdio(logPath string) (*log.Logger, error) {
 	return log.New(os.Stderr, fmt.Sprintf("[reck-pane-holder %d] ", os.Getpid()), log.LstdFlags), nil
 }
 
+// newSession detaches the holder from whoever started it: a new session with
+// no controlling terminal. If we already lead a process group (the launcher
+// starts us as a session leader on its own small pty), setsid fails; drop the
+// controlling terminal with TIOCNOTTY instead (its SIGHUP is caught in run).
+func newSession() error {
+	if _, err := unix.Setsid(); err == nil {
+		return nil
+	}
+	fd, err := unix.Open("/dev/tty", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil // no controlling terminal: nothing to drop
+	}
+	defer unix.Close(fd)
+	return unix.IoctlSetInt(fd, unix.TIOCNOTTY, 0)
+}
+
 func run(o options, logger *log.Logger) int {
 	// Catch (not ignore) SIGHUP and SIGPIPE: an ignored disposition would be
 	// inherited by the chat through exec, a caught one is reset.
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGPIPE, syscall.SIGTERM, syscall.SIGINT)
 
-	if o.dir != "" {
-		if err := holder.EnsureDir(o.dir); err != nil {
-			logger.Print(err)
-			return 1
-		}
+	if err := newSession(); err != nil {
+		logger.Printf("new session: %v", err)
+	}
+	if err := holder.EnsureDir(filepath.Dir(o.cfg.SocketPath)); err != nil {
+		logger.Print(err)
+		return 1
 	}
 	o.cfg.Logger = logger
 	h, err := holder.Start(o.cfg)
