@@ -246,5 +246,5 @@ systemctl --user status reck-stationd
 | `~/.config/reck/projects.toml` | the projects manifest |
 | `~/.config/reck/.env` | `RECK_STATION_ROOT` (+ any extra env you pin) |
 | `~/.config/systemd/user/reck-stationd.service`, `reck-xvfb.service` | the units |
-| `~/.local/state/reck-stationd/reck-stationd.log` | the log |
+| the user journal (`journalctl --user -u reck-stationd`) | the log (older installs appended to `~/.local/state/reck-stationd/reck-stationd.log`; re-run the installer to switch) |
 | `~/projects` (default) | where managed projects live |

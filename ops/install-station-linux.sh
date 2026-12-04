@@ -147,7 +147,7 @@ echo
 echo "==> reck-stationd installed."
 echo "    token:  ${CFG_DIR}/token"
 echo "    config: ${CFG_DIR}/projects.toml"
-echo "    log:    ${STATE_DIR}/reck-stationd.log"
+echo "    log:    journalctl --user -u reck-stationd"
 echo "    status: systemctl --user status reck-stationd"
 echo
 echo "    Connect from satellite using:"
