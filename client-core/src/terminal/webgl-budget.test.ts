@@ -80,16 +80,44 @@ describe("WebglBudget", () => {
     expect(b.isWaiting(a)).toBe(false);
   });
 
-  it("does not hand a slot to a holder that withdrew (hidden or closed)", () => {
+  it("does not hand a slot to a waiting holder that was released (hidden or closed)", () => {
     const b = new WebglBudget(1);
     const a = holder(b, "a");
     const c = holder(b, "c");
     b.acquire(a);
     b.acquire(c);
-    b.withdraw(a);
+    b.release(a); // a was waiting; hiding it takes it out of the queue
     b.release(c);
     expect(a.log).toEqual(["evicted"]);
     expect(b.holderCount()).toBe(0);
+  });
+
+  it("tryAcquire takes a free slot but never evicts", () => {
+    const b = new WebglBudget(1);
+    const a = holder(b, "a");
+    const c = holder(b, "c");
+    expect(b.tryAcquire(a)).toBe(true);
+    expect(b.tryAcquire(c)).toBe(false);
+    expect(a.log).toEqual([]);
+    expect(b.holds(a)).toBe(true);
+    expect(b.holds(c)).toBe(false);
+  });
+
+  it("tryAcquire on a held slot keeps it without reordering the LRU", () => {
+    const b = new WebglBudget(2);
+    const a = holder(b, "a");
+    const c = holder(b, "c");
+    const d = holder(b, "d");
+    b.acquire(a);
+    b.acquire(c);
+    expect(b.tryAcquire(a)).toBe(true);
+    b.acquire(d); // a is still the oldest
+    expect(a.log).toEqual(["evicted"]);
+    expect(c.log).toEqual([]);
+  });
+
+  it("has no withdraw(): release covers hidden panes", () => {
+    expect((new WebglBudget(1) as unknown as Record<string, unknown>).withdraw).toBeUndefined();
   });
 
   it("lets a holder wait for a slot after losing its context", () => {

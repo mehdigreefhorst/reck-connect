@@ -19,7 +19,7 @@ export const DEFAULT_MAX_WEBGL_PANES = 10;
 export interface WebglBudgetHolder {
   /** The slot was taken back for another pane: drop the WebGL renderer now. */
   onWebglEvicted(): void;
-  /** A slot freed while this pane was waiting for one: call `acquire` to take it. */
+  /** A slot freed while this pane was waiting for one: call `tryAcquire` to take it. */
   onWebglSlotFree(): void;
 }
 
@@ -39,6 +39,9 @@ export class WebglBudget {
    * Give `h` a slot, or mark the one it holds as most recently shown.
    * When the budget is full the least recently shown holder is evicted;
    * it is still on screen, so it waits for the next free slot.
+   *
+   * Only for a pane that really just became visible: calling this on
+   * every layout refresh would let shown panes evict each other in turn.
    */
   acquire(h: WebglBudgetHolder): void {
     remove(this.waiting, h);
@@ -52,6 +55,18 @@ export class WebglBudget {
       evicted.onWebglEvicted();
     }
     this.holders.push(h);
+  }
+
+  /**
+   * Take a free slot for `h` without evicting anyone. True when `h` holds
+   * a slot afterwards (an already-held slot keeps its LRU position).
+   */
+  tryAcquire(h: WebglBudgetHolder): boolean {
+    if (this.holders.includes(h)) return true;
+    if (this.holders.length >= this.max) return false;
+    remove(this.waiting, h);
+    this.holders.push(h);
+    return true;
   }
 
   /**
@@ -70,10 +85,7 @@ export class WebglBudget {
     this.waiting.push(h);
   }
 
-  /** Stop `h` waiting for a slot (it was hidden). */
-  withdraw(h: WebglBudgetHolder): void {
-    remove(this.waiting, h);
-  }
+  // Read-only accessors for tests and devtools debugging.
 
   holds(h: WebglBudgetHolder): boolean {
     return this.holders.includes(h);
