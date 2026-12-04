@@ -46,8 +46,8 @@ const (
 var (
 	modelArgRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$`)
 	sessionIDRe  = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	slashCmdRe   = regexp.MustCompile(`<command-name>/(model|effort)</command-name>[\s\S]*?<command-args>([^<]*)</command-args>`)
-	setModelRe   = regexp.MustCompile("<local-command-stdout>Set model to `([^`]+)`")
+	slashCmdRe   = regexp.MustCompile(`^<command-name>/(model|effort)</command-name>[\s\S]*?<command-args>([^<]*)</command-args>`)
+	setModelRe   = regexp.MustCompile("^<local-command-stdout>Set model to (?:`([^`]+)`|([^<\n]+))")
 	aliasWordRe  = regexp.MustCompile(`^[a-z]+$`)
 	validEfforts = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 )
@@ -68,9 +68,15 @@ func LastModelSettings(claudeProjectsDir, cwd, sessionID string) (ModelSettings,
 	if claudeProjectsDir == "" || !sessionIDRe.MatchString(sessionID) {
 		return ModelSettings{}, false
 	}
-	path, ok := FindTranscript(claudeProjectsDir, cwd, sessionID)
-	if !ok {
-		return ModelSettings{}, false
+	path := TranscriptPath(claudeProjectsDir, cwd, sessionID)
+	if st, err := os.Stat(path); err != nil || st.IsDir() {
+		// A worktree session's transcript sits under a sibling folder of
+		// the project's own; never look outside the project's folders.
+		p, ok := FindTranscriptUnderProject(claudeProjectsDir, cwd, sessionID)
+		if !ok {
+			return ModelSettings{}, false
+		}
+		path = p
 	}
 	return lastModelSettingsFromFile(path)
 }
@@ -133,10 +139,44 @@ type transcriptRecord struct {
 	} `json:"message"`
 }
 
+// modelScan is the state of a newest-first walk. A field is "decided" once
+// the newest record that speaks to it was seen: a /model default or
+// /effort auto decides "no override" (empty value), so an older record can
+// no longer fill it in.
+type modelScan struct {
+	got                         ModelSettings
+	modelDecided, effortDecided bool
+	// pendingSet is the display name from a "Set model to" output whose
+	// command record (the one before it) has not been seen yet.
+	pendingSet *string
+}
+
+func (s *modelScan) decideModel(v string) {
+	if !s.modelDecided {
+		s.modelDecided, s.got.Model = true, v
+	}
+}
+
+func (s *modelScan) decideEffort(v string) {
+	if !s.effortDecided {
+		s.effortDecided, s.got.Effort = true, v
+	}
+}
+
+// flushPending applies a confirmed picker choice that had no command
+// record right before it.
+func (s *modelScan) flushPending() {
+	if s.pendingSet != nil {
+		s.decideModel(aliasFromDisplay(*s.pendingSet))
+		s.pendingSet = nil
+	}
+}
+
 // scanModelSettings walks tail's lines newest first. A /model or /effort
 // switch newer than the last reply wins over that reply's value. final is
 // true once a reply was reached, i.e. older lines cannot change the answer.
 func scanModelSettings(tail []byte) (got ModelSettings, final bool) {
+	var s modelScan
 	lines := bytes.Split(tail, []byte{'\n'})
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
@@ -159,18 +199,20 @@ func scanModelSettings(tail []byte) (got ModelSettings, final bool) {
 			if !ValidModelArg(model) {
 				continue
 			}
-			if got.Model == "" {
-				got.Model = model
+			s.flushPending()
+			s.decideModel(model)
+			if ValidEffortArg(rec.Effort) {
+				s.decideEffort(rec.Effort)
+			} else {
+				s.decideEffort("")
 			}
-			if got.Effort == "" && ValidEffortArg(rec.Effort) {
-				got.Effort = rec.Effort
-			}
-			return got, true
+			return s.got, true
 		case "user":
-			applySlashCommand(&got, contentText(rec.Message.Content))
+			s.applyUserRecord(contentBlocks(rec.Message.Content))
 		}
 	}
-	return got, false
+	s.flushPending()
+	return s.got, false
 }
 
 func mayCarryModel(line []byte) bool {
@@ -180,58 +222,100 @@ func mayCarryModel(line []byte) bool {
 		bytes.Contains(line, []byte(`Set model to`))
 }
 
-// applySlashCommand fills the still-empty fields of got from a /model or
-// /effort record. Values that do not validate are ignored.
-func applySlashCommand(got *ModelSettings, text string) {
-	if m := slashCmdRe.FindStringSubmatch(text); m != nil {
-		arg := strings.TrimSpace(m[2])
-		switch m[1] {
-		case "model":
-			if got.Model == "" && arg != "default" && ValidModelArg(arg) {
-				got.Model = arg
-			}
-		case "effort":
-			if got.Effort == "" && ValidEffortArg(arg) {
-				got.Effort = arg
-			}
+// applyUserRecord handles a slash command's records. Only a record whose
+// content starts with the command markup counts as a command (text quoted
+// inside a prompt does not), and a /model command counts only when its
+// output confirms it ("Set model to ...", in the same record or the next):
+// a mistyped or refused model must not become the resume model.
+func (s *modelScan) applyUserRecord(blocks []string) {
+	var setTo *string
+	for _, b := range blocks {
+		if m := setModelRe.FindStringSubmatch(strings.TrimSpace(b)); m != nil {
+			v := m[1] + m[2]
+			setTo = &v
+			break
 		}
-		return
 	}
-	// The /model picker leaves only its output: "Set model to `Fable 5.2`".
-	if m := setModelRe.FindStringSubmatch(text); m != nil && got.Model == "" {
-		fields := strings.Fields(m[1])
-		if len(fields) > 0 {
-			alias := strings.ToLower(fields[0])
-			if alias != "default" && aliasWordRe.MatchString(alias) {
-				got.Model = alias
-			}
+	cmd, arg := "", ""
+	if len(blocks) > 0 {
+		if m := slashCmdRe.FindStringSubmatch(strings.TrimSpace(blocks[0])); m != nil {
+			cmd, arg = m[1], strings.TrimSpace(m[2])
+		}
+	}
+	switch cmd {
+	case "model":
+		if setTo == nil {
+			setTo = s.pendingSet
+		}
+		s.pendingSet = nil
+		if setTo == nil {
+			return // not confirmed
+		}
+		switch {
+		case arg == "":
+			s.decideModel(aliasFromDisplay(*setTo))
+		case strings.EqualFold(arg, "default"):
+			s.decideModel("")
+		case ValidModelArg(arg):
+			s.decideModel(arg)
+		default:
+			s.decideModel(aliasFromDisplay(*setTo))
+		}
+	case "effort":
+		s.flushPending()
+		if ValidEffortArg(arg) {
+			s.decideEffort(arg)
+		} else {
+			s.decideEffort("") // auto, or anything Claude does not take as a level
+		}
+	default:
+		s.flushPending()
+		if setTo != nil {
+			s.pendingSet = setTo
 		}
 	}
 }
 
-// contentText flattens a message content (a string or a list of text
-// blocks) into one string.
-func contentText(raw json.RawMessage) string {
-	if len(raw) == 0 {
+// aliasFromDisplay maps the picker's display name to a --model value:
+// "Fable 5.2" -> "fable", "Opus 5.5 (1M context)" -> "opus[1m]". A default
+// choice, or a name that does not map, gives "" (no override).
+func aliasFromDisplay(display string) string {
+	fields := strings.Fields(display)
+	if len(fields) == 0 {
 		return ""
+	}
+	alias := strings.ToLower(fields[0])
+	if alias == "default" || !aliasWordRe.MatchString(alias) {
+		return ""
+	}
+	if strings.Contains(strings.ToLower(display), "1m context") {
+		alias += "[1m]"
+	}
+	return alias
+}
+
+// contentBlocks returns a message content's text: one block for a string
+// content, one per text block for a list.
+func contentBlocks(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return s
+		return []string{s}
 	}
 	var blocks []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
 	if json.Unmarshal(raw, &blocks) != nil {
-		return ""
+		return nil
 	}
-	var b strings.Builder
+	out := make([]string, 0, len(blocks))
 	for _, bl := range blocks {
 		if bl.Type == "text" {
-			b.WriteString(bl.Text)
-			b.WriteByte('\n')
+			out = append(out, bl.Text)
 		}
 	}
-	return b.String()
+	return out
 }

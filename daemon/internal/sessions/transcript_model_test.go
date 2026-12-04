@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,5 +202,119 @@ func TestValidModelArg(t *testing.T) {
 		if ValidModelArg(bad) {
 			t.Errorf("%q should be invalid", bad)
 		}
+	}
+}
+
+func userBlocks(texts ...string) string {
+	parts := make([]string, len(texts))
+	for i, s := range texts {
+		parts[i] = `{"type":"text","text":` + jsonString(s) + `}`
+	}
+	return `{"type":"user","message":{"role":"user","content":[` + strings.Join(parts, ",") + `]}}`
+}
+
+const (
+	modelCmdFabel = "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>fabel</command-args>"
+	modelCmdOpus  = "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>"
+)
+
+func scanOne(t *testing.T, lines ...string) ModelSettings {
+	t.Helper()
+	dir, cwd := t.TempDir(), "/work/proj"
+	writeModelTranscript(t, dir, cwd, lines...)
+	got, _ := LastModelSettings(dir, cwd, modelTestSID)
+	return got
+}
+
+// M2: a /model whose output does not confirm it (a typo, a refusal) is
+// not trusted; the last reply's model stands.
+func TestLastModelSettings_UnconfirmedModelCommandIgnored(t *testing.T) {
+	got := scanOne(t, assistantLine("claude-fable-5-2", "high"), userText(modelCmdFabel))
+	if got.Model != "claude-fable-5-2" {
+		t.Fatalf("no output: model = %q", got.Model)
+	}
+	got = scanOne(t, assistantLine("claude-fable-5-2", "high"), userText(modelCmdFabel),
+		userText("<local-command-stdout>Model 'fabel' not found</local-command-stdout>"))
+	if got.Model != "claude-fable-5-2" {
+		t.Fatalf("refused: model = %q", got.Model)
+	}
+}
+
+func TestLastModelSettings_CommandAndOutputInOneRecord(t *testing.T) {
+	got := scanOne(t, assistantLine("claude-fable-5-2", "high"),
+		userBlocks(modelCmdOpus, "<local-command-stdout>Set model to `Opus 5.5` and saved as your default for new sessions</local-command-stdout>", "next question"))
+	if got.Model != "opus" || got.Effort != "high" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+// M1: choosing the default after the last reply decides "no override", so
+// an older reply's model cannot come back.
+func TestLastModelSettings_ModelDefaultDecidesNoOverride(t *testing.T) {
+	got := scanOne(t, assistantLine("claude-fable-5-2", "high"),
+		userText("<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>default</command-args>"),
+		userText("<local-command-stdout>Set model to Default (Opus 5.5)</local-command-stdout>"))
+	if got.Model != "" || got.Effort != "high" {
+		t.Fatalf("got %+v, want no model and the reply's effort", got)
+	}
+	got = scanOne(t, assistantLine("claude-fable-5-2", "high"),
+		userText("<local-command-stdout>Set model to `Default (recommended)`</local-command-stdout>"))
+	if got.Model != "" {
+		t.Fatalf("picker default: model = %q", got.Model)
+	}
+}
+
+func TestLastModelSettings_EffortAutoDecidesNoOverride(t *testing.T) {
+	for _, arg := range []string{"auto", "turbo"} {
+		got := scanOne(t, assistantLine("claude-fable-5-2", "xhigh"),
+			userText("<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>"+arg+"</command-args>"))
+		if got.Effort != "" || got.Model != "claude-fable-5-2" {
+			t.Fatalf("/effort %s: got %+v", arg, got)
+		}
+	}
+}
+
+// L2: the picker's 1M variant is kept.
+func TestLastModelSettings_PickerKeeps1MVariant(t *testing.T) {
+	got := scanOne(t, assistantLine("claude-opus-5-5", "medium"),
+		userText("<local-command-stdout>Set model to `Opus 5.5 (1M context)` and saved as your default for new sessions</local-command-stdout>"))
+	if got.Model != "opus[1m]" {
+		t.Fatalf("model = %q, want opus[1m]", got.Model)
+	}
+}
+
+// L3: command markup quoted inside a prompt is not a command.
+func TestLastModelSettings_IgnoresCommandTextInsidePrompt(t *testing.T) {
+	got := scanOne(t, assistantLine("claude-fable-5-2", "high"),
+		userText("why does this happen? "+modelCmdOpus+"\n<local-command-stdout>Set model to `Opus 5.5`</local-command-stdout>"))
+	if got.Model != "claude-fable-5-2" {
+		t.Fatalf("model = %q", got.Model)
+	}
+}
+
+// L4: the lookup stays inside the project's own transcript folders.
+func TestLastModelSettings_IgnoresOtherProjects(t *testing.T) {
+	dir := t.TempDir()
+	writeModelTranscript(t, dir, "/elsewhere/other", assistantLine("claude-fable-5-2", "high"))
+	if got, ok := LastModelSettings(dir, "/work/proj", modelTestSID); ok {
+		t.Fatalf("got %+v from another project's folder", got)
+	}
+}
+
+// A launch record written before pinned_flags existed still reads.
+func TestLaunchSpec_LegacyJSONWithoutPins(t *testing.T) {
+	var e Entry
+	if err := json.Unmarshal([]byte(`{"kind":"claude","session_id":"x","launch":{"extra_args":["--model","opus"]}}`), &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Launch == nil || len(e.Launch.PinnedFlags) != 0 || strings.Join(e.Launch.ExtraArgs, " ") != "--model opus" {
+		t.Fatalf("launch = %+v", e.Launch)
+	}
+	b, err := json.Marshal(e.Launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "pinned_flags") {
+		t.Fatalf("empty pins must be omitted: %s", b)
 	}
 }
