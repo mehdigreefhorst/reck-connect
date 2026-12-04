@@ -22,6 +22,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/dictation"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/httpx"
@@ -97,7 +98,9 @@ type Server struct {
 	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
 	Orchestrator *orchestrator.Controller
 	// Inbox is the inbox store behind POST /inbox/{name}. Nil: 503.
-	Inbox     *inbox.Store
+	Inbox *inbox.Store
+	// InboxHub hands inbox notices to the Reck channel in each chat.
+	InboxHub  *delivery.Hub
 	WS        *ws.Handler
 	StartedAt time.Time
 	Version   string
@@ -219,6 +222,8 @@ func (s *Server) Router() *chi.Mux {
 	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
 	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
+	r.Post("/panes/{pane_id}/inbox/wait", s.handleInboxWait)
+	r.Post("/panes/{pane_id}/inbox/read", s.handleInboxRead)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the
 	// bearer token), so it is exempted from bearer auth in authMiddleware.
@@ -381,7 +386,7 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 		// gone. Local processes that didn't inherit the per-pane
 		// secret now hit a 401 from the handler, which is the F4
 		// invariant.
-		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) {
+		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) || (r.Method == nethttp.MethodPost && isInboxChannelPath(r.URL.Path)) {
 			next.ServeHTTP(w, r)
 			return
 		}

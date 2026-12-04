@@ -1049,3 +1049,37 @@ type InboxPostResponse struct {
 	ID        string `json:"id"` // "inb-17"
 	Duplicate bool   `json:"duplicate,omitempty"`
 }
+
+// InboxNotice is one notice for a chat's Reck channel: the text Claude
+// reads and the fields shown as attributes of its <channel> tag.
+type InboxNotice struct {
+	Content string            `json:"content"`
+	Meta    map[string]string `json:"meta,omitempty"`
+}
+
+// InboxWaitResponse answers POST /panes/{id}/inbox/wait: the notices for
+// the pane's chat, empty when none came within the poll.
+type InboxWaitResponse struct {
+	Notices []InboxNotice `json:"notices"`
+}
+
+// InboxMessage is one inbox message as a chat reads it.
+type InboxMessage struct {
+	ID         string `json:"id"`
+	Inbox      string `json:"inbox"` // a name, "direct" or "report"
+	From       string `json:"from"`
+	Title      string `json:"title"`
+	Body       string `json:"body,omitempty"`
+	URL        string `json:"url,omitempty"`
+	SenderChat string `json:"sender_chat,omitempty"`
+	Status     string `json:"status,omitempty"`
+	At         string `json:"at"` // RFC3339
+}
+
+// InboxReadResponse answers POST /panes/{id}/inbox/read: the chat's unread
+// messages, oldest first, now marked read, and what the chat may do with
+// them ("ask" or "act").
+type InboxReadResponse struct {
+	Messages   []InboxMessage `json:"messages"`
+	Permission string         `json:"permission"`
+}

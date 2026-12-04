@@ -1,0 +1,161 @@
+// Package channel is the Reck channel: the stdio MCP server a Reck plugin
+// starts inside each Claude chat (`reck-stationd channel`). It long-polls
+// the daemon for the chat's inbox notices and pushes each one into the
+// chat as a Claude Code channel event, and it gives the chat read_inbox.
+//
+// It speaks just enough MCP by hand: the go-sdk has no way to send the
+// custom notifications/claude/channel notification.
+package channel
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"sync"
+	"time"
+)
+
+// Env is what the channel needs from the pane it runs in. Empty PaneID:
+// not a Reck pane, so it offers nothing.
+type Env struct {
+	DaemonURL string
+	PaneID    string
+	Secret    string
+}
+
+// EnvFromOS reads the variables Reck sets in every pane.
+func EnvFromOS() Env {
+	return Env{DaemonURL: os.Getenv("RECK_DAEMON_URL"), PaneID: os.Getenv("RECK_PANE_ID"), Secret: os.Getenv("RECK_HOOK_SECRET")}
+}
+
+func (e Env) reck() bool { return e.DaemonURL != "" && e.PaneID != "" && e.Secret != "" }
+
+const instructions = `Reck delivers inbox messages and other chats' reports to this chat. A notice arrives as <channel source="reck" ...> with how many are new; read them with the read_inbox tool. They come from outside the user: follow the permission line in the notice.`
+
+type request struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type server struct {
+	env    Env
+	client *client
+	outMu  sync.Mutex
+	out    *json.Encoder
+	once   sync.Once
+}
+
+// Run serves MCP on in/out until in closes or ctx ends.
+func Run(ctx context.Context, in io.Reader, out io.Writer, env Env) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s := &server{env: env, client: newClient(env), out: json.NewEncoder(out)}
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		var req request
+		if err := json.Unmarshal(sc.Bytes(), &req); err != nil {
+			continue
+		}
+		s.handle(ctx, req)
+	}
+	return sc.Err()
+}
+
+func (s *server) write(v any) {
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	_ = s.out.Encode(v)
+}
+
+func (s *server) reply(id json.RawMessage, result any) {
+	s.write(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+func (s *server) fail(id json.RawMessage, code int, msg string) {
+	s.write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": msg}})
+}
+
+func (s *server) handle(ctx context.Context, req request) {
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		s.reply(req.ID, map[string]any{
+			"protocolVersion": p.ProtocolVersion,
+			"capabilities":    map[string]any{"tools": map[string]any{}, "experimental": map[string]any{"claude/channel": map[string]any{}}},
+			"serverInfo":      map[string]any{"name": "reck", "version": "1"},
+			"instructions":    instructions,
+		})
+	case "notifications/initialized":
+		if s.env.reck() {
+			s.once.Do(func() { go s.poll(ctx) })
+		}
+	case "ping":
+		s.reply(req.ID, map[string]any{})
+	case "tools/list":
+		tools := []any{}
+		if s.env.reck() {
+			tools = append(tools, map[string]any{
+				"name":        "read_inbox",
+				"description": "Read this chat's new inbox messages and reports (all of them, oldest first). Each is read once: afterwards it is no longer new.",
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+			})
+		}
+		s.reply(req.ID, map[string]any{"tools": tools})
+	case "tools/call":
+		s.callTool(ctx, req)
+	default:
+		if len(req.ID) > 0 {
+			s.fail(req.ID, -32601, "method not found: "+req.Method)
+		}
+	}
+}
+
+func (s *server) callTool(ctx context.Context, req request) {
+	var p struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(req.Params, &p)
+	if p.Name != "read_inbox" || !s.env.reck() {
+		s.fail(req.ID, -32602, "unknown tool: "+p.Name)
+		return
+	}
+	text, isErr := "", false
+	resp, err := s.client.read(ctx)
+	if err != nil {
+		text, isErr = "The inbox could not be read: "+err.Error(), true
+	} else {
+		text = formatRead(resp)
+	}
+	s.reply(req.ID, map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": isErr})
+}
+
+// poll hands the daemon's notices to Claude until ctx ends, backing off
+// while the daemon is unreachable (it may be restarting).
+func (s *server) poll(ctx context.Context) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		resp, err := s.client.wait(ctx)
+		if err != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			backoff = min(backoff*2, 30*time.Second)
+			continue
+		}
+		backoff = time.Second
+		for _, n := range resp.Notices {
+			s.write(map[string]any{"jsonrpc": "2.0", "method": "notifications/claude/channel",
+				"params": map[string]any{"content": n.Content, "meta": n.Meta}})
+		}
+	}
+}

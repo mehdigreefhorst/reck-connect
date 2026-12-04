@@ -69,6 +69,15 @@ type state struct {
 	Inboxes     map[string]*Inbox     `json:"inboxes"`
 	Senders     []Sender              `json:"senders"`
 	Permissions map[string]Permission `json:"permissions"`
+	// Read is each chat's read position per inbox: the number of the
+	// newest message it has read there.
+	Read map[string]map[string]int `json:"read,omitempty"`
+	// ReadSince: read positions are kept. A store from before that has
+	// them all set to its last message once, so nobody gets the history.
+	ReadSince bool `json:"read_since,omitempty"`
+	// Formerly lists the ids a chat had before (/clear, /resume), so its
+	// personal messages to an old id still reach it.
+	Formerly map[string][]string `json:"formerly,omitempty"`
 }
 
 // Store is the daemon's inbox store. Safe for concurrent use.
@@ -81,6 +90,8 @@ type Store struct {
 	log  *os.File
 	msgs []Message // the whole log, oldest first
 	next int
+
+	onPosted func(chatIDs []string)
 }
 
 // Open loads (or creates) the store in dir.
@@ -108,8 +119,20 @@ func Open(dir string, now func() time.Time) (*Store, error) {
 			s.st.Permissions = map[string]Permission{}
 		}
 	}
+	if s.st.Read == nil {
+		s.st.Read = map[string]map[string]int{}
+	}
+	if s.st.Formerly == nil {
+		s.st.Formerly = map[string][]string{}
+	}
 	if err := s.openLog(); err != nil {
 		return nil, err
+	}
+	if !s.st.ReadSince {
+		s.startReadAtTheEnd()
+		if err := s.saveLocked(); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -226,6 +249,8 @@ func (s *Store) Subscribe(name, chatID string) error {
 	return s.editInbox(name, func(in *Inbox) {
 		if !slices.Contains(in.Subscribers, chatID) {
 			in.Subscribers = append(in.Subscribers, chatID)
+			// Only what is posted from now on is for it.
+			s.readLocked(chatID)[name] = s.next
 		}
 	})
 }
@@ -350,6 +375,17 @@ func (s *Store) MoveChat(oldID, newID string) error {
 			changed = true
 		}
 	}
+	if r, ok := s.st.Read[oldID]; ok {
+		delete(s.st.Read, oldID)
+		into := s.readLocked(newID)
+		for k, v := range r {
+			into[k] = max(into[k], v)
+		}
+		changed = true
+	}
+	s.st.Formerly[newID] = append(append(s.st.Formerly[newID], s.st.Formerly[oldID]...), oldID)
+	delete(s.st.Formerly, oldID)
+	changed = true
 	if p, ok := s.st.Permissions[oldID]; ok {
 		delete(s.st.Permissions, oldID)
 		s.st.Permissions[newID] = p

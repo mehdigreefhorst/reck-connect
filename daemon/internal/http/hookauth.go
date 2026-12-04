@@ -28,7 +28,6 @@
 //     rejected regardless of timestamp. The ±60s window is a coarse
 //     sanity check (NTP step tolerance + room for hook latency) so
 //     the store doesn't have to remember every nonce ever seen.
-//
 package http
 
 import (
@@ -37,6 +36,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 )
@@ -307,23 +307,21 @@ func VerifyHookSignature(
 	return store.CheckAndStore(paneID(path), nonce)
 }
 
-// paneID extracts the pane id from "/panes/<id>/agent-event". Returns
-// the full path on a non-matching shape so the nonce store still keys
-// on something deterministic — the HMAC check would have already failed
-// upstream of any code that would store under an unexpected key.
+// paneID extracts the pane id from "/panes/<id>/<route>" (agent-event,
+// usage-sample, inbox/wait, inbox/read). Returns the full path on a
+// non-matching shape so the nonce store still keys on something
+// deterministic — the HMAC check would have already failed upstream of
+// any code that would store under an unexpected key.
 func paneID(path string) string {
-	const prefix = "/panes/"
-	const suffix = "/agent-event"
-	if len(path) < len(prefix)+len(suffix) {
+	rest, ok := strings.CutPrefix(path, "/panes/")
+	if !ok {
 		return path
 	}
-	if path[:len(prefix)] != prefix {
+	id, _, ok := strings.Cut(rest, "/")
+	if !ok || id == "" {
 		return path
 	}
-	if path[len(path)-len(suffix):] != suffix {
-		return path
-	}
-	return path[len(prefix) : len(path)-len(suffix)]
+	return id
 }
 
 // parseUnixSeconds is a strict integer parser. We don't use strconv

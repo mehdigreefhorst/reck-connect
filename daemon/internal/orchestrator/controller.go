@@ -42,6 +42,10 @@ type Config struct {
 	Machine string
 	// Summaries, when set, gives the tools each chat's stored summaries.
 	Summaries chats.SummarySource
+	// ReportInbox, when set, takes each report for an orchestrator, by
+	// that orchestrator's chat id: the inbox delivers it. Nil, or an
+	// error, falls back to typing it in with the Reporter.
+	ReportInbox func(orchestratorChatID string, rep proto.ChatReport) error
 }
 
 // Controller starts, finds and resets the orchestrator panes and keeps
@@ -178,6 +182,22 @@ func (c *Controller) Report(rep proto.ChatReport) {
 	if !c.keepReport(id, rep) {
 		slog.Debug("orchestrator: report not allowed for this orchestrator, dropped", "orchestrator", id)
 		return
+	}
+	if c.cfg.ReportInbox != nil {
+		sid := c.lastSessionFor(id)
+		if p, ok := c.PaneFor(id); ok {
+			if cur, _ := p.CurrentSession(); cur != "" {
+				sid = cur
+			}
+		}
+		if sid == "" {
+			return // it never ran: nobody is there to read it
+		}
+		err := c.cfg.ReportInbox(chats.MakeID(c.cfg.Machine, ProjectID, "", sid), rep)
+		if err == nil {
+			return
+		}
+		slog.Warn("orchestrator: report into the inbox failed; typing it in", "err", err, "orchestrator", id)
 	}
 	inst.reporter.Add(rep)
 }

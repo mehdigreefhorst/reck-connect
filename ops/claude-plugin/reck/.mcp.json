@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "reck": {
+      "command": "${HOME}/.local/bin/reck-stationd",
+      "args": ["channel"]
+    }
+  }
+}

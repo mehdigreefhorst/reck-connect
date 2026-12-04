@@ -54,15 +54,19 @@ func (e *RateLimitError) Error() string {
 
 // Message is one accepted message, as kept in the log.
 type Message struct {
-	ID     string    `json:"id"`
-	Inbox  string    `json:"inbox"`  // a name, or Personal(chatID)
-	Sender string    `json:"sender"` // the sender id whose key posted it
-	From   string    `json:"from"`
-	Title  string    `json:"title"`
-	Body   string    `json:"body,omitempty"`
-	URL    string    `json:"url,omitempty"`
-	Ref    string    `json:"ref,omitempty"`
-	At     time.Time `json:"at"`
+	ID     string `json:"id"`
+	Inbox  string `json:"inbox"`  // a name, or Personal(chatID)
+	Sender string `json:"sender"` // the sender id whose key posted it, or SenderReck
+	// SenderChat and Status: for a report, the chat it is about and how
+	// its turn ended.
+	SenderChat string    `json:"sender_chat,omitempty"`
+	Status     string    `json:"status,omitempty"`
+	From       string    `json:"from"`
+	Title      string    `json:"title"`
+	Body       string    `json:"body,omitempty"`
+	URL        string    `json:"url,omitempty"`
+	Ref        string    `json:"ref,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 // PostResult is a post's outcome.
@@ -78,7 +82,20 @@ type PostResult struct {
 // against the rate limit.
 func (s *Store) Post(inbox, key string, req proto.InboxPostRequest) (PostResult, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	res, err := s.postLocked(inbox, key, req)
+	var tell []string
+	if err == nil && !res.Duplicate {
+		tell = s.recipientsLocked(inbox)
+	}
+	cb := s.onPosted
+	s.mu.Unlock()
+	if cb != nil && len(tell) > 0 {
+		cb(tell)
+	}
+	return res, err
+}
+
+func (s *Store) postLocked(inbox, key string, req proto.InboxPostRequest) (PostResult, error) {
 	sender, ok := s.senderForLocked(inbox, key)
 	if !ok {
 		return PostResult{}, ErrUnauthorized
