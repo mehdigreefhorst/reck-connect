@@ -93,25 +93,44 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     status.textContent = state.status;
   }
 
+  // Each refresh has a number; a slower, older one that finishes after a
+  // newer one is dropped, so a late poll cannot show another inbox's
+  // messages under the one selected.
+  let latest = 0;
+  let shown = "";
   async function refresh(): Promise<void> {
+    const mine = ++latest;
+    const selected = state.selected;
+    let next: Pick<State, "inboxes" | "chats" | "entries" | "selected" | "status">;
     try {
       const [{ inboxes }, { chats }] = await Promise.all([api.listInboxes(), api.listChats()]);
-      state.inboxes = inboxes;
-      state.chats = chats;
-      if (!inboxes.some((i) => i.name === state.selected)) state.selected = inboxes[0]?.name ?? "";
-      state.entries = state.selected ? (await api.inboxMessages(state.selected)).entries : [];
-      state.status = "";
+      const pick = inboxes.some((i) => i.name === selected) ? selected : (inboxes[0]?.name ?? "");
+      const entries = pick ? (await api.inboxMessages(pick)).entries : [];
+      next = { inboxes, chats, entries, selected: pick, status: "" };
     } catch (err) {
-      state.status = `Could not load the inboxes: ${errorText(err)}`;
+      next = { ...state, status: `Could not load the inboxes: ${errorText(err)}` };
     }
-    if (openOverlay) render();
+    if (mine !== latest || overlay !== openOverlay) return;
+    Object.assign(state, next);
+    // Re-render only on a change, so a poll does not reset scrolling.
+    const snapshot = JSON.stringify(next);
+    if (snapshot === shown) return;
+    shown = snapshot;
+    render();
   }
+
+  // A poll waits while a dropdown has focus: re-rendering would close it.
+  const poll = () => {
+    if (document.activeElement instanceof HTMLSelectElement && card.contains(document.activeElement)) return;
+    void refresh();
+  };
 
   async function act(what: Promise<void>, failure: string): Promise<void> {
     try {
       await what;
     } catch (err) {
       state.status = `${failure}: ${errorText(err)}`;
+      shown = ""; // the next refresh clears the message
       render();
       return;
     }
@@ -126,7 +145,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     void act(api.setInboxPermission(chatId, mode), "Could not change that setting");
 
   const prevFocus = document.activeElement as HTMLElement | null;
-  const timer = window.setInterval(() => void refresh(), REFRESH_MS);
+  const timer = window.setInterval(poll, REFRESH_MS);
   const shut = () => {
     window.clearInterval(timer);
     window.removeEventListener("keydown", onKey, true);

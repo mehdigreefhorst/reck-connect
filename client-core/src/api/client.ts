@@ -1086,8 +1086,7 @@ export class ApiClient {
     return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/reopen`, { method: "POST" });
   }
 
-  /** What one orchestrator may do with the Reck tools. */
-  // --- Inboxes: the Inbox view (docs/reference/inbox.md). ---
+  // --- Inboxes: the Inbox view (docs/concepts/inbox.md). ---
 
   listInboxes() {
     return this.fetch<InboxesResponse>("/inboxes");
@@ -1117,6 +1116,7 @@ export class ApiClient {
     });
   }
 
+  /** What one orchestrator may do with the Reck tools. */
   getOrchestratorPermissions(id: string) {
     return this.fetch<OrchestratorPermissions>(`/orchestrator/${encodeURIComponent(id)}/permissions`);
   }
