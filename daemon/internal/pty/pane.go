@@ -16,8 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/creack/pty"
-
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/launcher"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/macclipboard"
@@ -177,6 +175,11 @@ type Pane struct {
 	// can coordinate with the helper. Nil for direct-spawn panes (tests
 	// and the legacy path).
 	launcherHandle *launcher.PaneHandle
+
+	// backend is the running child's process and terminal (backend.go):
+	// the daemon-held pty (direct or launcher) or a pane holder. Set by
+	// Start, cleared on hibernation; nil before the first Start.
+	backend paneBackend
 
 	// Hibernation (see hibernate.go). hibernating is set by Hibernate
 	// while the child is being stopped, so finalizeExit parks the pane
@@ -408,6 +411,10 @@ func New(projectID string, kind proto.PaneKind) *Pane {
 //     pty.StartWithSize from inside the daemon process. Identical
 //     behaviour to pre-launcher daemons. waitLoop reaps via
 //     cmd.Wait. Used whenever SetPaneLauncher hasn't been called.
+//
+// Both are directBackend (backend.go). With --pane-holder=on (Linux only,
+// off by default) the child runs under a reck-pane-holder instead
+// (holderBackend); the daemon is then the holder's attached client.
 func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []string) error {
 	p.mu.Lock()
 	alreadyStarted := p.Cmd != nil
@@ -442,47 +449,22 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 		cmd            *exec.Cmd
 		ttyF           *os.File
 		launcherHandle *launcher.PaneHandle
+		backend        paneBackend
 	)
-	if paneLauncher != nil {
-		h, err := paneLauncher.SpawnPane(launcher.SpawnRequest{
-			Argv: spawnCmd,
-			Env:  env,
-			Dir:  cwd,
-			Cols: cols,
-			Rows: rows,
-		})
+	if host := currentHolderHost(); host != nil {
+		c, hb, err := p.startHolder(host, spawnCmd, env, cwd, cols, rows, extraEnv)
 		if err != nil {
 			p.uploadsCancel()
 			return err
 		}
-		// Stub Cmd so existing readers (Pane.Info Pid, manager_test
-		// asserting Cmd.Dir on restore) keep working unchanged. The
-		// stub is never .Start'd or .Wait'd — those go through the
-		// helper. Process is constructed via os.FindProcess so
-		// .Process.Pid and best-effort .Process.Signal calls still
-		// resolve the real child pid the helper handed us back.
-		proc, _ := os.FindProcess(h.Pid)
-		launcherHandle = h
-		ttyF = h.Tty
-		cmd = &exec.Cmd{
-			Path:    spawnCmd[0],
-			Args:    append([]string(nil), spawnCmd...),
-			Dir:     cwd,
-			Env:     env,
-			Process: proc,
-		}
+		cmd, backend = c, hb
 	} else {
-		c := exec.Command(spawnCmd[0], spawnCmd[1:]...)
-		c.Dir = cwd
-		c.Env = env
-		winsize := &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}
-		f, err := pty.StartWithSize(c, winsize)
+		c, db, err := startDirect(p.ID, spawnCmd, env, cwd, cols, rows)
 		if err != nil {
 			p.uploadsCancel()
 			return err
 		}
-		cmd = c
-		ttyF = f
+		cmd, ttyF, launcherHandle, backend = c, db.tty, db.handle, db
 	}
 
 	p.mu.Lock()
@@ -492,14 +474,15 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 	p.Cmd = cmd
 	p.Tty = ttyF
 	p.launcherHandle = launcherHandle
+	p.backend = backend
 	p.startedAt = time.Now()
 	p.launchEnv = append([]string(nil), extraEnv...)
 	readDone := make(chan struct{})
 	p.readDone = readDone
 	p.mu.Unlock()
 
-	go p.readLoop(ttyF, readDone)
-	go p.waitLoop()
+	go p.readLoop(backend, readDone)
+	go p.waitLoop(backend)
 	return nil
 }
 
@@ -525,7 +508,7 @@ func (p *Pane) IsStarted() bool {
 	return p.Cmd != nil
 }
 
-func (p *Pane) readLoop(tty *os.File, done chan struct{}) {
+func (p *Pane) readLoop(tty io.Reader, done chan struct{}) {
 	defer close(done)
 	buf := make([]byte, 4096)
 	for {
@@ -560,7 +543,7 @@ func (p *Pane) readLoop(tty *os.File, done chan struct{}) {
 			p.mu.Lock()
 			// A tty the pane no longer owns was closed on purpose (a
 			// fallback retry let go of it): not an error either.
-			stopping := p.hibernating || p.retrying || p.Tty != tty
+			stopping := p.hibernating || p.retrying || p.backend != tty
 			p.mu.Unlock()
 			if err != io.EOF && !stopping {
 				p.notifyErr(err.Error())
@@ -570,30 +553,8 @@ func (p *Pane) readLoop(tty *os.File, done chan struct{}) {
 	}
 }
 
-func (p *Pane) waitLoop() {
-	var code int
-	if p.launcherHandle != nil {
-		// Helper owns cmd.Wait; we receive the exit code over the
-		// per-pane control conn. The helper sends -1 on conn EOF if
-		// the child died without it observing a normal exit, so a
-		// closed channel without a sent value (zero) means "clean
-		// exit code 0" rather than "lost track of child".
-		c, ok := <-p.launcherHandle.ExitCh
-		if !ok {
-			code = -1
-		} else {
-			code = c
-		}
-	} else {
-		err := p.Cmd.Wait()
-		code = 0
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
-		} else if err != nil {
-			code = -1
-		}
-	}
-	p.finalizeExit(code)
+func (p *Pane) waitLoop(b paneBackend) {
+	p.finalizeExit(b.Wait())
 }
 
 // finalizeExit applies the exit-state update + subscriber/onExit
@@ -605,8 +566,10 @@ func (p *Pane) finalizeExit(code int) {
 		// Let go of the dead child under the same lock, so a Kill or a
 		// sleep arriving now sees no process to stop (and the retry
 		// sees the Kill) instead of acting on a reaped pid.
+		// (A holder-backed child has no Tty: its Wait returned after the
+		// holder went away and the read loop's pipe closed.)
 		old := retiredChild{tty: p.Tty, readDone: p.readDone}
-		p.Cmd, p.Tty, p.launcherHandle = nil, nil, nil
+		p.Cmd, p.Tty, p.launcherHandle, p.backend = nil, nil, nil, nil
 		p.retrying, p.retryCancelled = true, false
 		p.mu.Unlock()
 		if p.retryAfterEarlyExit(r, code, old) {
@@ -841,7 +804,7 @@ func (p *Pane) UploadsCtx() context.Context {
 // publishes it there.
 func (p *Pane) Write(data []byte) error {
 	p.mu.Lock()
-	tty := p.Tty
+	tty := p.backend
 	hibernated := p.state == proto.PaneStateHibernated
 	if !hibernated && tty != nil {
 		p.lastInputAt = time.Now()
@@ -876,7 +839,7 @@ func (p *Pane) Resize(cols, rows int) error {
 		p.rows = rows
 		return nil
 	}
-	if p.Tty == nil {
+	if p.backend == nil {
 		// Registered but not started yet. As with Write, the satellite
 		// has no pane ID to resize until CreatePane returns, so this
 		// should be unreachable; an explicit error makes it loud if a
@@ -886,7 +849,7 @@ func (p *Pane) Resize(cols, rows int) error {
 	if cols == p.cols && rows == p.rows {
 		return nil
 	}
-	if err := pty.Setsize(p.Tty, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}); err != nil {
+	if err := p.backend.Resize(cols, rows); err != nil {
 		return err
 	}
 	p.cols = cols
@@ -913,9 +876,9 @@ func (p *Pane) Resize(cols, rows int) error {
 // to init which reaps them. The daemon doesn't try to wait on
 // grandchildren — that's by design and not a leak.
 //
-// phase 2: the sidecar branch  has been retired.
-// All panes are now direct-spawn so this only handles the process-group
-// kill path. If a future spawn variant lands, gate it explicitly.
+// The stop itself belongs to the pane's backend (backend.go): the
+// process-group kill above for a daemon-held pty, the holder's stop frame
+// for a holder-backed pane.
 func (p *Pane) Kill() {
 	p.mu.Lock()
 	// A kill always wins over a hibernation in flight: the pane must end
@@ -931,55 +894,18 @@ func (p *Pane) Kill() {
 		p.finishDormant(0, "")
 		return
 	}
-	if p.Cmd != nil && p.Cmd.Process != nil {
-		pid := p.Cmd.Process.Pid
-		// Resolve pgid SYNCHRONOUSLY here, before launching killGroupAsync
-		// AND before p.Tty.Close() below. Two reasons (codex review of
-		// #243):
-		//   - Closing the daemon-side master fd tears down the
-		//     controlling-terminal session; the kernel signals the
-		//     session leader with SIGHUP. Default SIGHUP action is
-		//     exit, so the leader can be reaped by waitLoop (direct
-		//     mode) or the helper's cmd.Wait (launcher mode) before
-		//     the goroutine ever runs.
-		//   - In launcher mode the helper owns Cmd.Wait independently
-		//     of the daemon — the leader can be reaped at any time,
-		//     racing a lazily-resolved Getpgid.
-		// If Getpgid races a reap and ESRCHs we lose the pgid; we'd
-		// fall back to single-pid SIGKILL on a possibly-recycled pid,
-		// and any descendants in the original pgroup (the orphan-leak
-		// this fix is for) survive untouched. Resolving here closes
-		// that window.
-		//
-		// If the leader is already reaped at the moment Kill is called,
-		// skip — there's no group address to use, and descendants are
-		// either reapOrphanIfAlive's job (launcher mode, already
-		// covered by the launcher-EOF path) or already gone with the
-		// leader (direct-spawn — no orphan-handler path).
-		if pgid, err := syscall.Getpgid(pid); err == nil {
-			// Process-group kill so all of claude's children (sub-shells,
-			// greps, etc.) die together. In launcher mode the daemon is
-			// not the child's parent, but kill(2) only requires same-uid
-			// permission — and reck-stationd + reck-pane-launcher both
-			// run as the user, so the syscall succeeds. The helper's
-			// cmd.Wait reaps the leader either way and posts ExitNotice.
-			go p.killGroupAsync(pid, pgid)
+	// The backend decides how: the daemon-held pty resolves the process
+	// group synchronously, SIGTERMs it (SIGKILL after 2s) and closes the
+	// master (directBackend.prepareStop); a holder is sent its stop frame.
+	// Safe on partially-constructed panes: no backend, nothing to stop.
+	p.mu.Lock()
+	b := p.backend
+	p.mu.Unlock()
+	if b != nil {
+		if stop, err := b.prepareStop(false); err == nil {
+			stop()
 		}
 	}
-	if p.Tty != nil {
-		p.Tty.Close()
-	}
-	// Deliberately do NOT close p.launcherHandle here. Closing the
-	// per-pane control conn would make the daemon-side exit-reader
-	// goroutine see EOF and fire a synthetic -1 onto ExitCh, which
-	// closes p.exited inside finalizeExit — and killGroupAsync's
-	// 2s SIGTERM grace selects on p.exited. A SIGTERM-trapping child
-	// would then be reported as exited milliseconds after Kill returns,
-	// and the SIGKILL escalation never runs (codex review v3 of
-	// issue #242). The helper closes its own end after cmd.Wait
-	// reaps the leader, so the conn is released on actual exit; the
-	// exit-reader goroutine defers uc.Close() to release the fd
-	// when it's done reading.
 	// Cleanup also runs from waitLoop once the child reaps, but
 	// DeletePane / RemoveProject call Kill synchronously and don't
 	// wait — firing here keeps cleanup timely and is idempotent via
@@ -1023,19 +949,19 @@ func (p *Pane) Kill() {
 //     between Spawn and Kill (the snapshot
 //     window is tiny but non-zero). Skip
 //     rather than nuke a stranger's pgroup.
-func (p *Pane) killGroupAsync(pid, pgid int) {
+func killGroupAsync(paneID string, pid, pgid int) {
 	if pid <= 0 || pgid <= 0 {
 		return
 	}
 	daemonPgrp := syscall.Getpgrp()
 	if pgid == 1 || pgid == daemonPgrp {
 		slog.Warn("kill-group: refusing — unsafe pgid target",
-			"pane_id", p.ID, "pid", pid, "pgid", pgid, "daemon_pgrp", daemonPgrp)
+			"pane_id", paneID, "pid", pid, "pgid", pgid, "daemon_pgrp", daemonPgrp)
 		return
 	}
 	if pgid != pid {
 		slog.Warn("kill-group: pgid does not match leader pid — Setsid invariant violated, skipping kill",
-			"pane_id", p.ID, "pid", pid, "pgid", pgid)
+			"pane_id", paneID, "pid", pid, "pgid", pgid)
 		return
 	}
 	_ = syscall.Kill(-pgid, syscall.SIGTERM)

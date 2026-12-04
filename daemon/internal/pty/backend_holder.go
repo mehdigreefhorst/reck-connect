@@ -1,0 +1,609 @@
+package pty
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/proto"
+)
+
+// holderInputChunk bounds one input frame. The holder queues up to 1 MiB of
+// input; a paste larger than one chunk goes out as several frames.
+const holderInputChunk = 64 << 10
+
+var (
+	// holderStartTimeout bounds the wait for a new holder's socket.
+	holderStartTimeout = 5 * time.Second
+	// holderReattachTimeout bounds the retries after a dropped connection
+	// when the holder may still be there.
+	holderReattachTimeout = 3 * time.Second
+	// holderConnWait is how long input waits for a reattach in progress.
+	holderConnWait = 2 * time.Second
+	// holderStopSafety is how long a stopped holder may take to go away
+	// before the backend kills it and reports the child lost.
+	holderStopSafety = 10 * time.Second
+	// A connection that ends without delivering new output and within
+	// holderStableConn of its attach was fruitless. Fruitless connections
+	// in a row are reattached after an exponential backoff
+	// (holderReattachBackoffMin doubling up to holderReattachBackoffMax),
+	// and after holderReattachLimit of them the pane is given up: a holder
+	// that fails every attach (undecodable frames, closing at once, slow
+	// every time) must not drive a tight dial/attach/replay loop.
+	holderStableConn         = 2 * time.Second
+	holderReattachBackoffMin = 50 * time.Millisecond
+	holderReattachBackoffMax = time.Second
+	holderReattachLimit      = 8
+	// killHolderProc ends a holder process the backend cannot drive;
+	// replaceable in tests.
+	killHolderProc = killHolderProcess
+)
+
+var errHolderDetached = errors.New("pane holder not attached")
+
+// holderBackend runs a pane's child under a reck-pane-holder: the holder
+// owns the pty and the child, and this backend is its attached client.
+//
+// Output arrives as replay and output frames and is handed to the pane's
+// read loop through a pipe, so the replay buffer and viewers work as with a
+// daemon-held pty. A connection that ends without the holder stopping
+// (detached{slow}, a broken socket) is reattached at once; the replay that
+// follows is trimmed to the bytes not yet delivered, using the holder's
+// byte counter, so nothing shows twice. Wait returns once the holder has
+// reported the exit and gone away, so a wake can reuse the pane id (and
+// with it the socket path) right after.
+type holderBackend struct {
+	paneID    string
+	host      holderHost
+	proc      holderProcess
+	holderPid int // from the first hello; a reattach must find the same one
+	childPid  int
+
+	pr *io.PipeReader
+	pw *io.PipeWriter
+
+	finished   chan struct{}
+	finishOnce sync.Once
+
+	mu         sync.Mutex
+	conn       holderConn
+	connUp     chan struct{} // closed while conn is set
+	cols, rows int           // last size asked for
+	seen       uint64        // holder output bytes delivered to the reader
+	exit       *proto.ExitStatus
+	code       int
+	stopping   bool // a stop was sent (by Kill/hibernate, or to collect an exit)
+	meta       []byte
+	metaDirty  bool // meta changed while no connection was up
+}
+
+// startHolderBackend starts a holder for req, attaches, and sends meta right
+// after the attach.
+func startHolderBackend(host holderHost, req holderStartRequest, meta []byte) (*holderBackend, error) {
+	proc, err := host.Start(req)
+	if err != nil {
+		return nil, err
+	}
+	c, err := dialNewHolder(host, proc)
+	if err != nil {
+		killHolderProcess(proc)
+		return nil, err
+	}
+	hello := c.Hello()
+	if err := hello.Compatible(); err != nil {
+		abandonHolder(c, proc)
+		return nil, err
+	}
+	if hello.State == nil || !holderChildGroupSafe(hello.State.ChildPid) {
+		abandonHolder(c, proc)
+		var pid int
+		if hello.State != nil {
+			pid = hello.State.ChildPid
+		}
+		return nil, fmt.Errorf("pane holder %s reported no usable child (pid %d)", proc.Socket, pid)
+	}
+	b := &holderBackend{
+		paneID: req.PaneID, host: host, proc: proc,
+		holderPid: hello.Pid, childPid: hello.State.ChildPid,
+		finished: make(chan struct{}), connUp: make(chan struct{}),
+		cols: req.Cols, rows: req.Rows, meta: meta,
+	}
+	b.pr, b.pw = io.Pipe()
+	if err := b.attach(c, meta); err != nil {
+		abandonHolder(c, proc)
+		return nil, fmt.Errorf("attach pane holder: %w", err)
+	}
+	go b.run(c)
+	return b, nil
+}
+
+// dialNewHolder waits for a just-started holder to listen.
+func dialNewHolder(host holderHost, proc holderProcess) (holderConn, error) {
+	deadline := time.Now().Add(holderStartTimeout)
+	for {
+		c, err := host.Dial(proc.Socket)
+		if err == nil {
+			return c, nil
+		}
+		select {
+		case <-proc.Gone:
+			return nil, fmt.Errorf("pane holder exited before listening on %s", proc.Socket)
+		default:
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("pane holder not reachable at %s: %w", proc.Socket, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// abandonHolder ends a holder that a start cannot use. Stop is valid for
+// every holder version; if it can't be sent (the connection is already
+// broken), the process is killed instead, so it doesn't keep running with
+// the pane id's socket and make the next start or wake fail.
+func abandonHolder(c holderConn, proc holderProcess) {
+	if err := c.Stop(0); err != nil {
+		go killHolderProc(proc)
+	}
+	_ = c.Close()
+}
+
+// holderChildGroupSafe reports whether pid may be signalled as a process
+// group: not init's, not the daemon's own group, not the daemon. The same
+// guards as killGroupAsync, for a pid that came from a holder's hello.
+func holderChildGroupSafe(pid int) bool {
+	return pid > 1 && pid != syscall.Getpgrp() && pid != os.Getpid()
+}
+
+// killHolderProcess ends a holder this daemon started but cannot drive.
+// SIGTERM acts like a stop frame.
+func killHolderProcess(proc holderProcess) {
+	if proc.Pid <= 0 || proc.Gone == nil {
+		return
+	}
+	_ = syscall.Kill(proc.Pid, syscall.SIGTERM)
+	select {
+	case <-proc.Gone:
+	case <-time.After(holderStopSafety):
+		_ = syscall.Kill(proc.Pid, syscall.SIGKILL)
+	}
+}
+
+// attach makes c the attached client and asks for the state that marks the
+// end of the replay (see serve). Meta, if given, goes right after.
+func (b *holderBackend) attach(c holderConn, meta []byte) error {
+	if err := c.Attach(); err != nil {
+		return err
+	}
+	if err := c.RequestState(); err != nil {
+		return err
+	}
+	if meta != nil {
+		if err := c.SetMeta(meta); err != nil {
+			return err
+		}
+	}
+	b.mu.Lock()
+	b.conn = c
+	close(b.connUp)
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *holderBackend) dropConn(c holderConn) {
+	_ = c.Close()
+	b.mu.Lock()
+	if b.conn == c {
+		b.conn = nil
+		b.connUp = make(chan struct{})
+	}
+	b.mu.Unlock()
+}
+
+// run serves connections until the holder is gone.
+func (b *holderBackend) run(c holderConn) {
+	fruitless := 0
+	for {
+		before, began := b.seenBytes(), time.Now()
+		reason, err := b.serve(c)
+		b.dropConn(c)
+		switch reason {
+		case proto.DetachStopping:
+			b.finish("holder stopped")
+			return
+		case proto.DetachReplaced:
+			// Another client owns the holder now; it is not ours to stop.
+			slog.Warn("pane holder: another client attached, giving the pane up", "pane_id", b.paneID)
+			b.finish("replaced")
+			return
+		}
+		if b.seenBytes() > before || time.Since(began) >= holderStableConn {
+			fruitless = 0
+		} else {
+			fruitless++
+		}
+		if fruitless > holderReattachLimit {
+			slog.Warn("pane holder: every reattach fails at once, giving the pane up",
+				"pane_id", b.paneID, "attempts", fruitless, "reason", reason, "err", err)
+			b.finish("reattach loop")
+			return
+		}
+		if fruitless <= 1 && reason != proto.DetachSlow {
+			slog.Warn("pane holder: connection lost, reattaching", "pane_id", b.paneID, "err", err)
+		}
+		if fruitless > 0 && !b.backoff(fruitless) {
+			return
+		}
+		next, rerr := b.reattach()
+		if rerr != nil {
+			slog.Warn("pane holder: gone", "pane_id", b.paneID, "err", rerr)
+			b.finish("holder gone")
+			return
+		}
+		c = next
+	}
+}
+
+// backoff waits before the n-th fruitless reattach in a row. It reports
+// false if the backend finished meanwhile (a stop timed out).
+func (b *holderBackend) backoff(n int) bool {
+	d := holderReattachBackoffMin
+	for i := 1; i < n && d < holderReattachBackoffMax; i++ {
+		d *= 2
+	}
+	d = min(d, holderReattachBackoffMax)
+	select {
+	case <-time.After(d):
+		return true
+	case <-b.finished:
+		return false
+	}
+}
+
+func (b *holderBackend) seenBytes() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.seen
+}
+
+// reattach dials the same holder again and attaches.
+func (b *holderBackend) reattach() (holderConn, error) {
+	deadline := time.Now().Add(holderReattachTimeout)
+	for {
+		c, err := b.host.Dial(b.proc.Socket)
+		if err == nil {
+			if pid := c.Hello().Pid; pid != b.holderPid {
+				_ = c.Close()
+				return nil, fmt.Errorf("socket now served by pid %d, not holder %d", pid, b.holderPid)
+			}
+			b.mu.Lock()
+			var meta []byte
+			if b.metaDirty {
+				meta, b.metaDirty = b.meta, false
+			}
+			b.mu.Unlock()
+			if err := b.attach(c, meta); err != nil {
+				_ = c.Close()
+				return nil, err
+			}
+			return c, nil
+		}
+		if holderAbsent(err) || time.Now().After(deadline) {
+			return nil, err
+		}
+		select {
+		case <-b.proc.Gone:
+			return nil, err
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// holderAbsent reports a dial error that means nothing listens there.
+func holderAbsent(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) || errors.Is(err, os.ErrNotExist)
+}
+
+// serve reads one connection's frames until it ends. It returns the
+// detached reason, or "" with the error for a connection that just broke.
+//
+// After attach the holder sends one replay (its ring), then output frames,
+// and answers the state request in order with them. Every output frame after
+// the replay is new; the replay's end sits at the state's total_bytes minus
+// the output bytes that arrived before the state. Output and an exit that
+// arrive before the state are held until the replay has been trimmed.
+func (b *holderBackend) serve(c holderConn) (string, error) {
+	var (
+		replay      []byte
+		gotReplay   bool
+		live        bool
+		held        [][]byte
+		heldN       uint64
+		pendingExit *proto.ExitStatus
+	)
+	for {
+		f, err := c.Next()
+		if err != nil {
+			return "", err
+		}
+		switch f.Kind {
+		case proto.KindReplay:
+			replay, gotReplay = f.Payload, true
+		case proto.KindOutput:
+			if live {
+				b.deliver(f.Payload)
+			} else {
+				held = append(held, f.Payload)
+				heldN += uint64(len(f.Payload))
+			}
+		case proto.KindState:
+			if live || !gotReplay {
+				continue
+			}
+			var st proto.State
+			if err := proto.DecodeJSON(f.Payload, &st); err != nil {
+				return "", fmt.Errorf("decode state: %w", err)
+			}
+			b.catchUp(c, replay, st, heldN)
+			for _, p := range held {
+				b.deliver(p)
+			}
+			held, replay, live = nil, nil, true
+			if pendingExit != nil {
+				b.exited(c, *pendingExit)
+			}
+		case proto.KindExit:
+			var st proto.ExitStatus
+			if err := proto.DecodeJSON(f.Payload, &st); err != nil {
+				return "", fmt.Errorf("decode exit: %w", err)
+			}
+			if live {
+				b.exited(c, st)
+			} else {
+				pendingExit = &st
+			}
+		case proto.KindDetached:
+			var d proto.Detached
+			_ = proto.DecodeJSON(f.Payload, &d)
+			return d.Reason, nil
+		case proto.KindError:
+			var e proto.Error
+			_ = proto.DecodeJSON(f.Payload, &e)
+			slog.Warn("pane holder: request rejected", "pane_id", b.paneID, "kind", e.Kind, "msg", e.Message)
+		}
+	}
+}
+
+// catchUp delivers the part of the replay not delivered before, and puts
+// back a size that was changed while no connection was up.
+func (b *holderBackend) catchUp(c holderConn, replay []byte, st proto.State, heldN uint64) {
+	end := st.TotalBytes - min(heldN, st.TotalBytes) // holder total at the replay's end
+	b.mu.Lock()
+	seen, cols, rows := b.seen, b.cols, b.rows
+	b.mu.Unlock()
+	if end > seen {
+		n := end - seen
+		if n > uint64(len(replay)) {
+			slog.Warn("pane holder: output lost while detached", "pane_id", b.paneID, "bytes", n-uint64(len(replay)))
+			n = uint64(len(replay))
+		}
+		b.write(replay[uint64(len(replay))-n:])
+		b.mu.Lock()
+		b.seen = end
+		b.mu.Unlock()
+	}
+	if cols > 0 && rows > 0 && (st.Cols != cols || st.Rows != rows) {
+		_ = c.Resize(cols, rows)
+	}
+}
+
+func (b *holderBackend) deliver(p []byte) {
+	b.write(p)
+	b.mu.Lock()
+	b.seen += uint64(len(p))
+	b.mu.Unlock()
+}
+
+// write hands output to the pane's read loop. It blocks until read, which
+// is what makes a slow reader show up as detached{slow} at the holder.
+func (b *holderBackend) write(p []byte) {
+	if len(p) > 0 {
+		_, _ = b.pw.Write(p)
+	}
+}
+
+// exited records the child's exit status and collects it: the holder is
+// told to stop, which ends what is left of the child's session and makes
+// the holder go away.
+func (b *holderBackend) exited(c holderConn, st proto.ExitStatus) {
+	b.mu.Lock()
+	if b.exit == nil {
+		b.exit = &st
+		b.code = st.Code
+		if st.Signal != 0 {
+			b.code = -1
+		}
+	}
+	b.mu.Unlock()
+	b.stop(c)
+}
+
+// stop sends the holder its stop frame once, on c or on a fresh connection.
+func (b *holderBackend) stop(c holderConn) {
+	b.mu.Lock()
+	if b.stopping {
+		b.mu.Unlock()
+		return
+	}
+	b.stopping = true
+	if c == nil {
+		c = b.conn
+	}
+	b.mu.Unlock()
+	go b.stopSafety()
+	if c != nil && c.Stop(0) == nil {
+		return
+	}
+	// No usable connection (reattach in progress): stop is valid on any
+	// connection, attached or not.
+	go func() {
+		fc, err := b.host.Dial(b.proc.Socket)
+		if err != nil {
+			return // gone already, or the safety timer will see to it
+		}
+		_ = fc.Stop(0)
+		_ = fc.Close()
+	}()
+}
+
+// stopSafety kills a holder that did not go away after its stop.
+func (b *holderBackend) stopSafety() {
+	select {
+	case <-b.finished:
+	case <-time.After(holderStopSafety):
+		slog.Warn("pane holder: did not stop in time, killing it", "pane_id", b.paneID)
+		b.forceKill()
+		b.finish("stop timed out")
+	}
+}
+
+// finish ends the backend. Without an exit status from the holder the
+// child's fate is unknown: the output stream then ends with an error (shown
+// to viewers) instead of a clean EOF.
+func (b *holderBackend) finish(why string) {
+	b.finishOnce.Do(func() {
+		b.mu.Lock()
+		lost := b.exit == nil
+		if lost {
+			b.code = -1
+		}
+		b.mu.Unlock()
+		slog.Debug("pane holder: done", "pane_id", b.paneID, "why", why)
+		if lost {
+			_ = b.pw.CloseWithError(fmt.Errorf("pane holder: %s", why))
+		} else {
+			_ = b.pw.Close()
+		}
+		close(b.finished)
+	})
+}
+
+func (b *holderBackend) Read(p []byte) (int, error) { return b.pr.Read(p) }
+
+func (b *holderBackend) Pid() int { return b.childPid }
+
+// Wait returns the child's exit code once the holder has gone away.
+func (b *holderBackend) Wait() int {
+	<-b.finished
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.code
+}
+
+// waitConn returns the attached connection, waiting up to holderConnWait
+// for a reattach in progress.
+func (b *holderBackend) waitConn() holderConn {
+	timer := time.NewTimer(holderConnWait)
+	defer timer.Stop()
+	for {
+		b.mu.Lock()
+		c, up := b.conn, b.connUp
+		b.mu.Unlock()
+		if c != nil {
+			return c
+		}
+		select {
+		case <-up:
+		case <-b.finished:
+			return nil
+		case <-timer.C:
+			return nil
+		}
+	}
+}
+
+func (b *holderBackend) Write(p []byte) (int, error) {
+	select {
+	case <-b.finished:
+		return 0, io.ErrClosedPipe
+	default:
+	}
+	c := b.waitConn()
+	if c == nil {
+		return 0, errHolderDetached
+	}
+	for off := 0; off < len(p); off += holderInputChunk {
+		end := min(off+holderInputChunk, len(p))
+		if err := c.Input(p[off:end]); err != nil {
+			return off, err
+		}
+	}
+	return len(p), nil
+}
+
+// Resize records the size and sends it; a size set while reattaching is
+// sent once attached again.
+func (b *holderBackend) Resize(cols, rows int) error {
+	b.mu.Lock()
+	b.cols, b.rows = cols, rows
+	c := b.conn
+	b.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	return c.Resize(cols, rows)
+}
+
+// Signal sends sig to the child's process group, in order after earlier
+// input.
+func (b *holderBackend) Signal(sig syscall.Signal) error {
+	c := b.waitConn()
+	if c == nil {
+		return errHolderDetached
+	}
+	return c.Signal(sig)
+}
+
+// SetMeta replaces the opaque pane metadata the holder keeps for a later
+// reattach (phase 4 pushes it on every session or agent-state change).
+func (b *holderBackend) SetMeta(meta []byte) error {
+	b.mu.Lock()
+	b.meta = append([]byte(nil), meta...)
+	c := b.conn
+	b.metaDirty = c == nil
+	b.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	return c.SetMeta(meta)
+}
+
+// prepareStop never refuses: the holder stops the child's whole session
+// itself (SIGTERM, SIGKILL after its grace, reap).
+func (b *holderBackend) prepareStop(bool) (func(), error) {
+	return func() { b.stop(nil) }, nil
+}
+
+// forceKill is the last resort: SIGKILL the child's group while the holder
+// still reserves its pid, then the holder process if this daemon started it.
+func (b *holderBackend) forceKill() {
+	alive := b.proc.Gone != nil
+	if alive {
+		select {
+		case <-b.proc.Gone:
+			alive = false
+		default:
+		}
+	}
+	if alive && holderChildGroupSafe(b.childPid) {
+		_ = syscall.Kill(-b.childPid, syscall.SIGKILL)
+	}
+	if alive && b.proc.Pid > 0 {
+		_ = syscall.Kill(b.proc.Pid, syscall.SIGKILL)
+	}
+}

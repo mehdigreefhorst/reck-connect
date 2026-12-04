@@ -149,34 +149,29 @@ func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince tim
 		return errors.New("cannot hibernate: pane was used after it was measured idle")
 	}
 	// Decide whether the child can be stopped before touching anything.
-	// killGroupAsync refuses a group it cannot signal safely; committing
-	// first would close the terminal of a process that then never dies,
-	// leaving a pane that is neither running nor asleep. Refuse instead
-	// and leave the pane exactly as it was.
-	cmd := p.Cmd
-	pid, pgid := 0, 0
-	if cmd.Process != nil {
-		pid = cmd.Process.Pid
-		if g, err := getpgid(pid); err == nil {
-			pgid = g
-			if pgid != pid || pgid == 1 || pgid == syscall.Getpgrp() {
-				p.mu.Unlock()
-				return fmt.Errorf("cannot hibernate: process group %d of pid %d cannot be stopped safely", pgid, pid)
-			}
+	// The backend refuses a child it cannot stop safely (for the
+	// daemon-held pty: a process group killGroupAsync would refuse);
+	// committing first would close the terminal of a process that then
+	// never dies, leaving a pane that is neither running nor asleep.
+	// Refuse instead and leave the pane exactly as it was.
+	b := p.backend
+	stop := func() {}
+	if b != nil {
+		s, err := b.prepareStop(true)
+		if err != nil {
+			p.mu.Unlock()
+			return err
 		}
+		stop = s
 	}
 	p.hibernating = true
-	tty, exited := p.Tty, p.exited
+	exited := p.exited
 	p.mu.Unlock()
 
 	// Same stop sequence as Kill (SIGTERM the group, SIGKILL after the
-	// grace period, close the PTY) minus runCleanup: the pane lives on.
-	if pgid > 0 {
-		go p.killGroupAsync(pid, pgid)
-	}
-	if tty != nil {
-		tty.Close()
-	}
+	// grace period, close the PTY; or the holder's stop) minus
+	// runCleanup: the pane lives on.
+	stop()
 
 	var timer <-chan time.Time
 	if timeout > 0 {
@@ -192,8 +187,8 @@ func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince tim
 		// leader directly as a last resort. The pane stays marked as
 		// going to sleep, so input typed meanwhile is kept and wakes it
 		// once the process is gone.
-		if pid > 0 {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+		if b != nil {
+			b.forceKill()
 		}
 		return fmt.Errorf("pane child did not exit within %s", timeout)
 	}
@@ -218,7 +213,7 @@ func (p *Pane) finalizeHibernate() {
 	p.mu.Lock()
 	p.hibernating = false
 	p.state = proto.PaneStateHibernated
-	p.Cmd, p.Tty, p.launcherHandle = nil, nil, nil
+	p.Cmd, p.Tty, p.launcherHandle, p.backend = nil, nil, nil, nil
 	p.agentState = proto.AgentStateUnknown
 	p.awaitingApproval = false
 	p.replay.write(banner)
