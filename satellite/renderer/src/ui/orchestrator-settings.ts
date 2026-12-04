@@ -179,7 +179,9 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
         prompt: prompt.value,
       };
       if (sum) body.summaries = sum;
-      if (start) body.chat_start = start;
+      // Sent only when changed, so a stored built-in default can follow
+      // a later change of the built-in one.
+      if (start && chatStart.isDirty()) body.chat_start = start;
       return body;
     } catch (e) {
       return `Orchestrator flags: ${(e as Error).message}.`;

@@ -232,6 +232,18 @@ describe("orchestrator settings", () => {
     click("#s-orch-save");
     await flush();
     expect(old.setOrchestratorSettings.mock.calls[0][0]).not.toHaveProperty("chat_start");
+
+    // Unchanged, the group is not sent: the daemon keeps what it has.
+    document.body.innerHTML = "";
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    const same = api(saved({ chat_start: { default: { model: "opus" }, projects: {} } }));
+    mount(same);
+    await flush();
+    prompt().value = "be brief";
+    click("#s-orch-save");
+    await flush();
+    expect(same.setOrchestratorSettings.mock.calls[0][0]).not.toHaveProperty("chat_start");
   });
 });
 
