@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
 )
 
 // holderSuiteEnv, set to "binary" on Linux, runs the whole package with the
@@ -45,12 +48,33 @@ func runPackageTests(m *testing.M) (int, error) {
 			return 0, err
 		}
 		defer os.RemoveAll(dir)
-		if err := EnablePaneHolders(PaneHolderConfig{Bin: bin, Dir: filepath.Join(dir, "h")}); err != nil {
+		sockDir := filepath.Join(dir, "h")
+		if err := EnablePaneHolders(PaneHolderConfig{Bin: bin, Dir: sockDir}); err != nil {
 			return 0, err
 		}
+		defer stopLeftoverHolders(sockDir)
 		return m.Run(), nil
 	default:
 		return 0, fmt.Errorf("%s=%q: want binary", holderSuiteEnv, mode)
+	}
+}
+
+// stopLeftoverHolders stops holders of panes a test never killed. A holder
+// outlives the test binary by design, so they would otherwise keep running.
+func stopLeftoverHolders(dir string) {
+	socks, _ := filepath.Glob(filepath.Join(dir, "*.sock"))
+	for _, s := range socks {
+		if c, err := client.Dial(s, time.Second); err == nil {
+			_ = c.Stop(0)
+			_ = c.Close()
+		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if left, _ := filepath.Glob(filepath.Join(dir, "*.sock")); len(left) == 0 {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 

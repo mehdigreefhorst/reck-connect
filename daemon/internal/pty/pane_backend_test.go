@@ -36,8 +36,8 @@ func wantPaneEnv(p *Pane, extra ...string) []string {
 func useFakeHolderHost(t *testing.T) *fakeHolderHost {
 	t.Helper()
 	host := newFakeHolderHost(t)
-	setPaneHolderHost(host)
 	restoreHolderHost(t)
+	setPaneHolderHost(host)
 	return host
 }
 
