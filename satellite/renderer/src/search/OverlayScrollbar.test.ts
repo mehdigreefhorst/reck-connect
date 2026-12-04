@@ -364,6 +364,30 @@ describe("OverlayScrollbar — TUI wheel is remapped only over the terminal (sco
     expect(f.surface.lineScroll).toHaveBeenCalledWith(-1);
     expect(pd).toHaveBeenCalled();
   });
+
+  it("leaves a wheel inside the scope but under .reck-native-scroll alone", () => {
+    const { f, row } = mountScoped();
+    const native = document.createElement("div");
+    native.className = "reck-native-scroll";
+    const inner = document.createElement("p");
+    native.appendChild(inner);
+    row.appendChild(native);
+    const e = wheelEvent(-200);
+    const pd = vi.spyOn(e, "preventDefault");
+    inner.dispatchEvent(e);
+    expect(f.surface.lineScroll).not.toHaveBeenCalled();
+    expect(pd).not.toHaveBeenCalled();
+  });
+
+  it("does not prevent a scoped wheel on a pane that isn't tracking the mouse", () => {
+    const { f, row } = mountScoped();
+    f.setOwnsScroll(false);
+    const e = wheelEvent(-200);
+    const pd = vi.spyOn(e, "preventDefault");
+    row.dispatchEvent(e);
+    expect(f.surface.lineScroll).not.toHaveBeenCalled();
+    expect(pd).not.toHaveBeenCalled();
+  });
 });
 
 describe("OverlayScrollbar — truthful (plain shell) wheel is untouched", () => {

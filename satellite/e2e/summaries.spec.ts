@@ -157,7 +157,9 @@ test("wheel over the summaries scrolls them, not the Claude pane beneath", async
   expect(await list.evaluate((el) => el.scrollTop)).toBe(before);
 });
 
-test("wheel over the summaries leaves a shell pane's scrollback where it is", async ({ page }) => {
+// Regression guard: a shell pane never remapped the wheel, so this also
+// passes on main. The bug (#254) is the mouse-tracking case above.
+test("regression guard: wheel over the summaries leaves a shell pane's scrollback where it is", async ({ page }) => {
   const { terminal, list } = await openPanelWith(page, SHELL_REPLAY);
   const viewport = terminal.locator(".xterm-viewport");
   await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
