@@ -6453,3 +6453,28 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 .summaries-text ul,
 .summaries-text ol { margin: 4px 0; padding-left: 1.4em; }
 .summaries-text li + li { margin-top: 2px; }
+
+/* --- Inbox view (ui/inbox/): reuses the usage overlay and card --- */
+.inbox-card { width: min(980px, 94vw); }
+.inbox-body { display: grid; grid-template-columns: 260px 1fr; gap: 1rem; min-height: 360px; max-height: 70vh; }
+.inbox-list { display: flex; flex-direction: column; gap: 0.25rem; overflow-y: auto; }
+.inbox-row { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; text-align: left;
+  padding: 0.45rem 0.6rem; border: 1px solid transparent; border-radius: 6px;
+  background: none; color: var(--app-text); cursor: pointer; }
+.inbox-row:hover { background: var(--app-hover); }
+.inbox-row.active { border-color: var(--app-border); background: var(--app-hover); }
+.inbox-row-name { font-weight: 600; overflow-wrap: anywhere; }
+.inbox-row-facts, .inbox-facts, .inbox-sub-read, .inbox-msg-meta, .inbox-msg-reads, .inbox-status { color: var(--app-text-muted); font-size: 0.85em; }
+.inbox-main { overflow-y: auto; padding-right: 0.25rem; }
+.inbox-title { margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+.inbox-section { margin: 1rem 0 0.4rem; font-size: 0.9em; }
+.inbox-sub-row { display: grid; grid-template-columns: 1fr auto auto auto; gap: 0.6rem; align-items: center; padding: 0.3rem 0; }
+.inbox-sub-name { overflow-wrap: anywhere; }
+.inbox-picker { margin-top: 0.4rem; }
+.inbox-msg { padding: 0.5rem 0; border-top: 1px solid var(--app-border); }
+.inbox-msg-head { display: flex; justify-content: space-between; gap: 0.75rem; }
+.inbox-msg-title { font-weight: 600; overflow-wrap: anywhere; }
+.inbox-msg-url { font-size: 0.85em; overflow-wrap: anywhere; }
+.inbox-msg-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; margin: 0.3rem 0; font-size: 0.85em; }
+.inbox-empty { color: var(--app-text-muted); }
+.inbox-status:empty { display: none; }
