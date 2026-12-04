@@ -128,6 +128,17 @@
 
 ---
 
+### `internal/holder` (pane holder, not wired into the daemon yet)
+
+| Path | Description |
+|---|---|
+| `cmd/reck-pane-holder/main.go` | Holder binary: flags, stdio to `/dev/null`, signal handling |
+| `internal/holder/proto/` | Holder wire protocol (framing, kinds, messages, version rules); see [`pane-holder-protocol.md`](pane-holder-protocol.md) |
+| `internal/holder/holder.go`, `conn.go`, `child.go` | Holder server: pty + child, ring, attach/detach, stop |
+| `internal/holder/sockdir.go` | 0700 holder dir and 0600 socket |
+| `internal/holder/peercred/` | Peer uid/pid per OS (`SO_PEERCRED`, `LOCAL_PEERCRED`) |
+| `internal/holder/client/` | Connecting side (daemon, tests) |
+
 ## Satellite internals (`satellite/`)
 
 ### Main process
