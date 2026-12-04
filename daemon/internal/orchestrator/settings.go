@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
+	"github.com/rudie-verweij/reck-connect/proto"
 )
 
 const settingsFile = "settings.json"
@@ -41,6 +42,9 @@ type Settings struct {
 	// orchestrator, so the daemon can start it the same way on its own.
 	// Nil means the app never sent any. Not set through PUT.
 	LastAppExtras []string `json:"last_app_extras"`
+	// ChatStart is how the chats the orchestrators open start; nil is
+	// the built-in default (Opus, remote control on).
+	ChatStart *proto.ChatStartSettings `json:"chat_start,omitempty"`
 }
 
 // DefaultSettings are the settings of a folder with no settings file.
@@ -71,6 +75,9 @@ func (s Settings) Validate(folder string) error {
 			return fmt.Errorf("a flag is longer than %d characters", maxExtraArgChars)
 		}
 	}
+	if err := validateChatStartSettings(s.ChatStart); err != nil {
+		return err
+	}
 	if _, dropped := userLaunchArgs(s.ExtraArgs, folder); len(dropped) > 0 {
 		return fmt.Errorf("the orchestrator does not take %s (allowed: %s)", strings.Join(dropped, " "), allowedFlagList())
 	}
@@ -92,7 +99,7 @@ func allowedFlagList() string {
 // normalized stores the built-in prompt as empty, so it follows updates
 // to the built-in one, and never returns a nil flag list.
 func (s Settings) normalized() Settings {
-	out := Settings{UsePaneDefaults: s.UsePaneDefaults, Prompt: s.Prompt}
+	out := Settings{UsePaneDefaults: s.UsePaneDefaults, Prompt: s.Prompt, ChatStart: s.ChatStart}
 	if strings.TrimSpace(out.Prompt) == "" || out.Prompt == rolePrompt {
 		out.Prompt = ""
 	}

@@ -48,10 +48,10 @@ func TestLocalBackend_CreateSendResumeClose(t *testing.T) {
 	if b.Machine() != "station" {
 		t.Fatalf("machine = %q", b.Machine())
 	}
-	if _, err := b.CreatePane(ctx, ProjectID, ""); err == nil {
+	if _, err := b.CreatePane(ctx, ProjectID, "", nil); err == nil {
 		t.Fatal("the orchestrator's own project must be refused")
 	}
-	paneID, err := b.CreatePane(ctx, "p1", "")
+	paneID, err := b.CreatePane(ctx, "p1", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,10 +163,10 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 		t.Fatalf("%v %v", ps, err)
 	}
 	expect("projects.list", `{}`)
-	if id, err := b.CreatePane(ctx, "n", "fix-login"); err != nil || id != "pp" {
+	if id, err := b.CreatePane(ctx, "n", "fix-login", &proto.ChatStart{Model: "opus"}); err != nil || id != "pp" {
 		t.Fatalf("%v %v", id, err)
 	}
-	expect("pane.create", `{"project_id":"n","name":"fix-login"}`)
+	expect("pane.create", `{"project_id":"n","name":"fix-login","start":{"model":"opus"}}`)
 	if id, err := b.ResumeChat(ctx, "local:mbp|n|s:1"); err != nil || id != "pp" {
 		t.Fatalf("%v %v", id, err)
 	}

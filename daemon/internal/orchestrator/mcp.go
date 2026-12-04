@@ -60,10 +60,13 @@ type readArgs struct {
 }
 
 type openArgs struct {
-	Project      string `json:"project" jsonschema:"the project id or name to open the chat in"`
-	Name         string `json:"name" jsonschema:"the chat's title, as /rename sets it: 1 to 3 words in kebab-case saying what the chat is for, such as login-timeout"`
-	Machine      string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both: 'station' or the 'local:...' id; usually left out"`
-	FirstMessage string `json:"first_message,omitempty" jsonschema:"a message to send to the new chat once it is up"`
+	Project       string `json:"project" jsonschema:"the project id or name to open the chat in"`
+	Name          string `json:"name" jsonschema:"the chat's title, as /rename sets it: 1 to 3 words in kebab-case saying what the chat is for, such as login-timeout"`
+	Machine       string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both: 'station' or the 'local:...' id; usually left out"`
+	FirstMessage  string `json:"first_message,omitempty" jsonschema:"a message to send to the new chat once it is up"`
+	Model         string `json:"model,omitempty" jsonschema:"the model to start on, such as opus or sonnet; left out, the user's start configuration decides (Opus unless they changed it)"`
+	Effort        string `json:"effort,omitempty" jsonschema:"low, medium, high, xhigh or max; usually left out"`
+	RemoteControl string `json:"remote_control,omitempty" jsonschema:"'on' or 'off'; usually left out"`
 }
 
 type sendArgs struct {
@@ -126,7 +129,8 @@ func newMCPServer(t *Tools, acts proto.OrchestratorActions) *mcp.Server {
 		func(ctx context.Context, a readArgs) (string, error) { return t.ReadChat(ctx, a.Chat, a.Messages) })
 	addTool(s, allowed, "open_chat", "Start a new Claude chat in a project, under a name that says what it is for, optionally with a first message. The chat appears in the Orchestrate view.",
 		func(ctx context.Context, a openArgs) (string, error) {
-			return t.OpenChat(ctx, a.Machine, a.Project, a.Name, a.FirstMessage)
+			return t.OpenChat(ctx, a.Machine, a.Project, a.Name, a.FirstMessage,
+				proto.ChatStart{Model: a.Model, Effort: a.Effort, RemoteControl: a.RemoteControl})
 		})
 	addTool(s, allowed, "resume_chat", "Bring a closed chat back. If its project is archived the project is unarchived first: only do that when the user asked for it.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.ResumeChat(ctx, a.Chat) })
