@@ -41,6 +41,20 @@ func ApplySessionModel(extra []string, s sessions.ModelSettings, pinned []string
 	return out
 }
 
+// sessionOverride lists the --model/--effort pairs in applied that differ
+// from plain.
+func sessionOverride(plain, applied []string) []string {
+	var out []string
+	for _, flag := range []string{modelFlag, effortFlag} {
+		pv, pok := flagValue(plain, flag)
+		av, aok := flagValue(applied, flag)
+		if aok && (!pok || pv != av) {
+			out = append(out, flag, av)
+		}
+	}
+	return out
+}
+
 // resumeModel is the --model value a resume launches with, given the
 // launch value cur (present when ok) and the session's last model.
 //

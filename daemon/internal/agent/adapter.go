@@ -114,6 +114,13 @@ type SpawnPlan struct {
 	// SessionName is the human label; mirrored onto Pane.SessionName so
 	// the Satellite can show it in tab bars.
 	SessionName string
+	// SessionOverride lists the --model/--effort pairs a resume took from
+	// the session's transcript over the launch flags; nil when none.
+	SessionOverride []string
+	// FallbackArgv, set with SessionOverride, is Argv with the plain
+	// launch flags: what to run instead if the override makes Claude exit
+	// at once (issue #233).
+	FallbackArgv []string
 	// ResumedSessionID is set when ResumeSessionID was honored.
 	ResumedSessionID string
 	// AgentName identifies the agent for lifecycle-hook event attribution

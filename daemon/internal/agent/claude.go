@@ -114,6 +114,10 @@ func (a *claudeAdapter) BuildSpawn(req SpawnRequest) (SpawnPlan, error) {
 	if req.ResumeEntry != nil {
 		// A resumed chat keeps the model/effort it last ran with (#233).
 		extra = ApplySessionModel(extra, req.SessionModel, req.PinnedFlags)
+		if override := sessionOverride(req.ExtraArgs, extra); len(override) > 0 {
+			plan.SessionOverride = override
+			plan.FallbackArgv = append(append([]string(nil), argv...), req.ExtraArgs...)
+		}
 	}
 	argv = append(argv, extra...)
 	plan.Argv = argv

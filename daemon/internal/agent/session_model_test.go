@@ -2,6 +2,7 @@ package agent
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
@@ -121,4 +122,35 @@ func countOf(argv []string, flag string) int {
 		}
 	}
 	return n
+}
+
+// M2: a resume whose model/effort came from the transcript carries the
+// plain-launch argv as its fallback; one that changed nothing carries none.
+func TestClaudeAdapter_ResumeFallbackArgv(t *testing.T) {
+	a := &claudeAdapter{}
+	entry := &sessions.Entry{SessionID: "11111111-2222-4333-8444-555555555555", Cwd: "/tmp"}
+	req := SpawnRequest{
+		Project:          config.Project{ID: "p", Cwd: "/tmp"},
+		DefaultClaudeCmd: []string{"claude"},
+		ResumeSessionID:  entry.SessionID,
+		ResumeEntry:      entry,
+		ExtraArgs:        []string{"--model", "opus", "--effort", "medium"},
+		SessionModel:     sessions.ModelSettings{Model: "claude-fable-5-2"},
+	}
+	plan, err := a.BuildSpawn(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasPair(plan.FallbackArgv, "--model", "opus") || hasPair(plan.FallbackArgv, "--model", "claude-fable-5-2") ||
+		!hasPair(plan.FallbackArgv, "--resume", entry.SessionID) {
+		t.Fatalf("fallback = %q, want the plain launch flags", plan.FallbackArgv)
+	}
+	if strings.Join(plan.SessionOverride, " ") != "--model claude-fable-5-2" {
+		t.Fatalf("override = %q", plan.SessionOverride)
+	}
+	req.SessionModel = sessions.ModelSettings{Model: "claude-opus-5-5[1m]"}
+	req.ExtraArgs = []string{"--model", "claude-opus-5-5[1m]"}
+	if plan, _ = a.BuildSpawn(req); plan.FallbackArgv != nil || plan.SessionOverride != nil {
+		t.Fatalf("nothing changed, so no fallback: %q / %q", plan.FallbackArgv, plan.SessionOverride)
+	}
 }
