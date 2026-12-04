@@ -6,6 +6,7 @@ package http
 // name holds a chat id, which contains "|".
 
 import (
+	"log/slog"
 	nethttp "net/http"
 	"slices"
 	"strconv"
@@ -19,8 +20,6 @@ import (
 const (
 	defaultInboxLog = 50
 	maxInboxLog     = 200
-	// allMessages counts an inbox's log; the log is small enough to scan.
-	allMessages = 1 << 30
 )
 
 // inboxStore answers 503 when the daemon has no inbox store.
@@ -37,6 +36,7 @@ func (s *Server) chatNames() map[string]string {
 	names := map[string]string{}
 	list, err := s.chatLister().List(chats.Filter{})
 	if err != nil {
+		slog.Warn("inboxes: listing chats for their names failed", "err", err)
 		return names
 	}
 	for _, c := range list {
@@ -70,30 +70,20 @@ func (s *Server) handleInboxesList(w nethttp.ResponseWriter, _ *nethttp.Request)
 	}
 	names := s.chatNames()
 	out := proto.InboxesResponse{Inboxes: []proto.InboxInfo{}}
-	for _, name := range append(st.Names(), st.PersonalInboxes()...) {
-		subs, _ := subscribersOf(st, name)
-		msgs := st.Messages(name, allMessages)
-		info := proto.InboxInfo{Name: name, Personal: inbox.IsPersonal(name), Messages: len(msgs),
-			Subscribers: []proto.InboxSubscriber{}}
-		if in := st.Inbox(name); in != nil {
-			info.Paused, info.Owner = in.Paused, in.Owner
-		}
-		if len(msgs) > 0 {
-			last := wireMessage(msgs[0])
+	for _, ov := range st.Overview() {
+		info := proto.InboxInfo{Name: ov.Name, Personal: ov.Personal, Paused: ov.Paused, Owner: ov.Owner,
+			Messages: ov.Count, Subscribers: []proto.InboxSubscriber{}}
+		if ov.Last != nil {
+			last := wireMessage(*ov.Last)
 			info.Last = &last
 		}
-		for _, c := range subs {
-			read := st.ReadUpTo(c, name)
-			sub := proto.InboxSubscriber{ChatID: c, Name: names[c], Permission: string(st.Permission(c))}
-			if read > 0 {
-				sub.ReadUpTo = "inb-" + strconv.Itoa(read)
+		for _, sub := range ov.Subscribers {
+			ws := proto.InboxSubscriber{ChatID: sub.ChatID, Name: names[sub.ChatID], Unread: sub.Unread,
+				Permission: string(sub.Permission)}
+			if sub.ReadUpTo > 0 {
+				ws.ReadUpTo = "inb-" + strconv.Itoa(sub.ReadUpTo)
 			}
-			for _, m := range msgs {
-				if readSeq(m.ID) > read {
-					sub.Unread++
-				}
-			}
-			info.Subscribers = append(info.Subscribers, sub)
+			info.Subscribers = append(info.Subscribers, ws)
 		}
 		out.Inboxes = append(out.Inboxes, info)
 	}
@@ -179,7 +169,7 @@ func (s *Server) handleInboxPermission(w nethttp.ResponseWriter, r *nethttp.Requ
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
 		return
 	}
-	if _, _, _, _, err := chats.ParseID(req.ChatID); err != nil {
+	if _, err := s.chatLister().Find(req.ChatID); err != nil {
 		writeChatError(w, err)
 		return
 	}

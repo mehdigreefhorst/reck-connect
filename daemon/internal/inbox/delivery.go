@@ -216,19 +216,67 @@ func (s *Store) ReadUpTo(chatID, inbox string) int {
 	return s.st.Read[chatID][inbox]
 }
 
-// PersonalInboxes are the personal inboxes that have received something,
-// sorted.
-func (s *Store) PersonalInboxes() []string {
+// InboxOverview is one inbox as the Inbox view lists it.
+type InboxOverview struct {
+	Name        string
+	Personal    bool
+	Paused      bool
+	Owner       string
+	Count       int
+	Last        *Message
+	Subscribers []SubscriberState
+}
+
+// SubscriberState is how far one chat has read an inbox.
+type SubscriberState struct {
+	ChatID     string
+	ReadUpTo   int
+	Unread     int
+	Permission Permission
+}
+
+// Overview lists every named inbox, then every personal inbox that has
+// received something, in one pass under the lock.
+func (s *Store) Overview() []InboxOverview {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	seen := map[string]bool{}
-	var out []string
+	seqs := map[string][]int{} // per inbox, ascending
+	last := map[string]Message{}
+	var personal []string
 	for _, m := range s.msgs {
-		if IsPersonal(m.Inbox) && !seen[m.Inbox] {
-			seen[m.Inbox] = true
-			out = append(out, m.Inbox)
+		if _, ok := seqs[m.Inbox]; !ok && IsPersonal(m.Inbox) {
+			personal = append(personal, m.Inbox)
 		}
+		seqs[m.Inbox] = append(seqs[m.Inbox], seq(m.ID))
+		last[m.Inbox] = m
 	}
-	sort.Strings(out)
+	sort.Strings(personal)
+	build := func(name string, subs []string) InboxOverview {
+		ov := InboxOverview{Name: name, Personal: IsPersonal(name), Count: len(seqs[name])}
+		if m, ok := last[name]; ok {
+			ov.Last = &m
+		}
+		if in, ok := s.st.Inboxes[name]; ok {
+			ov.Paused, ov.Owner = in.Paused, in.Owner
+		}
+		for _, c := range subs {
+			read := s.st.Read[c][name]
+			after := sort.SearchInts(seqs[name], read+1)
+			perm := PermissionAsk
+			if p, ok := s.st.Permissions[c]; ok {
+				perm = p
+			}
+			ov.Subscribers = append(ov.Subscribers, SubscriberState{ChatID: c, ReadUpTo: read,
+				Unread: len(seqs[name]) - after, Permission: perm})
+		}
+		return ov
+	}
+	var out []InboxOverview
+	for _, name := range sortedNames(s.st.Inboxes) {
+		out = append(out, build(name, s.st.Inboxes[name].Subscribers))
+	}
+	for _, name := range personal {
+		out = append(out, build(name, []string{strings.TrimPrefix(name, "@")}))
+	}
 	return out
 }

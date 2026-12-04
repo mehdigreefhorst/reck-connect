@@ -159,3 +159,20 @@ func TestOpen_OldSubscriptionsStartAtTheEnd(t *testing.T) {
 		t.Errorf("new messages still come: %v", ids(p))
 	}
 }
+
+func TestOverview_OnePass(t *testing.T) {
+	s, key, _, _ := withIssues(t)
+	_ = s.Subscribe("issues", chatA)
+	one, _ := s.Post("issues", key, msg("one"))
+	_, _ = s.Post("issues", key, msg("two"))
+	_ = s.MarkRead(chatA, []Message{{ID: one.ID, Inbox: "issues"}})
+	_, _ = s.PostInternal(Personal(chatB), Message{From: "r", Title: "rep"})
+	ov := s.Overview()
+	if len(ov) != 2 || ov[0].Name != "issues" || ov[0].Count != 2 || ov[0].Last.Title != "two" ||
+		len(ov[0].Subscribers) != 1 || ov[0].Subscribers[0].Unread != 1 || ov[0].Subscribers[0].ReadUpTo != seq(one.ID) {
+		t.Fatalf("named: %+v", ov)
+	}
+	if p := ov[1]; p.Name != Personal(chatB) || !p.Personal || p.Count != 1 || p.Subscribers[0].ChatID != chatB || p.Subscribers[0].Unread != 1 {
+		t.Errorf("personal: %+v", p)
+	}
+}
