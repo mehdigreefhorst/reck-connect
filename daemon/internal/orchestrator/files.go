@@ -77,11 +77,11 @@ func writeFiles(folder, daemonURL, hookCommand string) error {
 	return err
 }
 
-// loadOrCreateToken returns the orchestrator credential kept in the
-// folder, creating it on first use. It is stable across daemon restarts so
-// a pane that outlives the daemon keeps working.
-func loadOrCreateToken(folder string) (string, error) {
-	path := filepath.Join(folder, ".token")
+// loadOrCreateToken returns an orchestrator credential kept in the folder
+// under name, creating it on first use. It is stable across daemon
+// restarts so a pane that outlives the daemon keeps working.
+func loadOrCreateToken(folder, name string) (string, error) {
+	path := filepath.Join(folder, name)
 	if raw, err := os.ReadFile(path); err == nil {
 		if tok := strings.TrimSpace(string(raw)); len(tok) >= 32 {
 			return tok, os.Chmod(path, 0o600)

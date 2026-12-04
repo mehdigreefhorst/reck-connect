@@ -44,6 +44,7 @@ import { mountHibernationSettings } from "./hibernation-setting";
 import { mountOrchestratorSettings } from "./orchestrator-settings";
 import { formSnapshot, installSettingsClose } from "./settings-close";
 import { apiForHost } from "../api-for-host";
+import { orchestratorSettingsOpener } from "./orchestrator-dialog";
 import type { HostRef } from "../host";
 
 function escapeAttr(s: string): string {
@@ -453,6 +454,8 @@ export async function renderSettings(
         const r = await window.reckAPI.files.openInViewer(path, { sourceHost: orchHost });
         if (!r || r.ok !== true) throw new Error(r && "error" in r ? r.error : "the file viewer refused it");
       },
+      // The same pop-up as the orchestrator tab's "Settings…".
+      openOrchestratorSettings: orchestratorSettingsOpener({ api: () => apiForHost(orchHost) }),
     });
   }
 

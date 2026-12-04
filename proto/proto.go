@@ -230,6 +230,10 @@ type Pane struct {
 	// KeepAwake is true when the user has opted this Claude pane out of
 	// idle hibernation. Omitted when false.
 	KeepAwake bool `json:"keep_awake,omitempty"`
+	// LastSleep is the last time this Claude pane was put to sleep and
+	// why. Kept after it wakes (woke_at is then set). Omitted when none
+	// was recorded.
+	LastSleep *SleepRecord `json:"last_sleep,omitempty"`
 	// AutoName is the daemon-derived label for Claude panes without a
 	// user-set DisplayName . Populated from the latest
 	// {"type":"custom-title","customTitle":"…"} record in the session's
@@ -588,6 +592,8 @@ type Chat struct {
 	SessionID    string     `json:"session_id,omitempty"`
 	// KeepAwake mirrors Pane.KeepAwake for a chat that has a pane.
 	KeepAwake bool `json:"keep_awake,omitempty"`
+	// LastSleep mirrors Pane.LastSleep for a chat that has a pane.
+	LastSleep *SleepRecord `json:"last_sleep,omitempty"`
 	// LatestSummary is the chat's newest summary (Claude chats only).
 	LatestSummary *ChatSummary `json:"latest_summary,omitempty"`
 	// Summarizing: a summary of this chat is being written now.
@@ -685,6 +691,15 @@ type ChatReport struct {
 	Summary     string `json:"summary"`
 	SummaryKind string `json:"summary_kind,omitempty"`
 	At          string `json:"at"` // RFC3339
+	// Orchestrator is the id of the orchestrator that started the turn,
+	// and OrchestratorMachine the machine whose daemon runs it; the report
+	// is delivered to that orchestrator alone, by that daemon only. An
+	// empty Orchestrator with a machine means that machine's first. A
+	// report with no machine comes from an older daemon: the home daemon
+	// gives it to its first orchestrator only when the first was the last
+	// to send into that chat over the bridge, and drops it otherwise.
+	Orchestrator        string `json:"orchestrator,omitempty"`
+	OrchestratorMachine string `json:"orchestrator_machine,omitempty"`
 }
 
 // ChatReportsResponse is the body of GET /chats/reports. Epoch changes
@@ -703,6 +718,99 @@ type OrchestratorOpenRequest struct {
 	Cols      int      `json:"cols,omitempty"`
 	Rows      int      `json:"rows,omitempty"`
 	ExtraArgs []string `json:"extra_args,omitempty"`
+	// Orchestrator is the id of the orchestrator to open; empty means the
+	// first.
+	Orchestrator string `json:"orchestrator,omitempty"`
+}
+
+// OrchestratorTarget is the optional body of POST /orchestrator/reset and
+// /orchestrator/restart. Empty: reset the first orchestrator; restart
+// every one.
+type OrchestratorTarget struct {
+	Orchestrator string `json:"orchestrator,omitempty"`
+}
+
+// OrchestratorInfo is one orchestrator in GET /orchestrator/list.
+type OrchestratorInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// First is the orchestrator every daemon has; it cannot be removed.
+	First bool `json:"first"`
+	// Closed: the user closed it. It keeps its conversation and
+	// permissions and is not started until POST /orchestrator/{id}/reopen.
+	Closed bool `json:"closed,omitempty"`
+	// PaneID is its running pane, "" while it has none.
+	PaneID    string    `json:"pane_id,omitempty"`
+	Stoplight Stoplight `json:"stoplight"`
+	// LastStartError describes its last failed start; empty when that
+	// went well.
+	LastStartError string `json:"last_start_error,omitempty"`
+}
+
+// OrchestratorList is the response of GET /orchestrator/list.
+type OrchestratorList struct {
+	Orchestrators []OrchestratorInfo `json:"orchestrators"`
+}
+
+// OrchestratorNameRequest is the body of POST /orchestrator/create and
+// PATCH /orchestrator/{id}: 1 to 40 characters, no control characters.
+type OrchestratorNameRequest struct {
+	Name string `json:"name"`
+}
+
+// OrchestratorPermissions are what one orchestrator may do with the Reck
+// tools: GET and PUT /orchestrator/{id}/permissions, stored in its entry
+// of orchestrators.json. A field missing from a stored entry or a PUT
+// keeps its default, and the defaults allow everything (the behaviour
+// from before there were permissions). They bind the Reck tools only:
+// the orchestrator's own shell is not sandboxed.
+type OrchestratorPermissions struct {
+	Projects OrchestratorProjectScope `json:"projects"`
+	Actions  OrchestratorActions      `json:"actions"`
+	// Reports: the orchestrator receives the reports of the chats it
+	// started.
+	Reports bool                    `json:"reports"`
+	Launch  OrchestratorLaunchPrefs `json:"launch"`
+	// ExtraInstructions are added to the shared role prompt for this
+	// orchestrator only, from its next start.
+	ExtraInstructions string `json:"extra_instructions"`
+	// Inbox is reserved for the Reck inbox; it does nothing yet.
+	Inbox bool `json:"inbox"`
+}
+
+// OrchestratorProjectScope is Mode "all", or "list": only the projects
+// in List.
+type OrchestratorProjectScope struct {
+	Mode string                `json:"mode"`
+	List []OrchestratorProject `json:"list"`
+}
+
+// OrchestratorProject is one allowed project: Machine "station" or "mac"
+// (the satellite's own machine) and the project's id there.
+type OrchestratorProject struct {
+	Machine   string `json:"machine"`
+	ProjectID string `json:"project_id"`
+}
+
+// OrchestratorActions are the groups of Reck tools an orchestrator may
+// call. read: list_projects, list_chats, search_chats, read_chat. send:
+// send_message. open: open_chat, resume_chat, unarchive_project. close:
+// close_chat. place: place_chat, remove_chat, show_chat.
+type OrchestratorActions struct {
+	Read  bool `json:"read"`
+	Send  bool `json:"send"`
+	Open  bool `json:"open"`
+	Close bool `json:"close"`
+	Place bool `json:"place"`
+}
+
+// OrchestratorLaunchPrefs override the shared launch flags for one
+// orchestrator, from its next start. An empty Model or Effort leaves the
+// shared flags in charge. RemoteControl is "inherit", "on" or "off".
+type OrchestratorLaunchPrefs struct {
+	Model         string `json:"model"`
+	Effort        string `json:"effort"`
+	RemoteControl string `json:"remote_control"`
 }
 
 // OrchestratorSettingsUpdate is the body of PUT /orchestrator/settings.
@@ -761,6 +869,8 @@ type OrchestratorSettings struct {
 type OrchestratorOpenResponse struct {
 	ProjectID string `json:"project_id"`
 	PaneID    string `json:"pane_id"`
+	// Orchestrator is the id of the orchestrator the pane is.
+	Orchestrator string `json:"orchestrator"`
 }
 
 // Messages on the orchestrator channel, GET /ws/orchestrator. Every
@@ -781,6 +891,24 @@ type OrchViewMessage struct {
 	// only when Seq is higher than the last one it saw on this
 	// connection; the first message of a connection sets that baseline.
 	Show *OrchShow `json:"show,omitempty"`
+	// Orchestrators is every orchestrator's own view, the first one
+	// first. The fields above repeat the first one's.
+	Orchestrators []OrchViewEntry `json:"orchestrators,omitempty"`
+}
+
+// OrchViewEntry is one orchestrator's part of the Orchestrate view: its
+// pane, and the chats it placed and asked to show. Show sequence numbers
+// count per orchestrator.
+type OrchViewEntry struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	First bool   `json:"first"`
+	// Closed: the user closed it; it has no tab until opened again.
+	Closed    bool      `json:"closed,omitempty"`
+	PaneID    string    `json:"pane_id,omitempty"`
+	Stoplight Stoplight `json:"stoplight"`
+	Placed    []string  `json:"placed"`
+	Show      *OrchShow `json:"show,omitempty"`
 }
 
 // OrchShow asks satellites to bring one chat in front of the user.
@@ -825,6 +953,8 @@ type OrchReports struct {
 // OrchViewRemoveRequest is the body of POST /orchestrator/view/remove.
 type OrchViewRemoveRequest struct {
 	ChatID string `json:"chat_id"`
+	// Orchestrator is whose view; empty means the first's.
+	Orchestrator string `json:"orchestrator,omitempty"`
 }
 
 // ChatSendRequest is the body of POST /chats/send and the argument of the
@@ -832,6 +962,12 @@ type OrchViewRemoveRequest struct {
 type ChatSendRequest struct {
 	ChatID string `json:"chat_id"`
 	Text   string `json:"text"`
+	// Orchestrator, on the bridge's pane.input, is the id of the
+	// orchestrator sending, so this machine reports the turn back to it.
+	Orchestrator string `json:"orchestrator,omitempty"`
+	// OrchestratorMachine is the machine whose daemon runs that
+	// orchestrator; its report is delivered there only.
+	OrchestratorMachine string `json:"orchestrator_machine,omitempty"`
 }
 
 // ChatSendResponse: Queued is true when the chat was mid-turn, so the
@@ -877,6 +1013,8 @@ type OrchChatsListArgs struct {
 type OrchChatsSearchArgs struct {
 	Q     string `json:"q"`
 	Limit int    `json:"limit"`
+	// Projects narrows the search to these projects; absent is every one.
+	Projects []string `json:"projects,omitempty"`
 }
 
 type OrchChatsReadArgs struct {

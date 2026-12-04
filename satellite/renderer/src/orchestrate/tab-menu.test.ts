@@ -1,0 +1,48 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ContextMenuAction, ContextMenuItem } from "../ui/context-menu";
+import { orchestratorBarMenu, orchestratorTabMenu, type OrchMenuHandlers } from "./tab-menu";
+
+const handlers = (): OrchMenuHandlers => ({
+  settings: vi.fn(),
+  create: vi.fn(),
+  close: vi.fn(),
+  open: vi.fn(),
+});
+const actions = (items: ContextMenuItem[]) => items.filter((i): i is ContextMenuAction => !("separator" in i));
+
+describe("orchestratorTabMenu", () => {
+  it("offers exactly Settings…, New orchestrator…, Close orchestrator, in that order", () => {
+    const h = handlers();
+    const items = orchestratorTabMenu({ id: "o-0000000b", first: false }, h);
+    expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["Settings…", "New orchestrator…", "Close orchestrator"]);
+    actions(items).forEach((i) => i.onSelect());
+    expect(h.settings).toHaveBeenCalledWith("o-0000000b");
+    expect(h.create).toHaveBeenCalledOnce();
+    expect(h.close).toHaveBeenCalledWith("o-0000000b");
+    expect(actions(items)[2].disabled).toBeFalsy();
+  });
+
+  it("greys out Close on the first orchestrator", () => {
+    const items = actions(orchestratorTabMenu({ id: "main", first: true }, handlers()));
+    expect(items[2]).toMatchObject({ label: "Close orchestrator", disabled: true });
+    expect(items[2].title).toMatch(/first/i);
+  });
+});
+
+describe("orchestratorBarMenu", () => {
+  it("offers New orchestrator… alone when none is closed", () => {
+    const h = handlers();
+    const items = orchestratorBarMenu([], h);
+    expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["New orchestrator…"]);
+    actions(items)[0].onSelect();
+    expect(h.create).toHaveBeenCalledOnce();
+  });
+
+  it("adds one Open item per closed orchestrator", () => {
+    const h = handlers();
+    const items = orchestratorBarMenu([{ id: "o-1", name: "Research" }, { id: "o-2", name: "Ops" }], h);
+    expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["New orchestrator…", "—", "Open Research", "Open Ops"]);
+    actions(items)[2].onSelect();
+    expect(h.open).toHaveBeenCalledWith("o-2");
+  });
+});

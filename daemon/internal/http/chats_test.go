@@ -164,7 +164,16 @@ func TestChatsSearch(t *testing.T) {
 	if got.Hits == nil || len(got.Hits) != 0 {
 		t.Errorf("no match must be an empty, non-null list: %#v", got.Hits)
 	}
-	for _, q := range []string{"", "q=", "q=x&limit=abc"} {
+	// Narrowed to projects: only theirs are searched.
+	getJSON(t, srv.URL+"/chats/search?q=dialog+component&project=p1", &got)
+	if len(got.Hits) != 1 {
+		t.Fatalf("project p1: %+v", got)
+	}
+	getJSON(t, srv.URL+"/chats/search?q=dialog+component&project=other&project=more", &got)
+	if len(got.Hits) != 0 {
+		t.Fatalf("other projects: %+v", got)
+	}
+	for _, q := range []string{"", "q=", "q=x&limit=abc", "q=x&project=", "q=x&project=" + url.QueryEscape("../etc")} {
 		resp := mustGet(t, srv.URL+"/chats/search?"+q)
 		if resp.StatusCode != nethttp.StatusBadRequest {
 			t.Errorf("search?%s: want 400, got %d", q, resp.StatusCode)
@@ -257,7 +266,7 @@ func TestAgentEvent_ReportsOnlyOrchestratorTurns(t *testing.T) {
 		t.Fatalf("a user's turn must not report; want epoch and empty list, got %+v", first)
 	}
 
-	pane.MarkOrchestratorTurn(time.Now())
+	pane.MarkOrchestratorTurn(time.Now(), pty.Sender{})
 	perm := []byte(`{"project_id":"p1","tool_name":"Bash","tool_input":{"command":"rm -rf build"}}`)
 	if code := postAgentEvent(t, srv.URL, pane, "?kind=permission_request&agent=claude-code", perm); code != 200 {
 		t.Fatalf("permission_request: %d", code)

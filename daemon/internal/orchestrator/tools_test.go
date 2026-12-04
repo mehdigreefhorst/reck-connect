@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ type fakeBackend struct {
 	// onUnarchive lets a test change state the way a real unarchive does.
 	onUnarchive func()
 	summaries   []proto.ChatSummary
+	lastOrch    string // the orchestrator the last Send was made as
 }
 
 func (f *fakeBackend) log(format string, a ...any) {
@@ -48,12 +50,22 @@ func (f *fakeBackend) ListChats(_ context.Context, flt chats.Filter) ([]proto.Ch
 	}
 	return out, nil
 }
-func (f *fakeBackend) SearchChats(_ context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
+func (f *fakeBackend) SearchChats(_ context.Context, q string, limit int, projects []string) ([]proto.ChatSearchHit, bool, error) {
 	if f.down != nil {
 		return nil, false, f.down
 	}
-	f.log("search %s %d", q, limit)
-	return f.hits, false, nil
+	if projects == nil {
+		f.log("search %s %d all", q, limit)
+		return f.hits, false, nil
+	}
+	f.log("search %s %d %v", q, limit, projects)
+	var out []proto.ChatSearchHit
+	for _, h := range f.hits {
+		if slices.Contains(projects, h.Chat.ProjectID) {
+			out = append(out, h)
+		}
+	}
+	return out, false, nil
 }
 func (f *fakeBackend) ReadChat(_ context.Context, id string, n int) (proto.ChatReadResponse, error) {
 	if f.down != nil {
@@ -97,10 +109,11 @@ func (f *fakeBackend) ClosePane(_ context.Context, projectID, paneID string) err
 	f.log("close %s %s", projectID, paneID)
 	return f.down
 }
-func (f *fakeBackend) Send(_ context.Context, chatID, text string) (bool, error) {
+func (f *fakeBackend) Send(_ context.Context, chatID, text, orch string) (bool, error) {
 	if f.down != nil {
 		return false, f.down
 	}
+	f.lastOrch = orch
 	f.log("send %s %q", chatID, text)
 	return f.queued, f.sendErr
 }
@@ -307,7 +320,7 @@ func TestReadChat(t *testing.T) {
 		t.Errorf("default is 20 messages: %v", e.station.calls)
 	}
 	if _, err := e.tools.ReadChat(ctx, "station|__reck_orchestrator__|s:x", 5); err == nil {
-		t.Error("an unknown chat id must be an error")
+		t.Error("the orchestrator's own project is off limits")
 	}
 	if _, err := e.tools.ReadChat(ctx, "garbage", 5); err == nil {
 		t.Error("a malformed id must be an error")
@@ -603,6 +616,25 @@ func TestPeerTimeout_IsNotReportedAsDisconnected(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "local:mbp did not answer in time") || !strings.Contains(err.Error(), "may still have gone through") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// The tools send as their own orchestrator, so the turn is reported to it,
+// on this machine and through the bridge.
+func TestSendMessage_SendsAsItsOrchestrator(t *testing.T) {
+	e := newToolEnv(t)
+	e.tools.Orchestrator = "o-b"
+	if _, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if e.station.lastOrch != "o-b" {
+		t.Fatalf("local send made as %q", e.station.lastOrch)
+	}
+	if _, err := e.tools.SendMessage(ctx, "local:mbp|notes|s:s-mac-chat", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if e.local.lastOrch != "o-b" {
+		t.Fatalf("remote send made as %q", e.local.lastOrch)
 	}
 }
 

@@ -8,12 +8,22 @@ import type { HostRef } from "../host";
 import type { TreeNode } from "../layout/split-tree";
 import {
   buildOrchTree,
+  FIRST_ORCHESTRATOR_ID,
   ORCH_LEAF_LEFT,
   ORCH_SPLIT,
-  ORCH_TAB_ID,
+  orchestratorOfTab,
   orchTabId,
   type OrchFormat,
 } from "./tree";
+import {
+  combinedStoplight,
+  entriesFromList,
+  entriesFromView,
+  firstOnly,
+  mergeView,
+  pinnedOf,
+  type OrchEntry,
+} from "./orchestrators";
 import {
   applyFrozenOrder,
   buildOrchTabs,
@@ -25,6 +35,8 @@ export interface OrchSettings {
   format: OrchFormat;
   /** Width of the orchestrator's side in split format, 0..1. */
   ratio: number;
+  /** The orchestrator last switched to; absent means the first. */
+  selected?: string;
 }
 
 export interface OrchState {
@@ -35,7 +47,8 @@ export interface OrchState {
 export type OrchApi = Pick<
   ApiClient,
   "openOrchestrator" | "resetOrchestrator" | "removeFromOrchestrateView" | "listChats"
->;
+> &
+  Partial<Pick<ApiClient, "listOrchestrators">>;
 
 export interface OrchDeps {
   /** The host the orchestrator runs on. */
@@ -86,21 +99,22 @@ export class OrchestrateController {
   private opening = false;
   /** Bumped on open and close, so late answers are recognised. */
   private gen = 0;
-  private paneId: string | null = null;
+  /** Every orchestrator, the first one first. */
+  private orchs: OrchEntry[] = firstOnly();
   private stoplight: Stoplight = "gray";
   private homeMachine: string | null = null;
   private chats: Record<HostRef, Chat[]> = { station: [], local: [] };
   private missed: Record<HostRef, number> = { station: 0, local: 0 };
   private refreshing: Promise<void> | null = null;
-  private baselined = false;
-  private placed: string[] = [];
-  private hidden = new Map<string, number>();
+  /** Each orchestrator's last Show sequence; absent until its first view. */
+  private showSeqs = new Map<string, number>();
+  /** Per orchestrator: chats closed in its view, until active after the time held. */
+  private hidden = new Map<string, Map<string, number>>();
   private tabs: OrchTab[] = [];
   private hover = false;
-  private showSeq = 0;
   private pendingShow: { chatId: string; until: number } | null = null;
   private settings: OrchSettings;
-  private lastAutoReopen = -Infinity;
+  private lastAutoReopen = new Map<string, number>();
 
   constructor(private readonly deps: OrchDeps) {
     this.settings = { ...deps.initial };
@@ -124,18 +138,54 @@ export class OrchestrateController {
     return this.pendingShow !== null;
   }
 
-  /** Start the orchestrator if needed and paint the view. */
+  /** The orchestrator whose chats are shown. */
+  private selectedId(): string {
+    const want = this.settings.selected ?? FIRST_ORCHESTRATOR_ID;
+    return this.orchs.some((o) => o.id === want) ? want : FIRST_ORCHESTRATOR_ID;
+  }
+
+  private current(): OrchEntry {
+    return this.orchs.find((o) => o.id === this.selectedId()) ?? this.orchs[0];
+  }
+
+  private openBody(id: string, extraArgs: string[]) {
+    const base = extraArgs.length > 0 ? { extra_args: extraArgs } : {};
+    return id === FIRST_ORCHESTRATOR_ID ? base : { ...base, orchestrator: id };
+  }
+
+  private withPane(id: string, paneId: string): void {
+    this.orchs = this.orchs.map((o) => (o.id === id ? { ...o, paneId } : o));
+  }
+
+  /** Start every orchestrator that is not running and paint the view. */
   async open(): Promise<void> {
     const gen = ++this.gen;
     this.opening = true;
     try {
       const extraArgs = this.deps.launchExtras ? await this.launchExtras() : [];
       if (gen !== this.gen) return;
-      const res = await this.deps
-        .api(this.deps.home)
-        .openOrchestrator(extraArgs.length > 0 ? { extra_args: extraArgs } : {});
+      const api = this.deps.api(this.deps.home);
+      // The first starts at once; the others once the list is known.
+      const firstOpen = api.openOrchestrator(this.openBody(FIRST_ORCHESTRATOR_ID, extraArgs));
+      firstOpen.catch(() => {}); // read below, once the list is in
+      const listed = await this.listOrchestrators(api);
+      this.orchs = entriesFromList(listed, this.orchs);
+      // A closed orchestrator stays closed until the user opens it.
+      const ids = [
+        FIRST_ORCHESTRATOR_ID,
+        ...this.orchs.filter((o) => o.id !== FIRST_ORCHESTRATOR_ID && !o.closed).map((o) => o.id),
+      ];
+      const results = await Promise.allSettled([
+        firstOpen,
+        ...ids.slice(1).map((id) => api.openOrchestrator(this.openBody(id, extraArgs))),
+      ]);
       if (gen !== this.gen) return;
-      this.paneId = res.pane_id;
+      results.forEach((r, i) => {
+        if (r.status === "fulfilled") this.withPane(ids[i], r.value.pane_id);
+        else if (ids[i] !== FIRST_ORCHESTRATOR_ID) console.warn("[orchestrate] could not start", ids[i], r.reason);
+      });
+      // The first orchestrator is the one the view cannot do without.
+      if (results[0].status === "rejected") throw results[0].reason;
       this.opened = true;
       this.emit();
       this.render();
@@ -143,6 +193,51 @@ export class OrchestrateController {
     } finally {
       if (gen === this.gen) this.opening = false;
     }
+  }
+
+  private async listOrchestrators(api: OrchApi) {
+    try {
+      return (await api.listOrchestrators?.())?.orchestrators ?? [];
+    } catch (e) {
+      // A daemon with one orchestrator only: the first.
+      console.warn("[orchestrate] orchestrator list unavailable", e);
+      return [];
+    }
+  }
+
+  /** Orchestrator `id` as last known, or null. */
+  entry(id: string): OrchEntry | null {
+    return this.orchs.find((o) => o.id === id) ?? null;
+  }
+
+  /** The orchestrators the user closed, for "Open …" items. */
+  closedOrchestrators(): { id: string; name: string }[] {
+    return this.orchs.filter((o) => o.closed).map((o) => ({ id: o.id, name: o.name }));
+  }
+
+  /**
+   * Read the list again after it changed here (added, renamed, closed,
+   * reopened or deleted), start any open orchestrator without a pane,
+   * and repaint.
+   */
+  async refreshList(): Promise<void> {
+    const api = this.deps.api(this.deps.home);
+    this.orchs = entriesFromList(await this.listOrchestrators(api), this.orchs);
+    if (!this.opened) return;
+    const starting = this.orchs.filter((o) => !o.closed && o.paneId === null).map((o) => this.openOne(o.id));
+    const results = await Promise.allSettled(starting);
+    for (const r of results) if (r.status === "rejected") console.warn("[orchestrate] could not start", r.reason);
+    this.render();
+  }
+
+  /** Start one orchestrator the view lost, and paint it. */
+  private async openOne(id: string): Promise<void> {
+    const gen = this.gen;
+    const extraArgs = this.deps.launchExtras ? await this.launchExtras() : [];
+    const res = await this.deps.api(this.deps.home).openOrchestrator(this.openBody(id, extraArgs));
+    if (gen !== this.gen || !this.opened) return;
+    this.withPane(id, res.pane_id);
+    this.render();
   }
 
   private async launchExtras(): Promise<string[]> {
@@ -198,45 +293,77 @@ export class OrchestrateController {
     this.render();
   }
 
-  /** The daemon's view state: what is placed, and what to show. */
+  /** The daemon's view state: every orchestrator, what each placed and asked to show. */
   onView(v: OrchViewMessage, first: boolean): void {
     this.homeMachine = v.machine;
-    this.placed = v.placed ?? [];
-    const stoplightChanged = v.stoplight !== this.stoplight;
-    this.stoplight = v.stoplight;
-    const seq = v.show?.seq ?? 0;
+    const next = entriesFromView(v);
+    const missing = next.filter((n) => n.paneId === null && !n.closed).map((n) => n.id);
+    this.orchs = mergeView(this.orchs, next);
+    const stoplight = combinedStoplight(this.orchs);
+    const stoplightChanged = stoplight !== this.stoplight;
+    this.stoplight = stoplight;
     void first;
-    if (!this.baselined || seq < this.showSeq) {
-      // The first message replays whatever was shown before this
-      // satellite was listening; only later Shows are news. A sequence
-      // that went backwards means the daemon restarted: begin again.
-      this.baselined = true;
-      this.showSeq = seq;
-    } else if (v.show && seq > this.showSeq) {
-      // Also after a reconnect: a Show issued while the channel was
-      // down is still something the user asked to see.
-      this.showSeq = seq;
-      void this.show(v.show.chat_id);
-    }
+    for (const o of this.orchs) this.noteShow(o);
     if (this.opened) {
-      if (v.pane_id) this.paneId = v.pane_id;
-      else if (!this.opening) this.reopen(); // the orchestrator went away: start it again
+      // An orchestrator went away: start it again.
+      if (!this.opening) for (const id of missing) this.reopen(id);
       this.render();
     }
     if (stoplightChanged || first) this.emit();
   }
 
-  private reopen(): void {
+  /**
+   * Act on an orchestrator's newer Show. The first message about each
+   * replays whatever was shown before this satellite was listening; only
+   * later Shows are news. A sequence that went backwards means the daemon
+   * restarted: begin again.
+   */
+  private noteShow(o: OrchEntry): void {
+    const seq = o.show?.seq ?? 0;
+    const last = this.showSeqs.get(o.id);
+    if (last === undefined || seq < last) {
+      this.showSeqs.set(o.id, seq);
+      return;
+    }
+    if (o.show && seq > last) {
+      // Also after a reconnect: a Show issued while the channel was down
+      // is still something the user asked to see.
+      this.showSeqs.set(o.id, seq);
+      this.select(o.id, false);
+      void this.show(o.show.chat_id);
+    }
+  }
+
+  private reopen(id: string): void {
     const now = this.now();
-    if (now - this.lastAutoReopen < REOPEN_MIN_MS) return;
-    this.lastAutoReopen = now;
-    this.open().catch((e) => console.warn("[orchestrate] could not start the orchestrator again", e));
+    if (now - (this.lastAutoReopen.get(id) ?? -Infinity) < REOPEN_MIN_MS) return;
+    this.lastAutoReopen.set(id, now);
+    const start = id === FIRST_ORCHESTRATOR_ID ? this.open() : this.openOne(id);
+    start.catch((e) => console.warn("[orchestrate] could not start the orchestrator again", e));
+  }
+
+  /** The chats closed in orchestrator `id`'s view. */
+  private hiddenIn(id: string): Map<string, number> {
+    let m = this.hidden.get(id);
+    if (!m) {
+      m = new Map();
+      this.hidden.set(id, m);
+    }
+    return m;
+  }
+
+  /** Show orchestrator `id`'s chats beside it. */
+  private select(id: string, paint = true): void {
+    if (id === this.selectedId() || !this.orchs.some((o) => o.id === id)) return;
+    this.settings = { ...this.settings, selected: id };
+    this.deps.persist(this.settings);
+    if (paint) this.render();
   }
 
   private async show(chatId: string): Promise<void> {
     const machine = chatId.split("|")[0];
     if (machine !== this.homeMachine && machine !== this.deps.localMachine()) return;
-    this.hidden.delete(chatId);
+    this.hiddenIn(this.selectedId()).delete(chatId);
     this.pendingShow = { chatId, until: this.now() + SHOW_WAIT_MS };
     try {
       if (this.opened) await this.refresh();
@@ -248,18 +375,23 @@ export class OrchestrateController {
 
   /** The × on a tab in this view: take it out of the view, never close the chat. */
   removeTab(tabId: string): void {
-    if (tabId === ORCH_TAB_ID) return;
+    if (orchestratorOfTab(tabId) !== null) return;
     const tab = this.tabs.find((t) => orchTabId(t.chatId) === tabId);
     if (!tab) return;
     // Kept out until the chat is active again, judged by its own
     // machine's clock: this one may be behind it.
-    this.hidden.set(tab.chatId, Math.max(this.now(), tab.lastActiveAt));
-    if (this.placed.includes(tab.chatId)) {
-      this.placed = this.placed.filter((id) => id !== tab.chatId);
-      void this.deps
-        .api(this.deps.home)
-        .removeFromOrchestrateView(tab.chatId)
-        .catch((e) => console.error("[orchestrate] remove from view failed", e));
+    const cur = this.current();
+    this.hiddenIn(cur.id).set(tab.chatId, Math.max(this.now(), tab.lastActiveAt));
+    if (cur.placed.includes(tab.chatId)) {
+      this.orchs = this.orchs.map((o) =>
+        o.id === cur.id ? { ...o, placed: o.placed.filter((id) => id !== tab.chatId) } : o,
+      );
+      const api = this.deps.api(this.deps.home);
+      const removing =
+        cur.id === FIRST_ORCHESTRATOR_ID
+          ? api.removeFromOrchestrateView(tab.chatId)
+          : api.removeFromOrchestrateView(tab.chatId, cur.id);
+      void removing.catch((e) => console.error("[orchestrate] remove from view failed", e));
     }
     this.render();
   }
@@ -275,17 +407,29 @@ export class OrchestrateController {
 
   /** The layout changed under the user's hand; keep the split position. */
   noteTree(tree: TreeNode | null): void {
-    if (!this.opened || !tree || tree.kind !== "split" || tree.id !== ORCH_SPLIT) return;
+    if (!this.opened || !tree) return;
+    // A click on another orchestrator's pinned tab switches to it.
+    const switcher = tree.kind === "split" && tree.id === ORCH_SPLIT ? tree.a : tree;
+    if (switcher.kind === "leaf" && switcher.id === ORCH_LEAF_LEFT) {
+      const id = orchestratorOfTab(switcher.activeTabId);
+      if (id !== null) this.select(id);
+    }
+    if (tree.kind !== "split" || tree.id !== ORCH_SPLIT) return;
     if (tree.ratio === this.settings.ratio) return;
     this.settings = { ...this.settings, ratio: tree.ratio };
     this.deps.persist(this.settings);
   }
 
-  /** "New conversation": forget the orchestrator's chat and start fresh. */
-  async reset(): Promise<void> {
+  /**
+   * "New conversation" on an orchestrator's tab (the shown one when no
+   * tab is given): forget its chat and start it fresh.
+   */
+  async reset(tabId?: string): Promise<void> {
+    const id = (tabId !== undefined ? orchestratorOfTab(tabId) : null) ?? this.selectedId();
     if (!(await this.deps.confirmReset())) return;
     const gen = this.gen;
-    await this.deps.api(this.deps.home).resetOrchestrator();
+    const api = this.deps.api(this.deps.home);
+    await (id === FIRST_ORCHESTRATOR_ID ? api.resetOrchestrator() : api.resetOrchestrator(id));
     // The user may have gone to a project while the old pane shut down.
     if (gen !== this.gen || !this.opened) return;
     await this.open();
@@ -300,7 +444,7 @@ export class OrchestrateController {
 
   /** The project a pane shown in this view belongs to. */
   projectIdForPane(paneId: string): string | null {
-    if (this.paneId !== null && paneId === this.paneId) return ORCHESTRATOR_PROJECT_ID;
+    if (this.orchs.some((o) => o.paneId === paneId)) return ORCHESTRATOR_PROJECT_ID;
     return this.tabs.find((t) => t.paneId === paneId)?.projectId ?? null;
   }
 
@@ -309,8 +453,10 @@ export class OrchestrateController {
   }
 
   private render(): void {
-    if (!this.opened || !this.paneId) return;
-    const built = buildOrchTabs({ chats: this.chats, placed: this.placed, hidden: this.hidden });
+    const pinned = pinnedOf(this.orchs);
+    if (!this.opened || pinned.length === 0) return;
+    const cur = this.current();
+    const built = buildOrchTabs({ chats: this.chats, placed: cur.placed, hidden: this.hiddenIn(cur.id) });
     this.tabs = applyFrozenOrder(
       built,
       this.tabs.map((t) => t.chatId),
@@ -320,7 +466,8 @@ export class OrchestrateController {
     // Only a tree this view built says anything about its own layout.
     const mine = current && (current.id === ORCH_SPLIT || current.id === ORCH_LEAF_LEFT);
     let tree = buildOrchTree({
-      orchestratorPaneId: this.paneId,
+      orchestrators: pinned,
+      selected: cur.id,
       home: this.deps.home,
       tabs: this.tabs,
       format: this.settings.format,

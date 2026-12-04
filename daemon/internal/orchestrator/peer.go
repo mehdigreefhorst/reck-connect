@@ -53,6 +53,32 @@ type Peers struct {
 	peers     []*peer  // connection order
 	known     []string // every machine id announced since the daemon started
 	onReports []func(machine string, reports []proto.ChatReport)
+	// senders: which orchestrator last sent into each chat over the
+	// bridge, for reports from daemons that do not say.
+	senders map[string]string
+}
+
+// maxSenders bounds senders; past it the oldest knowledge is dropped.
+const maxSenders = 4096
+
+// noteSender records that orchestrator orch sent into chatID over the
+// bridge.
+func (p *Peers) noteSender(chatID, orch string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.senders == nil || len(p.senders) >= maxSenders {
+		p.senders = map[string]string{}
+	}
+	p.senders[chatID] = orch
+}
+
+// lastSender is the orchestrator that last sent into chatID over the
+// bridge.
+func (p *Peers) lastSender(chatID string) (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	orch, ok := p.senders[chatID]
+	return orch, ok
 }
 
 // NewPeers builds the registry. snapshot returns the current view message.

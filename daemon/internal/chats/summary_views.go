@@ -67,7 +67,8 @@ func summaryView(m *pty.Manager, machine string, proj proto.Project, info proto.
 		Hidden:      pty.IsHiddenProjectID(proj.ID),
 		Claude:      info.Kind == proto.PaneKindClaude,
 	}
-	v.Origin, v.OriginAt = pane.TurnOrigin()
+	last := pane.LastTurn()
+	v.Origin, v.OriginAt, v.Orchestrator = last.Origin, last.At, last.Orchestrator
 	if v.Claude && info.SessionID != "" {
 		if path, ok := m.TranscriptPath(proj.ID, info.SessionID); ok {
 			v.TranscriptPath = path
@@ -134,13 +135,15 @@ func NewEventReporter(m *pty.Manager, sched *summaries.Scheduler, machine string
 		if outcome == "needs you" {
 			// The turn waiting on the user is the one running, not the
 			// latest typed (text typed meanwhile is queued behind it).
-			v.Origin, v.OriginAt = p.RunningTurn()
+			running := p.CurrentTurn()
+			v.Origin, v.OriginAt, v.Orchestrator = running.Origin, running.At, running.Orchestrator
 			sched.NeedsYou(v, needsYouDetail(e.Data))
 			return
 		}
 		// A Stop ends the oldest open turn; a prompt typed during it runs
 		// next.
-		v.Origin, v.OriginAt, v.NextStarted = p.EndTurn()
+		ended, next := p.FinishTurn()
+		v.Origin, v.OriginAt, v.Orchestrator, v.NextStarted = ended.Origin, ended.At, ended.Orchestrator, next
 		if v.TranscriptPath != "" {
 			if st, err := os.Stat(v.TranscriptPath); err == nil {
 				v.TranscriptLen = st.Size()

@@ -614,6 +614,8 @@ export async function saveRailMode(mode: RailMode) {
 export interface OrchestrateSettings {
   format: "split" | "single";
   ratio: number;
+  /** The orchestrator last switched to; absent means the first. */
+  selected?: string;
 }
 export const DEFAULT_ORCHESTRATE_SETTINGS: OrchestrateSettings = { format: "split", ratio: 0.42 };
 const ORCH_RATIO_MIN = 0.1;
@@ -627,11 +629,18 @@ export async function loadOrchestrateSettings(): Promise<OrchestrateSettings> {
     typeof raw.ratio === "number" && raw.ratio >= ORCH_RATIO_MIN && raw.ratio <= ORCH_RATIO_MAX
       ? raw.ratio
       : d.ratio;
-  return { format: raw.format === "single" || raw.format === "split" ? raw.format : d.format, ratio };
+  const format = raw.format === "single" || raw.format === "split" ? raw.format : d.format;
+  const selected = typeof raw.selected === "string" && ORCH_ID.test(raw.selected) ? raw.selected : undefined;
+  return selected ? { format, ratio, selected } : { format, ratio };
 }
 
+/** An orchestrator id as the daemon makes them. */
+const ORCH_ID = /^(main|o-[0-9a-f]{8})$/;
+
 export async function saveOrchestrateSettings(s: OrchestrateSettings) {
-  await window.reckAPI.config.set("orchestrate", { format: s.format, ratio: s.ratio });
+  const out: OrchestrateSettings = { format: s.format, ratio: s.ratio };
+  if (s.selected && ORCH_ID.test(s.selected)) out.selected = s.selected;
+  await window.reckAPI.config.set("orchestrate", out);
 }
 
 // Separator wiggle: after a project switch the divider auto-nudges out

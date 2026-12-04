@@ -23,8 +23,11 @@ Restart=on-failure
 RestartSec=30
 StartLimitBurst=3
 StartLimitIntervalSec=120
-StandardOutput=append:%h/.local/state/reck-stationd/reck-stationd.log
-StandardError=append:%h/.local/state/reck-stationd/reck-stationd.log
+# The daemon logs JSON lines to stderr. Send both streams to the journal,
+# so `journalctl --user -u reck-stationd` shows them (including the
+# "sleep:" lines that say why chats were put to sleep).
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=default.target

@@ -79,6 +79,7 @@ import {
 import { terminalScrollSurface } from "./search/scrollSurfaces";
 import { createTranscriptController } from "./transcript/TranscriptController";
 import { syncSleepOverlays } from "./layout/sleep-overlays";
+import { sleepReasonLine } from "./layout/sleep-reason";
 import type { TerminalPane } from "@client-core/terminal/terminal-pane";
 import {
   addTab,
@@ -147,6 +148,10 @@ import {
   saveOrchestrateSettings,
 } from "./config";
 import { OrchestrateController } from "./orchestrate/controller";
+import { OrchTabActions } from "./orchestrate/tab-actions";
+import { orchestratorSettingsOpener } from "./ui/orchestrator-dialog";
+import { promptForName } from "./ui/name-prompt-dialog";
+import { showContextMenu } from "./ui/context-menu";
 import { OrchChannel } from "./orchestrate/channel";
 import { handleBridge, ReportRelay } from "./orchestrate/bridge";
 import { chatsToPanes } from "./orchestrate/pane-sleep-feed";
@@ -644,6 +649,8 @@ export async function boot(splash?: StartupSplashController) {
   // selected (`currentProjectId` is null) and a pane's project comes from
   // the view instead — see paneProjectId.
   let orch: OrchestrateController | null = null;
+  /** The orchestrator tab bar's right-click menus and in-place rename. */
+  let orchTabs: OrchTabActions | null = null;
   const orchOpen = (): boolean => orch?.isOpen() === true;
   /**
    * The project a pane belongs to: the selected project, or, in the
@@ -1344,9 +1351,11 @@ export async function boot(splash?: StartupSplashController) {
     buildWsUrl: (paneId, host) => apiForHost(host).wsUrl(paneProjectId(paneId)!, paneId),
     tabBarMode: () => (orchOpen() ? "orchestrate" : "project"),
     onTabStripHover: (hovering) => orch?.setStripHover(hovering),
-    onResetOrchestrator: () => {
-      void orch?.reset().catch((e) => console.error("[orchestrate] reset failed", e));
+    onResetOrchestrator: (tabId) => {
+      void orch?.reset(tabId).catch((e) => console.error("[orchestrate] reset failed", e));
     },
+    onOrchestratorContextMenu: (tabId, x, y) => orchTabs?.onContextMenu(tabId, x, y),
+    onRenameOrchestratorTab: (tabId, name) => void orchTabs?.rename(tabId, name),
     // Subprotocol-based bearer auth (see ApiClient.wsSubprotocols); the
     // token never appears in the URL.
     buildWsSubprotocols: (host) => apiForHost(host).wsSubprotocols(),
@@ -2089,6 +2098,7 @@ export async function boot(splash?: StartupSplashController) {
         .filter((t) => typeof t.paneId === "string")
         .map((t) => ({ paneId: t.paneId as string, kind: t.kind })),
       isHibernated: (paneId) => paneSleep.get(paneId)?.hibernated === true,
+      sleepReason: (paneId) => sleepReasonLine(paneSleep.get(paneId)?.lastSleep),
       controller: transcripts,
       onWake: wakeSleepingPane,
     });
@@ -3710,6 +3720,15 @@ export async function boot(splash?: StartupSplashController) {
     onState: (state) => {
       rail.setOrchestrate({ enabled: true, active: state.open, stoplight: state.stoplight });
     },
+  });
+  const orchController = orch;
+  orchTabs = new OrchTabActions({
+    api: () => apiForHost(primaryHost),
+    view: orchController,
+    promptName: promptForName,
+    openSettings: orchestratorSettingsOpener({ api: () => apiForHost(primaryHost) }),
+    showMenu: (x, y, items) => void showContextMenu(x, y, items),
+    report: (msg) => showToast(document.body, msg, { kind: "error", durationMs: 6000 }),
   });
   const orchChannel = new OrchChannel({
     url: () => apiForHost(primaryHost).orchestratorWsUrl(),

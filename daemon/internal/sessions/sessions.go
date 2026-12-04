@@ -114,6 +114,12 @@ type Entry struct {
 	// written before the flag existed; it is restored sleeping. Set via
 	// SetAwake; Upsert preserves it. Daemon shutdown never touches it.
 	Awake *bool `json:"awake,omitempty"`
+	// LastSleep is the last time the session's pane was put to sleep and
+	// why (see proto.SleepRecord). It is kept after the pane wakes, with
+	// WokeAt set, and replaced by the next sleep. nil = never recorded
+	// (never slept, or slept before the record existed). Set via
+	// SetAsleep; Upsert preserves it unless the caller supplies one.
+	LastSleep *proto.SleepRecord `json:"last_sleep,omitempty"`
 }
 
 // Identity returns the stable identity key for this entry: SlotID for
@@ -279,6 +285,10 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 				v := *e.Awake
 				entry.Awake = &v
 			}
+			// Only SetAsleep changes the sleep record; an Entry read
+			// earlier never puts back an older one.
+			entry.LastSleep = newerSleep(entry.LastSleep, e.LastSleep)
+			entry.LastSleep = stampWokeIfAwake(entry)
 			entries[i] = entry
 			found = true
 			break
@@ -459,6 +469,7 @@ func (s *Store) SetAwake(projectID, identity string, awake bool) error {
 		}
 		v := awake
 		e.Awake = &v
+		e.LastSleep = stampWokeIfAwake(e)
 		return e, true
 	})
 }

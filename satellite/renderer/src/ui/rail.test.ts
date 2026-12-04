@@ -103,7 +103,7 @@ describe("Rail", () => {
     r.setProjects([mkProject("a", "Alpha", "gray")]);
     const row = root.querySelector<HTMLElement>(".rail-item")!;
     row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 10, clientY: 10 }));
-    const menu = document.querySelector(".rail-context-menu");
+    const menu = document.querySelector(".context-menu");
     expect(menu).not.toBeNull();
     menu?.remove();
   });
@@ -447,12 +447,12 @@ describe("Rail", () => {
       const row = root.querySelector<HTMLElement>(".rail-item")!;
       row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }));
       const btn = document.querySelector<HTMLButtonElement>(
-        '.rail-context-menu button[data-action="archive"]',
+        '.context-menu button[data-action="archive"]',
       )!;
       expect(btn.textContent).toBe("Archive");
       btn.click();
       expect(toggled).toEqual({ id: "a", archived: true });
-      document.querySelector(".rail-context-menu")?.remove();
+      document.querySelector(".context-menu")?.remove();
     });
 
     it("context menu shows Unarchive for an archived project and calls onToggleArchive(false)", () => {
@@ -469,12 +469,12 @@ describe("Rail", () => {
       const row = root.querySelector<HTMLElement>(".rail-archive-list .rail-item")!;
       row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }));
       const btn = document.querySelector<HTMLButtonElement>(
-        '.rail-context-menu button[data-action="archive"]',
+        '.context-menu button[data-action="archive"]',
       )!;
       expect(btn.textContent).toBe("Unarchive");
       btn.click();
       expect(toggled).toEqual({ id: "a", archived: false });
-      document.querySelector(".rail-context-menu")?.remove();
+      document.querySelector(".context-menu")?.remove();
     });
 
     it("toggles the archive list open/closed via the header", () => {
@@ -820,22 +820,22 @@ describe("Rail", () => {
       r.setMode("mini");
       // The menu is a document.body singleton and earlier tests leave one
       // behind — clear it so "no menu" can't pass for the wrong reason.
-      document.querySelector(".rail-context-menu")?.remove();
+      document.querySelector(".context-menu")?.remove();
       archivedRow().dispatchEvent(
         new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
       );
-      expect(document.querySelector(".rail-context-menu")).toBeNull();
+      expect(document.querySelector(".context-menu")).toBeNull();
     });
 
     it("archived rows still open the context menu when the rail is expanded", () => {
       const r = new Rail({ root, onSelect: () => {}, onAddProject: () => {} });
       r.setProjects(withArchived());
-      document.querySelector(".rail-context-menu")?.remove();
+      document.querySelector(".context-menu")?.remove();
       archivedRow().dispatchEvent(
         new MouseEvent("contextmenu", { bubbles: true, clientX: 5, clientY: 5 }),
       );
-      expect(document.querySelector(".rail-context-menu")).not.toBeNull();
-      document.querySelector(".rail-context-menu")?.remove();
+      expect(document.querySelector(".context-menu")).not.toBeNull();
+      document.querySelector(".context-menu")?.remove();
     });
 
     it("an archived row cannot be dragged out to unarchive while the rail is mini", () => {

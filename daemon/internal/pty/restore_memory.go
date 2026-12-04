@@ -57,17 +57,25 @@ const restoreChatBytes = 400 << 20
 // no limit: an unreadable reading must not keep chats asleep, since the
 // guard is a safety net, not a gate.
 func (m *Manager) restoreSpawnBudget() int {
+	n, _, _ := m.restoreSpawnBudgetReading()
+	return n
+}
+
+// restoreSpawnBudgetReading is restoreSpawnBudget with the reading it was
+// computed from (zero when unreadable), for the sleep record of a chat
+// it keeps asleep.
+func (m *Manager) restoreSpawnBudgetReading() (budget int, total, avail uint64) {
 	read := m.memInfo
 	if read == nil {
 		read = readRestoreMemInfo
 	}
 	total, avail, err := read()
 	if err != nil || total == 0 {
-		return -1
+		return -1, 0, 0
 	}
 	floor := total / 100 * restoreMemFloorPercent
 	if avail <= floor {
-		return 0
+		return 0, total, avail
 	}
-	return int((avail - floor) / restoreChatBytes)
+	return int((avail - floor) / restoreChatBytes), total, avail
 }

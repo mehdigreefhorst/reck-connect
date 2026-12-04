@@ -189,6 +189,11 @@ export interface Pane {
    */
   keep_awake?: boolean;
   /**
+   * Claude-only: the last time this pane was put to sleep and why. Kept
+   * after it wakes (`woke_at` is then set). Absent when none was recorded.
+   */
+  last_sleep?: SleepRecord;
+  /**
    * Daemon-derived fallback label for Claude panes without a user-set
    * `display_name` . Populated from the latest `custom-title`
    * record in the session's JSONL transcript under
@@ -224,6 +229,44 @@ export interface Pane {
  * quota is account-level (Max only, after the first response) and shared
  * across panes. All fields optional.
  */
+/** Why the daemon put a Claude chat to sleep. Mirrors proto.SleepReason. */
+export type SleepReason =
+  | "memory_floor"
+  | "memory_budget"
+  | "restart_legacy"
+  | "restart_low_memory"
+  | "user"
+  | "other";
+
+/**
+ * The last time a chat was put to sleep, why, and the numbers the daemon
+ * decided on (MiB; absent = not known or not relevant). Mirrors
+ * proto.SleepRecord.
+ */
+export interface SleepRecord {
+  /** RFC3339 */
+  slept_at: string;
+  reason: SleepReason;
+  available_mb?: number;
+  total_mb?: number;
+  floor_percent?: number;
+  budget_mb?: number;
+  chats_mb?: number;
+  pane_rss_mb?: number;
+  need_mb?: number;
+  /** A limit was crossed only once need_mb (a starting or waking chat)
+   *  was counted. */
+  making_room?: boolean;
+  /** Free memory was above the floor but below target_percent, the
+   *  floor + 5 the daemon frees up to after a crossing. */
+  reclaiming?: boolean;
+  /** The free-memory share being freed up to (memory_floor only). */
+  target_percent?: number;
+  idle_seconds?: number;
+  /** RFC3339; set once the chat was woken after this sleep. */
+  woke_at?: string;
+}
+
 export interface PaneUsage {
   context_pct?: number;
   five_hour_pct?: number;
@@ -535,6 +578,8 @@ export interface Chat {
   session_id?: string;
   /** The user opted this chat's pane out of idle hibernation. */
   keep_awake?: boolean;
+  /** Why the chat's pane last went to sleep (see Pane.last_sleep). */
+  last_sleep?: SleepRecord;
   /** The chat's newest summary (Claude chats only). */
   latest_summary?: ChatSummary;
   /** A summary of this chat is being written now. */
@@ -627,6 +672,13 @@ export interface ChatReport {
   summary_kind?: "summary" | "reply" | "excerpt" | "";
   /** RFC3339 */
   at: string;
+  /**
+   * The orchestrator that started the turn; the report goes to it alone,
+   * on the machine `orchestrator_machine`. Absent means that machine's first.
+   */
+  orchestrator?: string;
+  /** The machine whose daemon runs that orchestrator; only that daemon delivers the report. */
+  orchestrator_machine?: string;
 }
 
 /**
@@ -647,6 +699,85 @@ export interface OrchestratorOpenRequest {
   cols?: number;
   rows?: number;
   extra_args?: string[];
+  /** Which orchestrator; absent means the first. */
+  orchestrator?: string;
+}
+
+/**
+ * Optional body of POST /orchestrator/reset and /orchestrator/restart.
+ * Absent: reset the first orchestrator; restart every one.
+ */
+export interface OrchestratorTarget {
+  orchestrator?: string;
+}
+
+/** One orchestrator in GET /orchestrator/list. */
+export interface OrchestratorInfo {
+  id: string;
+  name: string;
+  /** The orchestrator every daemon has; it cannot be removed. */
+  first: boolean;
+  /** Closed by the user: kept, but not started until reopened. */
+  closed?: boolean;
+  /** Its running pane; absent while it has none. */
+  pane_id?: string;
+  stoplight: Stoplight;
+  last_start_error?: string;
+}
+
+/**
+ * GET/PUT /orchestrator/{id}/permissions: what one orchestrator may do
+ * with the Reck tools. Defaults allow everything. They bind the Reck
+ * tools only; the orchestrator's own shell is not sandboxed.
+ */
+export interface OrchestratorPermissions {
+  projects: OrchestratorProjectScope;
+  actions: OrchestratorActions;
+  /** It receives the reports of the chats it started. */
+  reports: boolean;
+  launch: OrchestratorLaunchPrefs;
+  /** Added to the shared role prompt for this orchestrator, from its next start. */
+  extra_instructions: string;
+  /** Reserved for the Reck inbox. */
+  inbox: boolean;
+}
+
+export type OrchestratorMachine = "station" | "mac";
+
+export interface OrchestratorProjectScope {
+  mode: "all" | "list";
+  list: OrchestratorProject[];
+}
+
+export interface OrchestratorProject {
+  machine: OrchestratorMachine;
+  project_id: string;
+}
+
+export interface OrchestratorActions {
+  read: boolean;
+  send: boolean;
+  open: boolean;
+  close: boolean;
+  place: boolean;
+}
+
+export interface OrchestratorLaunchPrefs {
+  /** Empty: the shared flags decide. */
+  model: string;
+  /** "" or low, medium, high, xhigh, max. */
+  effort: string;
+  remote_control: "inherit" | "on" | "off";
+}
+
+/** GET /orchestrator/list; PATCH and DELETE /orchestrator/{id} answer it too. */
+export interface OrchestratorList {
+  orchestrators: OrchestratorInfo[];
+}
+
+/** Body of POST /orchestrator/create and PATCH /orchestrator/{id}: 1 to 40 characters. */
+export interface OrchestratorNameRequest {
+  name: string;
 }
 
 /** Body of PUT /orchestrator/settings. An empty prompt means the built-in one. */
@@ -696,6 +827,8 @@ export interface OrchestratorSettings extends OrchestratorSettingsUpdate {
 export interface OrchestratorOpenResponse {
   project_id: string;
   pane_id: string;
+  /** Which orchestrator the pane is. */
+  orchestrator: string;
 }
 
 /** Daemon → satellite on /ws/orchestrator: the whole Orchestrate view state. */
@@ -713,6 +846,24 @@ export interface OrchViewMessage {
    * than the last one seen on this connection; the first message of a
    * connection sets that baseline.
    */
+  show?: OrchShow;
+  /**
+   * Every orchestrator's own view, the first one first. The fields above
+   * repeat the first one's. Absent from a daemon with one orchestrator only.
+   */
+  orchestrators?: OrchViewEntry[];
+}
+
+/** One orchestrator's part of the Orchestrate view; show seqs count per orchestrator. */
+export interface OrchViewEntry {
+  id: string;
+  name: string;
+  first: boolean;
+  /** Closed by the user: no tab until opened again. */
+  closed?: boolean;
+  pane_id?: string;
+  stoplight: Stoplight;
+  placed: string[];
   show?: OrchShow;
 }
 
@@ -753,12 +904,18 @@ export interface OrchReports {
 /** Body of POST /orchestrator/view/remove. */
 export interface OrchViewRemoveRequest {
   chat_id: string;
+  /** Whose view; absent means the first orchestrator's. */
+  orchestrator?: string;
 }
 
 /** Body of POST /chats/send; argument of bridge op "pane.input". */
 export interface ChatSendRequest {
   chat_id: string;
   text: string;
+  /** On the bridge: the orchestrator sending, so the turn is reported back to it. */
+  orchestrator?: string;
+  /** The machine whose daemon runs that orchestrator; only it gets the report. */
+  orchestrator_machine?: string;
 }
 
 /** `queued`: the chat was mid-turn; the message reaches it at its next pause. */
@@ -804,6 +961,8 @@ export interface OrchChatsListArgs {
 export interface OrchChatsSearchArgs {
   q: string;
   limit: number;
+  /** Narrows the search to these projects; absent is every one. */
+  projects?: string[];
 }
 
 export interface OrchChatsReadArgs {

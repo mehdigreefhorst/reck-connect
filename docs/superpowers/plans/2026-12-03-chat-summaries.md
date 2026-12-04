@@ -438,21 +438,21 @@ Added by the owner during the build: every limit of orchestration-related behavi
 **Rules:**
 - An orchestrator is a chat in the hidden orchestrator project, each with its own name and session.
 - All share the role prompt, the notes and the tools.
-- Each gets its own id (`RECK_ORCH_ID`, sent by its MCP config as a header), so the daemon knows which orchestrator made a call.
+- Each gets its own id, so the daemon knows which orchestrator made a call. (Built instead as one credential per orchestrator: the token identifies the orchestrator, so the model cannot forge another's id. No id header.)
 - A turn started by an orchestrator is reported to that orchestrator only. This extends Task 2: `MarkOrchestratorTurn(at, orchID)`; `TurnOrigin` also returns the orchestrator id.
 - The Orchestrate view gets a switcher (tabs) between orchestrators. Each has its own on-screen view of chats.
 - The first orchestrator keeps today's id, so existing setups keep working.
 
 **Files:** `daemon/internal/orchestrator/{controller.go,mcp.go,reporter.go,view.go,files.go}`, `daemon/internal/pty/turn_origin.go`, `daemon/internal/http/orchestrator.go` (`GET /orchestrator/list`, `POST /orchestrator/create {name}`, `DELETE /orchestrator/{id}`, and `open`/`reset` take an id), `proto/*`, `client-core`, `satellite/renderer/src/orchestrate/*`, e2e `orchestrate.spec.ts`.
 
-- [ ] **Step 1:** Tests:
+- [x] **Step 1:** Tests:
   - `TestCreateSecondOrchestrator`.
   - `TestReportGoesToStartingOrchestrator`: two orchestrators; a turn started by B is reported only into B's pane.
   - `TestMCPCallCarriesOrchestratorID`.
   - `TestRemoveOrchestratorKeepsOthers`.
   - `TestFirstOrchestratorKeepsLegacyID`.
   - In e2e: `switching orchestrators shows each one's own chats`.
-- [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** All suites. Expected: PASS apart from the known failures.
+- [x] **Step 2:** Run them. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** All suites. Expected: PASS apart from the known failures.
 - [ ] **Step 5:** Commit, push, PR (`Closes #<issue>`), then a real check: the orchestrator starts with remote control on and shows up in the Claude app.

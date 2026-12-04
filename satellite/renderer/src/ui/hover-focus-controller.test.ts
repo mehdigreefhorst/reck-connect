@@ -30,7 +30,7 @@ describe("HoverFocusController", () => {
     lastLeafApplied = null;
     docHasFocus = true;
     document.hasFocus = () => docHasFocus;
-    // Fresh body so leftover .new-pane-dialog / .rail-context-menu
+    // Fresh body so leftover .new-pane-dialog / .context-menu
     // elements from one test can't contaminate another.
     document.body.innerHTML = "";
     ctrl = new HoverFocusController({
@@ -138,7 +138,7 @@ describe("HoverFocusController", () => {
 
   it("gate 5 — rail context menu open suppresses", async () => {
     const menu = document.createElement("div");
-    menu.className = "rail-context-menu";
+    menu.className = "context-menu";
     document.body.appendChild(menu);
     await Promise.resolve();
     ctrl.request("leafA", apply("leafA"));

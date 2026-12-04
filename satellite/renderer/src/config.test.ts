@@ -557,6 +557,13 @@ describe("rail mode + wiggle persistence", () => {
     expect(await loadOrchestrateSettings()).toEqual({ format: "single", ratio: 0.6 });
   });
 
+  it("orchestrate view settings remember the orchestrator last switched to", async () => {
+    await saveOrchestrateSettings({ format: "split", ratio: 0.42, selected: "o-0123abcd" });
+    expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.42, selected: "o-0123abcd" });
+    store.set("orchestrate", { format: "split", ratio: 0.42, selected: "../x" });
+    expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.42 });
+  });
+
   it("orchestrate view settings coerce malformed values field by field", async () => {
     store.set("orchestrate", { format: "grid", ratio: 0.5 });
     expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.5 });

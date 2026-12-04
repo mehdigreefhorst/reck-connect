@@ -334,7 +334,7 @@ func TestToken_StableAcrossControllers(t *testing.T) {
 	if e.newController(t).Token() != e.ctl.Token() {
 		t.Fatal("the token must survive a daemon restart so a re-adopted pane keeps working")
 	}
-	info, err := os.Stat(filepath.Join(e.ctl.Folder(), ".token"))
+	info, err := os.Stat(filepath.Join(e.ctl.StateFolder(), ".token"))
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("token file must be 0600: %v %v", info, err)
 	}
