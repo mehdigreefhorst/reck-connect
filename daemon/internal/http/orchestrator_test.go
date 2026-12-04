@@ -16,6 +16,8 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -71,13 +73,6 @@ func TestOpenAndResetRoutes(t *testing.T) {
 	getJSON(t, srv.URL+"/projects/"+orchestrator.ProjectID, &detail)
 	if len(detail.Panes) != 1 || detail.Panes[0].ID != first.PaneID {
 		t.Errorf("hidden project detail: %+v", detail.Panes)
-	}
-	var list proto.ChatsListResponse
-	getJSON(t, srv.URL+"/chats", &list)
-	for _, c := range list.Chats {
-		if c.ProjectID == orchestrator.ProjectID {
-			t.Errorf("the orchestrator must not list itself as a chat: %+v", c)
-		}
 	}
 	if code, _ := postJSONStatus(t, srv.URL+"/orchestrator/reset", ``); code != 200 {
 		t.Errorf("reset: want 200, got %d", code)
@@ -510,5 +505,143 @@ func TestOpenRoute_BackoffIs503AndSettingsShowTheFailure(t *testing.T) {
 	getJSON(t, srv.URL+"/orchestrator/settings", &got)
 	if got.LastStartError == "" {
 		t.Error("settings must carry the start failure")
+	}
+}
+
+// takeSubmits plays the agent's side of a submit: when typed text leaves
+// the input box it reports the prompt, as Claude Code's UserPromptSubmit
+// hook would. Without it a send is "not submitted".
+func takeSubmits(t *testing.T, pane *pty.Pane) {
+	t.Helper()
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		wasTyped := false
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			if _, typed := pane.UnsubmittedInputAt(); wasTyped && !typed {
+				pane.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
+				pane.RecordEvent(events.Event{Kind: events.KindStop, At: time.Now()})
+				wasTyped = false
+			} else {
+				wasTyped = typed
+			}
+		}
+	}()
+}
+
+// The orchestrator's chat has a real chat id (#222): it is listed, and a
+// message sent to that id arrives in its pane. Its project stays hidden
+// and its chats stay its controller's to open.
+func TestOrchestratorChat_AddressableByID(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	if code, raw := postJSONStatus(t, srv.URL+"/orchestrator/open", `{}`); code != 200 {
+		t.Fatalf("open: %d %s", code, raw)
+	}
+	pane, ok := s.Orchestrator.Pane()
+	if !ok {
+		t.Fatal("no orchestrator pane")
+	}
+	sid, _ := pane.CurrentSession()
+	chatID := s.machineID() + "|" + orchestrator.ProjectID + "|s:" + sid
+
+	var list proto.ChatsListResponse
+	getJSON(t, srv.URL+"/chats", &list)
+	listed := false
+	for _, c := range list.Chats {
+		listed = listed || (c.ID == chatID && c.ProjectName == "Orchestrator")
+	}
+	if !listed {
+		t.Fatalf("GET /chats must list the orchestrator's chat %s: %+v", chatID, list.Chats)
+	}
+
+	if code := postAgentEvent(t, srv.URL, pane, "?kind=session_start&agent=claude-code", []byte(`{"project_id":"`+orchestrator.ProjectID+`"}`)); code != 200 {
+		t.Fatalf("session_start: %d", code)
+	}
+	takeSubmits(t, pane)
+	code, body := postJSONStatus(t, srv.URL+"/chats/send", `{"chat_id":"`+chatID+`","text":"hello orchestrator"}`)
+	if code != 200 || !strings.Contains(body, `"queued":false`) {
+		t.Fatalf("a message to the orchestrator's chat id must arrive: %d %s", code, body)
+	}
+	if n := pane.EventsSeen(); n == 0 {
+		t.Error("the orchestrator's pane never took the message")
+	}
+
+	// Closed, it is still listed and readable, but only its controller
+	// resumes it.
+	if err := s.Manager.DeletePane(orchestrator.ProjectID, pane.ID); err != nil {
+		t.Fatal(err)
+	}
+	pane.WaitForExit(3 * time.Second)
+	home := t.TempDir() // a closed chat is listed when its transcript exists
+	t.Setenv("HOME", home)
+	tdir := filepath.Join(home, ".claude", "projects", sessions.EncodeCwd(home))
+	if err := os.MkdirAll(tdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tdir, sid+".jsonl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Manager.Sessions().Upsert(orchestrator.ProjectID, sessions.Entry{Kind: proto.PaneKindClaude, SessionID: sid, Cwd: home, LastActiveAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	getJSON(t, srv.URL+"/chats?state=closed", &list)
+	closed := false
+	for _, c := range list.Chats {
+		closed = closed || (c.ID == chatID && c.State == proto.ChatStateClosed)
+	}
+	if !closed {
+		t.Errorf("the closed orchestrator chat must still be listed: %+v", list.Chats)
+	}
+	if code, body := postJSONStatus(t, srv.URL+"/chats/resume", `{"chat_id":"`+chatID+`"}`); code != 403 {
+		t.Errorf("chats/resume of the orchestrator's chat must refuse with 403: %d %s", code, body)
+	}
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/open", `{"project_id":"`+orchestrator.ProjectID+`"}`); code != 404 {
+		t.Errorf("chats/open in the orchestrator's project must still refuse: %d", code)
+	}
+	var projects proto.ProjectsListResponse
+	getJSON(t, srv.URL+"/projects", &projects)
+	for _, p := range projects.Projects {
+		if p.ID == orchestrator.ProjectID {
+			t.Errorf("the orchestrator's project must stay off the projects list: %+v", p)
+		}
+	}
+}
+
+func TestSettingsRoute_ChatStart(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	url := srv.URL + "/orchestrator/settings"
+
+	var got proto.OrchestratorSettings
+	getJSON(t, url, &got)
+	if got.ChatStart == nil || got.ChatStart.Default.Model != "opus" || got.ChatStart.Default.RemoteControl != "on" {
+		t.Fatalf("default: %+v", got.ChatStart)
+	}
+	if code, raw := putJSONStatus(t, url, `{"use_pane_defaults":true,"chat_start":{"default":{"model":"sonnet"},"projects":{"web":{"effort":"high"}}}}`); code != 200 {
+		t.Fatalf("put: %d %s", code, raw)
+	}
+	// An older app sends no chat_start: the configuration stays.
+	if code, raw := putJSONStatus(t, url, `{"use_pane_defaults":true,"prompt":"be brief"}`); code != 200 {
+		t.Fatalf("older put: %d %s", code, raw)
+	}
+	getJSON(t, url, &got)
+	if got.ChatStart == nil || got.ChatStart.Default.Model != "sonnet" || got.ChatStart.Projects["web"].Effort != "high" || got.Prompt != "be brief" {
+		t.Fatalf("after puts: %+v", got.ChatStart)
+	}
+	for _, bad := range []string{`{"default":{"model":"a b"}}`, `{"default":{},"projects":{"web":{"remote_control":"yes"}}}`, `{"default":{"effort":"huge"}}`} {
+		if code, _ := putJSONStatus(t, url, `{"use_pane_defaults":true,"chat_start":`+bad+`}`); code != 400 {
+			t.Errorf("%s: want 400, got %d", bad, code)
+		}
 	}
 }

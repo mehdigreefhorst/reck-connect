@@ -85,7 +85,10 @@ disconnecting never ends it.**
    child has exited (immediately after `replay` if it already has).
 5. Only the attached client may send `input`, `resize`, `signal`, `set-meta`;
    others get an `error` frame.
-6. `detach` or closing the socket only detaches.
+6. `detach` or closing the socket only detaches. Frames a client sent before
+   closing (its last `input`) are still read and applied. A client that is
+   *replaced* by a new attach is closed at once, and frames it sent but the
+   holder had not read yet are dropped.
 
 Each client has a pending-output buffer bounded in bytes (ring size + 1 MiB),
 written in one go whenever the socket accepts more, so many tiny pty reads cost

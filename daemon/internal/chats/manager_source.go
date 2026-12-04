@@ -31,7 +31,10 @@ func NewManagerLister(m *pty.Manager, machine string) *Lister {
 	}
 }
 
-func (s ManagerSource) Projects() []proto.Project { return s.M.Projects() }
+// Projects includes the hidden ones: the orchestrator's chats are chats.
+func (s ManagerSource) Projects() []proto.Project {
+	return append(s.M.Projects(), s.M.InternalProjects()...)
+}
 
 func (s ManagerSource) Panes(projectID string) []PaneView {
 	detail, ok := s.M.ProjectDetail(projectID)

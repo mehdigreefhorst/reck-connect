@@ -29,6 +29,12 @@ type instance struct {
 	// paneID is the pane last started or found for it; guarded by
 	// Controller.regMu.
 	paneID string
+	// resetFrom is the session a Reset ended, announced as a session
+	// switch at the next fresh start so the chat's inbox follows its tab.
+	// Guarded by Controller.mu.
+	// ponytail: in memory, so a daemon restart between Reset and the next
+	// start loses the move; persist it in the entry if that bites.
+	resetFrom string
 }
 
 // newInstance loads (or creates) the orchestrator's token and view and
@@ -45,7 +51,9 @@ func (c *Controller) newInstance(id string) (*instance, error) {
 	view.OnChange(c.peers.Broadcast)
 	inst := &instance{id: id, token: token, view: view, starts: c.newStartGuard()}
 	inst.tools = &Tools{Local: c.local, View: view, Remote: c.remoteBackends, Orchestrator: id,
-		Perms: func() Permissions { return c.permsFor(id) }}
+		Perms: func() Permissions { return c.permsFor(id) },
+		Inbox: c.cfg.Inbox, Self: func() string { return c.chatIDFor(id) },
+		ChatStart: func() *proto.ChatStartSettings { return c.Settings().ChatStart }}
 	inst.handler = newToolsHandler(inst.tools)
 	inst.reporter = NewReporter(ReporterConfig{
 		// Its permissions may change while a report waits.

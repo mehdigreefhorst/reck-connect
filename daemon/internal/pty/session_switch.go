@@ -127,6 +127,7 @@ func (m *Manager) RecordClaudeSession(paneID, sessionID, reportedCwd string) {
 	if err := m.sessions.SetLive(projectID, oldID, false); err != nil {
 		slog.Warn("sessions: retiring switched-from session failed", "err", err, "project", projectID, "session", shortSessionID(oldID))
 	}
+	m.NotifySessionSwitch(projectID, oldID, sessionID)
 	slog.Info("claude: pane switched session",
 		"pane", paneID, "project", projectID,
 		"from", shortSessionID(oldID), "to", shortSessionID(sessionID), "known", known)

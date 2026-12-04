@@ -24,6 +24,7 @@ type fakeBackend struct {
 	queued   bool
 	sendErr  error
 	calls    []string
+	started  []proto.ChatStart
 	// onUnarchive lets a test change state the way a real unarchive does.
 	onUnarchive func()
 	summaries   []proto.ChatSummary
@@ -83,11 +84,14 @@ func (f *fakeBackend) ReadChat(_ context.Context, id string, n int) (proto.ChatR
 func (f *fakeBackend) ListProjects(context.Context) ([]proto.Project, error) {
 	return f.projects, f.down
 }
-func (f *fakeBackend) CreatePane(_ context.Context, projectID, name string) (string, error) {
+func (f *fakeBackend) CreatePane(_ context.Context, projectID, name string, start *proto.ChatStart) (string, error) {
 	if f.down != nil {
 		return "", f.down
 	}
 	f.log("create %s as %s", projectID, name)
+	if start != nil {
+		f.started = append(f.started, *start)
+	}
 	c := proto.Chat{ID: chats.MakeID(f.machine, projectID, "", "new-sess"), Machine: f.machine, ProjectID: projectID, ProjectName: projectID,
 		Name: name, Kind: proto.PaneKindClaude, State: proto.ChatStateRunning, PaneID: "new-pane", SessionID: "new-sess", LastActiveAt: time.Now().UTC().Format(time.RFC3339)}
 	f.chats = append(f.chats, c)
@@ -500,7 +504,7 @@ func TestPlaceAndRemove(t *testing.T) {
 
 func TestOpenChat_FirstMessage(t *testing.T) {
 	e := newToolEnv(t)
-	out, err := e.tools.OpenChat(ctx, "", "Website", "changelog", "write the changelog")
+	out, err := e.tools.OpenChat(ctx, "", "Website", "changelog", "write the changelog", proto.ChatStart{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -516,16 +520,16 @@ func TestOpenChat_FirstMessage(t *testing.T) {
 func TestOpenChat_Routing(t *testing.T) {
 	e := newToolEnv(t)
 	// "web" exists on both machines: without a machine the home daemon wins.
-	if _, err := e.tools.OpenChat(ctx, "", "web", "n", ""); err != nil || len(e.local.calls) != 0 {
+	if _, err := e.tools.OpenChat(ctx, "", "web", "n", "", proto.ChatStart{}); err != nil || len(e.local.calls) != 0 {
 		t.Fatalf("home machine first: err=%v local=%v", err, e.local.calls)
 	}
-	if _, err := e.tools.OpenChat(ctx, "local:mbp", "notes", "n", ""); err != nil || len(e.local.calls) != 1 {
+	if _, err := e.tools.OpenChat(ctx, "local:mbp", "notes", "n", "", proto.ChatStart{}); err != nil || len(e.local.calls) != 1 {
 		t.Fatalf("explicit machine: err=%v local=%v", err, e.local.calls)
 	}
-	if _, err := e.tools.OpenChat(ctx, "", "attic", "n", ""); err == nil || !strings.Contains(err.Error(), "archived") {
+	if _, err := e.tools.OpenChat(ctx, "", "attic", "n", "", proto.ChatStart{}); err == nil || !strings.Contains(err.Error(), "archived") {
 		t.Fatalf("an archived project needs unarchive_project first: %v", err)
 	}
-	if _, err := e.tools.OpenChat(ctx, "", "no-such-project", "n", ""); err == nil {
+	if _, err := e.tools.OpenChat(ctx, "", "no-such-project", "n", "", proto.ChatStart{}); err == nil {
 		t.Fatal("unknown project must be an error")
 	}
 }
@@ -533,7 +537,7 @@ func TestOpenChat_Routing(t *testing.T) {
 func TestOpenChat_FirstMessageFailureStillReportsChat(t *testing.T) {
 	e := newToolEnv(t)
 	e.station.sendErr = chats.ErrChatNotReady
-	out, err := e.tools.OpenChat(ctx, "", "web", "n", "go")
+	out, err := e.tools.OpenChat(ctx, "", "web", "n", "go", proto.ChatStart{})
 	if err != nil {
 		t.Fatalf("the chat exists; the failure belongs in the text: %v", err)
 	}
@@ -544,7 +548,7 @@ func TestOpenChat_FirstMessageFailureStillReportsChat(t *testing.T) {
 
 func TestOpenChat_NamesTheChat(t *testing.T) {
 	e := newToolEnv(t)
-	out, err := e.tools.OpenChat(ctx, "", "web", "  fix login\ntimeout ", "")
+	out, err := e.tools.OpenChat(ctx, "", "web", "  fix login\ntimeout ", "", proto.ChatStart{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -554,7 +558,7 @@ func TestOpenChat_NamesTheChat(t *testing.T) {
 	if !strings.Contains(out, "fix login timeout") {
 		t.Fatalf("the result names the chat: %q", out)
 	}
-	if _, err := e.tools.OpenChat(ctx, "", "web", "   ", ""); err == nil || !strings.Contains(err.Error(), "name") {
+	if _, err := e.tools.OpenChat(ctx, "", "web", "   ", "", proto.ChatStart{}); err == nil || !strings.Contains(err.Error(), "name") {
 		t.Fatalf("a chat without a name is refused: %v", err)
 	}
 }
@@ -643,7 +647,7 @@ func TestSendMessage_SendsAsItsOrchestrator(t *testing.T) {
 func TestOpenChat_FirstMessageTypedButNotSubmitted(t *testing.T) {
 	e := newToolEnv(t)
 	e.station.sendErr = chats.ErrNotSubmitted
-	out, err := e.tools.OpenChat(ctx, "", "web", "n", "go")
+	out, err := e.tools.OpenChat(ctx, "", "web", "n", "go", proto.ChatStart{})
 	if err != nil {
 		t.Fatalf("the chat exists; the failure belongs in the text: %v", err)
 	}
@@ -670,5 +674,23 @@ func TestSendMessage_AsleepChatWasWoken(t *testing.T) {
 	}
 	if !strings.Contains(out, "It was asleep; it was woken and took the message.") {
 		t.Fatalf("result: %q", out)
+	}
+}
+
+func TestOpenChat_StartConfiguration(t *testing.T) {
+	ctx := context.Background()
+	e := newToolEnv(t)
+	if _, err := e.tools.OpenChat(ctx, "", "web", "n", "", proto.ChatStart{}); err != nil {
+		t.Fatal(err)
+	}
+	e.tools.ChatStart = func() *proto.ChatStartSettings {
+		return &proto.ChatStartSettings{Default: proto.ChatStart{Model: "sonnet"}, Projects: map[string]proto.ChatStart{"web": {Effort: "high"}}}
+	}
+	if _, err := e.tools.OpenChat(ctx, "", "web", "m", "", proto.ChatStart{Model: "fable"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []proto.ChatStart{{Model: "opus", RemoteControl: "on"}, {Model: "fable", Effort: "high"}}
+	if got := e.station.started; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("started %+v, want %+v", got, want)
 	}
 }

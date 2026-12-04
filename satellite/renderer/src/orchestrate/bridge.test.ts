@@ -30,7 +30,11 @@ const CASES: Record<OrchBridgeOp, { args: unknown; call: [keyof ReturnType<typeo
   "chats.search": { args: { q: "escape", limit: 20 }, call: ["searchChats", ["escape", { limit: 20, timeoutMs: BRIDGE_CALL_TIMEOUT_MS }]], result: { hits: [], truncated: false } },
   "chats.read": { args: { chat_id: CHAT, messages: 5 }, call: ["readChat", [CHAT, 5, SLOW]], result: { chat: {}, messages: [] } },
   "projects.list": { args: {}, call: ["listProjects", []], result: { projects: [] } },
-  "pane.create": { args: { project_id: "notes", name: "fix-login" }, call: ["openChat", ["notes", { name: "fix-login", ...SLOW }]], result: { pane_id: "pp" } },
+  "pane.create": {
+    args: { project_id: "notes", name: "fix-login", start: { model: "opus", remote_control: "on" } },
+    call: ["openChat", ["notes", { name: "fix-login", start: { model: "opus", remote_control: "on" }, ...SLOW }]],
+    result: { pane_id: "pp" },
+  },
   "pane.resume": { args: { chat_id: CHAT }, call: ["resumeChat", [CHAT, SLOW]], result: { pane_id: "pr" } },
   "pane.close": { args: { project_id: "notes", pane_id: "p1" }, call: ["deletePane", ["notes", "p1"]], result: {} },
   "pane.input": { args: { chat_id: CHAT, text: "hello" }, call: ["sendChat", [CHAT, "hello", SLOW]], result: { queued: true } },
@@ -102,6 +106,8 @@ describe("handleBridge", () => {
       ["chats.search", { q: "x", limit: 20, projects: [""] }],
       ["pane.create", null],
       ["pane.create", { project_id: "notes", name: 7 }],
+      ["pane.create", { project_id: "notes", start: "opus" }],
+      ["pane.create", { project_id: "notes", start: { model: 4 } }],
       ["project.unarchive", "notes"],
     ];
     for (const [op, args] of bad) {

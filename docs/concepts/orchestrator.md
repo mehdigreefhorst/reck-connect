@@ -28,7 +28,7 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 | Setting | Effect | Applies |
 |---|---|---|
 | Projects | All projects, or only those you tick, per machine (the station's and this Mac's projects are listed) | next tool call |
-| Actions | *Read chats* (`list_projects`, `list_chats`, `search_chats`, `read_chat`), *Send messages* (`send_message`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`), *Send messages and manage inboxes* (`send_message`, `create_inbox`, `pause_inbox`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
 | Reports | Whether it receives the reports of the chats it started | next report |
 | Launch | Its own model, effort and remote control (*as the shared settings say*, on, off), over the shared launch settings | next start |
 | Extra instructions | Text added to the shared role prompt for this orchestrator only | next start |
@@ -52,7 +52,11 @@ The view takes the place of a project. Each orchestrator has a tab pinned at the
 
 ## Home daemon
 
-The orchestrators run on the **home daemon**: the station when one is configured, otherwise the local daemon. They live in a hidden project, `__reck_orchestrator__`, which no project list shows. Their shared working directory is `.orchestrator/` under the home daemon's project root, holding:
+The orchestrators run on the **home daemon**: the station when one is configured, otherwise the local daemon. They live in a hidden project, `__reck_orchestrator__`, which no project list shows and which cannot be removed or archived (removing it would delete its folder, with your CLAUDE.md and its memory).
+
+Their chats, though, are ordinary chats (#222). They have chat ids of the usual form, `station|__reck_orchestrator__|s:<session>`, appear in `GET /chats` (a chat line names its project; an orchestrator's reads "Orchestrator / <chat>"), and take messages by id through `POST /chats/send` and the Reck inbox. Why not keep them hidden: the inbox delivers to chats by id, and "orchestrator or chat is the same". The orchestrators' own tools still cannot reach any orchestrator (#225): `list_chats`, `search_chats`, `read_chat`, `send_message` and the tab tools leave them out or refuse them, so two orchestrators cannot drive each other. `POST /chats/open` and `POST /chats/resume` refuse them too: their tabs are the controller's. The project itself stays off every project list. The Orchestrate view does not show them as chat tabs, since they already have their pinned ones.
+
+Their shared working directory is `.orchestrator/` under the home daemon's project root, holding:
 
 | File | Owner | Purpose |
 |---|---|---|
@@ -79,6 +83,8 @@ The first time it starts, Claude Code asks inside the pane whether this new fold
 
 By default the orchestrator starts with the same flags as your regular Claude chats: the app sends its Claude launch flags (the machine default from Settings, for example `--remote-control`, so the orchestrator shows in the Claude app) when it opens the Orchestrate view. In Settings → Orchestrator you can turn that off and give it its own flags instead, edit its role prompt (with "Reset to default"), open its notes (`CLAUDE.md`) and restart it.
 
+When it resumes its conversation it keeps the model and effort that conversation last used (a `/model` switch to Fable stays Fable across restarts, wakes and auto-starts), unless that orchestrator's own launch preferences name a model or effort, which then win; see [what a resumed chat keeps](./panes.md#what-a-resumed-chat-keeps). If Claude refuses the conversation's model and exits at once, the pane restarts in place with the plain flags, so this does not count as a failed start. A start without your flags (after a quick exit) uses neither.
+
 Whatever the flags, it always starts with `--dangerously-skip-permissions`, `--mcp-config <folder>/mcp.json` and `RECK_ORCH_TOKEN` in its environment. Of your flags it takes only `--remote-control`, `--chrome`, `--no-chrome`, `--verbose`, `--enable-auto-mode`, `--model`, `--fallback-model`, `--effort`, `--betas` and `--add-dir` (inside its folder), spaced or with `=`. Anything else (for example `--settings`, tool lists, another `--mcp-config`, `--print`, permission or session flags) is left out, token by token; saving its own flags with one of those is refused. Changes apply at its next start; "Restart orchestrator" saves any edits, closes it and keeps the conversation, so it resumes with the new settings.
 
 The daemon keeps every orchestrator running on its own: at boot, and whenever one's process is gone, it resumes it with the flags the app last sent (remembered in `settings.json`; `--remote-control` until the app has sent any), so it stays reachable from the Claude app without the Orchestrate view open. It does this for the first only on a daemon where it has run before, and for every orchestrator you added. Every orchestrator's pane is keep-awake, so hibernation never puts it to sleep.
@@ -88,6 +94,14 @@ If it exits within a few seconds of starting, the next start goes without your f
 Routes: `GET` and `PUT /orchestrator/settings`, `POST /orchestrator/restart` (every orchestrator, or `{"orchestrator": id}`); `POST /orchestrator/open` takes `extra_args` and `orchestrator`; `GET /orchestrator/list`, `POST /orchestrator/create {name}`, `PATCH /orchestrator/{id} {name}`, `DELETE /orchestrator/{id}`, `POST /orchestrator/{id}/close` and `/reopen`, `GET` and `PUT /orchestrator/{id}/permissions`. Opening a closed orchestrator is 409 until it is reopened; closing or deleting the first is 400. See [proto.md](../../proto/proto.md#orchestrator).
 
 The daemon keeps every open orchestrator running; a closed one is not started.
+
+## How the chats it opens start
+
+A chat an orchestrator opens starts on **Opus with remote control**, unless the user configured otherwise in Settings → Orchestrator → New chats. There they set a default model, effort and remote control, and override any of them per project. The orchestrator can override them again for one chat through `open_chat`'s `model`, `effort` and `remote_control` arguments, but only when the user asked for that. Field by field, the call's value wins, then the project's, then the default. An empty field passes to the next layer.
+
+**Why explicit flags.** Without them a new chat takes Claude Code's saved default model, and `/model` in *any* session saves that default, the orchestrator's own pane included. So one `/model fable` in the orchestrator made every chat it opened start on Fable (#243). The configuration is passed as `--model`, `--effort` and `--remote-control` at launch, replacing those flags in the project's last launch. A model chosen this way is not pinned: if the user runs `/model` inside the chat, a later resume keeps their choice.
+
+The configuration lives in the orchestrator's `settings.json` (`chat_start`) and is shared by every orchestrator. `GET /orchestrator/settings` always returns it, filled with the built-in default when the user has set none. A `PUT` without `chat_start`, as an older app sends, keeps the stored one. On the Mac the bridge passes the start through `pane.create`, so chats opened there start the same way. A Mac daemon older than this ignores the start, so its chats keep Claude Code's saved default model until it is updated. A `settings.json` whose `chat_start` is invalid loses only that, and is logged; the prompt and flags load as before.
 
 ## Tools
 
@@ -99,13 +113,21 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `list_chats` | Chats with their state (running, asleep, closed), newest first |
 | `search_chats` | Find chats by name or by what was said, closed chats and archived projects included |
 | `read_chat` | The latest messages of a chat, and its terminal tail if it is running |
-| `open_chat` | Start a new Claude chat in a project under a name (1 to 3 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes |
+| `open_chat` | Start a new Claude chat in a project under a name (1 to 3 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes. Optional `model`, `effort` and `remote_control` override [how it starts](#how-the-chats-it-opens-start) |
 | `resume_chat` | Bring a closed chat back (unarchives its project if needed) |
 | `close_chat` | Close a chat's pane; the conversation is kept |
 | `send_message` | Type a message into a chat and submit it; wakes a sleeping chat |
 | `place_chat` / `remove_chat` | Add a chat to, or take it out of, the Orchestrate view |
 | `show_chat` | Make the chat the active tab and bring the window to the front |
 | `unarchive_project` | Restore an archived project |
+| `list_inboxes` | This machine's inboxes: subscribers, paused or not, last message, and the sender keys (never the keys themselves) |
+| `create_inbox` / `pause_inbox` | Make a named inbox; refuse its posts for a while, or take them again |
+| `subscribe_chat` / `unsubscribe_chat` | A chat on this machine, or the orchestrator itself (`me`), starts or stops getting an inbox |
+| `set_inbox_permission` | Whether a chat asks you before acting on its inbox messages (`ask`, the default) or acts (`act`) |
+| `add_sender` / `revoke_sender` | Make a sender key, shown once in the chat, or revoke one |
+| `inbox_log` | An inbox's messages, newest first, and how far each subscriber has read; also a chat's personal inbox (`me` for its own) |
+
+The inbox tools reach chats on this machine only, because inboxes and their delivery belong to one daemon. They never reach another orchestrator's chat or personal inbox: the rule from #225 that one orchestrator's tools reach no other holds here too. An orchestrator can subscribe its own chat (`me`), so an outside sender such as a git hub can tell it directly. A named inbox belongs to the orchestrator that made it, or that first changed it (subscribed a chat, made a key, paused it); the claim is atomic. The others do not see it in `list_inboxes` and cannot read, pause, subscribe to or make keys for it, nor see or revoke keys that reach it. Why an owner and not just a check of who is subscribed: a key made for an inbox before another orchestrator subscribed would otherwise reach that one. Inboxes no orchestrator has touched, and those whose orchestrator was removed, stay manageable from the Inbox view. A sender key belongs to the orchestrator that made it, and never covers every personal inbox at once, only named inboxes and chosen chats; keys you made yourself are not the orchestrators' to see or revoke. Subscribers in projects an orchestrator may not use are counted, not named. Whether an orchestrator itself acts on inbox messages without asking is set by you, not by its tools. Why these come under the existing *read* and *send* permissions rather than a new one: subscribing a chat, giving out a key or letting a chat act on messages all decide what reaches chats, which is what *send* already guards. The sender contract is [`docs/reference/inbox.md`](../reference/inbox.md).
 
 Chats are named by id: `<machine>|<project>|s:<session id>` for Claude, `…|p:<pane id>` for Codex. `<machine>` is `station` or `local:<8 hex>`.
 

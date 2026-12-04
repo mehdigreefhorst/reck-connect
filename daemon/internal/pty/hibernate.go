@@ -124,6 +124,10 @@ func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince tim
 		defer p.inputMu.Unlock()
 	}
 	p.mu.Lock()
+	if p.retrying {
+		p.mu.Unlock()
+		return errors.New("cannot hibernate: pane is restarting after its resume exited")
+	}
 	if p.state != proto.PaneStateRunning || p.Cmd == nil || p.hibernating {
 		state := p.state
 		p.mu.Unlock()

@@ -54,6 +54,17 @@ var toolActions = map[string]Action{
 	"place_chat":        ActionPlace,
 	"remove_chat":       ActionPlace,
 	"show_chat":         ActionPlace,
+	// Inboxes: reading needs read; every change decides what reaches
+	// chats, so it needs send.
+	"list_inboxes":         ActionRead,
+	"inbox_log":            ActionRead,
+	"create_inbox":         ActionSend,
+	"pause_inbox":          ActionSend,
+	"subscribe_chat":       ActionSend,
+	"unsubscribe_chat":     ActionSend,
+	"set_inbox_permission": ActionSend,
+	"add_sender":           ActionSend,
+	"revoke_sender":        ActionSend,
 }
 
 const (

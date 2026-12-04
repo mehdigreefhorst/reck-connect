@@ -8,6 +8,7 @@ import { HttpError, type ApiClient } from "@client-core/api/client";
 import {
   ORCH_BRIDGE_OPS,
   type ChatReport,
+  type ChatStart,
   type ChatState,
   type OrchBridgeOp,
   type OrchBridgeRequest,
@@ -38,6 +39,20 @@ export const BRIDGE_CALL_TIMEOUT_MS = 14_000;
 const SLOW = { timeoutMs: BRIDGE_CALL_TIMEOUT_MS };
 
 class InvalidArgs extends Error {}
+
+/** The optional "start" of pane.create; the daemon checks the values. */
+function optStart(a: Args): ChatStart | undefined {
+  const v = a.start;
+  if (v === undefined) return undefined;
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidArgs("start");
+  const s = v as Args;
+  const out: Record<string, string> = {};
+  for (const key of ["model", "effort", "remote_control"]) {
+    const field = optStr(s, key);
+    if (field) out[key] = field;
+  }
+  return out as ChatStart;
+}
 
 type Args = Record<string, unknown>;
 
@@ -98,7 +113,8 @@ const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> 
   "projects.list": (api) => api.listProjects(),
   "pane.create": (api, a) => {
     const name = optStr(a, "name");
-    return api.openChat(str(a, "project_id"), name ? { name, ...SLOW } : SLOW);
+    const start = optStart(a);
+    return api.openChat(str(a, "project_id"), { ...(name ? { name } : {}), ...(start ? { start } : {}), ...SLOW });
   },
   "pane.resume": (api, a) => api.resumeChat(str(a, "chat_id"), SLOW),
   "pane.close": async (api, a) => {

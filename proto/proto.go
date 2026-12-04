@@ -821,6 +821,9 @@ type OrchestratorSettingsUpdate struct {
 	Prompt          string   `json:"prompt"`
 	// Summaries, when present, replaces the summaries and reports group.
 	Summaries *SummariesSettings `json:"summaries,omitempty"`
+	// ChatStart, when present, replaces the start configuration; absent
+	// keeps it (an older app does not send it).
+	ChatStart *ChatStartSettings `json:"chat_start,omitempty"`
 }
 
 // SummariesSettings are the limits of chat summaries and reports (see
@@ -862,6 +865,9 @@ type OrchestratorSettings struct {
 	// daemon does not write summaries.
 	Summaries       *SummariesSettings      `json:"summaries,omitempty"`
 	SummariesRanges map[string]SettingRange `json:"summaries_ranges,omitempty"`
+	// ChatStart is how the chats the orchestrators open start. Absent
+	// from an older daemon.
+	ChatStart *ChatStartSettings `json:"chat_start,omitempty"`
 }
 
 // OrchestratorOpenResponse names the orchestrator pane. The satellite
@@ -983,6 +989,24 @@ type ChatOpenRequest struct {
 	// Name is the chat's title, as /rename would set it. Optional; the
 	// daemon cleans it and falls back to its "<project>/<id>" seed.
 	Name string `json:"name,omitempty"`
+	// Start is how the chat starts; nil keeps the project's last launch
+	// flags (and so Claude Code's saved default model).
+	Start *ChatStart `json:"start,omitempty"`
+}
+
+// ChatStart is how a new chat starts. An empty field leaves that part to
+// the next layer (project, then default, then the launch flags).
+type ChatStart struct {
+	Model         string `json:"model,omitempty"`          // e.g. "opus"
+	Effort        string `json:"effort,omitempty"`         // low | medium | high | xhigh | max
+	RemoteControl string `json:"remote_control,omitempty"` // "on" | "off"
+}
+
+// ChatStartSettings is the start configuration for chats the
+// orchestrator opens: a default and per-project overrides by project id.
+type ChatStartSettings struct {
+	Default  ChatStart            `json:"default"`
+	Projects map[string]ChatStart `json:"projects"`
 }
 
 // ChatResumeRequest is the body of POST /chats/resume ("pane.resume").
@@ -1029,4 +1053,114 @@ type OrchPaneCloseArgs struct {
 
 type OrchProjectArgs struct {
 	ProjectID string `json:"project_id"`
+}
+
+// InboxPostRequest is the body a sender posts to POST /inbox/{name} (a
+// named inbox) or POST /inbox/@<session id> (one chat's personal inbox).
+// See docs/reference/inbox.md.
+type InboxPostRequest struct {
+	From  string `json:"from"`           // the sender's label, e.g. "cyborg-hub"
+	Title string `json:"title"`          // one line
+	Body  string `json:"body,omitempty"` // up to 32 KiB
+	URL   string `json:"url,omitempty"`  // http(s) link to the thing it is about
+	// Ref is the sender's id for the event (e.g. "issue:42:assigned"). The
+	// same ref within 24 h is a duplicate: answered 200 with the first id.
+	Ref string `json:"ref,omitempty"`
+}
+
+// InboxPostResponse answers an accepted post (202) or a duplicate (200).
+type InboxPostResponse struct {
+	ID        string `json:"id"` // "inb-17"
+	Duplicate bool   `json:"duplicate,omitempty"`
+}
+
+// InboxNotice is one notice for a chat's Reck channel: the text Claude
+// reads and the fields shown as attributes of its <channel> tag.
+type InboxNotice struct {
+	Content string            `json:"content"`
+	Meta    map[string]string `json:"meta,omitempty"`
+}
+
+// InboxWaitResponse answers POST /panes/{id}/inbox/wait: the notices for
+// the pane's chat, empty when none came within the poll.
+type InboxWaitResponse struct {
+	Notices []InboxNotice `json:"notices"`
+}
+
+// InboxMessage is one inbox message as a chat reads it.
+type InboxMessage struct {
+	ID         string `json:"id"`
+	Inbox      string `json:"inbox"` // a name, "direct" or "report"
+	From       string `json:"from"`
+	Title      string `json:"title"`
+	Body       string `json:"body,omitempty"`
+	URL        string `json:"url,omitempty"`
+	SenderChat string `json:"sender_chat,omitempty"`
+	Status     string `json:"status,omitempty"`
+	At         string `json:"at"` // RFC3339
+}
+
+// InboxSubscriber is one chat that gets an inbox, as the Inbox view
+// shows it. ReadUpTo is the newest message it has read there ("" for
+// none) and Permission what it may do with inbox messages.
+type InboxSubscriber struct {
+	ChatID     string `json:"chat_id"`
+	Name       string `json:"name"` // "project / chat"; "" when the chat is gone
+	ReadUpTo   string `json:"read_up_to"`
+	Unread     int    `json:"unread"`
+	Permission string `json:"permission"` // "ask" | "act"
+}
+
+// InboxInfo is one inbox in GET /inboxes: a named inbox, or a chat's
+// personal inbox ("@<chat id>", Personal) once it has received something.
+// Owner is the orchestrator that owns it, "" for none.
+type InboxInfo struct {
+	Name        string            `json:"name"`
+	Personal    bool              `json:"personal"`
+	Paused      bool              `json:"paused"`
+	Owner       string            `json:"owner"`
+	Subscribers []InboxSubscriber `json:"subscribers"`
+	Messages    int               `json:"messages"`
+	Last        *InboxMessage     `json:"last,omitempty"`
+}
+
+// InboxesResponse answers GET /inboxes: named inboxes by name, then
+// personal ones.
+type InboxesResponse struct {
+	Inboxes []InboxInfo `json:"inboxes"`
+}
+
+// InboxLogEntry is one message with the subscribers that have and have
+// not read it.
+type InboxLogEntry struct {
+	Message  InboxMessage `json:"message"`
+	ReadBy   []string     `json:"read_by"`
+	UnreadBy []string     `json:"unread_by"`
+}
+
+// InboxMessagesResponse answers GET /inboxes/messages?inbox=&limit=,
+// newest first.
+type InboxMessagesResponse struct {
+	Entries []InboxLogEntry `json:"entries"`
+}
+
+// InboxSubscribeRequest is the body of POST /inboxes/subscribe and
+// /inboxes/unsubscribe.
+type InboxSubscribeRequest struct {
+	Inbox  string `json:"inbox"`
+	ChatID string `json:"chat_id"`
+}
+
+// InboxPermissionRequest is the body of POST /inboxes/permission.
+type InboxPermissionRequest struct {
+	ChatID string `json:"chat_id"`
+	Mode   string `json:"mode"` // "ask" | "act"
+}
+
+// InboxReadResponse answers POST /panes/{id}/inbox/read: the chat's unread
+// messages, oldest first, now marked read, and what the chat may do with
+// them ("ask" or "act").
+type InboxReadResponse struct {
+	Messages   []InboxMessage `json:"messages"`
+	Permission string         `json:"permission"`
 }

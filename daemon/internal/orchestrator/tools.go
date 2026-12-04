@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -25,7 +26,7 @@ type Backend interface {
 	ListProjects(ctx context.Context) ([]proto.Project, error)
 	// CreatePane opens a new Claude chat in the project.
 	// CreatePane starts a Claude chat launched under name (its title).
-	CreatePane(ctx context.Context, projectID, name string) (paneID string, err error)
+	CreatePane(ctx context.Context, projectID, name string, start *proto.ChatStart) (paneID string, err error)
 	// ResumeChat brings a closed chat back as a pane.
 	ResumeChat(ctx context.Context, chatID string) (paneID string, err error)
 	ClosePane(ctx context.Context, projectID, paneID string) error
@@ -59,6 +60,14 @@ type Tools struct {
 	// Perms returns the permissions these tools act under, read on every
 	// call; nil allows everything.
 	Perms func() Permissions
+	// Inbox is this daemon's inbox store; nil where there is none.
+	Inbox *inbox.Store
+	// Self returns this orchestrator's own chat id, "" before its first
+	// start.
+	Self func() string
+	// ChatStart returns the start configuration for new chats; nil
+	// gives the built-in default.
+	ChatStart func() *proto.ChatStartSettings
 }
 
 func (t *Tools) remotes() ([]Backend, []string) {
@@ -481,7 +490,7 @@ func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (stri
 
 // OpenChat starts a new Claude chat in a project, optionally with a first
 // message, and puts it in the Orchestrate view.
-func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessage string) (string, error) {
+func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessage string, start proto.ChatStart) (string, error) {
 	if err := t.allow(ActionOpen); err != nil {
 		return "", err
 	}
@@ -512,7 +521,12 @@ func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessa
 	if pick.project.Archived {
 		return "", fmt.Errorf("%s is archived. If the user asked for it to be brought back, call unarchive_project first", projectLabel(pick.project))
 	}
-	paneID, err := pick.backend.CreatePane(ctx, pick.project.ID, name)
+	var cfg *proto.ChatStartSettings
+	if t.ChatStart != nil {
+		cfg = t.ChatStart()
+	}
+	resolved := ResolveChatStart(cfg, pick.project.ID, start)
+	paneID, err := pick.backend.CreatePane(ctx, pick.project.ID, name, &resolved)
 	if err != nil {
 		return "", t.peerErr(pick.backend, err)
 	}

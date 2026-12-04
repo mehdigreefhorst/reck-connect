@@ -247,9 +247,11 @@ func TestSummariesRoute_OrchestratorChat(t *testing.T) {
 	}
 	var list proto.ChatsListResponse
 	getJSON(t, srv.URL+"/chats", &list)
+	listed := false
 	for _, c := range list.Chats {
-		if c.ProjectID == orch {
-			t.Fatalf("orchestrator listed: %+v", c)
-		}
+		listed = listed || (c.ProjectID == orch && c.SessionID == sid)
+	}
+	if !listed {
+		t.Fatal("the orchestrator's chat is addressable, so it is listed (#222)")
 	}
 }

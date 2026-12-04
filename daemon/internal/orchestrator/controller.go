@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -42,6 +43,13 @@ type Config struct {
 	Machine string
 	// Summaries, when set, gives the tools each chat's stored summaries.
 	Summaries chats.SummarySource
+	// ReportInbox, when set, takes each report for an orchestrator, by
+	// that orchestrator's chat id: the inbox delivers it. Nil, or an
+	// error, falls back to typing it in with the Reporter.
+	ReportInbox func(orchestratorChatID string, rep proto.ChatReport) error
+	// Inbox is the daemon's inbox store, for the orchestrators' inbox
+	// tools; nil leaves them answering that there are no inboxes.
+	Inbox *inbox.Store
 }
 
 // Controller starts, finds and resets the orchestrator panes and keeps
@@ -178,6 +186,17 @@ func (c *Controller) Report(rep proto.ChatReport) {
 	if !c.keepReport(id, rep) {
 		slog.Debug("orchestrator: report not allowed for this orchestrator, dropped", "orchestrator", id)
 		return
+	}
+	if c.cfg.ReportInbox != nil {
+		chatID := c.chatIDFor(id)
+		if chatID == "" {
+			return // it never ran: nobody is there to read it
+		}
+		err := c.cfg.ReportInbox(chatID, rep)
+		if err == nil {
+			return
+		}
+		slog.Warn("orchestrator: report into the inbox failed; typing it in", "err", err, "orchestrator", id)
 	}
 	inst.reporter.Add(rep)
 }
@@ -413,11 +432,46 @@ func (c *Controller) launchOptions(id, token string, appExtras []string, useUser
 		ExtraArgs:      append(args, user...),
 		ExtraEnv:       []string{TokenEnv + "=" + token},
 		GlobalPreamble: extraInstructionsPreamble(name, perms.ExtraInstructions),
+		PinnedFlags:    pinnedLaunchFlags(perms.Launch, useUserFlags),
 	}, user
+}
+
+// pinnedLaunchFlags are the flags a resumed conversation's own model and
+// effort must not override (issue #233). Precedence: this orchestrator's
+// own launch preference > the conversation's last model/effort > the
+// shared launch flags. A start without the user's flags (they made Claude
+// exit) pins both, so it runs on Claude's defaults alone.
+func pinnedLaunchFlags(l proto.OrchestratorLaunchPrefs, useUserFlags bool) []string {
+	if !useUserFlags {
+		return []string{"--model", "--effort"}
+	}
+	var pinned []string
+	if l.Model != "" {
+		pinned = append(pinned, "--model")
+	}
+	if l.Effort != "" {
+		pinned = append(pinned, "--effort")
+	}
+	return pinned
 }
 
 func localLister(cfg Config) *chats.Lister {
 	l := chats.NewManagerLister(cfg.Manager, cfg.Machine)
 	l.Summaries = cfg.Summaries
 	return l
+}
+
+// chatIDFor is orchestrator id's chat id: its running conversation, else
+// its last one; "" if it never ran.
+func (c *Controller) chatIDFor(id string) string {
+	sid := c.lastSessionFor(id)
+	if p, ok := c.PaneFor(id); ok {
+		if cur, _ := p.CurrentSession(); cur != "" {
+			sid = cur
+		}
+	}
+	if sid == "" {
+		return ""
+	}
+	return chats.MakeID(c.cfg.Machine, ProjectID, "", sid)
 }

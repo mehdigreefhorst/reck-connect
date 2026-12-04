@@ -1,0 +1,13 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "reck",
+  "description": "Reck's own plugins, installed on the station by ops/install-station-linux.sh.",
+  "owner": { "name": "Reck" },
+  "plugins": [
+    {
+      "name": "reck",
+      "description": "The Reck channel: inbox notices and other chats' reports arrive in a Reck chat as channel events, read with read_inbox.",
+      "source": "./reck"
+    }
+  ]
+}

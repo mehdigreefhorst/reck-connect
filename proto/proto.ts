@@ -787,6 +787,22 @@ export interface OrchestratorSettingsUpdate {
   prompt: string;
   /** When present, replaces the summaries and reports group. */
   summaries?: SummariesSettings;
+  /** When present, replaces the start configuration; absent keeps it. */
+  chat_start?: ChatStartSettings;
+}
+
+/** How a new chat starts; an empty field leaves it to the next layer. */
+export interface ChatStart {
+  /** e.g. "opus". */
+  model?: string;
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  remote_control?: "on" | "off";
+}
+
+/** Start configuration for chats the orchestrator opens: a default and per-project overrides by project id. */
+export interface ChatStartSettings {
+  default: ChatStart;
+  projects: Record<string, ChatStart>;
 }
 
 /** Limits of chat summaries and reports; ranges in `summaries_ranges`. */
@@ -928,6 +944,8 @@ export interface ChatOpenRequest {
   project_id: string;
   /** The chat's title, as /rename would set it. Optional. */
   name?: string;
+  /** How the chat starts; absent keeps the project's last launch flags. */
+  start?: ChatStart;
 }
 
 /** Body of POST /chats/resume; argument of bridge op "pane.resume". */
@@ -977,4 +995,72 @@ export interface OrchPaneCloseArgs {
 
 export interface OrchProjectArgs {
   project_id: string;
+}
+
+// --- Inboxes (docs/reference/inbox.md; the Inbox view) ---
+
+/** One inbox message as a chat reads it. */
+export interface InboxMessage {
+  id: string;
+  /** An inbox name, "direct" (a personal inbox) or "report". */
+  inbox: string;
+  from: string;
+  title: string;
+  body?: string;
+  url?: string;
+  sender_chat?: string;
+  status?: string;
+  /** RFC3339. */
+  at: string;
+}
+
+export type InboxPermission = "ask" | "act";
+
+/** A chat that gets an inbox. read_up_to is "" when it has read nothing. */
+export interface InboxSubscriber {
+  chat_id: string;
+  /** "project / chat"; "" when the chat is gone. */
+  name: string;
+  read_up_to: string;
+  unread: number;
+  permission: InboxPermission;
+}
+
+/** A named inbox, or a chat's personal inbox ("@<chat id>"). owner is the orchestrator that owns it, "" for none. */
+export interface InboxInfo {
+  name: string;
+  personal: boolean;
+  paused: boolean;
+  owner: string;
+  subscribers: InboxSubscriber[];
+  messages: number;
+  last?: InboxMessage;
+}
+
+/** GET /inboxes */
+export interface InboxesResponse {
+  inboxes: InboxInfo[];
+}
+
+export interface InboxLogEntry {
+  message: InboxMessage;
+  read_by: string[];
+  unread_by: string[];
+}
+
+/** GET /inboxes/messages?inbox=&limit=, newest first. */
+export interface InboxMessagesResponse {
+  entries: InboxLogEntry[];
+}
+
+/** POST /inboxes/subscribe and /inboxes/unsubscribe */
+export interface InboxSubscribeRequest {
+  inbox: string;
+  chat_id: string;
+}
+
+/** POST /inboxes/permission */
+export interface InboxPermissionRequest {
+  chat_id: string;
+  mode: InboxPermission;
 }

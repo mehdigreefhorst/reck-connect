@@ -22,9 +22,11 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/dictation"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/httpx"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
@@ -95,9 +97,13 @@ type Server struct {
 	Reports *chats.ReportLog
 	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
 	Orchestrator *orchestrator.Controller
-	WS           *ws.Handler
-	StartedAt    time.Time
-	Version      string
+	// Inbox is the inbox store behind POST /inbox/{name}. Nil: 503.
+	Inbox *inbox.Store
+	// InboxHub hands inbox notices to the Reck channel in each chat.
+	InboxHub  *delivery.Hub
+	WS        *ws.Handler
+	StartedAt time.Time
+	Version   string
 	// CodexAvailable mirrors whether the daemon resolved a codex binary at
 	// startup; surfaced on /health so the Satellite can gate the "Codex"
 	// new-pane button. Set from len(codexCmd) > 0 in main.
@@ -196,6 +202,15 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/chats/send", s.handleChatSend)
 	r.Post("/chats/open", s.handleChatOpen)
 	r.Post("/chats/resume", s.handleChatResume)
+	// Inboxes: senders on this machine post here with a sender key, not
+	// the daemon bearer. See inbox.go and docs/reference/inbox.md.
+	r.Post("/inbox/{name}", s.handleInboxPost)
+	// The Inbox view (behind the bearer).
+	r.Get("/inboxes", s.handleInboxesList)
+	r.Get("/inboxes/messages", s.handleInboxMessages)
+	r.Post("/inboxes/subscribe", s.handleInboxSubscription(true))
+	r.Post("/inboxes/unsubscribe", s.handleInboxSubscription(false))
+	r.Post("/inboxes/permission", s.handleInboxPermission)
 	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
 	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
 	r.Post("/orchestrator/restart", s.handleOrchestratorRestart)
@@ -213,6 +228,8 @@ func (s *Server) Router() *chi.Mux {
 	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
 	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
+	r.Post("/panes/{pane_id}/inbox/wait", s.handleInboxWait)
+	r.Post("/panes/{pane_id}/inbox/read", s.handleInboxRead)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the
 	// bearer token), so it is exempted from bearer auth in authMiddleware.
@@ -375,7 +392,7 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 		// gone. Local processes that didn't inherit the per-pane
 		// secret now hit a 401 from the handler, which is the F4
 		// invariant.
-		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) {
+		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) || (r.Method == nethttp.MethodPost && isInboxChannelPath(r.URL.Path)) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -384,6 +401,12 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 		// bearer. The handler accepts the orchestrator token and nothing
 		// else (see orchestrator.NewMCPHandler).
 		if r.URL.Path == orchestratorMCPPath {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// An inbox post carries a sender key, which the handler checks;
+		// it never carries the daemon bearer.
+		if r.Method == nethttp.MethodPost && isInboxPostPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -33,7 +33,10 @@ func TestTools_ActionOffIsRefused(t *testing.T) {
 			_, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "hi")
 			return err
 		}},
-		{ActionOpen, func(e *toolEnv) error { _, err := e.tools.OpenChat(ctx, "", "web", "a-chat", ""); return err }},
+		{ActionOpen, func(e *toolEnv) error {
+			_, err := e.tools.OpenChat(ctx, "", "web", "a-chat", "", proto.ChatStart{})
+			return err
+		}},
 		{ActionOpen, func(e *toolEnv) error { _, err := e.tools.ResumeChat(ctx, "station|web|s:s-old-work"); return err }},
 		{ActionOpen, func(e *toolEnv) error { _, err := e.tools.UnarchiveProject(ctx, "", "attic"); return err }},
 		{ActionClose, func(e *toolEnv) error { _, err := e.tools.CloseChat(ctx, "station|web|s:s-escape-fix"); return err }},
@@ -105,9 +108,9 @@ func TestTools_ProjectFilter_ChatTools(t *testing.T) {
 		"place":  func() error { _, err := e.tools.PlaceChat(ctx, station); return err },
 		"show":   func() error { _, err := e.tools.ShowChat(ctx, station); return err },
 		"resume": func() error { _, err := e.tools.ResumeChat(ctx, "station|web|s:s-old-work"); return err },
-		"open":   func() error { _, err := e.tools.OpenChat(ctx, "", "web", "a-chat", ""); return err },
+		"open":   func() error { _, err := e.tools.OpenChat(ctx, "", "web", "a-chat", "", proto.ChatStart{}); return err },
 		"open on station": func() error {
-			_, err := e.tools.OpenChat(ctx, "station", "notes", "a-chat", "")
+			_, err := e.tools.OpenChat(ctx, "station", "notes", "a-chat", "", proto.ChatStart{})
 			return err
 		},
 		"unarchive": func() error { _, err := e.tools.UnarchiveProject(ctx, "", "attic"); return err },
@@ -127,7 +130,7 @@ func TestTools_ProjectFilter_ChatTools(t *testing.T) {
 	if _, err := e.tools.SendMessage(ctx, mac, "hi"); err != nil {
 		t.Fatalf("send to an allowed chat on the peer: %v", err)
 	}
-	if _, err := e.tools.OpenChat(ctx, "", "notes", "a-chat", ""); err != nil {
+	if _, err := e.tools.OpenChat(ctx, "", "notes", "a-chat", "", proto.ChatStart{}); err != nil {
 		t.Fatalf("open in an allowed project: %v", err)
 	}
 }
@@ -167,7 +170,7 @@ func TestMCP_ToolListFollowsPermissions(t *testing.T) {
 	}
 	p.Actions.Send, p.Actions.Close, p.Actions.Place = false, false, false
 	got := toolNames(t, srv.URL)
-	want := []string{"list_chats", "list_projects", "open_chat", "read_chat", "resume_chat", "search_chats", "unarchive_project"}
+	want := []string{"inbox_log", "list_chats", "list_inboxes", "list_projects", "open_chat", "read_chat", "resume_chat", "search_chats", "unarchive_project"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tools/list = %v, want %v", got, want)
 	}

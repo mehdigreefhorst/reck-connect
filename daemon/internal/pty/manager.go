@@ -73,6 +73,9 @@ type Manager struct {
 	// paneEventCb, when set, is told of every agent hook event after the
 	// pane has recorded it. See OnPaneEvent.
 	paneEventCb atomic.Pointer[func(*Pane, events.Event)]
+	// sessionSwitchCb, when set, is told when a chat moves to a new
+	// session id (see OnSessionSwitch).
+	sessionSwitchCb atomic.Pointer[func(projectID, fromSession, toSession string)]
 	// claudeProjectsDir is the root Claude Code writes per-session JSONL
 	// under (~/.claude/projects by default). Stored so the resume path can
 	// recover a git-worktree session's real runtime cwd (issue #56). Empty
@@ -1014,11 +1017,21 @@ func (m *Manager) paneIDsLocked(id string) []string {
 // Projects returns all user-visible registered projects with their
 // aggregate stoplight. Hidden (internal) projects are excluded.
 func (m *Manager) Projects() []proto.Project {
+	return m.projectList(false)
+}
+
+// InternalProjects lists the hidden projects (the orchestrator's), which
+// Projects leaves out. Their chats are addressable like any other.
+func (m *Manager) InternalProjects() []proto.Project {
+	return m.projectList(true)
+}
+
+func (m *Manager) projectList(hidden bool) []proto.Project {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]proto.Project, 0, len(m.projects))
 	for id, p := range m.projects {
-		if IsHiddenProjectID(id) {
+		if IsHiddenProjectID(id) != hidden {
 			continue
 		}
 		out = append(out, proto.Project{
@@ -1431,6 +1444,11 @@ type CreatePaneOptions struct {
 	// string ⇒ no global layer (no separator emitted). Silently ignored
 	// by non-Claude adapters.
 	GlobalPreamble string
+	// PinnedFlags names flags in ExtraArgs ("--model", "--effort") the
+	// caller chose on purpose. A resumed Claude session otherwise takes
+	// the model/effort it last ran with over ExtraArgs (issue #233); a
+	// pinned flag keeps the caller's value. Recorded with the launch.
+	PinnedFlags []string
 }
 
 // CreatePaneWith is the fuller form of CreatePane; callers that don't
@@ -1619,6 +1637,10 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		}()
 	}
 
+	var resumeModel sessions.ModelSettings
+	if resumeEntry != nil {
+		resumeModel = m.sessionModelFor(*resumeEntry)
+	}
 	plan, err := adapter.BuildSpawn(agent.SpawnRequest{
 		Project:          proj,
 		ResumeSessionID:  opts.ResumeSessionID,
@@ -1631,6 +1653,8 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		GlobalPreamble:   opts.GlobalPreamble,
 		FreshSession:     emptySession,
 		Name:             agent.CleanSessionName(opts.Name),
+		SessionModel:     resumeModel,
+		PinnedFlags:      opts.PinnedFlags,
 	})
 	if err != nil {
 		return nil, err
@@ -1732,6 +1756,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 	m.byID[pane.ID] = pane
 	m.mu.Unlock()
 
+	pane.armResumeFallback(plan, spawnCwd, opts.ExtraEnv)
 	if err := pane.Start(plan.Argv, spawnCwd, cols, rows, opts.ExtraEnv); err != nil {
 		m.mu.Lock()
 		delete(m.byID, pane.ID)
@@ -2639,6 +2664,21 @@ func (m *Manager) OnPaneEvent(cb func(p *Pane, e events.Event)) {
 	m.paneEventCb.Store(&cb)
 }
 
+// OnSessionSwitch registers cb to be told when a chat's tab moves to a new
+// Claude session id: /clear or /resume inside the pane, or the
+// orchestrator's New conversation. Whatever is keyed by the chat id (inbox
+// subscriptions, the chat's permission) moves with it.
+func (m *Manager) OnSessionSwitch(cb func(projectID, fromSession, toSession string)) {
+	m.sessionSwitchCb.Store(&cb)
+}
+
+// NotifySessionSwitch hands a switch to the OnSessionSwitch callback, if any.
+func (m *Manager) NotifySessionSwitch(projectID, fromSession, toSession string) {
+	if cb := m.sessionSwitchCb.Load(); cb != nil && *cb != nil {
+		(*cb)(projectID, fromSession, toSession)
+	}
+}
+
 // NotifyPaneEvent hands an event to the OnPaneEvent callback, if any.
 func (m *Manager) NotifyPaneEvent(p *Pane, e events.Event) {
 	if cb := m.paneEventCb.Load(); cb != nil && *cb != nil {
@@ -2647,8 +2687,8 @@ func (m *Manager) NotifyPaneEvent(p *Pane, e events.Event) {
 }
 
 // EnsureHiddenProject registers an internal project that lives only in
-// memory: it is never listed, never written to projects.toml and cannot
-// be removed or archived. Calling it again updates name, cwd and preamble.
+// memory: it is never in Projects, never written to projects.toml and
+// cannot be removed or archived. Its chats are listed (InternalProjects). Calling it again updates name, cwd and preamble.
 func (m *Manager) EnsureHiddenProject(id, name, cwd, preamble string) error {
 	if !IsHiddenProjectID(id) {
 		return fmt.Errorf("%q is not an internal project id", id)
@@ -2677,11 +2717,15 @@ const (
 // extras the project's most recent Claude chat was launched with, so a
 // chat opened on the user's behalf behaves like the ones they open. A
 // non-empty name becomes the chat's title (see CreatePaneOptions.Name).
-func (m *Manager) OpenClaude(projectID, name string) (*Pane, error) {
+func (m *Manager) OpenClaude(projectID, name string, start *proto.ChatStart) (*Pane, error) {
 	if IsHiddenProjectID(projectID) {
 		return nil, errors.New("internal project")
 	}
+	if err := ValidateChatStart(start); err != nil {
+		return nil, err
+	}
 	opts := withLaunch(CreatePaneOptions{Name: name}, m.recordedLaunchFor(projectID, proto.PaneKindClaude, nil))
+	opts = withChatStart(opts, start)
 	return m.CreatePaneWith(projectID, proto.PaneKindClaude, defaultAgentCols, defaultAgentRows, opts)
 }
 

@@ -30,6 +30,7 @@ func launchFromOptions(opts CreatePaneOptions) *sessions.LaunchSpec {
 	return &sessions.LaunchSpec{
 		ExtraArgs:      append([]string(nil), opts.ExtraArgs...),
 		GlobalPreamble: opts.GlobalPreamble,
+		PinnedFlags:    append([]string(nil), opts.PinnedFlags...),
 	}
 }
 
@@ -41,7 +42,15 @@ func withLaunch(opts CreatePaneOptions, launch *sessions.LaunchSpec) CreatePaneO
 	}
 	out.ExtraArgs = append([]string(nil), launch.ExtraArgs...)
 	out.GlobalPreamble = launch.GlobalPreamble
+	out.PinnedFlags = append([]string(nil), launch.PinnedFlags...)
 	return out
+}
+
+// sessionModelFor returns the model and effort Claude session e last ran
+// with, from its transcript; zero when unknown (issue #233).
+func (m *Manager) sessionModelFor(e sessions.Entry) sessions.ModelSettings {
+	s, _ := sessions.LastModelSettings(m.claudeProjectsDirOrDefault(), e.Cwd, e.SessionID)
+	return s
 }
 
 // recordedLaunchFor returns the extras restore-orphans should replay for

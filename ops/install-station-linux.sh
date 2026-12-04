@@ -5,6 +5,7 @@
 #
 # What this does:
 #   1. Builds reck-stationd + reck-pane-launcher into ~/.local/bin/.
+#      Installs the Reck channel plugin for Claude Code (see below).
 #   2. Creates ~/.config/reck/ with a 0600 token if absent.
 #   3. Writes a starter ~/.config/reck/projects.toml if absent.
 #   4. Renders ~/.config/systemd/user/reck-stationd.service from the
@@ -67,6 +68,26 @@ echo "==> building reck-stationd"
 
 echo "==> building reck-pane-launcher"
 ( cd "${REPO_ROOT}" && go build -o "${BIN_DIR}/reck-pane-launcher" ./daemon/cmd/reck-pane-launcher )
+
+# The Reck channel (Claude Code plugin "reck" in the "reck" marketplace):
+# inbox notices and chat reports reach a Claude chat as channel events
+# instead of typed text. The daemon starts Claude chats with
+# --channels plugin:reck@reck once the plugin is installed. Claude Code
+# only lets the channel in once it is allowlisted in managed settings,
+# which needs root once; see docs/reference/inbox.md, "The Reck channel".
+# Without the allowlist chats still work: notices are typed in instead.
+# Skip with RECK_SKIP_CHANNEL=1.
+if [[ -z "${RECK_SKIP_CHANNEL:-}" ]] && command -v claude >/dev/null 2>&1; then
+  echo "==> installing the Reck channel plugin"
+  claude plugin marketplace add "${REPO_ROOT}/ops/claude-plugin" >/dev/null 2>&1 \
+    || claude plugin marketplace update reck >/dev/null 2>&1 || true
+  claude plugin install reck@reck --scope user >/dev/null 2>&1 \
+    || echo "    (could not install the plugin; inbox notices will be typed in)"
+  if [[ ! -f /etc/claude-code/managed-settings.d/reck-channels.json ]]; then
+    echo "    To let the channel in (once, needs root):"
+    echo "      sudo install -D -m 0644 ${REPO_ROOT}/ops/claude-plugin/reck-channels.json /etc/claude-code/managed-settings.d/reck-channels.json"
+  fi
+fi
 
 if [[ ! -f "${CFG_DIR}/token" ]]; then
   echo "==> generating token at ${CFG_DIR}/token"

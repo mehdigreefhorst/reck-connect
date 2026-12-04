@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
@@ -350,6 +351,9 @@ func TestHiddenProject_NotListedNotPersisted(t *testing.T) {
 			t.Fatal("hidden project listed")
 		}
 	}
+	if internal := e.mgr.InternalProjects(); len(internal) != 1 || internal[0].ID != ProjectID || internal[0].Name != "Orchestrator" {
+		t.Fatalf("InternalProjects must hold exactly the hidden project: %+v", internal)
+	}
 	// Force a config rewrite.
 	if _, err := e.mgr.AddProject(proto.AddProjectRequest{Name: "Another", Cwd: filepath.Join(e.home, "proj")}); err != nil {
 		t.Fatal(err)
@@ -429,5 +433,72 @@ func TestController_SnapshotFollowsPaneAndView(t *testing.T) {
 	// The placed set survives a daemon restart.
 	if got := e.newController(t).View().Placed(); len(got) != 1 {
 		t.Fatalf("placed after restart: %v", got)
+	}
+}
+
+// New conversation (Reset, then Ensure) gives the orchestrator a new
+// session id; it is announced as a switch so its inbox follows the tab.
+func TestReset_AnnouncesNewConversationAsSwitch(t *testing.T) {
+	e := newEnv(t)
+	type move struct{ project, from, to string }
+	var got []move
+	e.mgr.OnSessionSwitch(func(project, from, to string) { got = append(got, move{project, from, to}) })
+	first, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID, _ := first.CurrentSession()
+	if err := e.ctl.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ctl.Reset(); err != nil { // twice before a start: still the first id
+		t.Fatal(err)
+	}
+	second, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID, _ := second.CurrentSession()
+	if oldID == "" || newID == "" || oldID == newID {
+		t.Fatalf("want two different session ids, got %q and %q", oldID, newID)
+	}
+	if len(got) != 1 || got[0] != (move{ProjectID, oldID, newID}) {
+		t.Fatalf("announcements = %+v, want one %s -> %s", got, oldID, newID)
+	}
+	// A Restart keeps the conversation: nothing to announce.
+	if err := e.ctl.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ctl.Ensure(80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("restart announced a switch: %+v", got)
+	}
+}
+
+// With the inbox, a report becomes a message in the personal inbox of
+// the orchestrator that started the turn, naming the chat and its status.
+func TestReport_GoesToTheOrchestratorsInbox(t *testing.T) {
+	e := newEnv(t)
+	p, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, _ := p.CurrentSession()
+	type posted struct {
+		chat string
+		rep  proto.ChatReport
+	}
+	var got []posted
+	e.ctl.cfg.ReportInbox = func(chat string, rep proto.ChatReport) error {
+		got = append(got, posted{chat, rep})
+		return nil
+	}
+	rep := proto.ChatReport{ChatID: "station|p1|s:x", Project: "P1", ChatName: "fix", Outcome: "finished", Summary: "tests pass", OrchestratorMachine: "station"}
+	e.ctl.Report(rep)
+	want := chats.MakeID("station", ProjectID, "", sid)
+	if len(got) != 1 || got[0].chat != want || got[0].rep.ChatID != rep.ChatID {
+		t.Fatalf("posted %+v, want one to %s", got, want)
 	}
 }

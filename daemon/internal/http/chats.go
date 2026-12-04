@@ -207,7 +207,7 @@ func (s *Server) handleChatOpen(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "project not found", nethttp.StatusNotFound)
 		return
 	}
-	pane, err := s.Manager.OpenClaude(req.ProjectID, req.Name)
+	pane, err := s.Manager.OpenClaude(req.ProjectID, req.Name, req.Start)
 	if err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 		return
@@ -224,6 +224,12 @@ func (s *Server) handleChatResume(w nethttp.ResponseWriter, r *nethttp.Request) 
 	chat, err := s.chatLister().Find(req.ChatID)
 	if err != nil {
 		writeChatError(w, err)
+		return
+	}
+	if pty.IsHiddenProjectID(chat.ProjectID) {
+		// The orchestrator's chats are addressable, but only its
+		// controller opens and resumes them.
+		nethttp.Error(w, "the orchestrator's chats are resumed by Reck, not through this route", nethttp.StatusForbidden)
 		return
 	}
 	if chat.State != proto.ChatStateClosed || chat.SessionID == "" {
