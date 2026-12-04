@@ -25,8 +25,11 @@ export interface OrchestratorSettingsDeps {
   hostLabel: string;
   /** Open the notes file (a path on the home daemon's machine). */
   openNotes: (path: string) => void | Promise<void>;
-  /** Asks before an orchestrator is removed; absent means no question. */
-  confirmRemove?: (name: string) => Promise<boolean>;
+  /**
+   * Opens one orchestrator's settings pop-up (the same one as its tab's
+   * "Settings…"); resolves once it is closed. Absent: no list.
+   */
+  openOrchestratorSettings?: (o: { id: string; name: string; first: boolean }) => Promise<void>;
 }
 
 const SAFE_TOKEN = /^[^\s"'\\]+$/;
@@ -97,16 +100,17 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
     return;
   }
 
-  const { listOrchestrators, createOrchestrator, renameOrchestrator, removeOrchestrator } = api;
-  if (listOrchestrators && createOrchestrator && renameOrchestrator && removeOrchestrator) {
+  const { listOrchestrators, createOrchestrator, renameOrchestrator, reopenOrchestrator } = api;
+  const openSettings = deps.openOrchestratorSettings;
+  if (listOrchestrators && createOrchestrator && renameOrchestrator && reopenOrchestrator && openSettings) {
     mountOrchestratorList(q<HTMLElement>("#s-orch-list"), {
       api: {
         listOrchestrators: () => listOrchestrators.call(api),
         createOrchestrator: (name) => createOrchestrator.call(api, name),
         renameOrchestrator: (id, name) => renameOrchestrator.call(api, id, name),
-        removeOrchestrator: (id) => removeOrchestrator.call(api, id),
+        reopenOrchestrator: (id) => reopenOrchestrator.call(api, id),
       },
-      confirm: deps.confirmRemove ?? (async () => true),
+      openSettings,
     });
   }
 

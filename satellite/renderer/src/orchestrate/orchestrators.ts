@@ -8,6 +8,8 @@ export interface OrchEntry {
   id: string;
   name: string;
   first: boolean;
+  /** Closed by the user: no tab, not started until opened again. */
+  closed: boolean;
   /** Its pane; null until one is known. */
   paneId: string | null;
   stoplight: Stoplight;
@@ -18,7 +20,7 @@ export interface OrchEntry {
 
 /** What a daemon with one orchestrator (or before the list is known) has. */
 export function firstOnly(paneId: string | null = null): OrchEntry[] {
-  return [{ id: FIRST_ORCHESTRATOR_ID, name: ORCH_TAB_TITLE, first: true, paneId, stoplight: "gray", placed: [] }];
+  return [{ id: FIRST_ORCHESTRATOR_ID, name: ORCH_TAB_TITLE, first: true, closed: false, paneId, stoplight: "gray", placed: [] }];
 }
 
 /**
@@ -31,6 +33,7 @@ export function entriesFromView(v: OrchViewMessage): OrchEntry[] {
       id: o.id,
       name: o.name,
       first: o.first,
+      closed: o.closed === true,
       paneId: o.pane_id ?? null,
       stoplight: o.stoplight,
       placed: o.placed ?? [],
@@ -49,7 +52,9 @@ export function entriesFromList(list: OrchestratorInfo[], known: OrchEntry[]): O
       id: o.id,
       name: o.name,
       first: o.first,
-      paneId: o.pane_id ?? was?.paneId ?? null,
+      closed: o.closed === true,
+      // A closed one has no pane, whatever was known before.
+      paneId: o.closed ? null : (o.pane_id ?? was?.paneId ?? null),
       stoplight: o.stoplight,
       placed: was?.placed ?? [],
       show: was?.show,
@@ -64,7 +69,7 @@ export function entriesFromList(list: OrchestratorInfo[], known: OrchEntry[]): O
 export function mergeView(known: OrchEntry[], next: OrchEntry[]): OrchEntry[] {
   return next.map((n) => {
     const was = known.find((k) => k.id === n.id);
-    return n.paneId === null && was ? { ...n, paneId: was.paneId } : n;
+    return n.paneId === null && was && !n.closed ? { ...n, paneId: was.paneId } : n;
   });
 }
 
@@ -78,7 +83,7 @@ export function combinedStoplight(entries: OrchEntry[]): Stoplight {
   );
 }
 
-/** The switcher's tabs: every orchestrator with a pane. */
+/** The switcher's tabs: every open orchestrator with a pane. */
 export function pinnedOf(entries: OrchEntry[]): OrchPinned[] {
-  return entries.flatMap((e) => (e.paneId ? [{ id: e.id, paneId: e.paneId, title: e.name }] : []));
+  return entries.flatMap((e) => (e.paneId && !e.closed ? [{ id: e.id, paneId: e.paneId, title: e.name }] : []));
 }

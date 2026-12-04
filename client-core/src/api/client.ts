@@ -42,6 +42,7 @@ import type {
   OrchestratorInfo,
   OrchestratorList,
   OrchestratorNameRequest,
+  OrchestratorPermissions,
   OrchViewRemoveRequest,
 } from "@proto/proto";
 
@@ -1066,6 +1067,29 @@ export class ApiClient {
   /** Remove an orchestrator: its pane closes, its conversation stays on disk. */
   removeOrchestrator(id: string) {
     return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  /** Stop an orchestrator and keep it, closed, until it is reopened. */
+  closeOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/close`, { method: "POST" });
+  }
+
+  /** Let a closed orchestrator start again; openOrchestrator starts it. */
+  reopenOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/reopen`, { method: "POST" });
+  }
+
+  /** What one orchestrator may do with the Reck tools. */
+  getOrchestratorPermissions(id: string) {
+    return this.fetch<OrchestratorPermissions>(`/orchestrator/${encodeURIComponent(id)}/permissions`);
+  }
+
+  /** Store one orchestrator's permissions; answers what was stored. */
+  setOrchestratorPermissions(id: string, body: OrchestratorPermissions) {
+    return this.fetch<OrchestratorPermissions>(`/orchestrator/${encodeURIComponent(id)}/permissions`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
   }
 
   getOrchestratorSettings() {

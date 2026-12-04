@@ -1811,6 +1811,88 @@ describe("PaneLayout tab bar in the Orchestrate view", () => {
     });
   });
 
+  it("still does not rename the pinned tab when the host wired no orchestrator rename", async () => {
+    const onRenameTab = vi.fn();
+    const { layout, tab } = mount({ onRenameTab });
+    const title = tab("o_orchestrator").querySelector<HTMLElement>(".tab-title")!;
+    title.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    title.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    await Promise.resolve();
+    expect(root.querySelector(".tab-title-edit")).toBeNull();
+    layout.dispose();
+  });
+
+  describe("renaming an orchestrator in place", () => {
+    async function startRename(over: Partial<PaneLayoutCallbacks>) {
+      const r = mount(over);
+      const title = r.tab("o_orchestrator").querySelector<HTMLElement>(".tab-title")!;
+      title.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      title.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      await Promise.resolve();
+      const input = root.querySelector<HTMLInputElement>(".tab-title-edit")!;
+      return { ...r, input };
+    }
+
+    it("saves the trimmed name on Enter, through the orchestrator rename only", async () => {
+      const onRenameOrchestratorTab = vi.fn();
+      const onRenameTab = vi.fn();
+      const { layout, input } = await startRename({ onRenameOrchestratorTab, onRenameTab });
+      expect(input).not.toBeNull();
+      expect(input.maxLength).toBe(40);
+      input.value = "  Research  ";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(onRenameOrchestratorTab).toHaveBeenCalledWith("o_orchestrator", "Research");
+      expect(onRenameTab).not.toHaveBeenCalled();
+      layout.dispose();
+    });
+
+    it("saves on blur, cancels on Escape and refuses an empty name", async () => {
+      const onRenameOrchestratorTab = vi.fn();
+      let r = await startRename({ onRenameOrchestratorTab });
+      r.input.value = "Ops";
+      r.input.dispatchEvent(new Event("blur"));
+      expect(onRenameOrchestratorTab).toHaveBeenLastCalledWith("o_orchestrator", "Ops");
+      r.layout.dispose();
+
+      onRenameOrchestratorTab.mockClear();
+      r = await startRename({ onRenameOrchestratorTab });
+      r.input.value = "Nope";
+      r.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      r.layout.dispose();
+
+      r = await startRename({ onRenameOrchestratorTab });
+      r.input.value = "   ";
+      r.input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(onRenameOrchestratorTab).not.toHaveBeenCalled();
+      r.layout.dispose();
+    });
+  });
+
+  it("reports a right-click on a pinned tab and on the empty bar, not on a chat tab", () => {
+    const onOrchestratorContextMenu = vi.fn();
+    const { layout, tab } = mount({ onOrchestratorContextMenu });
+    const pinned = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 11, clientY: 12 });
+    tab("o_orchestrator").dispatchEvent(pinned);
+    expect(pinned.defaultPrevented).toBe(true);
+    expect(onOrchestratorContextMenu).toHaveBeenLastCalledWith("o_orchestrator", 11, 12);
+
+    tab("o_a").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(onOrchestratorContextMenu).toHaveBeenCalledTimes(1);
+
+    root.querySelector(".tab-bar")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 30, clientY: 4 }));
+    expect(onOrchestratorContextMenu).toHaveBeenLastCalledWith(null, 30, 4);
+    layout.dispose();
+  });
+
+  it("offers no orchestrator menu outside the Orchestrate view", () => {
+    const onOrchestratorContextMenu = vi.fn();
+    const layout = new PaneLayout({ ...makeCallbacks(root, makeController()), onOrchestratorContextMenu });
+    layout.setTree(makeLeaf("leafA", ["t1"]));
+    root.querySelector(".tab-bar")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(onOrchestratorContextMenu).not.toHaveBeenCalled();
+    layout.dispose();
+  });
+
   it("reports tab strip hover", () => {
     const onTabStripHover = vi.fn();
     const { layout } = mount({ onTabStripHover });

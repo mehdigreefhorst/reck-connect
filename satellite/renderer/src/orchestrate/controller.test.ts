@@ -516,6 +516,49 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.station.resetOrchestrator).toHaveBeenLastCalledWith();
     });
 
+    it("a closed orchestrator is not started, has no tab, and is not started again by the view", async () => {
+      const s = setup();
+      two(s);
+      (s.station as Record<string, unknown>).listOrchestrators = vi.fn(async () => ({
+        orchestrators: [
+          { id: "main", name: "Orchestrator", first: true, stoplight: "gray" },
+          { id: OB, name: "Research", first: false, stoplight: "gray", closed: true },
+        ],
+      }));
+      await s.c.open();
+      expect(s.station.openOrchestrator).toHaveBeenCalledTimes(1);
+      expect(pinnedTabs(s).map((t) => t.id)).toEqual([ORCH_TAB_ID]);
+      multiView(s, { b: { closed: true, pane_id: undefined } }, true);
+      s.setNow(T0 + 60_000);
+      multiView(s, { b: { closed: true, pane_id: undefined } });
+      await Promise.resolve();
+      expect(s.station.openOrchestrator).toHaveBeenCalledTimes(1);
+      expect(s.c.closedOrchestrators()).toEqual([{ id: OB, name: "Research" }]);
+    });
+
+    it("an orchestrator closed while shown loses its tab, even with its last pane known", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, {}, true);
+      expect(pinnedTabs(s)).toHaveLength(2);
+      multiView(s, { b: { closed: true, pane_id: undefined } });
+      expect(pinnedTabs(s).map((t) => t.id)).toEqual([ORCH_TAB_ID]);
+    });
+
+    it("refreshList() takes in a new or reopened orchestrator and starts it", async () => {
+      const s = setup();
+      await s.c.open();
+      two(s);
+      await s.c.refreshList();
+      expect(s.station.openOrchestrator).toHaveBeenLastCalledWith({ orchestrator: OB });
+      expect(pinnedTabs(s).map((t) => [t.id, t.title])).toEqual([
+        [ORCH_TAB_ID, "Orchestrator"],
+        [orchestratorTabId(OB), "Research"],
+      ]);
+      expect(s.c.entry(OB)).toMatchObject({ name: "Research", first: false });
+    });
+
     it("an orchestrator removed in Settings leaves the switcher", async () => {
       const s = setup();
       two(s);
