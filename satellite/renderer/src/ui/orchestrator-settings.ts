@@ -9,6 +9,7 @@
 import type { OrchestratorSettings, OrchestratorSettingsUpdate } from "@proto/proto";
 import { tokenizeClaudeArgs } from "@client-core/launch-args/tokenize";
 import { mountSummariesGroup } from "./orchestrator-summaries-settings";
+import { mountChatStartGroup, type ChatStartProject } from "./orchestrator-chat-start-settings";
 import { mountOrchestratorList, type OrchestratorListApi } from "./orchestrator-list-settings";
 
 export interface OrchestratorSettingsApi extends Partial<OrchestratorListApi> {
@@ -16,6 +17,8 @@ export interface OrchestratorSettingsApi extends Partial<OrchestratorListApi> {
   setOrchestratorSettings(body: OrchestratorSettingsUpdate): Promise<OrchestratorSettings>;
   /** With no id: every orchestrator. */
   restartOrchestrator(): Promise<unknown>;
+  /** Names the projects in the New chats group; absent: rows show project ids. */
+  listProjects?(): Promise<{ projects: ChatStartProject[] }>;
 }
 
 export interface OrchestratorSettingsDeps {
@@ -59,6 +62,7 @@ const TEMPLATE = `
     <button id="s-orch-prompt-reset" class="secondary" type="button" disabled>Reset to default</button>
     <button id="s-orch-notes" class="secondary" type="button" disabled>Edit notes (CLAUDE.md)</button>
   </div>
+  <div id="s-orch-chat-start"></div>
   <div id="s-orch-summaries"></div>
   <div id="s-orch-list" class="orch-settings-list" hidden></div>
   <div class="actions orch-settings-actions">
@@ -85,8 +89,9 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
   const restartBtn = q<HTMLButtonElement>("#s-orch-restart");
   const status = q<HTMLElement>(".orch-settings-status");
   const summaries = mountSummariesGroup(q<HTMLElement>("#s-orch-summaries"));
+  const chatStart = mountChatStartGroup(q<HTMLElement>("#s-orch-chat-start"));
   const controls = [box, flags, prompt, resetBtn, notesBtn, saveBtn, restartBtn, ...summaries.controls];
-  const setEnabled = (on: boolean) => controls.forEach((c) => (c.disabled = !on));
+  const setEnabled = (on: boolean) => [...controls, ...chatStart.controls].forEach((c) => (c.disabled = !on));
   const syncFlags = () => {
     flagsRow.hidden = box.checked;
   };
@@ -114,6 +119,7 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
     });
   }
 
+  let projects: ChatStartProject[] = [];
   let current: OrchestratorSettings | null = null;
   const show = (s: OrchestratorSettings) => {
     current = s;
@@ -121,12 +127,19 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
     flags.value = formatClaudeArgs(s.extra_args ?? []);
     prompt.value = s.prompt || s.default_prompt;
     summaries.show(s.summaries, s.summaries_ranges);
+    chatStart.show(s.chat_start, projects);
     syncFlags();
   };
 
   status.textContent = "Loading…";
-  void api
-    .getOrchestratorSettings()
+  const named = api.listProjects
+    ? api.listProjects().then(
+        (r) => (projects = r.projects.map(({ id, name }) => ({ id, name }))),
+        (e) => console.warn("[orchestrator-settings] projects", e),
+      )
+    : Promise.resolve();
+  void named
+    .then(() => api.getOrchestratorSettings())
     .then((s) => {
       show(s);
       setEnabled(true);
@@ -157,6 +170,8 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
   const formBody = (): OrchestratorSettingsUpdate | string => {
     const sum = summaries.read();
     if (typeof sum === "string") return sum;
+    const start = chatStart.read();
+    if (typeof start === "string") return start;
     try {
       const body: OrchestratorSettingsUpdate = {
         use_pane_defaults: box.checked,
@@ -164,6 +179,7 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
         prompt: prompt.value,
       };
       if (sum) body.summaries = sum;
+      if (start) body.chat_start = start;
       return body;
     } catch (e) {
       return `Orchestrator flags: ${(e as Error).message}.`;
@@ -175,6 +191,7 @@ export function mountOrchestratorSettings(root: HTMLElement, deps: OrchestratorS
     const savedPrompt = current.prompt || current.default_prompt;
     return (
       summaries.isDirty() ||
+      chatStart.isDirty() ||
       body.use_pane_defaults !== current.use_pane_defaults ||
       body.prompt !== savedPrompt ||
       formatClaudeArgs(body.extra_args) !== formatClaudeArgs(current.extra_args ?? [])
