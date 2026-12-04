@@ -38,6 +38,12 @@ type fakeHolder struct {
 	calls    []string // client→holder frame names, all conns, in order
 	// stopExit is the status a stop produces while the child still runs.
 	stopExit proto.ExitStatus
+
+	// Misbehaviour, for the backend's defences.
+	badState     bool  // answer state? with an undecodable payload
+	slowOnAttach bool  // drop every client as slow right after its replay
+	childPid     int   // hello/state child_pid; 0 means pid+1
+	stopErr      error // Stop fails (a broken connection)
 }
 
 func newFakeHolder(t *testing.T) *fakeHolder {
@@ -106,10 +112,26 @@ func (h *fakeHolder) crashConn() {
 }
 
 func (h *fakeHolder) stateLocked() proto.State {
-	st := proto.State{ChildPid: h.pid + 1, Running: h.exit == nil, Exit: h.exit,
+	child := h.childPid
+	if child == 0 {
+		child = h.pid + 1
+	}
+	st := proto.State{ChildPid: child, Running: h.exit == nil, Exit: h.exit,
 		Cols: h.cols, Rows: h.rows, Attached: h.attached != nil, Meta: h.meta,
 		BufferedBytes: len(h.ring), TotalBytes: h.total}
 	return st
+}
+
+func (h *fakeHolder) count(name string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, c := range h.calls {
+		if c == name {
+			n++
+		}
+	}
+	return n
 }
 
 func (h *fakeHolder) record(name string) {
@@ -193,6 +215,11 @@ func (c *fakeHolderConn) Attach() error {
 	if h.exit != nil {
 		c.pushJSON(proto.KindExit, *h.exit)
 	}
+	if h.slowOnAttach {
+		h.attached = nil
+		c.pushJSON(proto.KindDetached, proto.Detached{Reason: proto.DetachSlow})
+		c.hangUp()
+	}
 	return nil
 }
 
@@ -247,6 +274,10 @@ func (c *fakeHolderConn) RequestState() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.record("state?")
+	if h.badState {
+		c.push(proto.KindState, []byte("{not json"))
+		return nil
+	}
 	c.pushJSON(proto.KindState, h.stateLocked())
 	return nil
 }
@@ -258,6 +289,10 @@ func (c *fakeHolderConn) Stop(time.Duration) error {
 	h.mu.Lock()
 	h.record("stop")
 	h.stops++
+	if h.stopErr != nil {
+		h.mu.Unlock()
+		return h.stopErr
+	}
 	if h.stopped {
 		h.mu.Unlock()
 		return nil

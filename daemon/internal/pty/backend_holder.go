@@ -28,6 +28,20 @@ var (
 	// holderStopSafety is how long a stopped holder may take to go away
 	// before the backend kills it and reports the child lost.
 	holderStopSafety = 10 * time.Second
+	// A connection that ends without delivering new output and within
+	// holderStableConn of its attach was fruitless. Fruitless connections
+	// in a row are reattached after an exponential backoff
+	// (holderReattachBackoffMin doubling up to holderReattachBackoffMax),
+	// and after holderReattachLimit of them the pane is given up: a holder
+	// that fails every attach (undecodable frames, closing at once, slow
+	// every time) must not drive a tight dial/attach/replay loop.
+	holderStableConn         = 2 * time.Second
+	holderReattachBackoffMin = 50 * time.Millisecond
+	holderReattachBackoffMax = time.Second
+	holderReattachLimit      = 8
+	// killHolderProc ends a holder process the backend cannot drive;
+	// replaceable in tests.
+	killHolderProc = killHolderProcess
 )
 
 var errHolderDetached = errors.New("pane holder not attached")
@@ -82,14 +96,16 @@ func startHolderBackend(host holderHost, req holderStartRequest, meta []byte) (*
 	}
 	hello := c.Hello()
 	if err := hello.Compatible(); err != nil {
-		_ = c.Stop(0)
-		_ = c.Close()
+		abandonHolder(c, proc)
 		return nil, err
 	}
-	if hello.State == nil || hello.State.ChildPid <= 0 {
-		_ = c.Stop(0)
-		_ = c.Close()
-		return nil, fmt.Errorf("pane holder %s reported no child", proc.Socket)
+	if hello.State == nil || !holderChildGroupSafe(hello.State.ChildPid) {
+		abandonHolder(c, proc)
+		var pid int
+		if hello.State != nil {
+			pid = hello.State.ChildPid
+		}
+		return nil, fmt.Errorf("pane holder %s reported no usable child (pid %d)", proc.Socket, pid)
 	}
 	b := &holderBackend{
 		paneID: req.PaneID, host: host, proc: proc,
@@ -99,8 +115,7 @@ func startHolderBackend(host holderHost, req holderStartRequest, meta []byte) (*
 	}
 	b.pr, b.pw = io.Pipe()
 	if err := b.attach(c, meta); err != nil {
-		_ = c.Stop(0)
-		_ = c.Close()
+		abandonHolder(c, proc)
 		return nil, fmt.Errorf("attach pane holder: %w", err)
 	}
 	go b.run(c)
@@ -125,6 +140,24 @@ func dialNewHolder(host holderHost, proc holderProcess) (holderConn, error) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// abandonHolder ends a holder that a start cannot use. Stop is valid for
+// every holder version; if it can't be sent (the connection is already
+// broken), the process is killed instead, so it doesn't keep running with
+// the pane id's socket and make the next start or wake fail.
+func abandonHolder(c holderConn, proc holderProcess) {
+	if err := c.Stop(0); err != nil {
+		go killHolderProc(proc)
+	}
+	_ = c.Close()
+}
+
+// holderChildGroupSafe reports whether pid may be signalled as a process
+// group: not init's, not the daemon's own group, not the daemon. The same
+// guards as killGroupAsync, for a pid that came from a holder's hello.
+func holderChildGroupSafe(pid int) bool {
+	return pid > 1 && pid != syscall.Getpgrp() && pid != os.Getpid()
 }
 
 // killHolderProcess ends a holder this daemon started but cannot drive.
@@ -174,7 +207,9 @@ func (b *holderBackend) dropConn(c holderConn) {
 
 // run serves connections until the holder is gone.
 func (b *holderBackend) run(c holderConn) {
+	fruitless := 0
 	for {
+		before, began := b.seenBytes(), time.Now()
 		reason, err := b.serve(c)
 		b.dropConn(c)
 		switch reason {
@@ -187,8 +222,22 @@ func (b *holderBackend) run(c holderConn) {
 			b.finish("replaced")
 			return
 		}
-		if reason != proto.DetachSlow {
+		if b.seenBytes() > before || time.Since(began) >= holderStableConn {
+			fruitless = 0
+		} else {
+			fruitless++
+		}
+		if fruitless > holderReattachLimit {
+			slog.Warn("pane holder: every reattach fails at once, giving the pane up",
+				"pane_id", b.paneID, "attempts", fruitless, "reason", reason, "err", err)
+			b.finish("reattach loop")
+			return
+		}
+		if fruitless <= 1 && reason != proto.DetachSlow {
 			slog.Warn("pane holder: connection lost, reattaching", "pane_id", b.paneID, "err", err)
+		}
+		if fruitless > 0 && !b.backoff(fruitless) {
+			return
 		}
 		next, rerr := b.reattach()
 		if rerr != nil {
@@ -198,6 +247,28 @@ func (b *holderBackend) run(c holderConn) {
 		}
 		c = next
 	}
+}
+
+// backoff waits before the n-th fruitless reattach in a row. It reports
+// false if the backend finished meanwhile (a stop timed out).
+func (b *holderBackend) backoff(n int) bool {
+	d := holderReattachBackoffMin
+	for i := 1; i < n && d < holderReattachBackoffMax; i++ {
+		d *= 2
+	}
+	d = min(d, holderReattachBackoffMax)
+	select {
+	case <-time.After(d):
+		return true
+	case <-b.finished:
+		return false
+	}
+}
+
+func (b *holderBackend) seenBytes() uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.seen
 }
 
 // reattach dials the same holder again and attaches.
@@ -401,15 +472,23 @@ func (b *holderBackend) stopSafety() {
 	}
 }
 
+// finish ends the backend. Without an exit status from the holder the
+// child's fate is unknown: the output stream then ends with an error (shown
+// to viewers) instead of a clean EOF.
 func (b *holderBackend) finish(why string) {
 	b.finishOnce.Do(func() {
 		b.mu.Lock()
-		if b.exit == nil {
+		lost := b.exit == nil
+		if lost {
 			b.code = -1
 		}
 		b.mu.Unlock()
 		slog.Debug("pane holder: done", "pane_id", b.paneID, "why", why)
-		_ = b.pw.Close()
+		if lost {
+			_ = b.pw.CloseWithError(fmt.Errorf("pane holder: %s", why))
+		} else {
+			_ = b.pw.Close()
+		}
 		close(b.finished)
 	})
 }
@@ -521,7 +600,7 @@ func (b *holderBackend) forceKill() {
 		default:
 		}
 	}
-	if alive && b.childPid > 0 {
+	if alive && holderChildGroupSafe(b.childPid) {
 		_ = syscall.Kill(-b.childPid, syscall.SIGKILL)
 	}
 	if alive && b.proc.Pid > 0 {
