@@ -53,6 +53,21 @@ type entry struct {
 	// of a folder from before the list existed is not adopted; it then
 	// continues the folder's most recent conversation, as it always did.
 	Adopted bool `json:"adopted"`
+	// Permissions are what it may do; nil (an entry from before there
+	// were permissions) allows everything.
+	Permissions *Permissions `json:"permissions,omitempty"`
+	// Closed: the user closed it. It keeps its conversation, credential,
+	// view and permissions, but is not started until opened again. The
+	// first orchestrator is never closed.
+	Closed bool `json:"closed,omitempty"`
+}
+
+// permissions are the entry's permissions, the defaults when it has none.
+func (e entry) permissions() Permissions {
+	if e.Permissions == nil {
+		return DefaultPermissions()
+	}
+	return e.Permissions.normalized()
 }
 
 type registryFileBody struct {
@@ -125,7 +140,15 @@ func loadRegistry(folder string) ([]entry, error) {
 		} else {
 			e.Name = e.ID
 		}
+		if e.Permissions != nil && e.Permissions.Validate() != nil {
+			// Damaged permissions must never widen what the user
+			// narrowed: the orchestrator may do nothing until they are
+			// saved again.
+			locked := lockedPermissions()
+			e.Permissions = &locked
+		}
 		if e.ID == FirstID {
+			e.Closed = false
 			out[0] = e
 			continue
 		}

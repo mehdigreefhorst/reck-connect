@@ -68,6 +68,10 @@ func (s *Server) handleOrchestratorOpen(w nethttp.ResponseWriter, r *nethttp.Req
 		nethttp.Error(w, err.Error(), nethttp.StatusServiceUnavailable)
 		return
 	}
+	if errors.Is(err, orchestrator.ErrOrchestratorClosed) {
+		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
+		return
+	}
 	if err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
@@ -109,8 +113,10 @@ func writeOrchestratorError(w nethttp.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, orchestrator.ErrUnknownOrchestrator):
 		nethttp.Error(w, err.Error(), nethttp.StatusNotFound)
-	case errors.Is(err, orchestrator.ErrFirstOrchestrator), errors.Is(err, orchestrator.ErrInvalidName):
+	case isOrchestratorClientError(err):
 		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+	case errors.Is(err, orchestrator.ErrOrchestratorClosed):
+		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
 	default:
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 	}

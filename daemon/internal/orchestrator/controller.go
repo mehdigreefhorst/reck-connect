@@ -158,6 +158,10 @@ func (c *Controller) Report(rep proto.ChatReport) {
 		slog.Debug("orchestrator: report for an unknown orchestrator dropped", "orchestrator", id)
 		return
 	}
+	if !c.permsFor(id).Reports {
+		slog.Debug("orchestrator: reports are off for this orchestrator, dropped", "orchestrator", id)
+		return
+	}
 	inst.reporter.Add(rep)
 }
 
@@ -252,7 +256,7 @@ func (c *Controller) Snapshot() proto.OrchViewMessage {
 		if !ok {
 			continue
 		}
-		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, PaneID: info.PaneID,
+		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, Closed: info.Closed, PaneID: info.PaneID,
 			Stoplight: info.Stoplight, Placed: inst.view.Placed(), Show: inst.view.LastShow()}
 		m.Orchestrators = append(m.Orchestrators, v)
 		if info.First {
@@ -358,10 +362,13 @@ var ErrInvalidSettings = errors.New("invalid orchestrator settings")
 
 // launchOptions builds the pane's flags and environment. The fixed flags
 // and the token come first and always. The user's flags (the app's extras
-// for regular Claude panes, or the orchestrator's own) follow when
-// useUserFlags is set, limited to the ones the orchestrator takes; each
-// other token is left out on its own. It also returns the user flags used.
-func (c *Controller) launchOptions(token string, appExtras []string, useUserFlags bool) (pty.CreatePaneOptions, []string) {
+// for regular Claude panes, or the orchestrator's own, with orchestrator
+// id's launch preferences applied) follow when useUserFlags is set,
+// limited to the ones the orchestrator takes; each other token is left
+// out on its own. Its extra instructions ride along with the shared role
+// prompt. It also returns the user flags used.
+func (c *Controller) launchOptions(id, token string, appExtras []string, useUserFlags bool) (pty.CreatePaneOptions, []string) {
+	perms := c.permsFor(id)
 	var user []string
 	if useUserFlags {
 		s := c.Settings()
@@ -370,15 +377,22 @@ func (c *Controller) launchOptions(token string, appExtras []string, useUserFlag
 			raw = s.ExtraArgs
 		}
 		var dropped []string
-		user, dropped = userLaunchArgs(raw, c.folder)
+		user, dropped = userLaunchArgs(applyLaunchPrefs(raw, perms.Launch), c.folder)
 		if len(dropped) > 0 {
-			slog.Warn("orchestrator: launch flags left out", "flags", dropped)
+			slog.Warn("orchestrator: launch flags left out", "orchestrator", id, "flags", dropped)
 		}
 	}
+	name := id
+	if e, ok := c.entryOf(id); ok {
+		name = e.Name
+	}
+	// The fixed flags and the token come first and always; DAEMON_TOKEN
+	// never reaches the pane (the manager's env allow-list drops it).
 	args := []string{"--dangerously-skip-permissions", "--mcp-config", filepath.Join(c.folder, "mcp.json")}
 	return pty.CreatePaneOptions{
-		ExtraArgs: append(args, user...),
-		ExtraEnv:  []string{TokenEnv + "=" + token},
+		ExtraArgs:      append(args, user...),
+		ExtraEnv:       []string{TokenEnv + "=" + token},
+		GlobalPreamble: extraInstructionsPreamble(name, perms.ExtraInstructions),
 	}, user
 }
 

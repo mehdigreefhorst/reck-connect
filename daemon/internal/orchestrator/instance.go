@@ -44,7 +44,8 @@ func (c *Controller) newInstance(id string) (*instance, error) {
 	}
 	view.OnChange(c.peers.Broadcast)
 	inst := &instance{id: id, token: token, view: view, starts: c.newStartGuard()}
-	inst.tools = &Tools{Local: c.local, View: view, Remote: c.remoteBackends, Orchestrator: id}
+	inst.tools = &Tools{Local: c.local, View: view, Remote: c.remoteBackends, Orchestrator: id,
+		Perms: func() Permissions { return c.permsFor(id) }}
 	inst.handler = newToolsHandler(inst.tools)
 	inst.reporter = NewReporter(ReporterConfig{
 		Target: func() (ReportTarget, bool) {

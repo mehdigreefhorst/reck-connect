@@ -397,6 +397,27 @@ pane closes, its token stops working, its conversation stays on disk);
 both answer `OrchestratorList`. Removing the first is 400; an unknown id
 is 404.
 
+`POST /orchestrator/{id}/close` → `OrchestratorList`. Stops that
+orchestrator's pane and keeps it listed with `closed: true`: its
+conversation, token, view and permissions stay, and neither the daemon nor
+`POST /orchestrator/open` (409) starts it until `POST
+/orchestrator/{id}/reopen` (→ `OrchestratorList`). The first cannot be
+closed (400). Closed orchestrators carry `closed` in the channel's view
+entries too.
+
+`GET /orchestrator/{id}/permissions` → `OrchestratorPermissions`; `PUT`
+with one stores it and answers what was stored. Fields:
+`projects` (`mode` `all` or `list`; `list` of `{machine: "station"|"mac",
+project_id}`, at most 500), `actions` (`read`, `send`, `open`, `close`,
+`place`: booleans), `reports` (boolean), `launch` (`model`, `effort`
+empty or `low|medium|high|xhigh|max`, `remote_control`
+`inherit|on|off`), `extra_instructions` (at most 4000 characters, no
+control characters but newline and tab) and `inbox` (reserved). A field
+left out keeps its default; the defaults allow everything. Unknown
+fields, wrong types and invalid values are 400; an unknown id is 404.
+Tool rules apply to the next tool call; `launch` and
+`extra_instructions` at the orchestrator's next start.
+
 `POST /orchestrator/open` with optional `{"cols", "rows", "extra_args",
 "orchestrator"}` → `OrchestratorOpenResponse` (`project_id`, `pane_id`,
 `orchestrator`). Starts that orchestrator's pane if needed (resuming its
@@ -479,4 +500,7 @@ JSON responses) serving the orchestrators' tools. It is exempt from the
 daemon bearer and accepts only `Authorization: Bearer <orchestrator
 token>`, the credential placed in each orchestrator pane's
 `RECK_ORCH_TOKEN`. Each orchestrator has its own token, and the token alone
-decides which orchestrator the call acts as.
+decides which orchestrator the call acts as, and so which permissions
+apply: `tools/list` lists only the tools whose action is on, a call to
+any other is refused, and chats and projects outside the allowed ones
+(on either machine) are left out of lists and refused by the chat tools.

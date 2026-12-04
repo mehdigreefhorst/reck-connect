@@ -13,7 +13,7 @@ import (
 )
 
 func orchestratorInfoWire(i orchestrator.Info) proto.OrchestratorInfo {
-	return proto.OrchestratorInfo{ID: i.ID, Name: i.Name, First: i.First, PaneID: i.PaneID,
+	return proto.OrchestratorInfo{ID: i.ID, Name: i.Name, First: i.First, Closed: i.Closed, PaneID: i.PaneID,
 		Stoplight: i.Stoplight, LastStartError: i.LastStartError}
 }
 
