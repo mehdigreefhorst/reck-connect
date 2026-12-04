@@ -144,12 +144,10 @@ that arrived, for example `3 new: 2 in issues, 1 report (from web-1)`. The chat 
 A chat that is busy when the window ends gets its notice when the turn ends (the channel queues it;
 the typed fallback waits as the Reporter does today).
 
-**Open decision for the user (Phase 3 cannot ship without it): how the channel is loaded.**
-(a) A small Reck plugin with the channel server, allowlisted in managed settings on the station
-(`/etc/claude-code/managed-settings.json`, needs root once) and started with
-`--channels plugin:reck@reck`: no dialog. (b) The development flag, and the daemon answers its
-start-up confirmation the way it already handles the trust prompt: no root, but it relies on a
-dialog that may change. Recommended: (a).
+**Decided (4 Dec): how the channel is loaded.** A small Reck plugin with the channel server,
+allowlisted once in managed settings on the station (a root-owned drop-in) and started with
+`--channels plugin:reck@reck`: no dialog. Not the development flag, whose confirmation dialog
+would come at every start.
 
 ## Phase 0 — confirmed submit (#220)
 
@@ -304,44 +302,49 @@ Tests first:
 - Loopback is not proof of "on this station" if a tunnel (`tailscale serve`, cloudflared) forwards
   to the daemon from 127.0.0.1. The sender key is the real protection; loopback only narrows it.
 
-## Phase 3 — delivery to subscribed chats
+## Phase 3 — delivery to subscribed chats (#238)
 
-- **One deliverer per subscribed chat**, generalised from the Reporter. Nothing in it knows which
-  chat is the orchestrator.
-- **Reports move onto it.** The daemon posts each report to the built-in `reports` inbox, with the
-  reporting chat's id and its status (`done`, `waiting`, `asking`, `failed`) as fields. The
-  orchestrator is subscribed by default. Reports then share the inbox's never-drop log instead of
-  the in-memory cap of 50, and each one carries a real sender id.
-- **Fan-out.** Each message goes to every subscriber, and its state is kept per subscriber in the
-  log (`pending`, `noticed`, `read`, `held: <reason>`, `failed`). One closed or busy chat does not
-  hold up the others.
-- **Gather, then one notice** (see "Delivery: channel events"). After the first pending message
-  for a chat, wait the gather window (45 s by default), then send one notice for everything
-  pending. A message is `read` once the chat's `read_inbox` returns it; until then the next notice
-  repeats the count, never the bodies.
-- **Notice by channel.** Where the chat has the Reck channel connected, the daemon pushes
-  `notifications/claude/channel`:
-  - content: `3 new: 2 in issues, 1 report. Read them with read_inbox.`, plus the chat's permission
-    line ("you may act on these" or "read them and ask the user before acting");
-  - meta: `inbox`, `count`, `ids`, `permission`, and for a single report `sender_chat` and `status`.
-  - The channel server also gives the chat `read_inbox`, scoped to that chat's own subscriptions
-    and personal inbox, so ordinary chats can read their messages too. The orchestrator keeps its
-    wider tools from Phase 4.
-- **Typed fallback.** Where no channel is connected (Codex, an older Claude Code, the channel
-  failing), the same one-line notice is typed in with `chats.Submit`, under the Reporter's rules:
-  never into a turn, a prompt or a fresh draft. Only the notice is typed; bodies are read with
-  `read_inbox`, or, in a Codex chat, typed after the notice up to 2 KiB each.
-- **A closed subscriber** is resumed (`resume_chat`'s path) and given its notice once ready. One
-  that can no longer be resumed (its session is gone) ends in `failed`, shown by `read_inbox`.
-- **Never dropped.** Pending messages stay in the log and are noticed again after a daemon restart.
-- **No forged markers.** `from` and `title` are one line (Phase 2). Bodies reach the chat only
-  through `read_inbox`, fenced, so a message cannot pose as a notice, a report or a permission
-  line.
-- **Information, not the user.** The permission is written into the notice; the daemon cannot
-  enforce it beyond that, so the chat's own Claude Code permissions still apply.
-- **First step: the channel spike.** A Reck channel server on the chosen loading route (see the open
-  decision), tested live on the station with one throwaway chat before the deliverer depends on it.
-  If it cannot be made reliable, Phase 3 ships with the typed fallback only, and channels follow.
+- **Read positions.** Each chat has a read position per inbox. A subscriber sees what is posted
+  after it subscribed; a personal inbox shows everything. Unread messages survive a restart, and
+  the position follows the tab like the rest of the chat's row.
+- **One deliverer per chat** (`daemon/internal/delivery`). Nothing in it knows which chat is an
+  orchestrator. After the first unread message for a chat it waits the gather window (45 s), then
+  sends **one notice** for everything unread:
+  - **By channel** where the chat's Reck channel is connected: `notifications/claude/channel`
+    with the count and how to read them ("3 new: 2 in issues, 1 report. Read them with
+    read_inbox."), the permission line, and meta `count`, `ids`, `inbox`, `permission`, and for a
+    single message `from`, `sender_chat` and `status`. The chat reads them with `read_inbox`,
+    which marks them read. A chat whose channel is still starting (up to 30 s after its process
+    started) is waited for.
+  - **Typed** where there is no channel (Codex, no plugin, the allowlist missing): the messages
+    themselves, bodies up to 2 KiB each, typed with `chats.Submit` under the Reporter's hold rules
+    (never into a turn, a prompt or a fresh draft), then marked read.
+  - A sleeping chat is woken, a closed one resumed. An orchestrator's chat is left to its
+    controller, which keeps it running. A chat that can no longer be found is left unread.
+  - No repeat notice without a new message. After a daemon restart every chat with unread
+    messages is told again.
+- **Reports become messages.** #225 sends each chat's report to the orchestrator that started the
+  turn, so a report is posted into **that orchestrator's personal inbox** (not a shared `reports`
+  inbox), with the reporting chat's id as `sender_chat` and its outcome as `status`. Without an
+  inbox store the Reporter still types them in.
+- **The Reck channel** is `reck-stationd channel`, the stdio MCP server of the Reck plugin
+  (`ops/claude-plugin`, marketplace `reck`). It long-polls `POST /panes/{id}/inbox/wait` (25 s,
+  inside the daemon's write timeout, so no streaming connection) and offers `read_inbox`
+  (`POST /panes/{id}/inbox/read`). Both routes are signed with the pane's hook secret, like
+  agent events, and answer only on loopback. It is hand-written: the go-sdk cannot send the
+  custom notification. Outside a Reck pane it offers nothing.
+- **Starting chats with it.** With the plugin installed, Claude chats start with
+  `--channels plugin:reck@reck --allowedTools mcp__plugin_reck_reck__read_inbox` (`read_inbox`
+  only reads the chat's own inbox; a permission prompt per notice would defeat it).
+  `ops/install-station-linux.sh` installs the plugin and prints the one root command for the
+  allowlist, a drop-in `/etc/claude-code/managed-settings.d/reck-channels.json` with
+  `channelsEnabled: true` and `allowedChannelPlugins: [{"plugin": "reck", "marketplace": "reck"}]`.
+- **Spike, 4 Dec.** The plugin route was tried live in a throwaway session with a stand-in daemon:
+  the notice arrived as `<channel source="plugin:reck…" count="2" ids="inb-1,inb-2"
+  permission="ask">`, the chat called `read_inbox` on its own, read both messages (one a report
+  with its chat and status), and followed the "ask first" line.
+- **No forged markers.** `from` and `title` are one line (Phase 2); typed bodies lose escape
+  sequences, control characters and Reck's markers; `read_inbox` fences bodies.
 
 ## Phase 4 — orchestrator tools
 
@@ -359,7 +362,7 @@ where we can see the inboxes, and which chats subscribed to which inbox(es)".
 A view in the satellite, opened from an app-bar button next to Usage
 (`satellite/renderer/src/ui/app-bar.ts`), one tab per machine like the rest of the app. It shows:
 
-- **Inboxes**: named ones, the built-in `reports`, and personal inboxes that have received
+- **Inboxes**: named ones, and personal inboxes (reports land in the orchestrators') that have received
   something; each with its subscriber count, paused state and last message.
 - **Subscriptions**: for the selected inbox, its chats; add a chat (picker over `list_chats`) or
   remove one. The orchestrator appears as a chat like any other.
