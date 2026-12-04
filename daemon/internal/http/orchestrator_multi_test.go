@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -139,11 +140,16 @@ func TestChatsSend_RecordsOrchestrator(t *testing.T) {
 	}
 	sid, _ := pane.CurrentSession()
 	id := "station|p1|s:" + sid
-	body, _ := json.Marshal(proto.ChatSendRequest{ChatID: id, Text: "go", Orchestrator: "o-0000000b"})
+	// A bad machine id is refused.
+	bad, _ := json.Marshal(proto.ChatSendRequest{ChatID: id, Text: "go", Orchestrator: "o-0000000b", OrchestratorMachine: "station|x"})
+	if code, _ := postJSONStatus(t, srv.URL+"/chats/send", string(bad)); code != 400 {
+		t.Fatalf("a bad orchestrator machine: %d, want 400", code)
+	}
+	body, _ := json.Marshal(proto.ChatSendRequest{ChatID: id, Text: "go", Orchestrator: "o-0000000b", OrchestratorMachine: "local:0000000a"})
 	if code, raw := postJSONStatus(t, srv.URL+"/chats/send", string(body)); code != 200 {
 		t.Fatalf("send: %d %s", code, raw)
 	}
-	if got := pane.LastTurn().Orchestrator; got != "o-0000000b" {
-		t.Fatalf("turn orchestrator = %q", got)
+	if got := pane.LastTurn().Orchestrator; got != (pty.Sender{ID: "o-0000000b", Machine: "local:0000000a"}) {
+		t.Fatalf("turn orchestrator = %+v", got)
 	}
 }

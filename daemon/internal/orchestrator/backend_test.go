@@ -103,7 +103,7 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 			_ = c.Write(context.Background(), websocket.MessageText, resp)
 		}
 	}()
-	b := NewPeerBackend(e.peers, "local:mbp")
+	b := NewPeerBackend(e.peers, "local:mbp", "station")
 	expect := func(op, args string) {
 		t.Helper()
 		select {
@@ -146,13 +146,13 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 	if queued, err := b.Send(ctx, "local:mbp|n|s:1", "hi", ""); err != nil || !queued {
 		t.Fatalf("%v %v", queued, err)
 	}
-	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi"}`)
+	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi","orchestrator_machine":"station"}`)
 	// The orchestrator that sends is named, so the other machine reports
 	// the turn back to it.
 	if _, err := b.Send(ctx, "local:mbp|n|s:1", "hi", "o-12345678"); err != nil {
 		t.Fatal(err)
 	}
-	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi","orchestrator":"o-12345678"}`)
+	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi","orchestrator":"o-12345678","orchestrator_machine":"station"}`)
 	if err := b.UnarchiveProject(ctx, "n"); err != nil {
 		t.Fatal(err)
 	}

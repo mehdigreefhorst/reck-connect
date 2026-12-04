@@ -481,6 +481,21 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.chatIds()).toContain(onlyA);
     });
 
+    it("closing a chat's tab hides it in that orchestrator's view only", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, {}, true);
+      await s.c.refresh();
+      expect(s.chatIds()).toContain(A);
+      s.c.removeTab(orchTabId(A));
+      expect(s.chatIds()).not.toContain(A);
+      selectTab(s, orchestratorTabId(OB));
+      expect(s.chatIds()).toContain(A);
+      selectTab(s, ORCH_TAB_ID);
+      expect(s.chatIds()).not.toContain(A);
+    });
+
     it("a Show from another orchestrator switches to it and shows the chat", async () => {
       const s = setup();
       two(s);

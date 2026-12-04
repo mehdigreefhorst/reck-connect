@@ -72,6 +72,8 @@ function states(a: Args): ChatState[] | undefined {
   return v as ChatState[];
 }
 
+/** A daemon's machine id: "station" or "local:" and 8 hex. */
+const MACHINE_ID = /^(station|local:[0-9a-f]{8})$/;
 /** An orchestrator id as the daemon makes them ("main" or "o-" and 8 hex). */
 const ORCH_ID = /^(main|o-[0-9a-f]{8})$/;
 
@@ -95,7 +97,15 @@ const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> 
   "pane.input": (api, a) => {
     const orchestrator = optStr(a, "orchestrator");
     if (orchestrator !== undefined && !ORCH_ID.test(orchestrator)) throw new InvalidArgs("orchestrator");
-    return api.sendChat(str(a, "chat_id"), str(a, "text"), orchestrator ? { ...SLOW, orchestrator } : SLOW);
+    const orchestratorMachine = optStr(a, "orchestrator_machine");
+    if (orchestratorMachine !== undefined && !MACHINE_ID.test(orchestratorMachine)) {
+      throw new InvalidArgs("orchestrator_machine");
+    }
+    return api.sendChat(str(a, "chat_id"), str(a, "text"), {
+      ...SLOW,
+      ...(orchestrator ? { orchestrator } : {}),
+      ...(orchestratorMachine ? { orchestratorMachine } : {}),
+    });
   },
   "project.unarchive": async (api, a) => {
     await api.unarchiveProject(str(a, "project_id"));

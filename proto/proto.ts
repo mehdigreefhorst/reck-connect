@@ -628,10 +628,12 @@ export interface ChatReport {
   /** RFC3339 */
   at: string;
   /**
-   * The orchestrator that started the turn; the report goes to it alone.
-   * Absent means the first orchestrator.
+   * The orchestrator that started the turn; the report goes to it alone,
+   * on the machine `orchestrator_machine`. Absent means that machine's first.
    */
   orchestrator?: string;
+  /** The machine whose daemon runs that orchestrator; only that daemon delivers the report. */
+  orchestrator_machine?: string;
 }
 
 /**
@@ -818,6 +820,8 @@ export interface ChatSendRequest {
   text: string;
   /** On the bridge: the orchestrator sending, so the turn is reported back to it. */
   orchestrator?: string;
+  /** The machine whose daemon runs that orchestrator; only it gets the report. */
+  orchestrator_machine?: string;
 }
 
 /** `queued`: the chat was mid-turn; the message reaches it at its next pause. */

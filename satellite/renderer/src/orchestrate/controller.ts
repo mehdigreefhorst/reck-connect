@@ -108,7 +108,8 @@ export class OrchestrateController {
   private refreshing: Promise<void> | null = null;
   /** Each orchestrator's last Show sequence; absent until its first view. */
   private showSeqs = new Map<string, number>();
-  private hidden = new Map<string, number>();
+  /** Per orchestrator: chats closed in its view, until active after the time held. */
+  private hidden = new Map<string, Map<string, number>>();
   private tabs: OrchTab[] = [];
   private hover = false;
   private pendingShow: { chatId: string; until: number } | null = null;
@@ -312,6 +313,16 @@ export class OrchestrateController {
     start.catch((e) => console.warn("[orchestrate] could not start the orchestrator again", e));
   }
 
+  /** The chats closed in orchestrator `id`'s view. */
+  private hiddenIn(id: string): Map<string, number> {
+    let m = this.hidden.get(id);
+    if (!m) {
+      m = new Map();
+      this.hidden.set(id, m);
+    }
+    return m;
+  }
+
   /** Show orchestrator `id`'s chats beside it. */
   private select(id: string, paint = true): void {
     if (id === this.selectedId() || !this.orchs.some((o) => o.id === id)) return;
@@ -323,7 +334,7 @@ export class OrchestrateController {
   private async show(chatId: string): Promise<void> {
     const machine = chatId.split("|")[0];
     if (machine !== this.homeMachine && machine !== this.deps.localMachine()) return;
-    this.hidden.delete(chatId);
+    this.hiddenIn(this.selectedId()).delete(chatId);
     this.pendingShow = { chatId, until: this.now() + SHOW_WAIT_MS };
     try {
       if (this.opened) await this.refresh();
@@ -340,8 +351,8 @@ export class OrchestrateController {
     if (!tab) return;
     // Kept out until the chat is active again, judged by its own
     // machine's clock: this one may be behind it.
-    this.hidden.set(tab.chatId, Math.max(this.now(), tab.lastActiveAt));
     const cur = this.current();
+    this.hiddenIn(cur.id).set(tab.chatId, Math.max(this.now(), tab.lastActiveAt));
     if (cur.placed.includes(tab.chatId)) {
       this.orchs = this.orchs.map((o) =>
         o.id === cur.id ? { ...o, placed: o.placed.filter((id) => id !== tab.chatId) } : o,
@@ -416,7 +427,7 @@ export class OrchestrateController {
     const pinned = pinnedOf(this.orchs);
     if (!this.opened || pinned.length === 0) return;
     const cur = this.current();
-    const built = buildOrchTabs({ chats: this.chats, placed: cur.placed, hidden: this.hidden });
+    const built = buildOrchTabs({ chats: this.chats, placed: cur.placed, hidden: this.hiddenIn(cur.id) });
     this.tabs = applyFrozenOrder(
       built,
       this.tabs.map((t) => t.chatId),

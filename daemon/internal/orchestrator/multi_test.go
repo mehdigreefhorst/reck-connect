@@ -140,7 +140,7 @@ func TestReportGoesToStartingOrchestrator(t *testing.T) {
 	if _, err := e.ctl.ToolsFor(info.ID).SendMessage(ctx, chatID, "build it"); err != nil {
 		t.Fatal(err)
 	}
-	if got := chat.LastTurn(); got.Orchestrator != info.ID {
+	if got := chat.LastTurn(); got.Orchestrator != (pty.Sender{ID: info.ID, Machine: "station"}) {
 		t.Fatalf("the chat's turn must name orchestrator %s: %+v", info.ID, got)
 	}
 	sched := &summaries.Scheduler{Report: e.ctl.Report}
@@ -165,15 +165,13 @@ func TestReport_UnknownOrRemovedOrchestratorIsDropped(t *testing.T) {
 	if err := e.ctl.Remove(info.ID); err != nil {
 		t.Fatal(err)
 	}
-	e.ctl.Report(proto.ChatReport{Orchestrator: info.ID, Project: "P1", ChatName: "x", Outcome: "finished"})
-	e.ctl.Report(proto.ChatReport{Orchestrator: "o-nobody", Project: "P1", ChatName: "y", Outcome: "finished"})
+	e.ctl.Report(proto.ChatReport{Orchestrator: info.ID, OrchestratorMachine: "station", Project: "P1", ChatName: "x", Outcome: "finished"})
+	e.ctl.Report(proto.ChatReport{Orchestrator: "o-nobody", OrchestratorMachine: "station", Project: "P1", ChatName: "y", Outcome: "finished"})
 	time.Sleep(200 * time.Millisecond)
 	if strings.Contains(string(first.ReplayTail(1<<16)), "[reck report] P1 / ") {
 		t.Fatal("a report for another orchestrator must never reach the first")
 	}
-	// A report naming no orchestrator (an older daemon on the other
-	// machine) goes to the first, as before.
-	e.ctl.Report(proto.ChatReport{Project: "P1", ChatName: "z", Outcome: "finished"})
+	e.ctl.Report(proto.ChatReport{Orchestrator: FirstID, OrchestratorMachine: "station", Project: "P1", ChatName: "z", Outcome: "finished"})
 	waitOutput(t, first, "[reck report] P1 / z")
 }
 
@@ -199,14 +197,14 @@ func TestMCPCallCarriesOrchestratorID(t *testing.T) {
 	if code := send(e.ctl.TokenFor(info.ID)); code != 200 {
 		t.Fatalf("second orchestrator's token: %d", code)
 	}
-	if got := chat.LastTurn().Orchestrator; got != info.ID {
+	if got := chat.LastTurn().Orchestrator.ID; got != info.ID {
 		t.Fatalf("the turn must be the second orchestrator's, got %q", got)
 	}
 	chat.RecordEvent(events.Event{Kind: events.KindStop, At: time.Now()})
 	if code := send(e.ctl.Token()); code != 200 {
 		t.Fatalf("first orchestrator's token: %d", code)
 	}
-	if got := chat.LastTurn().Orchestrator; got != FirstID {
+	if got := chat.LastTurn().Orchestrator.ID; got != FirstID {
 		t.Fatalf("the turn must be the first orchestrator's, got %q", got)
 	}
 	// A place goes into the caller's own view.

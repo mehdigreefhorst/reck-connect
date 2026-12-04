@@ -44,10 +44,10 @@ const (
 // SendOptions tunes Send; the zero value is right outside tests.
 type SendOptions struct {
 	ReadyTimeout time.Duration
-	// Orchestrator is the id of the orchestrator sending, so the turn's
-	// report goes back to it. Set by the daemon from the orchestrator's
+	// Orchestrator is the orchestrator sending (id and machine), so the
+	// turn's report goes back to it. Set by the daemon from the orchestrator's
 	// credential (or by the bridge), never from what a model wrote.
-	Orchestrator string
+	Orchestrator pty.Sender
 }
 
 // sanitize makes text safe to paste: no escape sequences (which could end

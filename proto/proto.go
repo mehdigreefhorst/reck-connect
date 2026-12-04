@@ -685,11 +685,15 @@ type ChatReport struct {
 	Summary     string `json:"summary"`
 	SummaryKind string `json:"summary_kind,omitempty"`
 	At          string `json:"at"` // RFC3339
-	// Orchestrator is the id of the orchestrator that started the turn;
-	// the report is delivered to it alone. Empty means the first
-	// orchestrator (and is what a daemon from before there could be more
-	// than one sends).
-	Orchestrator string `json:"orchestrator,omitempty"`
+	// Orchestrator is the id of the orchestrator that started the turn,
+	// and OrchestratorMachine the machine whose daemon runs it; the report
+	// is delivered to that orchestrator alone, by that daemon only. An
+	// empty Orchestrator with a machine means that machine's first. A
+	// report with no machine comes from an older daemon: the home daemon
+	// gives it to its first orchestrator only when the first was the last
+	// to send into that chat over the bridge, and drops it otherwise.
+	Orchestrator        string `json:"orchestrator,omitempty"`
+	OrchestratorMachine string `json:"orchestrator_machine,omitempty"`
 }
 
 // ChatReportsResponse is the body of GET /chats/reports. Epoch changes
@@ -895,6 +899,9 @@ type ChatSendRequest struct {
 	// Orchestrator, on the bridge's pane.input, is the id of the
 	// orchestrator sending, so this machine reports the turn back to it.
 	Orchestrator string `json:"orchestrator,omitempty"`
+	// OrchestratorMachine is the machine whose daemon runs that
+	// orchestrator; its report is delivered there only.
+	OrchestratorMachine string `json:"orchestrator_machine,omitempty"`
 }
 
 // ChatSendResponse: Queued is true when the chat was mid-turn, so the

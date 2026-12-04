@@ -59,7 +59,7 @@ func (c *Controller) updateEntry(id string, fn func(entry) entry) error {
 	if !found {
 		return ErrUnknownOrchestrator
 	}
-	if err := saveRegistry(c.folder, next); err != nil {
+	if err := c.saveList(c.folder, next); err != nil {
 		return fmt.Errorf("orchestrator: save list: %w", err)
 	}
 	c.entries = next
@@ -106,7 +106,9 @@ func (c *Controller) Create(name string) (Info, error) {
 	defer c.peers.Broadcast()
 	// From now on each orchestrator's conversation is named in the list,
 	// so the first never takes over another's.
-	c.adoptFirst()
+	if err := c.adoptFirst(); err != nil {
+		return Info{}, err
+	}
 	id, err := newExtraID()
 	for err == nil {
 		if _, taken := c.instance(id); !taken {
@@ -123,7 +125,7 @@ func (c *Controller) Create(name string) (Info, error) {
 	}
 	c.regMu.Lock()
 	next := append(append([]entry(nil), c.entries...), entry{ID: id, Name: name, Adopted: true})
-	if err := saveRegistry(c.folder, next); err != nil {
+	if err := c.saveList(c.folder, next); err != nil {
 		c.regMu.Unlock()
 		_ = c.forget(id)
 		return Info{}, fmt.Errorf("orchestrator: save list: %w", err)
@@ -136,19 +138,22 @@ func (c *Controller) Create(name string) (Info, error) {
 }
 
 // adoptFirst names the first orchestrator's conversation in the list if
-// it is not yet: the one it is running, or the one it would resume.
-func (c *Controller) adoptFirst() {
+// it is not yet: the one it is running, or the one it would resume. Until
+// that is saved, the first may take any orchestrator pane for its own, so
+// no other orchestrator may be made.
+func (c *Controller) adoptFirst() error {
 	e, ok := c.entryOf(FirstID)
 	if !ok || e.Adopted {
-		return
+		return nil
 	}
 	sid := c.lastSessionFor(FirstID)
 	if p, ok := c.PaneFor(FirstID); ok {
 		sid, _ = p.CurrentSession()
 	}
 	if err := c.updateEntry(FirstID, func(e entry) entry { e.SessionID, e.Adopted = sid, true; return e }); err != nil {
-		slog.Warn("orchestrator: record the first orchestrator's conversation", "err", err)
+		return fmt.Errorf("orchestrator: record the first orchestrator's conversation: %w", err)
 	}
+	return nil
 }
 
 // Rename gives orchestrator id a new name.
@@ -181,7 +186,7 @@ func (c *Controller) Remove(id string) error {
 	pane, running := c.PaneFor(id)
 	c.regMu.Lock()
 	next := withoutEntry(c.entries, id)
-	if err := saveRegistry(c.folder, next); err != nil {
+	if err := c.saveList(c.folder, next); err != nil {
 		c.regMu.Unlock()
 		return fmt.Errorf("orchestrator: save list: %w", err)
 	}

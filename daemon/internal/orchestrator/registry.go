@@ -37,9 +37,10 @@ var (
 	// ErrFirstOrchestrator: the first orchestrator cannot be removed.
 	ErrFirstOrchestrator = errors.New("the first orchestrator cannot be removed")
 	// ErrInvalidName: a name that is empty, too long or has control characters.
-	ErrInvalidName = fmt.Errorf("an orchestrator's name is 1 to %d characters, without control characters", MaxNameChars)
+	ErrInvalidName = fmt.Errorf("an orchestrator's name is 1 to %d characters, without control or invisible characters", MaxNameChars)
 
 	extraIDRe = regexp.MustCompile(`^o-[0-9a-f]{8}$`)
+	machineRe = regexp.MustCompile(`^(station|local:[0-9a-f]{8})$`)
 )
 
 // entry is one orchestrator as stored.
@@ -63,6 +64,12 @@ func ValidID(id string) bool {
 	return id == "" || id == FirstID || extraIDRe.MatchString(id)
 }
 
+// ValidMachine reports whether m can name a daemon's machine (see
+// MachineID); "" means not given.
+func ValidMachine(m string) bool {
+	return m == "" || machineRe.MatchString(m)
+}
+
 // cleanName trims a name and checks it.
 func cleanName(name string) (string, error) {
 	name = strings.TrimSpace(name)
@@ -70,7 +77,10 @@ func cleanName(name string) (string, error) {
 		return "", ErrInvalidName
 	}
 	for _, r := range name {
-		if unicode.IsControl(r) {
+		// Control and format characters (bidi overrides, zero-width
+		// ones) and the Unicode line and paragraph separators would hide,
+		// reorder or break the name where it is shown.
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return "", ErrInvalidName
 		}
 	}

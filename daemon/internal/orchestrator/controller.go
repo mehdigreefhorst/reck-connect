@@ -54,6 +54,9 @@ type Controller struct {
 	mcp    http.Handler
 	mu     sync.Mutex // serialises starts, restarts, resets, create and remove
 
+	// saveList writes the list of orchestrators; tests make it fail.
+	saveList func(folder string, entries []entry) error
+
 	regMu   sync.RWMutex
 	entries []entry // the list, in order; the first orchestrator first
 	insts   map[string]*instance
@@ -99,7 +102,7 @@ func New(cfg Config) (*Controller, error) {
 		slog.Warn("orchestrator: list unreadable, starting with the first only", "err", err)
 	}
 	c := &Controller{cfg: cfg, folder: folder, settings: settings, insts: map[string]*instance{},
-		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase}
+		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase, saveList: saveRegistry}
 	c.peers = NewPeers(c.Snapshot)
 	c.local = NewLocalBackend(cfg.Manager, localLister(cfg))
 	for _, e := range entries {
@@ -140,13 +143,15 @@ func (c *Controller) toolsForBearer(authorization string) http.Handler {
 }
 
 // Report hands a chat's report to the orchestrator that started the
-// turn (the first when the report names none). It is delivered in a
-// batch, when that orchestrator's pane can take it. A report for an
-// orchestrator that no longer exists is dropped: no other may read it.
+// turn. It is delivered in a batch, when that orchestrator's pane can
+// take it. A report for an orchestrator on another machine, or one that
+// no longer exists, is dropped: no other may read it.
 func (c *Controller) Report(rep proto.ChatReport) {
-	id := rep.Orchestrator
-	if id == "" {
-		id = FirstID
+	id, ok := c.recipient(rep)
+	if !ok {
+		slog.Debug("orchestrator: report not for an orchestrator here, dropped",
+			"orchestrator", rep.Orchestrator, "machine", rep.OrchestratorMachine)
+		return
 	}
 	inst, ok := c.instance(id)
 	if !ok {
@@ -154,6 +159,27 @@ func (c *Controller) Report(rep proto.ChatReport) {
 		return
 	}
 	inst.reporter.Add(rep)
+}
+
+// recipient is the id of this daemon's orchestrator a report is for.
+// A report names the machine of the orchestrator that started the turn;
+// only that machine's daemon delivers it. A report with no machine comes
+// from a daemon older than that: it is the first orchestrator's only when
+// the first was the last to send into that chat over the bridge (such a
+// daemon reports every turn as the first's, whoever sent it).
+func (c *Controller) recipient(rep proto.ChatReport) (string, bool) {
+	switch rep.OrchestratorMachine {
+	case c.cfg.Machine:
+		if rep.Orchestrator == "" {
+			return FirstID, true
+		}
+		return rep.Orchestrator, true
+	case "":
+		if sender, ok := c.peers.lastSender(rep.ChatID); ok && (sender == "" || sender == FirstID) {
+			return FirstID, true
+		}
+	}
+	return "", false
 }
 
 // SetReportTiming changes how long reports are batched and how often held
@@ -190,7 +216,7 @@ func (c *Controller) remoteBackends() (live []Backend, missing []string) {
 	connected := c.peers.Machines()
 	for _, m := range connected {
 		if m != c.cfg.Machine {
-			live = append(live, NewPeerBackend(c.peers, m))
+			live = append(live, NewPeerBackend(c.peers, m, c.cfg.Machine))
 		}
 	}
 	for _, m := range c.peers.Known() {

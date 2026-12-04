@@ -166,7 +166,12 @@ func (s *Server) handleChatSend(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "orchestrator is not an orchestrator id", nethttp.StatusBadRequest)
 		return
 	}
-	queued, err := chats.Send(s.Manager, s.chatLister(), req.ChatID, req.Text, chats.SendOptions{Orchestrator: req.Orchestrator})
+	if !orchestrator.ValidMachine(req.OrchestratorMachine) {
+		nethttp.Error(w, "orchestrator_machine is not a machine id", nethttp.StatusBadRequest)
+		return
+	}
+	sender := pty.Sender{ID: req.Orchestrator, Machine: req.OrchestratorMachine}
+	queued, err := chats.Send(s.Manager, s.chatLister(), req.ChatID, req.Text, chats.SendOptions{Orchestrator: sender})
 	if err != nil {
 		writeChatError(w, err)
 		return

@@ -369,8 +369,12 @@ when the fork limit is reached.
 sequence number above `after`, oldest first, from a ring of the last 256.
 Only turns an orchestrator started are reported (see the chat summaries
 section). Each `ChatReport` carries `orchestrator`, the id of the one that
-started the turn; the home daemon delivers it to that orchestrator alone
-(absent means the first). The per-chat report-back toggle is gone.
+started the turn, and `orchestrator_machine`, the machine whose daemon
+runs it. Only that daemon delivers it, to that orchestrator alone (an
+absent `orchestrator` means its first). A report with no machine comes
+from an older daemon: it goes to the first orchestrator only when the
+first was the last to send into that chat over the bridge, else it is
+dropped. The per-chat report-back toggle is gone.
 
 ## Orchestrator
 
@@ -385,7 +389,8 @@ body takes `orchestrator`, leaving it out means the first.
 first one first.
 
 `POST /orchestrator/create` with `{"name"}` → `OrchestratorInfo`. Adds an
-orchestrator (name: 1 to 40 characters, no control characters; else 400).
+orchestrator (name: 1 to 40 characters, none of them control, format
+(bidi, zero-width) or line/paragraph separator characters; else 400).
 The daemon starts it within a second. `PATCH /orchestrator/{id}` with
 `{"name"}` renames one and `DELETE /orchestrator/{id}` removes one (its
 pane closes, its token stops working, its conversation stays on disk);
@@ -433,11 +438,11 @@ in the Orchestrate view).
 
 ### Acting on chats
 
-`POST /chats/send` with `{"chat_id", "text", "orchestrator"}` →
+`POST /chats/send` with `{"chat_id", "text", "orchestrator",
+"orchestrator_machine"}` →
 `{"queued": bool}`. Types the text into the chat and submits it, as a turn
 of that orchestrator (set by the bridge's `pane.input`, so the turn is
-reported back to the orchestrator that sent it; 400 when it is not an
-orchestrator id). A sleeping chat is woken and gets
+reported back to the orchestrator that sent it; 400 when either is not an id). A sleeping chat is woken and gets
 the text once its agent is up; a starting chat is waited for (12 s). 409
 when the chat is closed, is showing a question or permission prompt, is a
 Codex chat mid-turn, or did not become ready. `queued` is true when a

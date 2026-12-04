@@ -993,9 +993,10 @@ export class ApiClient {
   }
 
   /** Type a message into a chat and submit it. */
-  sendChat(chatId: string, text: string, opts: CallOptions & { orchestrator?: string } = {}) {
+  sendChat(chatId: string, text: string, opts: CallOptions & { orchestrator?: string; orchestratorMachine?: string } = {}) {
     const body: ChatSendRequest = { chat_id: chatId, text };
     if (opts.orchestrator) body.orchestrator = opts.orchestrator;
+    if (opts.orchestratorMachine) body.orchestrator_machine = opts.orchestratorMachine;
     return this.fetch<ChatSendResponse>("/chats/send", {
       ...this.within(opts),
       method: "POST",

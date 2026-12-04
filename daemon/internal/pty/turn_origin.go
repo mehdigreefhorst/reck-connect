@@ -33,14 +33,14 @@ func (o TurnOrigin) String() string {
 type turnOriginState struct {
 	origin TurnOrigin
 	at     time.Time
-	// orch is the orchestrator that submitted the last prompt, "" for
+	// orch is the orchestrator that submitted the last prompt, zero for
 	// the user's.
-	orch string
+	orch Sender
 	// queuedSubmit: the orchestrator's prompt is still in the wake queue
 	// of a sleeping pane. Its delivery is the orchestrator's submit, not
 	// the user's. queuedOrch is which orchestrator it was.
 	queuedSubmit bool
-	queuedOrch   string
+	queuedOrch   Sender
 	// turns are the prompts submitted and not yet ended by a Stop, oldest
 	// first. Claude Code queues text typed during a turn and runs it as
 	// the next turn, so a Stop ends the oldest one.
@@ -50,15 +50,23 @@ type turnOriginState struct {
 type submittedTurn struct {
 	origin TurnOrigin
 	at     time.Time
-	orch   string
+	orch   Sender
+}
+
+// Sender is the orchestrator that submitted a prompt: its id and the
+// machine whose daemon runs it. Every daemon has a first orchestrator,
+// so the id alone does not say whose it is.
+type Sender struct {
+	ID      string
+	Machine string
 }
 
 // Turn is one submitted prompt: who submitted it and when, and for the
-// orchestrator's, which orchestrator (by id) it was.
+// orchestrator's, which orchestrator it was.
 type Turn struct {
 	Origin       TurnOrigin
 	At           time.Time
-	Orchestrator string
+	Orchestrator Sender
 }
 
 func (t submittedTurn) public() Turn { return Turn{Origin: t.origin, At: t.at, Orchestrator: t.orch} }
@@ -72,7 +80,7 @@ const maxOpenTurns = 8
 
 // noteSubmitLocked records a submitted prompt. Caller holds p.mu.
 func (p *Pane) noteSubmitLocked(now time.Time) {
-	origin, orch := OriginUser, ""
+	origin, orch := OriginUser, Sender{}
 	if p.turn.queuedSubmit {
 		p.turn.queuedSubmit = false
 		origin, orch = OriginOrchestrator, p.turn.queuedOrch
@@ -126,7 +134,7 @@ func (p *Pane) LastTurn() Turn {
 // a prompt (called by chats.Send after its Enter). When the pane is
 // waking and the prompt is still queued, the submit the queue later
 // delivers is counted as that orchestrator's too.
-func (p *Pane) MarkOrchestratorTurn(at time.Time, orch string) {
+func (p *Pane) MarkOrchestratorTurn(at time.Time, orch Sender) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.turn.origin, p.turn.at, p.turn.orch = OriginOrchestrator, at, orch

@@ -70,7 +70,7 @@ func (b *localBackend) ClosePane(_ context.Context, projectID, paneID string) er
 }
 
 func (b *localBackend) Send(_ context.Context, chatID, text, orch string) (bool, error) {
-	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: orch})
+	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: pty.Sender{ID: orch, Machine: b.l.Machine}})
 }
 
 func (b *localBackend) UnarchiveProject(_ context.Context, projectID string) error {
@@ -85,11 +85,15 @@ func (b *localBackend) UnarchiveProject(_ context.Context, projectID string) err
 type peerBackend struct {
 	peers   *Peers
 	machine string
+	// home is this daemon's machine: where the orchestrators sending
+	// through this backend run.
+	home string
 }
 
-// NewPeerBackend is the Backend for a machine reachable through a satellite.
-func NewPeerBackend(p *Peers, machine string) Backend {
-	return &peerBackend{peers: p, machine: machine}
+// NewPeerBackend is the Backend for a machine reachable through a
+// satellite, used by the orchestrators of machine home.
+func NewPeerBackend(p *Peers, machine, home string) Backend {
+	return &peerBackend{peers: p, machine: machine, home: home}
 }
 
 func (b *peerBackend) Machine() string { return b.machine }
@@ -140,7 +144,9 @@ func (b *peerBackend) ClosePane(ctx context.Context, projectID, paneID string) e
 
 func (b *peerBackend) Send(ctx context.Context, chatID, text, orch string) (bool, error) {
 	var out proto.ChatSendResponse
-	err := b.call(ctx, proto.OrchOpPaneInput, proto.ChatSendRequest{ChatID: chatID, Text: text, Orchestrator: orch}, &out)
+	b.peers.noteSender(chatID, orch)
+	req := proto.ChatSendRequest{ChatID: chatID, Text: text, Orchestrator: orch, OrchestratorMachine: b.home}
+	err := b.call(ctx, proto.OrchOpPaneInput, req, &out)
 	return out.Queued, err
 }
 
