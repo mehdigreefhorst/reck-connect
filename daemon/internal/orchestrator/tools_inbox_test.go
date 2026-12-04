@@ -334,3 +334,37 @@ func TestInboxTools_FirstChangeClaimsTheInbox(t *testing.T) {
 		t.Errorf("owner %q", in.Owner)
 	}
 }
+
+// Keys belong to the orchestrator that made them; the user's own keys
+// are not the orchestrators' to list or revoke.
+func TestInboxTools_KeysAreTheirMakers(t *testing.T) {
+	e, st := inboxEnv(t)
+	b := otherTools(e)
+	web := e.station.chats[0].ID
+	if _, _, err := b.AddSender(ctx, "b's direct key", nil, []string{web}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = st.AddSender("user's key", []string{inbox.Personal(web)})
+	list := must(t)(e.tools.ListInboxes(ctx))
+	if strings.Contains(list, "b's direct key") || strings.Contains(list, "user's key") {
+		t.Errorf("another's keys listed:\n%s", list)
+	}
+	for _, snd := range st.Senders() {
+		if _, err := e.tools.RevokeSender(ctx, snd.ID); err == nil {
+			t.Errorf("revoked %q", snd.Label)
+		}
+	}
+	if list := must(t)(b.ListInboxes(ctx)); !strings.Contains(list, "b's direct key") {
+		t.Errorf("its own key is listed:\n%s", list)
+	}
+}
+
+func TestInboxTools_UnsubscribeDoesNotClaim(t *testing.T) {
+	e, st := inboxEnv(t)
+	_ = st.CreateInbox("users")
+	_ = st.Subscribe("users", e.station.chats[0].ID)
+	must(t)(e.tools.UnsubscribeChat(ctx, "users", e.station.chats[0].ID))
+	if st.Inbox("users").Owner != "" {
+		t.Error("unsubscribing claimed the inbox")
+	}
+}

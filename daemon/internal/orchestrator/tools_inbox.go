@@ -86,6 +86,9 @@ func (t *Tools) orchestratorID() string {
 // senderReachable: every inbox the sender may post to is one this
 // orchestrator may use. A key for every personal inbox ("@") never is.
 func (t *Tools) senderReachable(st *inbox.Store, snd inbox.Sender) bool {
+	if snd.Owner != t.orchestratorID() {
+		return false // the user's, or another orchestrator's
+	}
 	for _, sc := range snd.Scopes {
 		switch {
 		case sc == inbox.PersonalAny:
@@ -246,7 +249,7 @@ func (t *Tools) CreateInbox(_ context.Context, name string) (string, error) {
 		if _, err := t.reachableInbox(st, name); err != nil {
 			return "", errInboxNotYours
 		}
-		return "", fmt.Errorf("you already have an inbox named %s", name)
+		return "", fmt.Errorf("an inbox named %s already exists; see list_inboxes", name)
 	}
 	if err := st.CreateInboxFor(name, t.orchestratorID()); err != nil {
 		return "", err
@@ -296,8 +299,8 @@ func (t *Tools) UnsubscribeChat(ctx context.Context, name, chat string) (string,
 	if err != nil {
 		return "", err
 	}
-	name, err = t.claimInbox(st, name)
-	if err != nil {
+	name = strings.TrimSpace(name)
+	if _, err := t.reachableInbox(st, name); err != nil {
 		return "", err
 	}
 	id, err := t.inboxChat(ctx, chat, false)
@@ -361,7 +364,7 @@ func (t *Tools) AddSender(ctx context.Context, label string, inboxes, chatIDs []
 		}
 		scopes = append(scopes, inbox.Personal(id))
 	}
-	key, snd, err := st.AddSender(label, scopes)
+	key, snd, err := st.AddSenderFor(t.orchestratorID(), label, scopes)
 	if err != nil {
 		return "", "", err
 	}
