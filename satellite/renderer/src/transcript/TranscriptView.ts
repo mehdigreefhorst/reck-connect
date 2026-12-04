@@ -102,6 +102,9 @@ export interface TranscriptViewHandle {
   /** Sleeping overlays only: show that the pane is being woken and stop
    *  asking for it. No-op otherwise. */
   setWaking(): void;
+  /** Sleeping overlays only: show why the chat is asleep (one plain line),
+   *  or hide it with null. No-op otherwise. */
+  setSleepReason(text: string | null): void;
   dispose(): void;
 }
 
@@ -255,12 +258,20 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
 
   // Sleeping-pane mode.
   let sleepBar: HTMLElement | null = null;
+  let sleepReason: HTMLElement | null = null;
+  let sleepHint: HTMLElement | null = null;
   let waking = false;
   if (opts.sleeping) {
     root.classList.add("transcript-view--sleeping");
     sleepBar = document.createElement("div");
     sleepBar.className = "transcript-sleep-bar";
-    sleepBar.textContent = SLEEPING_TEXT;
+    sleepReason = document.createElement("div");
+    sleepReason.className = "transcript-sleep-reason";
+    sleepReason.hidden = true;
+    sleepHint = document.createElement("div");
+    sleepHint.className = "transcript-sleep-hint";
+    sleepHint.textContent = SLEEPING_TEXT;
+    sleepBar.append(sleepReason, sleepHint);
     root.appendChild(sleepBar);
   }
   function requestWake(): void {
@@ -740,8 +751,14 @@ export function createTranscriptView(opts: TranscriptViewOptions): TranscriptVie
     setWaking() {
       if (!sleepBar) return;
       waking = true;
-      sleepBar.textContent = WAKING_TEXT;
+      if (sleepHint) sleepHint.textContent = WAKING_TEXT;
+      if (sleepReason) sleepReason.hidden = true;
       sleepBar.classList.add("transcript-sleep-bar--waking");
+    },
+    setSleepReason(text: string | null) {
+      if (!sleepReason || waking) return;
+      sleepReason.textContent = text ?? "";
+      sleepReason.hidden = !text;
     },
     dispose() {
       if (disposed) return;

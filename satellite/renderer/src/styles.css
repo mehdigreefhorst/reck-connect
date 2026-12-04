@@ -4913,6 +4913,11 @@ textarea.file-viewer-merge-pane {
   color: var(--app-text-dim);
   text-align: center;
 }
+.transcript-sleep-reason {
+  margin-bottom: 3px;
+  color: var(--app-text);
+  letter-spacing: 0.02em;
+}
 .transcript-sleep-bar--waking {
   color: var(--claude-orange);
   animation: transcript-sleep-pulse 1.2s ease-in-out infinite;
