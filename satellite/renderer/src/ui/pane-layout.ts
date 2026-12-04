@@ -852,6 +852,9 @@ export class PaneLayout {
       });
       wrapper.appendChild(term.container);
       view.termsEl.appendChild(wrapper);
+      // A background tab must not create a WebGL context at all (#252):
+      // say whether it is shown before mount() loads the renderer.
+      term.setVisible(t.id === leaf.activeTabId);
       term.mount();
       // Install the xterm path linkifier on the freshly-mounted pane so
       // file paths in scrollback become Cmd+clickable (hover-driven — no
@@ -963,6 +966,12 @@ export class PaneLayout {
     // refresh tick, then switches away before the rAF flushes, would
     // have their capture suppressed by the (irrelevant) refresh-tick
     // sentinel and lose their scroll position on the round-trip.
+    //
+    // Issue #252: only shown panes hold a WebGL renderer (Chromium keeps at
+    // most 16 contexts per window). Hidden panes give theirs back as they
+    // are hidden; shown panes take one after the loop, so a tab switch
+    // frees the old tab's slot before the new tab asks for one.
+    const shown: TerminalPane[] = [];
     for (const [tabId, record] of view.terminals) {
       const isActive = tabId === leaf.activeTabId;
       const wasHidden = record.wrapper.classList.contains("hidden");
@@ -981,6 +990,10 @@ export class PaneLayout {
         }
       }
       record.wrapper.classList.toggle("hidden", !isActive);
+      if (record.kind === "terminal") {
+        if (isActive) shown.push(record.term);
+        else record.term.setVisible(false);
+      }
       if (isActive && record.kind === "terminal") {
         const wasAtBottom = record.wasAtBottom;
         const offset = record.viewportOffsetFromBottom;
@@ -1021,6 +1034,8 @@ export class PaneLayout {
         }
       }
     }
+
+    for (const term of shown) term.setVisible(true);
 
     // Render tab bar
     this.renderTabBar(leaf, view);

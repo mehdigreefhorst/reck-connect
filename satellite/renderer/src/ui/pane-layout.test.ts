@@ -33,12 +33,25 @@ vi.mock("@client-core/terminal/terminal-pane", () => {
     // both the call count and the captured offset.
     public offsetFromBottom = 0;
     public restoreCalls: number[] = [];
+    // Issue #252: what the layout told the pane about being on screen,
+    // and whether it said so before mount().
+    public visibleCalls: boolean[] = [];
+    public visibleAtMount: boolean | undefined;
+    public mounted = false;
+    static events: string[] = [];
     constructor() {
       this.container = document.createElement("div");
       this.container.className = "mock-terminal";
       MockTerminalPane.instances.push(this);
     }
-    mount() {}
+    mount() {
+      this.mounted = true;
+      this.visibleAtMount = this.visibleCalls.at(-1);
+    }
+    setVisible(v: boolean) {
+      this.visibleCalls.push(v);
+      MockTerminalPane.events.push(`${MockTerminalPane.instances.indexOf(this)}:${v ? "show" : "hide"}`);
+    }
     dispose() {}
     refit() {}
     focus() {}
@@ -82,7 +95,11 @@ import { TerminalPane } from "@client-core/terminal/terminal-pane";
 import type { SplitNode, TreeNode } from "../layout/split-tree";
 
 const MockTerminalPane = TerminalPane as unknown as {
+  events: string[];
   instances: Array<{
+    visibleCalls: boolean[];
+    visibleAtMount: boolean | undefined;
+    mounted: boolean;
     atBottom: boolean;
     scrollToBottomCalls: number;
     offsetFromBottom: number;
@@ -1982,6 +1999,80 @@ describe("PaneLayout: a tab whose pane was replaced", () => {
     // An unchanged tab is left alone.
     layout.setTree({ ...leaf("p_new", "local"), tabs: [{ ...leaf("p_new", "local").tabs[0], title: "renamed" }] });
     expect(MockTerminalPane.instances).toHaveLength(3);
+    layout.dispose();
+  });
+});
+
+// Issue #252: Chromium keeps at most 16 WebGL contexts per window, so a
+// pane may only hold one while shown. The layout is what knows which tab
+// is shown, and tells each pane through setVisible().
+describe("PaneLayout tells panes whether they are shown (WebGL budget, #252)", () => {
+  let root: HTMLElement;
+  let rafCallbacks: FrameRequestCallback[] = [];
+  const origRaf = globalThis.requestAnimationFrame;
+
+  beforeEach(() => {
+    root = document.createElement("div");
+    document.body.appendChild(root);
+    MockTerminalPane.instances.length = 0;
+    MockTerminalPane.events.length = 0;
+    rafCallbacks = [];
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb);
+      return rafCallbacks.length;
+    }) as typeof requestAnimationFrame;
+  });
+
+  afterEach(() => {
+    root.remove();
+    globalThis.requestAnimationFrame = origRaf;
+  });
+
+  it("mounts only the active tab as shown; the rest are hidden before mount", () => {
+    const layout = new PaneLayout(makeCallbacks(root, makeController()));
+    layout.setTree(makeLeaf("leafA", ["t1", "t2", "t3"]));
+    const [t1, t2, t3] = MockTerminalPane.instances;
+    expect(t1.visibleAtMount).toBe(true);
+    expect(t2.visibleAtMount).toBe(false);
+    expect(t3.visibleAtMount).toBe(false);
+    expect(t2.visibleCalls.every((v) => v === false)).toBe(true);
+    layout.dispose();
+  });
+
+  it("switching tabs hides the old pane and shows the new one, hide first", () => {
+    const leaf = makeLeaf("leafA", ["t1", "t2", "t3"]);
+    const layout = new PaneLayout(makeCallbacks(root, makeController()));
+    layout.setTree(leaf);
+    const [t1, t2, t3] = MockTerminalPane.instances;
+    MockTerminalPane.events.length = 0;
+    layout.setTree({ ...leaf, activeTabId: "t3" });
+    expect(t1.visibleCalls.at(-1)).toBe(false);
+    expect(t2.visibleCalls.at(-1)).toBe(false);
+    expect(t3.visibleCalls.at(-1)).toBe(true);
+    // The shown pane takes its WebGL slot after the hidden one gave it back.
+    expect(MockTerminalPane.events.indexOf("0:hide")).toBeLessThan(MockTerminalPane.events.indexOf("2:show"));
+    layout.dispose();
+  });
+
+  it("every leaf's active tab is shown in a split", () => {
+    const layout = new PaneLayout(makeCallbacks(root, makeController()));
+    layout.setTree(makeSplit("s", makeLeaf("leafA", ["a1", "a2"]), makeLeaf("leafB", ["b1", "b2"])));
+    const shown = MockTerminalPane.instances.map((t) => t.visibleCalls.at(-1));
+    expect(shown).toEqual([true, false, true, false]);
+    layout.dispose();
+  });
+
+  it("with many tabs, exactly one pane per leaf is shown after each switch", () => {
+    const ids = Array.from({ length: 22 }, (_, i) => `t${i}`);
+    const leaf = makeLeaf("leafA", ids);
+    const layout = new PaneLayout(makeCallbacks(root, makeController()));
+    layout.setTree(leaf);
+    for (const id of ["t5", "t0", "t21", "t0"]) {
+      layout.setTree({ ...leaf, activeTabId: id });
+      const shown = MockTerminalPane.instances.filter((t) => t.visibleCalls.at(-1) === true);
+      expect(shown).toHaveLength(1);
+      expect(MockTerminalPane.instances[ids.indexOf(id)].visibleCalls.at(-1)).toBe(true);
+    }
     layout.dispose();
   });
 });
