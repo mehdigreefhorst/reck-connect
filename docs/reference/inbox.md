@@ -128,7 +128,7 @@ Reck waits **45 seconds** after the first message for a chat, so that what arriv
 reaches it as one notice ("3 new: 2 in git-hub, 1 report"). The chat then reads all of them at once.
 A Claude chat gets the notice as a channel event and reads the messages with its `read_inbox`
 tool. A chat without the channel, such as Codex, has the messages typed into it, each as one line
-(`[reck inbox] git-hub from git-hub: Issue #42 assigned … (inb-17)`) with its body below, the
+(`[reck inbox] git-hub from git-hub: Issue #42 assigned — http://127.0.0.1:3000/… (inb-17)`) with its body below, the
 body at most 2 KiB there. In both cases `from` and `title` are shown exactly as sent, so keep them
 short and plain.
 Each message shows its inbox, `from`, `title`, `url`, `body`, id and time. Each chat has one
