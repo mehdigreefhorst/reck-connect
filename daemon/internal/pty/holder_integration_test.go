@@ -162,6 +162,16 @@ func spawnOnHolder(t *testing.T, script string) (*Pane, *holderBackend) {
 	return p, hb
 }
 
+// waitReplay waits for want in the pane's replay buffer. Output written
+// before a test subscribes is only there, so startup output is checked
+// here rather than on a subscriber.
+func waitReplay(t *testing.T, p *Pane, want string) {
+	t.Helper()
+	waitFor(t, 5*time.Second, "replay containing "+want, func() bool {
+		return strings.Contains(string(p.ReplayTail(64<<10)), want)
+	})
+}
+
 func waitExit(t *testing.T, p *Pane) int {
 	t.Helper()
 	if !p.WaitForExit(10 * time.Second) {
@@ -186,7 +196,7 @@ func TestHolderIntegration_inputOutputExit(t *testing.T) {
 	forEachHolderHost(t, func(t *testing.T, _ holderHost) {
 		p, hb := spawnOnHolder(t, `echo "id=$RECK_PANE_ID extra=$EXTRA"; read x; echo "got:$x"; exit 3`)
 		s := subscribeForTest(p)
-		s.waitOutput(t, "id="+p.ID+" extra=x", 5*time.Second)
+		waitReplay(t, p, "id="+p.ID+" extra=x")
 		if err := p.Write([]byte("hello\r")); err != nil {
 			t.Fatal(err)
 		}
@@ -278,7 +288,7 @@ func TestHolderIntegration_hibernateAndWake(t *testing.T) {
 	forEachHolderHost(t, func(t *testing.T, _ holderHost) {
 		p, hb := spawnOnHolder(t, `echo first; exec cat`)
 		s := subscribeForTest(p)
-		s.waitOutput(t, "first", 5*time.Second)
+		waitReplay(t, p, "first")
 		if err := p.Hibernate(10 * time.Second); err != nil {
 			t.Fatalf("Hibernate: %v", err)
 		}
