@@ -35,12 +35,14 @@ Content-Type: application/json
 
 | Field | Required | Rules |
 |---|---|---|
-| `from` | yes | who is sending; at most 100 bytes |
+| `from` | yes | who is sending; one line, at most 100 bytes |
 | `title` | yes | one line, at most 300 bytes |
 | `body` | no | at most 32 KiB |
 | `url` | no | an `http` or `https` link, at most 2000 bytes |
-| `ref` | no | the sender's own id for this event, at most 200 bytes; see "Retries" |
+| `ref` | no | the sender's own id for this event; one line, at most 200 bytes; see "Retries" |
 
+"One line" means no control characters (newlines, tabs, NUL) and no Unicode line or paragraph
+separators: these fields are shown to a chat as single lines, so a sender cannot forge lines in it.
 Unknown fields are refused, so a typo (`titel`) fails loudly instead of being dropped.
 
 **From this machine only.** The daemon refuses any post that does not come from `127.0.0.1` or
@@ -59,7 +61,7 @@ tools (Phase 4 of the plan).
 | `202` | stored; `{"id": "inb-17"}` | done |
 | `200` | a duplicate `ref`; `{"id": "inb-12", "duplicate": true}`, the first message's id | done |
 | `400` | the body is not valid; the text names the field | fix the message; do not retry as is |
-| `401` | unknown inbox, or the key may not post to it (one answer, so names cannot be probed) | check the inbox name and key |
+| `401` | no key, an unknown inbox or chat, or the key may not post to it (one answer, so names cannot be probed) | check the inbox name and key |
 | `403` | not from this machine | post from the station |
 | `423` | the inbox is paused | keep it and retry later |
 | `429` | over the limit; `Retry-After` in seconds | retry after that |
@@ -78,7 +80,8 @@ log, so a daemon restart does not reset it. Duplicates are not counted.
 The daemon may be restarting, so a sender keeps its own outbox: retry on `423`, `429`, `5xx` and
 connection errors, with backoff, honouring `Retry-After`. Give every event a `ref` (for example
 `issue:42:assigned`). A retry with the same `ref` within 24 hours is answered `200` with the
-first message's id, and is not delivered twice.
+first message's id, and is not delivered twice. A `ref` belongs to its sender: another sender
+using the same `ref` is not a duplicate.
 
 ## Example
 
