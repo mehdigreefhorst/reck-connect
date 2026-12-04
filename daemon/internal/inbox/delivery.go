@@ -3,6 +3,7 @@ package inbox
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ func (s *Store) PostInternal(inbox string, m Message) (string, error) {
 // recipientsLocked is the chats a message in inbox is for.
 func (s *Store) recipientsLocked(inbox string) []string {
 	if IsPersonal(inbox) {
-		return []string{strings.TrimPrefix(inbox, "@")}
+		return []string{s.currentLocked(strings.TrimPrefix(inbox, "@"))}
 	}
 	if in, ok := s.st.Inboxes[inbox]; ok {
 		return append([]string(nil), in.Subscribers...)
@@ -69,6 +70,9 @@ func (s *Store) Pending(chatID string) []Message {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mine := map[string]bool{Personal(chatID): true}
+	for _, old := range s.st.Formerly[chatID] {
+		mine[Personal(old)] = true
+	}
 	for name, in := range s.st.Inboxes {
 		for _, c := range in.Subscribers {
 			if c == chatID {
@@ -152,7 +156,7 @@ func (s *Store) ChatsWithPending() []string {
 	}
 	for _, m := range s.msgs {
 		if IsPersonal(m.Inbox) {
-			add(strings.TrimPrefix(m.Inbox, "@"))
+			add(s.currentLocked(strings.TrimPrefix(m.Inbox, "@")))
 		}
 	}
 	s.mu.Unlock()
@@ -172,4 +176,35 @@ func sortedNames(m map[string]*Inbox) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// currentLocked is the id chatID has now, after any /clear or /resume.
+func (s *Store) currentLocked(chatID string) string {
+	for now, olds := range s.st.Formerly {
+		if slices.Contains(olds, chatID) {
+			return now
+		}
+	}
+	return chatID
+}
+
+// startReadAtTheEnd gives every subscriber and personal inbox a read
+// position at the last message, for a store from before delivery.
+func (s *Store) startReadAtTheEnd() {
+	for name, in := range s.st.Inboxes {
+		for _, c := range in.Subscribers {
+			if _, ok := s.readLocked(c)[name]; !ok {
+				s.readLocked(c)[name] = s.next
+			}
+		}
+	}
+	for _, m := range s.msgs {
+		if IsPersonal(m.Inbox) {
+			c := strings.TrimPrefix(m.Inbox, "@")
+			if _, ok := s.readLocked(c)[m.Inbox]; !ok {
+				s.readLocked(c)[m.Inbox] = s.next
+			}
+		}
+	}
+	s.st.ReadSince = true
 }

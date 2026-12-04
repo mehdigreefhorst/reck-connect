@@ -109,3 +109,53 @@ func TestChatsWithPending(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// Personal messages sent before /clear reach the chat under its new id,
+// and a post to the old id still finds it.
+func TestPending_PersonalFollowsTheTab(t *testing.T) {
+	s, _, c, dir := withIssues(t)
+	before, _ := s.PostInternal(Personal(chatA), Message{From: "r", Title: "before"})
+	_ = s.MoveChat(chatA, chatB)
+	var told []string
+	s.OnPosted(func(cs []string) { told = cs })
+	after, _ := s.PostInternal(Personal(chatA), Message{From: "r", Title: "after"})
+	if !slices.Equal(told, []string{chatB}) {
+		t.Errorf("a post to the old id tells %v", told)
+	}
+	s2 := open(t, dir, c)
+	if p := s2.Pending(chatB); !slices.Equal(ids(p), []string{before, after}) {
+		t.Fatalf("pending %v", ids(p))
+	}
+	if got := s2.ChatsWithPending(); !slices.Equal(got, []string{chatB}) {
+		t.Errorf("chats with pending %v", got)
+	}
+	_ = s2.MarkRead(chatB, s2.Pending(chatB))
+	if p := s2.Pending(chatB); len(p) != 0 {
+		t.Errorf("read: %v", ids(p))
+	}
+}
+
+// A store from before delivery: its subscribers have no read position.
+// They are not handed the whole history on the first start.
+func TestOpen_OldSubscriptionsStartAtTheEnd(t *testing.T) {
+	s, key, c, dir := withIssues(t)
+	_ = s.Subscribe("issues", chatA)
+	_, _ = s.Post("issues", key, msg("old"))
+	_, _ = s.PostInternal(Personal(chatB), Message{From: "r", Title: "old"})
+	s.mu.Lock()
+	s.st.Read = nil
+	s.st.ReadSince = false
+	_ = s.saveLocked()
+	s.mu.Unlock()
+	s2 := open(t, dir, c)
+	if p := s2.Pending(chatA); len(p) != 0 {
+		t.Errorf("history handed to a subscriber: %v", ids(p))
+	}
+	if p := s2.Pending(chatB); len(p) != 0 {
+		t.Errorf("history handed to a personal inbox: %v", ids(p))
+	}
+	n, _ := s2.Post("issues", key, msg("new"))
+	if p := s2.Pending(chatA); !slices.Equal(ids(p), []string{n.ID}) {
+		t.Errorf("new messages still come: %v", ids(p))
+	}
+}

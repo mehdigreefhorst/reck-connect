@@ -72,6 +72,12 @@ type state struct {
 	// Read is each chat's read position per inbox: the number of the
 	// newest message it has read there.
 	Read map[string]map[string]int `json:"read,omitempty"`
+	// ReadSince: read positions are kept. A store from before that has
+	// them all set to its last message once, so nobody gets the history.
+	ReadSince bool `json:"read_since,omitempty"`
+	// Formerly lists the ids a chat had before (/clear, /resume), so its
+	// personal messages to an old id still reach it.
+	Formerly map[string][]string `json:"formerly,omitempty"`
 }
 
 // Store is the daemon's inbox store. Safe for concurrent use.
@@ -116,8 +122,17 @@ func Open(dir string, now func() time.Time) (*Store, error) {
 	if s.st.Read == nil {
 		s.st.Read = map[string]map[string]int{}
 	}
+	if s.st.Formerly == nil {
+		s.st.Formerly = map[string][]string{}
+	}
 	if err := s.openLog(); err != nil {
 		return nil, err
+	}
+	if !s.st.ReadSince {
+		s.startReadAtTheEnd()
+		if err := s.saveLocked(); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
@@ -362,9 +377,15 @@ func (s *Store) MoveChat(oldID, newID string) error {
 	}
 	if r, ok := s.st.Read[oldID]; ok {
 		delete(s.st.Read, oldID)
-		s.st.Read[newID] = r
+		into := s.readLocked(newID)
+		for k, v := range r {
+			into[k] = max(into[k], v)
+		}
 		changed = true
 	}
+	s.st.Formerly[newID] = append(append(s.st.Formerly[newID], s.st.Formerly[oldID]...), oldID)
+	delete(s.st.Formerly, oldID)
+	changed = true
 	if p, ok := s.st.Permissions[oldID]; ok {
 		delete(s.st.Permissions, oldID)
 		s.st.Permissions[newID] = p
