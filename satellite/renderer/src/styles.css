@@ -1880,17 +1880,21 @@ html, body, #app {
   border-color: var(--claude-orange);
 }
 
+/* Danger buttons: a dark rose that light text stays readable on (about
+   5:1), darker still on hover. Excluded from the secondary rule below,
+   which would otherwise blank them at rest and put orange on pink on hover. */
 .btn-danger,
 .new-pane-dialog button.danger {
-  background: var(--wes-rose);
+  background: #a9504b;
   color: var(--claude-cream);
-  border-color: var(--wes-rose);
+  border-color: #a9504b;
 }
 
 .btn-danger:hover,
 .new-pane-dialog button.danger:hover {
-  background: #d68986;
-  border-color: #d68986;
+  background: #8c3f3b;
+  border-color: #8c3f3b;
+  color: var(--claude-cream);
 }
 
 .btn-primary:hover,
@@ -1901,14 +1905,14 @@ html, body, #app {
 }
 
 .btn-secondary,
-.new-pane-dialog button:not(.primary) {
+.new-pane-dialog button:not(.primary):not(.danger) {
   background: none;
   color: var(--app-text-dim);
   border-color: var(--app-border);
 }
 
 .btn-secondary:hover,
-.new-pane-dialog button:not(.primary):hover {
+.new-pane-dialog button:not(.primary):not(.danger):hover {
   border-color: var(--claude-orange);
   color: var(--claude-orange);
 }
