@@ -3,12 +3,31 @@
 Status: design only, nothing implemented yet
 Branch: `docs/chats-survive-restart` (written against `main` at 9c41131)
 
+## Decisions (2026-12-04)
+
+The user answered the four open questions:
+
+1. **Quitting the Satellite app** leaves local chats running in the
+   background. A new menu item, "Stop all local chats", stops them on purpose,
+   and reopening the app reconnects to them. This needs holders on the Mac, so
+   it arrives with phase 9. Until then, quitting behaves as it does today.
+2. **Station restart delay**: `RestartSec` goes from 30 s to 2 s. systemd's
+   start limit (`StartLimitBurst=3`, `StartLimitIntervalSec=120`) stays.
+3. **First deploy**: one last restart that ends current chats is fine, at a
+   time the user picks.
+4. **Mac Accessibility: no new prompt or re-grant, ever.** Holders on the Mac
+   are a separate switch. It stays off until a check on a real Mac (phase 8)
+   shows that no prompt appears. If that check fails, or can't be done safely,
+   the Mac keeps today's behaviour for good: the daemon holds the ptys, and
+   chats are resumed after a daemon restart. The station uses holders either
+   way. Everything the station needs ships first and never waits on the Mac.
+
 ## Goal
 
 Restarting `reck-stationd` must not end any chat, or any job a chat started
-(background imports, dev servers, `sleep 600 &`). After the restart the
+(background imports, dev servers, `sleep 600 &`). After the restart, the
 satellite and the orchestrator reconnect to the same chats, with the same pane
-IDs, and the output that happened meanwhile.
+IDs, and see the output written in the meantime.
 
 Today every restart ends every chat. The satellite shows "session ended", the
 daemon resumes the Claude sessions with `claude --resume`, and everything the
@@ -19,17 +38,24 @@ chats had started is gone.
 - Give each chat its own small **pane holder** process (`reck-pane-holder`,
   Go, a few hundred lines). The holder owns the pty and the chat's process, and
   talks to the daemon over a private unix socket.
-- Start holders **outside the daemon's kill path**: in their own systemd scope
-  on Linux, in their own session (spawned through the existing
-  `reck-pane-launcher`) on macOS.
+- Start holders **outside the daemon's kill path**, through the **unchanged**
+  `reck-pane-launcher`. On Linux each holder runs in its own systemd scope. On
+  the Mac it runs in its own session, but only once the switch is turned on
+  after the no-prompt check.
 - On shutdown the daemon **detaches** from holders instead of killing panes. On
   start it **reattaches** to every holder it finds, before the existing
   `RestoreOrphans` runs, so those chats are not resumed a second time.
 - Sleep (hibernation) stays exactly as it is: stop the process, resume it
   later. Each wake starts a new holder, which is also how old holders get
   replaced after a holder upgrade.
-- The first deploy still ends current chats once. After that, restarts and
-  crashes of the daemon do not.
+- T3 Code solves a different problem: it lets agents die on a restart and
+  resumes them cleverly. Its model doesn't keep jobs alive, so it doesn't change
+  the recommendation. Two of its ideas are borrowed for the cases where chats
+  still end (section 3).
+- The station needs phases 1-6. The Mac work is phases 8-9 and can be dropped
+  without touching the station. The first deploy ends current chats once
+  (agreed). After that, restarts and crashes of the daemon don't end chats on
+  any machine that uses holders.
 
 ---
 
@@ -39,12 +65,12 @@ chats had started is gone.
 
 | Step | Where |
 |---|---|
-| Daemon starts `reck-pane-launcher` once at boot (macOS: `posix_spawn` with TCC "disclaim", so Accessibility grants attach to the launcher binary; Linux: plain child with `Setsid`). Socket under `/tmp/reck-pane-launcher-<nonce>.sock`, 0600, umask set before bind. | `daemon/cmd/reck-stationd/main.go:326-345`, `daemon/internal/launcher/launcher.go:35-101`, `daemon/internal/launcher/spawnattrs_other.go`, `daemon/cmd/reck-pane-launcher/main.go:49-59` |
-| Per pane, the daemon dials the launcher and sends a `SpawnRequest` (argv, env, cwd, size). | `daemon/internal/pty/pane.go:438-470`, `daemon/internal/launcher/spawn.go:75` |
-| The launcher runs `pty.StartWithSize` (child becomes session + group leader with the pty as controlling terminal), sends the **pty master fd** back via `SCM_RIGHTS`, then **closes its own copy**. | `daemon/cmd/reck-pane-launcher/main.go:95-151` |
-| The launcher keeps the child as its own child: it calls `cmd.Wait` and sends `ExitNotice`; the daemon may send `KillRequest`. | `daemon/cmd/reck-pane-launcher/main.go:153-210`, `daemon/internal/launcher/protocol.go` |
-| Without a launcher (empty `--pane-launcher`, tests) the daemon spawns directly. | `daemon/internal/pty/pane.go:471-482` |
-| The child's env carries `RECK_PANE_ID`, `RECK_PROJECT_ID`, `RECK_DAEMON_URL` and a per-pane HMAC secret `RECK_HOOK_SECRET`. | `daemon/internal/pty/pane.go:172`, `:416-425`, `daemon/cmd/reck-stationd/main.go:552` |
+| The daemon starts `reck-pane-launcher` once at boot. On macOS it uses `posix_spawn` with the TCC "disclaim" attribute, so Accessibility grants attach to the launcher binary. On Linux the launcher is a plain child started with `Setsid`. Its socket is `/tmp/reck-pane-launcher-<nonce>.sock`, mode 0600, with the umask set before bind. | `daemon/cmd/reck-stationd/main.go:326-345`, `daemon/internal/launcher/launcher.go:35-101`, `daemon/internal/launcher/spawnattrs_other.go`, `daemon/cmd/reck-pane-launcher/main.go:49-59` |
+| For each pane, the daemon dials the launcher and sends a `SpawnRequest` (argv, env, cwd, size). | `daemon/internal/pty/pane.go:438-470`, `daemon/internal/launcher/spawn.go:75` |
+| The launcher runs `pty.StartWithSize`, which makes the child a session and process-group leader with the pty as its controlling terminal. It sends the **pty master fd** back via `SCM_RIGHTS`, then **closes its own copy**. | `daemon/cmd/reck-pane-launcher/main.go:95-151` |
+| The launcher stays the child's parent: it calls `cmd.Wait` and sends `ExitNotice`. The daemon can send `KillRequest`. | `daemon/cmd/reck-pane-launcher/main.go:153-210`, `daemon/internal/launcher/protocol.go` |
+| Without a launcher (empty `--pane-launcher`, or in tests) the daemon spawns the child itself. | `daemon/internal/pty/pane.go:471-482` |
+| The child's env carries `RECK_PANE_ID`, `RECK_PROJECT_ID`, `RECK_DAEMON_URL` and a per-pane HMAC secret, `RECK_HOOK_SECRET`. | `daemon/internal/pty/pane.go:172`, `:416-425`, `daemon/cmd/reck-stationd/main.go:552` |
 
 So the launcher is already a separate process that parents the chat, but the
 **only copy of the pty master lives in the daemon**.
@@ -53,18 +79,18 @@ So the launcher is already a separate process that parents the chat, but the
 
 | What | Where |
 |---|---|
-| `readLoop` reads the master in 4 KiB chunks, appends to a 64 KiB raw-byte ring (`replayBuffer`), detects OSC 777 (approval prompt), fans out to WS subscribers (slow ones are dropped). | `pane.go:520-561`, ring `pane.go:370`, `:1349-1392` |
-| A WS client gets `hello{replay, cols, rows, stoplight}` then live `output` frames. | `daemon/internal/ws/handler.go:153-166` |
-| Input: WS `input` goes through `Manager.DeliverInput` (wakes a sleeping pane), HTTP `POST /panes/{id}/input` likewise; both end in `Pane.Write` on the master. | `ws/handler.go:229`, `daemon/internal/http/router.go:231`, `daemon/internal/pty/manager_hibernate.go:94`, `pane.go:819` |
-| Resize: `Pane.Resize` → `pty.Setsize` on the master (no-op if unchanged). | `ws/handler.go:250`, `pane.go:847` |
+| `readLoop` reads the master in 4 KiB chunks and appends them to a 64 KiB raw-byte ring (`replayBuffer`). It detects OSC 777 (approval prompt) and fans output out to WS subscribers, dropping slow ones. | `pane.go:520-561`, ring `pane.go:370`, `:1349-1392` |
+| A WS client gets `hello{replay, cols, rows, stoplight}`, then live `output` frames. | `daemon/internal/ws/handler.go:153-166` |
+| Input from WS and from HTTP `POST /panes/{id}/input` both go through `Manager.DeliverInput`, which wakes a sleeping pane. Both end in `Pane.Write` on the master. | `ws/handler.go:229`, `daemon/internal/http/router.go:231`, `daemon/internal/pty/manager_hibernate.go:94`, `pane.go:819` |
+| Resize: `Pane.Resize` calls `pty.Setsize` on the master, and does nothing if the size is unchanged. | `ws/handler.go:250`, `pane.go:847` |
 
 ### Agent events and usage samples
 
-Claude hooks run `reck-claude-hook.sh` / `reck-statusline.sh`, which sign a
-POST with `RECK_HOOK_SECRET` and send it to
-`$RECK_DAEMON_URL/panes/$RECK_PANE_ID/agent-event` (or `/usage-sample`),
-`curl --max-time 2`. The daemon checks the HMAC against `pane.HookSecret` and a
-nonce store with a ±60 s window.
+Claude hooks run `reck-claude-hook.sh` and `reck-statusline.sh`. Each signs a
+POST with `RECK_HOOK_SECRET` and sends it with `curl --max-time 2` to
+`$RECK_DAEMON_URL/panes/$RECK_PANE_ID/agent-event` (or `/usage-sample`). The
+daemon checks the HMAC against `pane.HookSecret` and checks the nonce against a
+store with a ±60 s window.
 (`daemon/internal/hooks/reck-claude-hook.sh:36-110`, `router.go:215,219,1149,1309`, `daemon/internal/http/hookauth.go`)
 
 If the daemon is down, the POST fails and the event is lost.
@@ -72,37 +98,38 @@ If the daemon is down, the POST fails and the event is lost.
 ### Sleep (hibernation)
 
 `Pane.hibernate` SIGTERMs the child's process group, SIGKILLs it after 2 s
-(`killGroupAsync`), closes the master, and parks the pane as
-`PaneStateHibernated` with the "Sleeping to save memory" banner. Same pane, same
-subscribers. Input wakes it: `Restart` starts a new child with
-`claude --resume <sid>`.
+(`killGroupAsync`), and closes the master. The pane is parked as
+`PaneStateHibernated` with the "Sleeping to save memory" banner, keeping the
+same pane and the same subscribers. Input wakes it: `Restart` starts a new
+child with `claude --resume <sid>`.
 (`hibernate.go:91-199`, `:201-237`, `:241-270`, `pane.go:999-1034`, `manager_hibernate.go:167`)
 
-Because `sleep 600 &` started by Claude's Bash tool is in the chat's process
-group, **sleep kills chat jobs**. That stays as it is.
+A job like `sleep 600 &` started by Claude's Bash tool is in the chat's process
+group, so **sleep kills chat jobs**. That stays as it is.
 
 ### Memory accounting
 
-Per-chat RSS = sum of RSS over the chat pid and all its descendants, from one
-`ps` table per tick. Used by memory-pressure sleep.
+A chat's RSS is the sum over the chat's pid and all its descendants, read from
+one `ps` table per tick. Memory-pressure sleep uses it.
 (`memory_sleep.go:280-302`, `procs.go:29,49`)
 
 ### Restart today
 
-1. SIGTERM → stop background loops, `httpServer.Shutdown`, WS close 1001
-   ("going away"), then **`p.Kill()` on every pane**, then stop the launcher.
+1. On SIGTERM the daemon stops its background loops, runs
+   `httpServer.Shutdown`, sends WS close 1001 ("going away"), then calls
+   **`p.Kill()` on every pane**, then stops the launcher.
    (`main.go:641-731`, kill at `:717-719`)
-2. Even without step 1: the master fd dies with the daemon, so the kernel
-   hangs up the pty and the chat gets SIGHUP. On Linux the unit has no
-   `KillMode`, so the default `control-group` also kills every process in the
-   service cgroup, which includes the launcher, all chats and all their jobs.
+2. Step 1 isn't the only killer. The master fd dies with the daemon, so the
+   kernel hangs up the pty and the chat gets SIGHUP. And on Linux the unit sets
+   no `KillMode`, so systemd's default, `control-group`, kills every process in
+   the service cgroup: the launcher, all chats and all their jobs.
    (`ops/reck-stationd.service.tmpl`)
-3. On start, `RestoreOrphans` walks the session index: every `WasLive` entry
-   without a live pane is resumed awake or registered dormant (per
-   `Entry.Awake` and the memory guard). Restored panes get **new pane IDs**.
+3. On start, `RestoreOrphans` walks the session index. Every `WasLive` entry
+   without a live pane is resumed awake or registered dormant, depending on
+   `Entry.Awake` and the memory guard. Restored panes get **new pane IDs**.
    (`main.go:598`, `manager.go:2090-2131`, `:2281`, `:2291-2490`, `sessions/sessions.go:62-116`)
-4. The satellite reconnects on 1001 and re-lists panes; tabs whose session did
-   not come back become "session ended" placeholders.
+4. The satellite reconnects after the 1001 close and lists the panes again.
+   Tabs whose session did not come back become "session ended" placeholders.
    (`satellite/renderer/src/boot.ts:1656`, `:3166-3173`)
 
 ---
@@ -111,237 +138,353 @@ Per-chat RSS = sum of RSS over the chat pid and all its descendants, from one
 
 ### a. A small Go holder per chat (recommended)
 
-A new binary `reck-pane-holder`. One process per running chat. It:
+A new binary, `reck-pane-holder`, with one process per running chat. It:
 
-- starts the chat on a pty (session leader, as today) and is its parent, so it
-  reaps it and knows the real exit code;
+- starts the chat on a pty (as a session leader, as today) and is its parent,
+  so it reaps the chat and knows the real exit code;
 - always reads the master into its own ring buffer, so the chat never blocks on
   a full pty while no daemon is attached;
 - listens on `<holder dir>/<pane-id>.sock` and serves one attached client at a
-  time: `hello` (versions, pid, state, size, opaque metadata, ring snapshot),
-  `input`, `resize`, `signal` (to the group), `output` stream, `exit`,
-  `set-meta`, `detach`, `stop`;
-- after the chat exits, keeps the exit status until a daemon collects it (or a
-  timeout, e.g. 24 h), then exits.
+  time, with these messages: `hello` (versions, pid, state, size, opaque
+  metadata, ring snapshot), `input`, `resize`, `signal` (to the group), the
+  `output` stream, `exit`, `set-meta`, `detach` and `stop`;
+- keeps the exit status after the chat exits until a daemon collects it or a
+  timeout passes (for example 24 h), then exits.
 
-It is placed outside the daemon's kill path: on Linux with
-`systemd-run --user --scope --unit=reck-pane-<id> --collect`, on macOS by
-`setsid` from the launcher (so it is in no launchd job's process group and is
-reparented to launchd when its parent goes).
+It sits outside the daemon's kill path. On Linux it runs under
+`systemd-run --user --scope --unit=reck-pane-<id> --collect`. On macOS it runs
+in its own session, reparented to launchd when its parent goes.
 
 ### b. Extend `reck-pane-launcher`
 
 Two shapes:
 
 - **b1. The launcher process holds every pty.** One process for all chats; it
-  keeps the master instead of handing it over. Cheapest, but one crash or one
-  upgrade of that process ends every chat at once, and today it is a child of
-  the daemon (inside its cgroup, stopped by `Launcher.Stop`).
-- **b2. The launcher binary gets a `hold` mode.** One process per chat, same
-  binary. This is option a with different packaging: the holder would change
-  every time the launcher changes, which is the opposite of "tiny and stable".
+  keeps the master instead of handing it over. This is the cheapest, but one
+  crash or one upgrade of that process ends every chat at once. It is also a
+  child of the daemon today (inside its cgroup, stopped by `Launcher.Stop`).
+  On the Mac, any change to the launcher binary risks its Accessibility grant.
+- **b2. The launcher binary gets a `hold` mode.** One process per chat from the
+  same binary. This is option a with different packaging. Every launcher change
+  would also change the holder, the opposite of "tiny and stable", and it would
+  touch the binary that carries the Mac's Accessibility grant.
 
 ### c. tmux / dtach / abduco
 
 Run each chat inside an external multiplexer session and attach to it.
 
-- **tmux** is a full terminal emulator in the middle. It rewrites escape
+- **tmux** puts a full terminal emulator in the middle, and it rewrites escape
   sequences: OSC 777 (our approval detection), OSC 52, bracketed paste, focus
   and mouse reporting, keyboard protocols, image paste. Claude Code sees
-  `$TMUX` and changes behaviour. Not installed on macOS by default. Its strength
-  (a real screen model for perfect redraw) is not worth that.
-- **dtach / abduco** pass bytes through untouched and are tiny, but: no
-  scrollback (only a redraw request), no exit status, no pid, no metadata, a
-  fixed protocol we cannot extend, and a C dependency we have to ship for
-  Linux and macOS.
+  `$TMUX` and changes its behaviour. tmux isn't installed on macOS by default.
+  Its strength, a real screen model for a perfect redraw, isn't worth that.
+- **dtach / abduco** pass bytes through untouched and are tiny. But they have
+  no scrollback (only a redraw request), no exit status, no pid and no
+  metadata. Their protocol is fixed, so we can't extend it, and they are C
+  programs we would have to ship for Linux and macOS.
 
 ### d. Pass the pty fds through a supervisor
 
 - **systemd fd store** (`FileDescriptorStoreMax=`, `sd_notify FDSTORE=1`):
-  systemd keeps the masters for us and hands them back on start. It does survive
-  a crash, but only on Linux, and the chats must still be moved out of the
-  service cgroup (or `KillMode=process`). Nobody reads the pty while the daemon
-  is down: output stops after one pty buffer and the chat blocks; no ring.
+  systemd keeps the masters and hands them back on start. This survives a
+  crash, but only on Linux, and the chats still have to move out of the service
+  cgroup (or use `KillMode=process`). Nobody reads the pty while the daemon is
+  down: output stops after one pty buffer and the chat blocks, with no ring.
   The chat's parent dies with the daemon, so the exit code is lost.
-- **SCM_RIGHTS handoff** old daemon → new daemon during a planned restart:
-  works on both OSes, but **not for crashes**, OOM kills or `kill -9`, and
-  needs the two daemons to overlap.
+- **SCM_RIGHTS handoff** from the old daemon to the new one during a planned
+  restart works on both OSes. It does **not** cover crashes, OOM kills or
+  `kill -9`, and it needs the two daemons to overlap.
+
+### e. Die and resume cleverly (the T3 Code model, section 3)
+
+Let the chat die with the daemon. On start, resume it, tell the agent what was
+cut off, and replay the saved scrollback. This is cheap and simple, but jobs
+die by design.
 
 ### Comparison
 
-| | a. Holder per chat | b1. Launcher holds all | c. tmux | c. dtach/abduco | d. fd store / handoff |
-|---|---|---|---|---|---|
-| Survives planned restart | yes | yes | yes | yes | yes |
-| Survives daemon crash | yes | yes | yes | yes | fd store: Linux only; handoff: no |
-| Blast radius of a holder bug | one chat | all chats | all chats (one server) | one chat | n/a |
-| Output while daemon is down | buffered in ring | buffered | kept on screen | lost (redraw only) | blocks after pty buffer |
-| Exit code after a crash | yes | yes | yes | no | no |
-| Linux + macOS | both | both | needs install on Mac | needs install on both | fd store Linux only |
-| Terminal fidelity | raw bytes, same as today | same | rewritten by tmux | raw bytes | raw bytes |
-| Complexity | medium (new binary + protocol) | medium | medium, plus escape-sequence surprises | low code, rigid | medium, OS-specific |
-| Cost per chat | one Go process, about 3-8 MB RSS (to measure) + ring | ~0 | shared server + history | well under 1 MB | ~0 |
-| Socket security | ours: 0700 dir, 0600 socket, peer-uid check | ours | tmux default socket dir, own rules | umask-based | n/a |
-| Upgrade path | versioned protocol; old holders keep running | upgrade ends all chats | external | external | n/a |
+| | a. Holder per chat | b1. Launcher holds all | c. tmux | c. dtach/abduco | d. fd store / handoff | e. Die + smart resume |
+|---|---|---|---|---|---|---|
+| Survives planned restart | yes | yes | yes | yes | yes | no, it is resumed |
+| Survives daemon crash | yes | yes | yes | yes | fd store: Linux only; handoff: no | no, it is resumed |
+| Chat's jobs survive | yes | yes | yes | yes | if moved out of the cgroup | **no** |
+| Blast radius of a holder bug | one chat | all chats | all chats (one server) | one chat | n/a | n/a |
+| Output while daemon is down | buffered in ring | buffered | kept on screen | lost (redraw only) | blocks after pty buffer | none (process gone) |
+| Exit code after a crash | yes | yes | yes | no | no | n/a |
+| Linux + macOS | both | both | needs install on Mac | needs install on both | fd store Linux only | both |
+| Terminal fidelity | raw bytes, same as today | same | rewritten by tmux | raw bytes | raw bytes | old scrollback, new process |
+| Mac Accessibility | launcher unchanged; needs the phase 8 check | launcher binary changes | own process tree | own process tree | n/a | unchanged |
+| Complexity | medium (new binary + protocol) | medium | medium, plus escape-sequence surprises | low code, rigid | medium, OS-specific | low to medium |
+| Cost per chat | one Go process, about 3-8 MB RSS (to measure) + ring | ~0 | shared server + history | well under 1 MB | ~0 | ~0 |
+| Socket security | ours: 0700 dir, 0600 socket, peer-uid check | ours | tmux default socket dir, own rules | umask-based | n/a | n/a |
+| Upgrade path | versioned protocol; old holders keep running | upgrade ends all chats | external | external | n/a | n/a |
 
-Cost check: a Claude Code chat is typically several hundred MB. A holder of a
-few MB is around 1-2 % on top.
+Cost check: a Claude Code chat typically takes several hundred MB. A holder of
+a few MB adds around 1-2 %.
 
-### Security, for whichever option
+### Security, whichever option
 
-- Socket directory: Linux `$XDG_RUNTIME_DIR/reck/holders` (per-user tmpfs,
-  cleared on reboot, which is the right lifetime). macOS
-  `~/.reck/holders` (short enough for the 104-byte `sun_path` limit; not
-  `/tmp` or `$TMPDIR`, which macOS cleans out after a few days of no access).
-- Directory `0700`, created with `Mkdir` + `Lstat` check (owner = us, not a
-  symlink); socket bound under `umask 077`, then `chmod 0600`, as the launcher
-  already does.
-- Holder: on every accept, read the peer's uid (`SO_PEERCRED` on Linux,
+- Socket directory: on Linux, `$XDG_RUNTIME_DIR/reck/holders`, a per-user tmpfs
+  that is cleared on reboot, which is the right lifetime. On macOS,
+  `~/.reck/holders`, which is short enough for the 104-byte `sun_path` limit.
+  Not `/tmp` or `$TMPDIR`: macOS removes files there after a few days without
+  access.
+- The directory is `0700`, created with `Mkdir` plus an `Lstat` check that we
+  own it and it isn't a symlink. The socket is bound under `umask 077`, then set
+  to `chmod 0600`, as the launcher already does.
+- On every accept, the holder reads the peer's uid (`SO_PEERCRED` on Linux,
   `LOCAL_PEERCRED` on macOS, both in `golang.org/x/sys/unix`, already a
-  dependency) and drop anyone who is not its own uid.
-- Daemon: check the holder's uid the same way (guards against a squatted
-  socket), and check the peer pid equals the holder pid in `hello`.
-- The hook secret stays inside the user's own processes: the daemon hands it to
+  dependency) and drops any peer that isn't its own uid.
+- The daemon checks the holder's uid the same way, which guards against a
+  squatted socket. It also checks that the peer pid equals the holder pid in
+  `hello`.
+- The hook secret stays inside the user's own processes. The daemon hands it to
   the holder as part of the opaque metadata and gets it back on reattach. Any
   same-uid process can already read it from the chat's environment, so this
   adds no exposure.
 
 ---
 
-## 3. Recommendation
+## 3. How T3 Code does it
 
-**Option a: one tiny `reck-pane-holder` per chat.**
+T3 Code (`github.com/pingdotgg/t3code`, read at `fc171536`, 2026-12-04) is a
+GUI over Claude Code, Codex and others. Its model is different from ours in a
+way that matters.
+
+**What they do**
+
+- **Agents are headless, not terminals.** Claude runs through the Claude Agent
+  SDK (`query()`, stream-json over pipes), and Codex runs as `codex app-server`
+  (JSON-RPC over stdio). The conversation is stored event-sourced in SQLite, so
+  the UI never depends on a live process to show history; it re-reads the
+  stored events after reconnecting.
+  (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1919`,
+  `packages/effect-codex-app-server/src/client.ts`,
+  `apps/server/src/orchestration-v2/EventStore.ts`, `ProjectionStore.ts`)
+- **Agents deliberately die with the server.** Each Claude CLI is started by a
+  small `/bin/sh` watcher in its own process group. The watcher kills the group
+  when a pipe that only the server holds reaches EOF, "including when the server
+  crashes". The pid is registered before launch, so a restarted server can reap
+  anything the watcher missed.
+  (`ClaudeAdapterV2.ts:427-505`)
+- **Per-agent systemd scopes on Linux**, under the `app-t3code-agents.slice`
+  slice, with a raised `oom_score_adj` and per-scope memory read from the
+  cgroup. Agents are marked "must remain eligible for orphan cleanup"; only
+  terminals are marked `survivesRestart`.
+  (`packages/shared/src/AgentScope.ts:4-41,80-140`,
+  `apps/server/src/process/agentScope.ts:24,470-515`)
+- **On restart they resume and continue.** Recovery finds runs cut short by the
+  restart, resumes the provider session, and automatically sends "Continue where
+  you left off…" (and warns the agent not to repeat a state-changing command
+  without checking it). Before that prompt it adds a note listing the background
+  work and subagents the restart cancelled, so the agent can restart them.
+  Loops are capped (3 continuations per 5 minutes).
+  (`apps/server/src/orchestration-v2/RestartContinuation.ts:39-44,333`,
+  `RestartBackgroundNote.ts:135-155`,
+  `ProviderRuntimeRecoveryService.ts`)
+- **Terminals** (node-pty, held by the server) save their scrollback to disk.
+  After a restart, a new shell starts with the old history replayed, after a
+  reset sequence that turns off inherited modes (alternate screen, mouse,
+  bracketed paste, kitty keyboard).
+  (`apps/server/src/terminal/Manager.ts:1260-1297`, `:2596`, `:3075`)
+
+So T3 Code does **not** keep agents or their jobs alive across a server
+restart. It makes dying cheap: the state lives in a database, and the agent is
+resumed and told exactly what was lost.
+
+**Does it fit us?**
+
+Our chats are interactive Claude Code TUIs in a real terminal. The satellite
+shows the terminal itself, and hooks, OSC 777, image paste and the stoplight
+all hang off it. Switching to T3's headless model would mean replacing the
+chat UI with a structured one, which is a different product. And the goal here
+is that **jobs survive**, which T3 explicitly gives up. So **the recommendation
+does not change**: a holder per chat.
+
+**What we borrow**
+
+| T3 idea | Use for us |
+|---|---|
+| Continue prompt plus a "these jobs were cancelled" note after an unplanned death | For chats that still end: the first deploy, the Mac until phase 9, a holder crash. When a chat that was mid-turn is resumed, show a one-click "Continue" in the satellite that sends T3's wording, rather than sending it automatically (phase 7; see question 1). |
+| Save scrollback and replay it with a mode reset | For resumed chats, the old screen stays visible above the new process instead of starting blank. Our sleeping banner already resets a few modes; adopt their fuller reset sequence (phase 7). |
+| Per-chat systemd scope in a dedicated slice, memory from the cgroup | Matches our phase 3. Add a `reck-chats.slice` and read `memory.current` per scope (phase 7). |
+| Watcher that kills the group when the owner's pipe closes, pid registered before launch | Not for chats on holders (they must outlive the daemon), but useful for summary forks (`SpawnDetached`), which should still die with the daemon. |
+
+---
+
+## 4. Recommendation
+
+**Option a: one tiny `reck-pane-holder` per chat, station first.**
 
 Why:
 
-- It is the only option that keeps chats through a crash on both Linux and
-  macOS, keeps the real exit code, and buffers output while the daemon is away.
+- It is the only option that keeps chats **and their jobs** through a crash on
+  both Linux and macOS, keeps the real exit code, and buffers output while the
+  daemon is away.
 - A holder bug costs one chat, not all of them.
 - Bytes pass through unchanged, so OSC 777 detection, bracketed paste, image
-  paste and the satellite's xterm behave exactly as now.
+  paste and the satellite's xterm behave exactly as they do now.
 - We own the protocol, so it can carry what we need (pid, exit code, pane
   metadata, versions) and can grow without breaking older holders.
+- It needs **no change to `reck-pane-launcher`** (see below), so the Mac's
+  Accessibility grant is untouched.
 
 Shape of the change:
 
 ```
-today:   daemon ── launcher ── claude          (daemon holds pty master)
-planned: daemon ── launcher ─┐
-                             └─ holder ── claude ── jobs   (holder holds master)
+today:   daemon ── launcher ── claude                     (daemon holds pty master)
+planned: daemon ── launcher ── holder ── claude ── jobs   (holder holds master)
          daemon <== unix socket ==> holder
 ```
 
-- On macOS the launcher spawns the holder (new frame `SpawnHolder`) with
-  `setsid`. The holder is not disclaimed, so TCC still attributes the chat to
-  the launcher binary, as today (to verify, see risks).
-- On Linux the launcher (or the daemon) runs
-  `systemd-run --user --scope --unit=reck-pane-<id> --collect -- reck-pane-holder …`.
-  If the user bus is not reachable, it falls back to a plain spawn, logs a
-  warning, and that chat simply will not survive a restart.
-- `KillMode` stays `control-group`: holders are no longer in the daemon's
-  cgroup, and anything else the daemon leaves behind is still cleaned up.
+### Starting a holder without changing the launcher
+
+The launcher already runs any argv we send it. The daemon sends it a normal
+`SpawnRequest` whose argv starts the holder:
+
+- **Linux**: `systemd-run --user --scope --unit=reck-pane-<id> --collect --
+  reck-pane-holder-v<N> …`. `systemd-run --scope` execs in place, so the holder
+  keeps its pid and moves into its own scope, out of the daemon's cgroup. If the
+  user bus can't be reached, the argv is the holder alone; the daemon logs a
+  warning and reports in `/health` that this chat won't survive a restart.
+- **macOS** (only after phase 8): `reck-pane-holder-v<N> …`, exec'd by the
+  launcher with no disclaim. It inherits the launcher as its TCC responsible
+  process, exactly as `claude` does today. **On macOS the daemon never starts a
+  holder itself**: that would make `reck-stationd` the responsible process and
+  could prompt. If the launcher is unavailable, the Mac uses today's path.
+
+The launcher hands back the master of the small pty it gave the holder. The
+daemon closes it at once. The holder ignores SIGHUP from that pty, points its
+stdio at `/dev/null`, and runs the chat on its own pty, which is the one that
+matters. `KillMode` stays `control-group`: holders are no longer in the
+daemon's cgroup, and anything else the daemon leaves behind is still cleaned
+up. `Launcher.Stop` already leaves the launcher's children running.
 
 ### How jobs a chat started stay alive
 
 `sleep 600 &` is a child of the chat, which is a child of the holder, which is
 in its own scope (Linux) or its own session (macOS). Stopping the daemon
-touches none of them: no `p.Kill()` at shutdown, no cgroup kill, and the pty
-master is held by the holder, so there is no hang-up.
+touches none of them: there is no `p.Kill()` at shutdown and no cgroup kill,
+and the holder holds the pty master, so there is no hang-up.
 
 ### Planned restart vs crash
 
 | | Planned restart (SIGTERM) | Crash (panic, OOM kill, `kill -9`) |
 |---|---|---|
-| Daemon side | WS close 1001 (as today); sends each holder `set-meta` with a final snapshot (agent state, session, size) and `detach`; does **not** kill panes. | Holder sees its connection drop. |
+| Daemon side | Sends WS close 1001 (as today). Sends each holder `set-meta` with a final snapshot (agent state, session, size), then `detach`. Does **not** kill panes. | The holder sees its connection drop. |
 | Holder | Keeps reading into the ring. | Same. |
-| Agent state on reattach | From the snapshot. | From the last `set-meta`: the daemon pushes one on every agent-state or session change, so it is at most one event stale. |
-| Gap | Seconds. | Seconds on macOS (launchd / Electron), up to `RestartSec=30` on Linux (see question 2). |
+| Agent state on reattach | From the snapshot. | From the last `set-meta`. The daemon pushes one on every agent-state or session change, so it is at most one event stale. |
+| Gap | Seconds. | About 2 s on the station (`RestartSec=2`, decision 2); seconds on the Mac. |
 | On start | Reattach to every holder, then `RestoreOrphans` for the rest. | Same. |
 
-On reattach the daemon re-registers the pane with the **same pane ID**, hook
-secret, kind, project, session and launch env from the metadata, seeds the
-64 KiB replay from the holder's ring, and marks the agent as ready (the chat
-already sent `session_start` before the restart). `RestoreOrphans` already
-skips entries whose `LastPaneID` is live (`manager.go:2324`), so a reattached
-chat is not resumed twice. The satellite needs no change: it reconnects on
-1001 and finds the same pane IDs.
+On reattach, the daemon re-registers the pane with the **same pane ID** and
+takes the hook secret, kind, project, session and launch env from the
+metadata. It seeds the 64 KiB replay from the holder's ring and marks the agent
+as ready, because the chat already sent `session_start` before the restart.
+`RestoreOrphans` already skips entries whose `LastPaneID` is live
+(`manager.go:2324`), so a reattached chat is not resumed twice. The satellite
+needs no change: it reconnects after the 1001 close and finds the same pane
+IDs.
 
-Hook events fired during the gap would be lost; phase 5 adds a small spool so
-the hook script writes them to a file when the POST fails and the daemon
-replays them on reattach. Without that, a chat that finished its turn during
-the gap could stay "working" until its next event.
+Hook events fired during the gap would be lost. Phase 5 adds a small spool:
+when the POST fails, the hook script writes the event to a file, and the daemon
+replays it on reattach. Without that, a chat that finished its turn during the
+gap could stay "working" until its next event.
+
+With `RestartSec=2`, a crash loop reaches the start limit (3 starts in 120 s)
+within seconds, and the unit stops. Chats keep running in their holders; run
+`systemctl --user reset-failed reck-stationd && systemctl --user start reck-stationd`
+once the cause is fixed.
+
+### Mac app quit (decision 1, phase 9)
+
+The app's `will-quit` sends SIGTERM to the local daemon. With Mac holders on,
+that is a planned restart: the daemon detaches and the chats keep running.
+Opening the app again starts the daemon, which reattaches. The new
+"Stop all local chats" menu item calls a local-daemon endpoint that puts every
+local chat to sleep, which stops each chat and its jobs. The chats come back
+asleep next time, the same as quitting today. Until phase 9, quitting behaves
+as it does today.
 
 ### What still ends a chat
 
 - **Sleep / hibernation**: unchanged, by design. It kills the chat and its
-  jobs; wake starts a new holder.
-- A holder crash (bug, panic, being OOM-killed itself).
+  jobs; waking starts a new holder.
+- A holder crash (a bug, a panic, or the holder itself being OOM-killed).
 - Reboot, logout, or the user manager stopping (Linux without linger).
 - Closing the chat, removing its project, uninstalling.
 - `systemctl --user stop 'reck-pane-*.scope'`, or killing processes by hand.
-- macOS: quitting the Satellite app, if we decide so (question 1).
+- "Stop all local chats" on the Mac.
+- **On the Mac, a daemon restart, until phase 9 ships** (and for good if the
+  phase 8 check fails). Phase 7 makes this softer.
 
 ---
 
-## 4. Migration and versions
+## 5. Migration and versions
 
-### First deploy
+### First deploy (decision 3)
 
 The running daemon owns the current chats' pty masters and kills them on
 SIGTERM. Nothing the new code does can save them, because the old binary does
 the killing. So the first deploy of the holder-enabled daemon **ends current
 chats once**, exactly like today's restarts: they come back via
-`claude --resume`, and their jobs are lost. Do it at a quiet time. From then on
-restarts keep chats.
+`claude --resume`, and their jobs are lost. The user picks the time. From then
+on, restarts keep chats.
 
-The new daemon also keeps working with no holders at all (flag off, or holder
-binary missing): it uses today's launcher path.
+The new daemon keeps working with no holders at all (the switch is off, or the
+holder binary is missing): it uses today's launcher path.
 
 ### Version handshake (daemon ↔ holder)
 
 - Frames are length-prefixed `kind + payload`, like `launcher/frame.go`.
-- **Frozen core**: the first frame from the holder (`hello`) carries
-  `{protocol_major, protocol_minor, holder_version, capabilities[]}`, and a
-  `stop` frame (kill the group, exit) is defined in version 1 and never changes
+- **Frozen core**: the holder's first frame (`hello`) carries
+  `{protocol_major, protocol_minor, holder_version, capabilities[]}`. A `stop`
+  frame (kill the group, exit) is defined in version 1 and never changes
   meaning. Any future daemon can always identify and stop any holder.
-- Minor bumps only add frame kinds or optional fields; both sides ignore what
-  they do not know (the launcher already does this).
+- Minor bumps only add frame kinds or optional fields. Both sides ignore what
+  they don't know, as the launcher already does.
 - A daemon supports the current major and the previous one. A holder with a
-  major the daemon does not speak is reported in the log and in `/health`, left
-  running, and its chat is shown as "running on an old holder, will restart on
+  major the daemon doesn't speak is reported in the log and in `/health` and
+  left running. Its chat is shown as "running on an old holder, will restart on
   next sleep". It is never silently orphaned.
-- The pane metadata blob is opaque to the holder: the daemon writes and reads
-  it, so adding fields to pane metadata never needs a holder change.
+- The pane metadata blob is opaque to the holder: only the daemon writes and
+  reads it, so adding fields to pane metadata never needs a holder change.
 
 ### Upgrading the holder itself
 
-A running holder cannot be swapped without ending its chat, so:
+A running holder can't be swapped without ending its chat, so:
 
 - Keep it tiny and boring: no dependencies beyond `creack/pty` and
-  `x/sys/unix`, no config, no network, a fuzzed frame parser.
-- Install each holder build at a versioned path
-  (`…/reck-pane-holder-v<N>`), always by write-then-rename. On macOS,
-  overwriting a running signed binary in place gets the process killed by the
-  kernel's code-signing check, so `cp` over a live holder would end chats.
-  Install scripts keep the last two versions.
+  `x/sys/unix`, no config, no network, and a fuzzed frame parser.
+- Install each holder build at a versioned path (`…/reck-pane-holder-v<N>`),
+  always by write-then-rename. On macOS, overwriting a running signed binary in
+  place gets the process killed by the kernel's code-signing check, so a `cp`
+  over a live holder would end chats. Install scripts keep the last two
+  versions.
 - New chats start on the new holder. Old chats move over the next time they
   sleep and wake, which idle sleep does on its own. If needed later, the daemon
-  can sleep-and-wake idle chats on old holders on purpose.
+  can sleep and wake idle chats on old holders on purpose.
 
 ---
 
-## 5. Phased plan
+## 6. Phased plan
 
-Each phase is one PR, ships on its own, and leaves chats working.
+Each phase is one PR, ships on its own, and leaves chats working. **Phases 1-6
+are everything the station needs, and none of them waits on the Mac.** The Mac
+switch exists from phase 2 but stays off on macOS.
 
 | # | PR | What | Tests |
 |---|---|---|---|
-| 1 | Holder binary | `daemon/internal/holder` (frames, versions, ring buffer, peer-cred check) + `daemon/cmd/reck-pane-holder`. Not used by the daemon yet. | Unit: frame round-trip and fuzz, ring wrap, version rules. Integration with real ptys: spawn `sh`, attach, input echo, `resize` then `stty size`, detach + reattach gets ring, child exits while detached then exit code delivered, second attach supersedes first, other-uid peer rejected (skipped if not root), socket dir 0700 / socket 0600. |
-| 2 | Pane backend seam | Put the pty behind a small interface in `pane.go` (write, resize, signal group, output, exit, pid) with three implementations: direct, launcher (today), holder. Flag `--pane-holder=off` by default. | Existing pane, hibernate and manager tests run against all three backends (table-driven). |
-| 3 | Out of the kill path | Linux: `systemd-run --user --scope` with fallback. macOS: launcher `SpawnHolder` frame with `setsid`. Install scripts ship the versioned holder by rename. | Linux integration: holder's `/proc/<pid>/cgroup` is `reck-pane-<id>.scope` (skipped without a user bus). macOS integration: holder survives `Launcher.Stop` and is reparented to launchd. |
-| 4 | Detach and reattach | Shutdown detaches instead of `p.Kill()`; boot scans the holder dir, reattaches with the same pane IDs and metadata, then runs `RestoreOrphans`. `set-meta` on session switch and agent-state change. Stale sockets removed; unknown-project holders stopped; incompatible holders reported. | Manager-level: create pane, drop the Manager, build a new one on the same holder dir: same ID, replay contains earlier output, input reaches the child, the child's background `sleep` pid is alive. Restart e2e (Go, build tag `e2e`): run the real `reck-stationd` with a fake `claude` script in a temp HOME, SIGTERM it, start it again, check over HTTP/WS; same again with SIGKILL. Run on Linux (station or a Linux box), not as ad-hoc daemons on the Mac desktop. |
-| 5 | Missed events | Hook and statusline scripts spool to `<holder dir>/spool/<pane>.jsonl` when the POST fails; the daemon replays the spool on reattach (trusted because the dir is 0700). | Unit: spool parse and replay order. Integration: POST fails, spool written, reattach applies the `Stop` event and the stoplight goes green. |
-| 6 | Turn it on | Default `--pane-holder=on`, docs, `/health` shows holder count and versions, uninstall stops holders. | Full Go suite, both satellite e2e suites (`test:e2e` and `test:e2e:electron`), manual station check below. |
-| 7 | Optional | Per-chat memory from the scope's `memory.current` on Linux instead of `ps`; sleep-and-wake idle chats on old holders. | Unit tests for each. |
+| 1 | Holder binary | `daemon/internal/holder` (frames, versions, ring buffer, peer-cred check) and `daemon/cmd/reck-pane-holder`. The daemon doesn't use it yet. | Unit: frame round-trip and fuzz, ring wrap, version rules. Integration with real ptys: spawn `sh`; attach; input echo; `resize`, then `stty size`; detach and reattach gets the ring; child exits while detached, then its exit code is delivered; a second attach replaces the first; an other-uid peer is rejected (skipped unless root); socket dir 0700, socket 0600. |
+| 2 | Pane backend seam | Put the pty behind a small interface in `pane.go` (write, resize, signal group, output, exit, pid) with three implementations: direct, launcher (today's) and holder. Switch `--pane-holder=off\|on`, off by default everywhere. On darwin, holders are refused unless the launcher is up. | The existing pane, hibernate and manager tests run against all three backends (table-driven). |
+| 3 | Station: out of the kill path | Holders started through the unchanged launcher, wrapped in `systemd-run --user --scope`, with the fallback. The station install script ships the versioned holder by rename and checks linger. Unit file: `RestartSec=2`. | Linux integration: the holder's `/proc/<pid>/cgroup` is `reck-pane-<id>.scope` (skipped without a user bus); the holder survives `Launcher.Stop`. |
+| 4 | Detach and reattach | Shutdown detaches instead of calling `p.Kill()`. Boot scans the holder dir, reattaches with the same pane IDs and metadata, then runs `RestoreOrphans`. `set-meta` on every session switch and agent-state change. Stale sockets are removed, holders for unknown projects are stopped, and incompatible holders are reported. | Manager level: create a pane, drop the Manager, build a new one on the same holder dir. Expect the same ID, a replay that contains the earlier output, input that reaches the child, and the child's background `sleep` pid still alive. Restart e2e (Go, build tag `e2e`, run on Linux): run the real `reck-stationd` with a fake `claude` script in a temp HOME, SIGTERM it, start it again, check over HTTP/WS; then the same with SIGKILL. |
+| 5 | Missed events | Hook and statusline scripts spool to `<holder dir>/spool/<pane>.jsonl` when the POST fails. The daemon replays the spool on reattach; it can trust it because the dir is 0700. | Unit: spool parse and replay order. Integration: the POST fails, the spool is written, reattach applies the `Stop` event, and the stoplight goes green. |
+| 6 | Station on | `--pane-holder=on` by default on Linux. Docs; `/health` shows the holder count and versions; uninstall stops holders. **First deploy happens here** (decision 3). | Full Go suite, both satellite e2e suites (`test:e2e` and `test:e2e:electron`), the manual station check below. |
+| 7 | Softer resume (from T3) | For chats that still end: save scrollback and replay it with a full mode reset; a one-click "Continue" for chats cut off mid-turn (see question 1); `reck-chats.slice` with per-scope `memory.current`. Helps the Mac without holders. | Unit: mode-reset suffix and history trimming; Manager test: a pane resumed after restart shows the old scrollback and offers Continue only if it was mid-turn. |
+| 8 | Mac no-prompt check | Manual, no user-facing change (procedure below). It decides whether phase 9 happens. | The check itself. |
+| 9 | Mac holders on (only if phase 8 passes) | `--pane-holder=on` on darwin, the holder in the Mac install, app quit keeps chats, and the "Stop all local chats" menu item. | Go suite; `test:e2e:electron` (quit and reopen reattaches; the menu item puts chats to sleep); repeat the phase 8 check on the release build. |
+| 10 | Optional | Sleep and wake idle chats on old holders on purpose. | Unit. |
 
 ### Manual check on the station (after phase 6)
 
@@ -369,7 +512,7 @@ stat -c '%a %U %n' "$XDG_RUNTIME_DIR/reck/holders" "$XDG_RUNTIME_DIR"/reck/holde
 #    (lines written during the restart are there), typing a message works,
 #    the stoplight turns green when the reply ends.
 
-# 7. Crash variant: kill only the main daemon process, wait for systemd to restart it, repeat 3-6.
+# 7. Crash variant: kill only the main daemon process; systemd restarts it after ~2 s. Repeat 3-6.
 systemctl --user kill --kill-whom=main -s SIGKILL reck-stationd
 
 # 8. Sleep is unchanged: put the chat to sleep from the satellite, then
@@ -377,30 +520,91 @@ ps -p "$JOB" || echo "job gone (expected)"
 pgrep -af reck-pane-holder   # that chat's holder is gone
 ```
 
+### Phase 8: the Mac no-prompt check
+
+**Goal.** Prove that chats running under a holder keep working under the
+launcher's **existing** Accessibility grant, with no prompt and no new entry,
+including after the daemon and the launcher restart.
+
+**Before you start**
+
+- The Mac already has `reck-pane-launcher` enabled under System Settings ›
+  Privacy & Security › Accessibility. Take a screenshot of that list.
+- Record the launcher's identity. It must be identical at the end:
+  ```sh
+  L=/usr/local/bin/reck-pane-launcher   # or the path /health reports
+  shasum -a 256 "$L"; codesign -dv --verbose=4 "$L" 2>&1 | grep -E 'CDHash|Identifier|TeamIdentifier'
+  ```
+- Install the candidate build the normal way (the install script or the app),
+  never as an ad-hoc daemon run from a terminal. Only the daemon and the new
+  `reck-pane-holder-v<N>` change. **If the launcher's hash differs, stop**:
+  the build is wrong.
+- Turn the switch on for the local daemon only (`--pane-holder=on` in the
+  plist or app setting), then restart the app.
+
+**Run**
+
+1. In a second terminal, record TCC decisions:
+   `log stream --style compact --predicate 'subsystem == "com.apple.TCC"' > ~/tcc-check.log`
+2. In a local chat, ask Claude to run an Accessibility-gated command:
+   `osascript -e 'tell application "System Events" to get name of every UI element of window 1 of process "Finder"'`
+   (open a Finder window first). Also run whatever AX tool you normally use from
+   chats (for example a computer-use MCP call).
+3. Confirm in `ps -o pid,ppid,command -ax | grep -E 'reck-pane-(holder|launcher)|claude'`
+   that `claude` is a child of `reck-pane-holder`.
+4. Quit the Satellite app and open it again; the daemon and the launcher
+   restart. In the same chat (now reattached, its holder reparented to
+   launchd), run step 2 again. Then open a new chat and run step 2 there.
+5. Reboot is not needed.
+
+**What "no prompt" looks like** (all must hold)
+
+- No dialog of the kind "… would like to control this computer using
+  accessibility features", at any step.
+- The Accessibility list is the same as in the screenshot: no new entry, and
+  `reck-pane-launcher` still on.
+- Every `osascript` call prints the UI elements. It doesn't fail with
+  "not allowed assistive access" (-1719 / -25211).
+- `~/tcc-check.log` shows the requests attributed to `reck-pane-launcher` as
+  the responsible process, allowed, with no prompting entries for any other
+  binary (`reck-pane-holder`, `reck-stationd`).
+- The launcher's hash and CDHash are unchanged.
+
+**If anything fails: roll back**
+
+1. Dismiss the dialog with **Don't Allow** (never Allow).
+2. Turn the switch off (`--pane-holder=off`) and restart the app. The Mac is
+   back on daemon-held ptys. Chats that were on holders end once and are
+   resumed, as after any restart today.
+3. If an entry appeared in the Accessibility list for anything other than the
+   launcher, remove it with the minus button. Leave the launcher's entry alone.
+4. Record the result in this doc. Phase 9 does not ship, and the Mac stays on
+   today's behaviour (decision 4). Nothing on the station changes.
+
+The check is the one moment a prompt could show up, so the user runs it
+knowingly. If the user would rather not run it at all, phase 9 is dropped.
+
 ---
 
-## 6. Risks and open questions
+## 7. Risks and open questions
 
 ### Risks
 
 | Risk | Mitigation |
 |---|---|
-| macOS TCC: holders started by the launcher may not keep the launcher as "responsible process" once the launcher exits, so Accessibility calls could start failing or prompting. | Check in phase 3 on a real Mac before anything else is built on it. Fallback: the holder gets its own disclaim and its own grant (see question 4). |
-| Replacing a running holder binary in place kills it on macOS. | Versioned paths, rename-only installs (phase 3). |
-| `systemd-run --user` needs the user bus, and the user manager must outlive logins (linger). | Fallback spawn with a warning; `/health` reports chats that will not survive a restart. Install script checks linger. |
-| The raw replay ring can start in the middle of an escape sequence, so a reattached tab may show a few garbage characters. | Same as today's reconnect. Trim the snapshot to a safe boundary, and nudge a redraw with a resize, which Claude Code repaints on. |
-| A holder bug ends a chat. | Small code, fuzzed parser, real-pty tests, holders change rarely. |
-| Hook events lost during the gap. | Phase 5 spool; until then the snapshot plus the next event fix the state. |
+| macOS TCC: a holder may not keep the launcher as its responsible process once the launcher exits, and Accessibility could prompt or fail. | Mac holders stay off until the phase 8 check passes; if it fails, the Mac keeps today's behaviour. The launcher binary is never changed for this work. |
+| Replacing a running holder binary in place kills it on macOS. | Versioned paths, rename-only installs (phases 3 and 9). |
+| `systemd-run --user` needs the user bus, and the user manager must outlive logins (linger). | Fallback spawn with a warning; `/health` lists chats that won't survive a restart; the install script checks linger. |
+| `RestartSec=2` reaches the start limit fast in a crash loop. | Chats keep running in holders; restart the unit by hand once fixed (section 4). |
+| The raw replay ring can start in the middle of an escape sequence, so a reattached tab may show a few garbage characters. | Same as today's reconnect. Trim the snapshot to a safe boundary, and nudge a redraw with a resize, which makes Claude Code repaint. |
+| A holder bug ends a chat. | Small code, a fuzzed parser, real-pty tests, and holders change rarely. Phase 7 makes the resume softer. |
+| Hook events are lost during the gap. | Phase 5 spool; until then, the snapshot plus the next event fix the state. |
 
-### Questions for you
+### Question for you
 
-1. **Mac app quit.** Quitting Satellite stops the local daemon. Should local
-   chats keep running in the background until the app is opened again (same
-   behaviour as the station), or should quit stop them? Proposal: keep them,
-   and add a "Stop all local chats" menu item.
-2. **Crash gap on the station.** The unit has `RestartSec=30`, so after a
-   crash chats run unattended for 30 s. OK to lower it to about 2 s?
-3. **First deploy.** Is one last restart that ends current chats and their
-   jobs (they come back via resume, as today) acceptable, at a time you pick?
-4. **TCC fallback.** If phase 3 shows holders need their own Accessibility
-   grant on the Mac, is a one-time re-grant acceptable?
+1. **Continue after a cut-off turn (phase 7).** When a chat that was mid-reply
+   ends anyway (the first deploy, the Mac before phase 9, a holder crash) and
+   is resumed, should the satellite offer a one-click "Continue", or should it
+   send T3's "continue where you left off" prompt automatically? The proposal
+   is one click, because an automatic prompt can repeat a command that already
+   changed something.
