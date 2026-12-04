@@ -22,9 +22,10 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/codexhooks"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
-	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	httpsrv "github.com/rudie-verweij/reck-connect/daemon/internal/http"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/launcher"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/mountprobe"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
@@ -436,9 +437,19 @@ func main() {
 		}
 	}
 
+	// Claude chats start with the Reck channel once its plugin is
+	// installed (ops/install-station-linux.sh), so inbox notices arrive as
+	// channel events rather than typed text.
+	claudeCmd := []string{resolvedClaude}
+	homeDir, _ := os.UserHomeDir()
+	channelsOn := homeDir != "" && channel.PluginInstalled(homeDir)
+	if channelsOn {
+		claudeCmd = append(claudeCmd, channel.ChannelsFlag...)
+		logger.Info("claude chats start with the reck channel", "plugin", channel.PluginID)
+	}
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
 		Projects:       reg.Projects,
-		ClaudeCmd:      []string{resolvedClaude},
+		ClaudeCmd:      claudeCmd,
 		CodexCmd:       codexCmd,
 		DefaultShell:   defaultShellArgv,
 		ConfigPath:     *configPath,
@@ -572,6 +583,9 @@ func main() {
 	}
 	srv.Machine = machine
 	srv.Inbox = openInbox(logger, mgr, machine)
+	if srv.Inbox != nil {
+		srv.InboxHub = startDelivery(srv.Inbox, mgr, machine, channelsOn)
+	}
 	srv.Reports = chats.NewReportLog()
 	reports := srv.Reports
 	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
@@ -582,7 +596,8 @@ func main() {
 	startBackground(func(ctx context.Context) { runSummaryScheduler(ctx, sched) })
 	if root, rerr := orchestratorRoot(mode); rerr != nil {
 		logger.Warn("orchestrator unavailable", "err", rerr)
-	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL, Machine: machine, Summaries: sched}); cerr != nil {
+	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL, Machine: machine, Summaries: sched,
+		ReportInbox: reportInbox(srv.Inbox)}); cerr != nil {
 		logger.Warn("orchestrator unavailable", "err", cerr)
 	} else {
 		srv.Orchestrator = ctl
@@ -932,4 +947,38 @@ func openInbox(logger *slog.Logger, mgr *pty.Manager, machine string) *inbox.Sto
 	})
 	logger.Info("inbox ready", "dir", dir)
 	return store
+}
+
+// startDelivery tells each chat about its inbox messages, and returns the
+// hub its Reck channel polls. Chats left with unread messages by the last
+// run are told again.
+func startDelivery(store *inbox.Store, mgr *pty.Manager, machine string, channelsOn bool) *delivery.Hub {
+	hub := delivery.NewHub(time.Now)
+	d := delivery.New(delivery.Config{
+		Store:   store,
+		Chats:   delivery.Panes{M: mgr, Lister: chats.NewManagerLister(mgr, machine), Channels: channelsOn},
+		Channel: hub,
+	})
+	store.OnPosted(d.Tell)
+	d.Tell(store.ChatsWithPending())
+	return hub
+}
+
+// reportInbox posts a chat's report into its orchestrator's personal
+// inbox. Nil without a store: reports are then typed in as before.
+func reportInbox(store *inbox.Store) func(string, proto.ChatReport) error {
+	if store == nil {
+		return nil
+	}
+	return func(orchChatID string, rep proto.ChatReport) error {
+		title := rep.Outcome
+		if rep.Summary != "" {
+			title += ": " + rep.Summary
+		}
+		_, err := store.PostInternal(inbox.Personal(orchChatID), inbox.Message{
+			From: rep.Project + " / " + rep.ChatName, Title: title, Body: rep.Summary,
+			SenderChat: rep.ChatID, Status: rep.Outcome,
+		})
+		return err
+	}
 }
