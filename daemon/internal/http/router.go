@@ -97,10 +97,10 @@ type Server struct {
 	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
 	Orchestrator *orchestrator.Controller
 	// Inbox is the inbox store behind POST /inbox/{name}. Nil: 503.
-	Inbox *inbox.Store
-	WS           *ws.Handler
-	StartedAt    time.Time
-	Version      string
+	Inbox     *inbox.Store
+	WS        *ws.Handler
+	StartedAt time.Time
+	Version   string
 	// CodexAvailable mirrors whether the daemon resolved a codex binary at
 	// startup; surfaced on /health so the Satellite can gate the "Codex"
 	// new-pane button. Set from len(codexCmd) > 0 in main.
