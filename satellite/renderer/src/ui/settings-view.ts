@@ -455,11 +455,7 @@ export async function renderSettings(
         if (!r || r.ok !== true) throw new Error(r && "error" in r ? r.error : "the file viewer refused it");
       },
       // The same pop-up as the orchestrator tab's "Settings…".
-      openOrchestratorSettings: orchestratorSettingsOpener({
-        api: () => apiForHost(orchHost),
-        hosts: () => (orchHost === "station" ? ["station", "local"] : ["local"]),
-        apiFor: (h) => apiForHost(h),
-      }),
+      openOrchestratorSettings: orchestratorSettingsOpener({ api: () => apiForHost(orchHost) }),
     });
   }
 

@@ -11,6 +11,8 @@ import { HttpError } from "@client-core/api/client";
 import { cleanOrchestratorName, ORCHESTRATOR_NAME_MAX_CHARS } from "../orchestrate/names";
 import { loadProjectGroups, type ProjectLister } from "../orchestrate/project-groups";
 import type { HostRef } from "../host";
+import { enabledHosts } from "../daemon/connection-for-host";
+import { apiForHost } from "../api-for-host";
 import { confirmDeleteOrchestrator } from "./orchestrator-delete-confirm";
 import { readPermissionsForm, renderPermissionsForm, type ProjectGroup } from "./orchestrator-permissions-form";
 
@@ -36,9 +38,9 @@ export interface OrchestratorDialogDeps {
 export interface OrchestratorSettingsOpenerOpts {
   /** The daemon the orchestrators run on. */
   api: () => OrchestratorDialogApi;
-  /** The daemons whose projects can be allowed. */
-  hosts: () => HostRef[];
-  apiFor: (h: HostRef) => ProjectLister;
+  /** The daemons whose projects can be allowed; the enabled hosts unless a test says otherwise. */
+  hosts?: () => HostRef[];
+  apiFor?: (h: HostRef) => ProjectLister;
   onChanged?: () => void;
 }
 
@@ -53,7 +55,7 @@ export function orchestratorSettingsOpener(
     openOrchestratorDialog({
       orchestrator: o,
       api: opts.api(),
-      projectGroups: () => loadProjectGroups(opts.hosts(), opts.apiFor),
+      projectGroups: () => loadProjectGroups((opts.hosts ?? enabledHosts)(), opts.apiFor ?? apiForHost),
       confirmDelete: confirmDeleteOrchestrator,
       onChanged: opts.onChanged ?? (() => {}),
     });

@@ -3724,11 +3724,7 @@ export async function boot(splash?: StartupSplashController) {
     api: () => apiForHost(primaryHost),
     view: orchController,
     promptName: promptForName,
-    openSettings: orchestratorSettingsOpener({
-      api: () => apiForHost(primaryHost),
-      hosts: () => enabledHosts(),
-      apiFor: (h) => apiForHost(h),
-    }),
+    openSettings: orchestratorSettingsOpener({ api: () => apiForHost(primaryHost) }),
     showMenu: (x, y, items) => void showContextMenu(x, y, items),
     report: (msg) => showToast(document.body, msg, { kind: "error", durationMs: 6000 }),
   });
