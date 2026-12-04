@@ -443,8 +443,11 @@ func TestHolder_stopKillsGroupIncludingJobsAndExits(t *testing.T) {
 func TestHolder_stopEscalatesToSIGKILL(t *testing.T) {
 	h, path := startHolder(t, []string{"sh", "-c", `trap "" TERM; echo ready; while :; do sleep 0.05; done`})
 	c := dial(t, path)
-	attach(t, c)
-	readOutputUntil(t, c, "ready")
+	// "ready" may already be in the ring when we attach (it is on a fast
+	// Linux box), so it arrives in the replay, not as output.
+	if snap := attach(t, c); !bytes.Contains(snap, []byte("ready")) {
+		readOutputUntil(t, c, "ready")
+	}
 	start := time.Now()
 	if err := c.Stop(300 * time.Millisecond); err != nil {
 		t.Fatal(err)
