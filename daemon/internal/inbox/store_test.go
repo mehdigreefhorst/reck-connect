@@ -407,3 +407,22 @@ func TestPost_FailedAppendLeavesNoTrace(t *testing.T) {
 		t.Errorf("after reopening: %+v", got)
 	}
 }
+
+func TestClaim_FirstOwnerWins(t *testing.T) {
+	s, _, _, _ := withIssues(t)
+	if err := s.Claim("issues", "a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Claim("issues", "a"); err != nil {
+		t.Errorf("claiming your own again: %v", err)
+	}
+	if err := s.Claim("issues", "b"); !errors.Is(err, ErrNotOwner) {
+		t.Errorf("a second owner: %v", err)
+	}
+	if err := s.CreateInboxFor("theirs", "b"); err != nil || s.Inbox("theirs").Owner != "b" {
+		t.Errorf("created with an owner: %v", err)
+	}
+	if err := s.Claim("nope", "a"); err == nil {
+		t.Error("unknown inbox")
+	}
+}

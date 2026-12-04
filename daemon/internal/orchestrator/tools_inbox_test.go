@@ -23,6 +23,7 @@ func inboxEnv(t *testing.T) (*toolEnv, *inbox.Store) {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	e.tools.Inbox = st
+	e.tools.Orchestrator = "a"
 	e.tools.Self = func() string { return selfChat }
 	return e, st
 }
@@ -295,5 +296,41 @@ func TestInboxTools_LogFencesBodiesAndCapsThem(t *testing.T) {
 	}
 	if strings.Count(out, "x") > maxLogBody+200 {
 		t.Errorf("body not capped: %d bytes", len(out))
+	}
+}
+
+// otherTools act as another orchestrator over the same store.
+func otherTools(e *toolEnv) *Tools {
+	b := *e.tools
+	b.Orchestrator = "b"
+	b.Self = func() string { return otherOrch }
+	return &b
+}
+
+// The first orchestrator to change an inbox owns it, so a key made for
+// it before another orchestrator subscribes cannot reach that one.
+func TestInboxTools_FirstChangeClaimsTheInbox(t *testing.T) {
+	e, st := inboxEnv(t)
+	b := otherTools(e)
+	_ = st.CreateInbox("shared") // made by the user: no owner yet
+	if _, _, err := b.AddSender(ctx, "b's key", []string{"shared"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.tools.SubscribeChat(ctx, "shared", "me"); err == nil {
+		t.Error("subscribed to an inbox another orchestrator holds a key for")
+	}
+	if _, err := e.tools.InboxLog(ctx, "shared", 5); err == nil {
+		t.Error("read another orchestrator's inbox")
+	}
+	must(t)(e.tools.CreateInbox(ctx, "mine"))
+	if _, err := b.PauseInbox(ctx, "mine", true); err == nil {
+		t.Error("paused another orchestrator's inbox")
+	}
+	if _, err := b.CreateInbox(ctx, "mine"); err == nil || strings.Contains(err.Error(), "exists") {
+		t.Errorf("creating a taken name says nothing about it: %v", err)
+	}
+	must(t)(b.SubscribeChat(ctx, "shared", "me"))
+	if in := st.Inbox("shared"); in.Owner != "b" {
+		t.Errorf("owner %q", in.Owner)
 	}
 }

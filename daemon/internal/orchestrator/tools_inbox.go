@@ -49,7 +49,7 @@ func (t *Tools) mayName(id string) bool {
 // subscribed to it: then it is that one's, and not reachable (#225).
 func (t *Tools) reachableInbox(st *inbox.Store, name string) (*inbox.Inbox, error) {
 	in := st.Inbox(strings.TrimSpace(name))
-	if in == nil {
+	if in == nil || in.Owner != "" && in.Owner != t.orchestratorID() {
 		return nil, errInboxNotYours
 	}
 	self, _ := t.self()
@@ -59,6 +59,28 @@ func (t *Tools) reachableInbox(st *inbox.Store, name string) (*inbox.Inbox, erro
 		}
 	}
 	return in, nil
+}
+
+// claimInbox is reachableInbox for a change: the inbox becomes this
+// orchestrator's if no one owns it yet, so no other can reach it later.
+func (t *Tools) claimInbox(st *inbox.Store, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if _, err := t.reachableInbox(st, name); err != nil {
+		return "", err
+	}
+	if err := st.Claim(name, t.orchestratorID()); err != nil {
+		return "", errInboxNotYours
+	}
+	return name, nil
+}
+
+// orchestratorID owns this orchestrator's inboxes; tools made without one
+// (tests, older callers) share "first".
+func (t *Tools) orchestratorID() string {
+	if t.Orchestrator == "" {
+		return FirstID
+	}
+	return t.Orchestrator
 }
 
 // senderReachable: every inbox the sender may post to is one this
@@ -94,7 +116,11 @@ func (t *Tools) subscriberLines(subs []string, line func(id string) string) stri
 		}
 	}
 	if others > 0 {
-		fmt.Fprintf(&b, "  - and %d chat%s outside your projects\n", others, map[bool]string{true: "", false: "s"}[others == 1])
+		plural := "s"
+		if others == 1 {
+			plural = ""
+		}
+		fmt.Fprintf(&b, "  - and %d chat%s outside your projects\n", others, plural)
 	}
 	return b.String()
 }
@@ -215,7 +241,14 @@ func (t *Tools) CreateInbox(_ context.Context, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := st.CreateInbox(strings.TrimSpace(name)); err != nil {
+	name = strings.TrimSpace(name)
+	if in := st.Inbox(name); in != nil {
+		if _, err := t.reachableInbox(st, name); err != nil {
+			return "", errInboxNotYours
+		}
+		return "", fmt.Errorf("you already have an inbox named %s", name)
+	}
+	if err := st.CreateInboxFor(name, t.orchestratorID()); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Inbox %s created. Subscribe chats with subscribe_chat and make a key for its sender with add_sender.", name), nil
@@ -226,7 +259,8 @@ func (t *Tools) PauseInbox(_ context.Context, name string, paused bool) (string,
 	if err != nil {
 		return "", err
 	}
-	if _, err := t.reachableInbox(st, name); err != nil {
+	name, err = t.claimInbox(st, name)
+	if err != nil {
 		return "", err
 	}
 	if err := st.SetPaused(name, paused); err != nil {
@@ -243,7 +277,8 @@ func (t *Tools) SubscribeChat(ctx context.Context, name, chat string) (string, e
 	if err != nil {
 		return "", err
 	}
-	if _, err := t.reachableInbox(st, name); err != nil {
+	name, err = t.claimInbox(st, name)
+	if err != nil {
 		return "", err
 	}
 	id, err := t.inboxChat(ctx, chat, true)
@@ -261,7 +296,8 @@ func (t *Tools) UnsubscribeChat(ctx context.Context, name, chat string) (string,
 	if err != nil {
 		return "", err
 	}
-	if _, err := t.reachableInbox(st, name); err != nil {
+	name, err = t.claimInbox(st, name)
+	if err != nil {
 		return "", err
 	}
 	id, err := t.inboxChat(ctx, chat, false)
@@ -312,10 +348,11 @@ func (t *Tools) AddSender(ctx context.Context, label string, inboxes, chatIDs []
 		if strings.HasPrefix(strings.TrimSpace(name), "@") {
 			return "", "", errors.New(`personal inboxes go in "chats", by chat id or "me"`)
 		}
-		if _, err := t.reachableInbox(st, name); err != nil {
+		name, err := t.claimInbox(st, name)
+		if err != nil {
 			return "", "", err
 		}
-		scopes = append(scopes, strings.TrimSpace(name))
+		scopes = append(scopes, name)
 	}
 	for _, c := range chatIDs {
 		id, err := t.inboxChat(ctx, c, false)
