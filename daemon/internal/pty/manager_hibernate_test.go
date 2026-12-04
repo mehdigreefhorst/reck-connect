@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -497,6 +498,14 @@ func TestDeliverInput_DuringStopIsKeptAndWakes(t *testing.T) {
 	slow := `trap '' TERM HUP; printf 'READY\n'; echo x >> '` + e.starts + `'; while :; do sleep 1; done`
 	e.mgr.claudeCmd = []string{"/bin/sh", "-c", slow, "--"}
 	pane, sub := e.claudePane(t, CreatePaneOptions{})
+	// The child ignores TERM and HUP, and Kill's SIGKILL comes 2 s later in
+	// a goroutine the test binary does not wait for: SIGKILL the current
+	// child's group here, or it outlives the test run.
+	t.Cleanup(func() {
+		if pid, ok := pane.Pid(); ok {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+		}
+	})
 
 	done := make(chan error, 1)
 	go func() { done <- e.mgr.HibernatePane(pane.ID) }()
