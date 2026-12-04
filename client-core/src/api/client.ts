@@ -44,6 +44,11 @@ import type {
   OrchestratorNameRequest,
   OrchestratorPermissions,
   OrchViewRemoveRequest,
+  InboxesResponse,
+  InboxMessagesResponse,
+  InboxPermission,
+  InboxPermissionRequest,
+  InboxSubscribeRequest,
 } from "@proto/proto";
 
 export interface ClientConfig {
@@ -1082,6 +1087,36 @@ export class ApiClient {
   }
 
   /** What one orchestrator may do with the Reck tools. */
+  // --- Inboxes: the Inbox view (docs/reference/inbox.md). ---
+
+  listInboxes() {
+    return this.fetch<InboxesResponse>("/inboxes");
+  }
+
+  /** An inbox's messages, newest first, with who has read each. */
+  inboxMessages(inbox: string, limit = 50) {
+    const q = new URLSearchParams({ inbox, limit: String(limit) });
+    return this.fetch<InboxMessagesResponse>(`/inboxes/messages?${q}`);
+  }
+
+  async setInboxSubscription(inbox: string, chatId: string, subscribed: boolean): Promise<void> {
+    const body: InboxSubscribeRequest = { inbox, chat_id: chatId };
+    await this.fetchText(subscribed ? "/inboxes/subscribe" : "/inboxes/unsubscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async setInboxPermission(chatId: string, mode: InboxPermission): Promise<void> {
+    const body: InboxPermissionRequest = { chat_id: chatId, mode };
+    await this.fetchText("/inboxes/permission", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
   getOrchestratorPermissions(id: string) {
     return this.fetch<OrchestratorPermissions>(`/orchestrator/${encodeURIComponent(id)}/permissions`);
   }
