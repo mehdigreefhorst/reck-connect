@@ -48,7 +48,8 @@ type Config struct {
 // the list of orchestrators.
 type Controller struct {
 	cfg    Config
-	folder string
+	folder string // the panes' working folder
+	state  string // credentials, the list and the views; see state.go
 	peers  *Peers
 	local  Backend
 	mcp    http.Handler
@@ -95,13 +96,17 @@ func New(cfg Config) (*Controller, error) {
 	if err := cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", folder, settings.EffectivePrompt()); err != nil {
 		return nil, err
 	}
-	entries, err := loadRegistry(folder)
+	state, err := prepareState(cfg.Root, folder)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := loadRegistry(state)
 	if err != nil {
 		// The first orchestrator still works; the others come back once
 		// the list is readable again.
 		slog.Warn("orchestrator: list unreadable, starting with the first only", "err", err)
 	}
-	c := &Controller{cfg: cfg, folder: folder, settings: settings, insts: map[string]*instance{},
+	c := &Controller{cfg: cfg, folder: folder, state: state, settings: settings, insts: map[string]*instance{},
 		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase, saveList: saveRegistry}
 	c.peers = NewPeers(c.Snapshot)
 	c.local = NewLocalBackend(cfg.Manager, localLister(cfg))

@@ -339,8 +339,8 @@ func TestFirstOrchestratorKeepsLegacyID(t *testing.T) {
 	old.Kill()
 	old.WaitForExit(2 * time.Second)
 	// What an older daemon left behind: no list file.
-	_ = os.Remove(filepath.Join(e.ctl.Folder(), registryFile))
-	legacyToken, _ := os.ReadFile(filepath.Join(e.ctl.Folder(), ".token"))
+	_ = os.Remove(filepath.Join(e.ctl.StateFolder(), registryFile))
+	legacyToken, _ := os.ReadFile(filepath.Join(e.ctl.StateFolder(), ".token"))
 
 	c := e.newController(t)
 	list := c.List()

@@ -17,8 +17,8 @@ func TestOrchestratorFiles_OwnerOnlyAndDeletedOnRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ctl.ViewFor(info.ID).Place("station|p1|s:1")
-	token := filepath.Join(e.ctl.folder, ".token-"+info.ID)
-	view := filepath.Join(e.ctl.folder, "view-"+info.ID+".json")
+	token := filepath.Join(e.ctl.state, ".token-"+info.ID)
+	view := filepath.Join(e.ctl.state, "view-"+info.ID+".json")
 	for _, f := range []string{token, view} {
 		st, err := os.Stat(f)
 		if err != nil {
@@ -37,7 +37,7 @@ func TestOrchestratorFiles_OwnerOnlyAndDeletedOnRemoval(t *testing.T) {
 		}
 	}
 	// The first orchestrator's files are untouched.
-	if _, err := os.Stat(filepath.Join(e.ctl.folder, ".token")); err != nil {
+	if _, err := os.Stat(filepath.Join(e.ctl.state, ".token")); err != nil {
 		t.Errorf("the first's token: %v", err)
 	}
 }

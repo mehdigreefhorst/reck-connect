@@ -61,7 +61,7 @@ func (c *Controller) updateEntry(id string, fn func(entry) entry) error {
 	if !found {
 		return ErrUnknownOrchestrator
 	}
-	if err := c.saveList(c.folder, next); err != nil {
+	if err := c.saveList(c.state, next); err != nil {
 		return fmt.Errorf("orchestrator: save list: %w", err)
 	}
 	c.entries = next
@@ -127,7 +127,7 @@ func (c *Controller) Create(name string) (Info, error) {
 	}
 	c.regMu.Lock()
 	next := append(append([]entry(nil), c.entries...), entry{ID: id, Name: name, Adopted: true})
-	if err := c.saveList(c.folder, next); err != nil {
+	if err := c.saveList(c.state, next); err != nil {
 		c.regMu.Unlock()
 		_ = c.forget(id)
 		return Info{}, fmt.Errorf("orchestrator: save list: %w", err)
@@ -188,7 +188,7 @@ func (c *Controller) Remove(id string) error {
 	pane, running := c.PaneFor(id)
 	c.regMu.Lock()
 	next := withoutEntry(c.entries, id)
-	if err := c.saveList(c.folder, next); err != nil {
+	if err := c.saveList(c.state, next); err != nil {
 		c.regMu.Unlock()
 		return fmt.Errorf("orchestrator: save list: %w", err)
 	}

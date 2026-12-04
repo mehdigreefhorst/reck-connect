@@ -35,7 +35,7 @@ func TestController_PermissionsDefaultsAndPersist(t *testing.T) {
 	if first, _ := e.ctl.PermissionsOf(FirstID); !first.Allows(ActionSend) {
 		t.Fatal("the other orchestrators keep their own permissions")
 	}
-	st, err := os.Stat(filepath.Join(e.ctl.Folder(), registryFile))
+	st, err := os.Stat(filepath.Join(e.ctl.StateFolder(), registryFile))
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("orchestrators.json must be 0600: %v", err)
 	}
