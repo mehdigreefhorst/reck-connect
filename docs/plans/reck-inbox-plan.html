@@ -111,7 +111,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h3>When the daemon is down</h3>
 <p>Nothing can receive, so the sender must retry; that is the sender's outbox (CyborgStudio's side). On restart, accepted but undelivered messages are delivered again.</p>
 <h3>Flood guard</h3>
-<p>Per inbox: a token bucket (default 10 a minute, 200 a day), duplicate <code>ref</code> dropped for 24 h, batching like reports. A loop that hammers it gets 429s, and the chat sees at most one batch every 10 s.</p>
+<p>Per inbox: 10 a minute and 200 a day, counted from the log so a restart does not reset it, duplicate <code>ref</code> dropped for 24 h, batching like reports. A loop that hammers it gets 429s, and the chat sees at most one batch every 10 s.</p>
 <h3>Tools for the orchestrator</h3>
 <p><code>create_inbox</code>, <code>list_inboxes</code>, <code>subscribe_chat</code> / <code>unsubscribe_chat</code> (any chat, the orchestrator included), <code>set_inbox_permission</code> (per chat), <code>add_sender</code> / <code>revoke_sender</code> (key shown once; a direct key may post to personal inboxes), <code>pause_inbox</code>, <code>read_inbox</code> (the log, newest first).</p>
 </div></div>

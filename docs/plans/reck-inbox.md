@@ -249,7 +249,7 @@ Tests first:
 - Loopback only: the handler refuses any request whose remote address is not loopback (`403`).
   The daemon listens on `0.0.0.0:7315` for the satellite, so the route must check this itself.
   A public route later means relaxing this one check behind a setting; the contract stays.
-- Rate limit per inbox: token bucket, default 10 a minute and 200 a day. Duplicates are checked
+- Rate limit per inbox: 10 a minute and 200 a day, counted from the message log, so a restart does not reset it. Duplicates are checked
   before the limit, so a retrying sender is not counted against it; the 24 h `ref` index is rebuilt
   from the log at startup.
 - Route matched exactly (`/inbox/{name}`, `name` in `[a-z0-9-]+`, or `@` followed by a session id
