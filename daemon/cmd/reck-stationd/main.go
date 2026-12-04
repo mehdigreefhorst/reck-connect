@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/channel"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/codexhooks"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
@@ -61,6 +62,15 @@ func main() {
 	// start fast and touch nothing else, so it is handled before flags.
 	if len(os.Args) == 3 && os.Args[1] == orchestrator.HookSubcommand {
 		orchestrator.RunPreEditHook(os.Stdin, os.Stdout, os.Args[2], time.Now())
+		return
+	}
+	// The Reck channel (a plugin's MCP server inside each Claude chat)
+	// speaks MCP on stdio, so nothing else may write to stdout.
+	if len(os.Args) == 2 && os.Args[1] == "channel" {
+		if err := channel.Run(context.Background(), os.Stdin, os.Stdout, channel.EnvFromOS()); err != nil {
+			fmt.Fprintln(os.Stderr, "reck channel:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	flag.Parse()
