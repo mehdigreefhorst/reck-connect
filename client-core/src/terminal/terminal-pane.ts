@@ -33,15 +33,20 @@ const FAST_SCROLL_SENSITIVITY = 3;
 
 /**
  * WebGL failure handling (issue #252). A context loss or a failed addon
- * load counts as a failure. After a loss the pane retries after these
+ * load counts as a failure. After one, a shown pane retries after these
  * delays (by how many failures are recent), so an idle pane recovers
- * from a display sleep or GPU switch without waiting to be re-shown.
+ * from a display sleep, GPU switch or GPU-process restart without
+ * waiting to be re-shown.
  */
 const WEBGL_RETRY_DELAYS_MS = [1_000, 5_000, 30_000];
 /** Failures within this window count toward degrading the pane. */
 const WEBGL_FAILURE_WINDOW_MS = 5 * 60_000;
-/** This many recent failures and the pane stays on the DOM renderer. */
-const WEBGL_MAX_RECENT_FAILURES = 3;
+/**
+ * This many recent failures and the pane stays on the DOM renderer, until
+ * a later show finds them all older than the window. One more than the
+ * retry delays, so every delay gets its turn.
+ */
+const WEBGL_MAX_RECENT_FAILURES = WEBGL_RETRY_DELAYS_MS.length + 1;
 
 /**
  * MIME types the station accepts as image-paste uploads
@@ -724,6 +729,7 @@ export class TerminalPane implements WebglBudgetHolder {
     // panes past the budget would evict each other on every refresh.
     if (!changed) return;
     this.cancelWebglRetry();
+    this.forgetOldWebglFailures();
     this.loadWebgl("evict");
   }
 
@@ -767,6 +773,13 @@ export class TerminalPane implements WebglBudgetHolder {
       this.webglBudget.release(this);
       this.recordWebglFailure("load failed", err);
       this.markRenderer();
+      // A pane that stays shown (the pinned orchestrator) would otherwise
+      // never try again, e.g. after a retry that ran while the GPU process
+      // was still restarting.
+      if (this.visible && !this.webglDegraded) {
+        this.webglBudget.wait(this);
+        this.scheduleWebglRetry();
+      }
       return;
     }
     this.webgl = addon;
@@ -813,6 +826,14 @@ export class TerminalPane implements WebglBudgetHolder {
         err ?? "",
       );
     } catch { /* console stubbed */ }
+  }
+
+  // Drop failures older than the window, and lift a degraded state that
+  // no longer has enough recent failures behind it.
+  private forgetOldWebglFailures(): void {
+    const now = Date.now();
+    this.webglFailures = this.webglFailures.filter((t) => now - t < WEBGL_FAILURE_WINDOW_MS);
+    if (this.webglFailures.length < WEBGL_MAX_RECENT_FAILURES) this.webglDegraded = false;
   }
 
   private scheduleWebglRetry(): void {

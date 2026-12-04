@@ -1633,18 +1633,18 @@ describe("TerminalPane teardown races", () => {
       expect(pane.getRenderer()).toBe("webgl");
     });
 
-    it("after 3 failed loads in a few minutes the pane stays on DOM (L2 + M2 cap)", () => {
+    it("after 4 failed loads in a few minutes the pane stays on DOM (L2 + M2 cap)", () => {
       const budget = new WebglBudget(4);
-      MockWebglAddon.failActivations = 3;
+      MockWebglAddon.failActivations = 4;
       const pane = budgetPane(setupDom(), budget);
+      for (let i = 0; i < 3; i++) {
+        pane.setVisible(false);
+        pane.setVisible(true);
+      }
+      expect(MockWebglAddon.instances).toHaveLength(4);
       pane.setVisible(false);
       pane.setVisible(true);
-      pane.setVisible(false);
-      pane.setVisible(true);
-      expect(MockWebglAddon.instances).toHaveLength(3);
-      pane.setVisible(false);
-      pane.setVisible(true);
-      expect(MockWebglAddon.instances).toHaveLength(3);
+      expect(MockWebglAddon.instances).toHaveLength(4);
       expect(pane.getRenderer()).toBe("dom");
     });
 
@@ -1740,7 +1740,7 @@ describe("TerminalPane teardown races", () => {
         expect(MockWebglAddon.instances).toHaveLength(2);
       });
 
-      it("retries back off (1 s, then 5 s) and a hidden pane does not retry", () => {
+      it("retries back off 1 s, 5 s, 30 s, then the pane stays on DOM", () => {
         const budget = new WebglBudget(4);
         const pane = budgetPane(setupDom(), budget);
         MockWebglAddon.instances[0]._fireContextLoss();
@@ -1751,10 +1751,44 @@ describe("TerminalPane teardown races", () => {
         vi.advanceTimersByTime(1);
         expect(pane.getRenderer()).toBe("webgl");
         MockWebglAddon.instances[2]._fireContextLoss();
-        // third loss within the window: degraded, no more retries
+        // third loss: the 30 s step runs
+        vi.advanceTimersByTime(29_999);
+        expect(pane.getRenderer()).toBe("dom");
+        vi.advanceTimersByTime(1);
+        expect(pane.getRenderer()).toBe("webgl");
+        MockWebglAddon.instances[3]._fireContextLoss();
+        // fourth failure within the window: degraded, no more retries
+        vi.advanceTimersByTime(120_000);
+        expect(MockWebglAddon.instances).toHaveLength(4);
+        expect(pane.getRenderer()).toBe("dom");
+      });
+
+      it("a retry whose load fails keeps a never-hidden pane retrying (L-a)", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        MockWebglAddon.instances[0]._fireContextLoss();
+        // The GPU process is still restarting: the 1 s retry fails.
+        MockWebglAddon.failActivations = 1;
+        vi.advanceTimersByTime(1000);
+        expect(pane.getRenderer()).toBe("dom");
+        expect(budget.holderCount()).toBe(0);
+        vi.advanceTimersByTime(5000);
+        expect(pane.getRenderer()).toBe("webgl");
+      });
+
+      it("a degraded pane gets WebGL again on a show once its failures are over 5 minutes old", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        for (let i = 0; i < 4; i++) {
+          MockWebglAddon.instances.at(-1)!._fireContextLoss();
+          pane.setVisible(false);
+          pane.setVisible(true);
+        }
+        expect(pane.getRenderer()).toBe("dom");
+        vi.advanceTimersByTime(5 * 60_000 + 1);
         pane.setVisible(false);
-        vi.advanceTimersByTime(60_000);
-        expect(MockWebglAddon.instances).toHaveLength(3);
+        pane.setVisible(true);
+        expect(pane.getRenderer()).toBe("webgl");
       });
 
       it("the delayed retry does not evict another shown pane", () => {
@@ -1770,16 +1804,16 @@ describe("TerminalPane teardown races", () => {
         expect(a.getRenderer()).toBe("webgl");
       });
 
-      it("after 3 losses within a few minutes the pane stays on DOM, even when shown again", () => {
+      it("after 4 losses within a few minutes the pane stays on DOM, even when shown again", () => {
         const budget = new WebglBudget(4);
         const pane = budgetPane(setupDom(), budget);
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < 4; i++) {
           MockWebglAddon.instances.at(-1)!._fireContextLoss();
           pane.setVisible(false);
           pane.setVisible(true);
         }
         const n = MockWebglAddon.instances.length;
-        expect(n).toBe(3);
+        expect(n).toBe(4);
         expect(pane.getRenderer()).toBe("dom");
         vi.advanceTimersByTime(120_000);
         pane.setVisible(false);
