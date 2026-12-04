@@ -59,14 +59,18 @@ func TestPick_Reason(t *testing.T) {
 	chats := []SleepCandidate{cand("a", 90, 300), cand("b", 60, 300)}
 	cases := []struct {
 		name string
-		in   pickParams
-		want proto.SleepReason
+		in         pickParams
+		want       proto.SleepReason
+		makingRoom bool
+		reclaiming bool
+		targetPct  int
 	}{
-		{"below the floor", pickParams{mem: MemInfo{Total: 1000, Available: 200}, floorPct: 25}, proto.SleepReasonMemoryFloor},
-		{"over budget only", pickParams{mem: MemInfo{Total: 1000, Available: 900}, floorPct: 25, budget: 500}, proto.SleepReasonMemoryBudget},
-		{"both: the floor wins", pickParams{mem: MemInfo{Total: 1000, Available: 200}, floorPct: 25, budget: 500}, proto.SleepReasonMemoryFloor},
-		{"still reclaiming", pickParams{mem: MemInfo{Total: 1000, Available: 270}, floorPct: 25, hysteresisPts: 5, reclaiming: true}, proto.SleepReasonMemoryFloor},
-		{"room for a new chat", pickParams{mem: MemInfo{Total: 1000, Available: 260}, floorPct: 25, need: 40}, proto.SleepReasonMemoryFloor},
+		{"below the floor", pickParams{mem: MemInfo{Total: 1000, Available: 200}, floorPct: 25}, proto.SleepReasonMemoryFloor, false, false, 25},
+		{"over budget only", pickParams{mem: MemInfo{Total: 1000, Available: 900}, floorPct: 25, budget: 500}, proto.SleepReasonMemoryBudget, false, false, 0},
+		{"both: the floor wins", pickParams{mem: MemInfo{Total: 1000, Available: 200}, floorPct: 25, budget: 500}, proto.SleepReasonMemoryFloor, false, false, 25},
+		{"still reclaiming", pickParams{mem: MemInfo{Total: 1000, Available: 270}, floorPct: 25, hysteresisPts: 5, reclaiming: true}, proto.SleepReasonMemoryFloor, false, true, 30},
+		{"room for a new chat", pickParams{mem: MemInfo{Total: 1000, Available: 260}, floorPct: 25, need: 40}, proto.SleepReasonMemoryFloor, true, false, 25},
+		{"budget room for a new chat", pickParams{mem: MemInfo{Total: 1000, Available: 900}, floorPct: 25, budget: 620, need: 40}, proto.SleepReasonMemoryBudget, true, false, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,6 +82,10 @@ func TestPick_Reason(t *testing.T) {
 			}
 			if got.reason != tc.want {
 				t.Fatalf("reason = %q, want %q", got.reason, tc.want)
+			}
+			if got.makingRoom != tc.makingRoom || got.reclaiming != tc.reclaiming || got.targetPct != tc.targetPct {
+				t.Fatalf("making_room=%v reclaiming=%v target=%d, want %v %v %d",
+					got.makingRoom, got.reclaiming, got.targetPct, tc.makingRoom, tc.reclaiming, tc.targetPct)
 			}
 		})
 	}
@@ -104,6 +112,9 @@ func TestSweep_RecordsMemoryFloor(t *testing.T) {
 	}
 	if rec.AvailableMB != 3<<10 || rec.TotalMB != 16<<10 || rec.FloorPercent != 25 {
 		t.Fatalf("memory numbers = %+v", rec)
+	}
+	if rec.MakingRoom || rec.Reclaiming || rec.TargetPercent != 30 {
+		t.Fatalf("below the floor itself: %+v", rec)
 	}
 	if rec.PaneRSSMB != 410 || rec.ChatsMB != 410 || rec.BudgetMB != 0 || rec.NeedMB != 0 {
 		t.Fatalf("chat numbers = %+v", rec)
@@ -159,8 +170,8 @@ func TestMakeRoom_RecordsNeed(t *testing.T) {
 	age(t, e, a, time.Hour)
 	e.claudePane(t, CreatePaneOptions{})
 	rec := lastSleep(t, e, a)
-	if rec == nil || rec.Reason != proto.SleepReasonMemoryFloor || rec.NeedMB != 400 {
-		t.Fatalf("record = %+v, want memory_floor with need 400", rec)
+	if rec == nil || rec.Reason != proto.SleepReasonMemoryFloor || rec.NeedMB != 400 || !rec.MakingRoom || rec.Reclaiming {
+		t.Fatalf("record = %+v, want memory_floor, making room for 400", rec)
 	}
 }
 
@@ -262,5 +273,25 @@ func TestProjectDetail_IncludesLastSleep(t *testing.T) {
 	}
 	if d.Panes[0].LastSleep == nil || d.Panes[0].LastSleep.Reason != proto.SleepReasonOther {
 		t.Fatalf("pane last_sleep = %+v", d.Panes[0].LastSleep)
+	}
+}
+
+// Resuming a sleeping chat's session in a new pane also marks its record
+// woken.
+func TestResume_StampsWokeAt(t *testing.T) {
+	e := newHibEnv(t)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	sid, _ := pane.CurrentSession()
+	if err := e.mgr.HibernatePane(pane.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mgr.DeletePane("p1", pane.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.mgr.CreatePaneWith("p1", proto.PaneKindClaude, 80, 24, CreatePaneOptions{ResumeSessionID: sid}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := lastSleepOf(t, e, sid); rec == nil || rec.WokeAt == nil {
+		t.Fatalf("record after resume = %+v, want woke_at set", rec)
 	}
 }

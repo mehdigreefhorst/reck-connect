@@ -14,7 +14,7 @@ const rec = (over: Partial<SleepRecord>): SleepRecord => ({
 
 describe("sleepReasonLine", () => {
   it("free memory below the floor", () => {
-    const r = rec({ reason: "memory_floor", available_mb: 2949, total_mb: 16384, floor_percent: 25 });
+    const r = rec({ reason: "memory_floor", available_mb: 3000, total_mb: 16384, floor_percent: 25 });
     expect(sleepReasonLine(r, now)).toBe("Asleep since 09:23 — free memory was 18% (floor 25%)");
   });
 
@@ -24,7 +24,7 @@ describe("sleepReasonLine", () => {
   });
 
   it("chats over the memory budget", () => {
-    const r = rec({ reason: "memory_budget", chats_mb: 7066, budget_mb: 6144 });
+    const r = rec({ reason: "memory_budget", chats_mb: 7050, budget_mb: 6144 });
     expect(sleepReasonLine(r, now)).toBe("Asleep since 09:23 — chats used 6.9 GB (limit 6 GB)");
   });
 
@@ -59,6 +59,54 @@ describe("sleepReasonLine", () => {
   it("names the day when it was not today", () => {
     const r = rec({ reason: "other", slept_at: at(22, 5, 3) });
     expect(sleepReasonLine(r, now)).toBe("Asleep since 3 Dec 22:05");
+  });
+
+  it("rounds the free share down, so it never reads as at the floor", () => {
+    const r = rec({ reason: "memory_floor", available_mb: 4030, total_mb: 16384, floor_percent: 25 }); // 24.6%
+    expect(sleepReasonLine(r, now)).toBe("Asleep since 09:23 — free memory was 24% (floor 25%)");
+  });
+
+  it("made room for a chat that was starting or waking", () => {
+    const r = rec({
+      reason: "memory_floor",
+      making_room: true,
+      need_mb: 400,
+      available_mb: 4916,
+      total_mb: 16384,
+      floor_percent: 25,
+    });
+    expect(sleepReasonLine(r, now)).toBe(
+      "Asleep since 09:23 — made room for another chat (free memory 30%, floor 25%)",
+    );
+  });
+
+  it("still freeing memory after crossing the floor", () => {
+    const r = rec({
+      reason: "memory_floor",
+      reclaiming: true,
+      available_mb: 4424,
+      total_mb: 16384,
+      floor_percent: 25,
+      target_percent: 30,
+    });
+    expect(sleepReasonLine(r, now)).toBe("Asleep since 09:23 — still freeing memory (free 27%, target 30%)");
+  });
+
+  it("budget: made room for another chat", () => {
+    const r = rec({ reason: "memory_budget", making_room: true, chats_mb: 5940, need_mb: 400, budget_mb: 6144 });
+    expect(sleepReasonLine(r, now)).toBe(
+      "Asleep since 09:23 — chats used 5.8 GB plus 400 MB needed (limit 6 GB)",
+    );
+  });
+
+  it("budget: usage rounds up, so it never reads as at the limit", () => {
+    const r = rec({ reason: "memory_budget", chats_mb: 6154, budget_mb: 6144 });
+    expect(sleepReasonLine(r, now)).toBe("Asleep since 09:23 — chats used 6.1 GB (limit 6 GB)");
+  });
+
+  it("a record already marked woken says nothing about the current sleep", () => {
+    const r = rec({ reason: "memory_floor", floor_percent: 25, woke_at: at(10, 0) });
+    expect(sleepReasonLine(r, now)).toBeNull();
   });
 
   it("no record, or no usable time, gives no line", () => {

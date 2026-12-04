@@ -26,15 +26,18 @@ func toMB(b uint64) uint64 { return b >> 20 }
 // the plan's machine-wide numbers plus the chat's own memory and idle time.
 func memorySleepRecord(plan sleepPlan, paneID string, now time.Time) proto.SleepRecord {
 	rec := proto.SleepRecord{
-		SleptAt:      now.UTC(),
-		Reason:       plan.reason,
-		AvailableMB:  toMB(plan.mem.Available),
-		TotalMB:      toMB(plan.mem.Total),
-		FloorPercent: plan.floorPct,
-		BudgetMB:     toMB(plan.budget),
-		ChatsMB:      toMB(plan.chatsRSS),
-		PaneRSSMB:    toMB(plan.rss[paneID]),
-		NeedMB:       toMB(plan.need),
+		SleptAt:       now.UTC(),
+		Reason:        plan.reason,
+		AvailableMB:   toMB(plan.mem.Available),
+		TotalMB:       toMB(plan.mem.Total),
+		FloorPercent:  plan.floorPct,
+		BudgetMB:      toMB(plan.budget),
+		ChatsMB:       toMB(plan.chatsRSS),
+		PaneRSSMB:     toMB(plan.rss[paneID]),
+		NeedMB:        toMB(plan.need),
+		MakingRoom:    plan.makingRoom,
+		Reclaiming:    plan.reclaiming,
+		TargetPercent: plan.targetPct,
 	}
 	if rec.Reason == "" {
 		rec.Reason = proto.SleepReasonOther
@@ -99,6 +102,9 @@ func logChatSlept(projectID, paneID, sessionID string, rec proto.SleepRecord) {
 		"chats_mb", rec.ChatsMB,
 		"pane_rss_mb", rec.PaneRSSMB,
 		"need_mb", rec.NeedMB,
+		"making_room", rec.MakingRoom,
+		"reclaiming", rec.Reclaiming,
+		"target_percent", rec.TargetPercent,
 		"idle_for", (time.Duration(rec.IdleSeconds) * time.Second).String())
 }
 
@@ -115,7 +121,10 @@ func logSleepSweep(trigger string, plan sleepPlan, slept int) {
 		"floor_percent", plan.floorPct,
 		"budget_mb", toMB(plan.budget),
 		"chats_mb", toMB(plan.chatsRSS),
-		"need_mb", toMB(plan.need))
+		"need_mb", toMB(plan.need),
+		"making_room", plan.makingRoom,
+		"reclaiming", plan.reclaiming,
+		"target_percent", plan.targetPct)
 }
 
 // restoreSleepRecord is why the boot restore brings a Claude row back

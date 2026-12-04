@@ -241,12 +241,18 @@ func (m *Manager) restartClaude(pane *Pane) error {
 		}); uerr != nil {
 			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(plan.NewSessionID))
 		}
+		// The sleeping session's row woke into a fresh session.
+		if merr := m.sessions.MarkWoken(projectID, sid, now); merr != nil {
+			slog.Warn("sessions: mark woken failed", "err", merr, "project", projectID, "session", shortSessionID(sid))
+		}
 	default:
 		entry.LastActiveAt = now
 		entry.LastPaneID = pane.ID
 		entry.WasLive = true
 		entry.Awake = awakeTrue()
-		entry.LastSleep = entry.LastSleep.Woken(now)
+		// Upsert stamps woke_at on the record it holds now; the copy read
+		// before Restart is not carried, so a newer record is not lost.
+		entry.LastSleep = nil
 		if uerr := m.sessions.Upsert(projectID, entry); uerr != nil {
 			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(entry.SessionID))
 		}

@@ -254,6 +254,14 @@ export interface SleepRecord {
   chats_mb?: number;
   pane_rss_mb?: number;
   need_mb?: number;
+  /** A limit was crossed only once need_mb (a starting or waking chat)
+   *  was counted. */
+  making_room?: boolean;
+  /** Free memory was above the floor but below target_percent, the
+   *  floor + 5 the daemon frees up to after a crossing. */
+  reclaiming?: boolean;
+  /** The free-memory share being freed up to (memory_floor only). */
+  target_percent?: number;
   idle_seconds?: number;
   /** RFC3339; set once the chat was woken after this sleep. */
   woke_at?: string;

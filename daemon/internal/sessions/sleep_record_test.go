@@ -116,3 +116,84 @@ func TestStore_SetAsleepUnknownIsNoop(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Any write that marks an existing row awake stamps woke_at on its sleep
+// record (resume, session switch, wake), not only the wake path.
+func TestStore_AwakeUpsertStampsWokeAt(t *testing.T) {
+	s, _ := newStore(t)
+	seedClaude(t, s, "sid-1")
+	if err := s.SetAsleep("p1", "sid-1", proto.SleepRecord{SleptAt: time.Now().UTC(), Reason: proto.SleepReasonMemoryFloor}); err != nil {
+		t.Fatal(err)
+	}
+	e, _, _ := s.Get("p1", "sid-1")
+	woke := time.Now().UTC().Add(time.Minute)
+	e.LastActiveAt = woke
+	e.Awake = boolp(true)
+	if err := s.Upsert("p1", e); err != nil {
+		t.Fatal(err)
+	}
+	e, _, _ = s.Get("p1", "sid-1")
+	if e.LastSleep == nil || e.LastSleep.WokeAt == nil || !e.LastSleep.WokeAt.Equal(woke) {
+		t.Fatalf("woke_at = %+v, want %s", e.LastSleep, woke)
+	}
+	// A bookkeeping upsert that does not say awake leaves it alone.
+	if err := s.SetAsleep("p1", "sid-1", proto.SleepRecord{SleptAt: time.Now().UTC(), Reason: proto.SleepReasonOther}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Upsert("p1", Entry{Kind: proto.PaneKindClaude, SessionID: "sid-1", Cwd: "/tmp", LastActiveAt: woke}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _, _ = s.Get("p1", "sid-1"); e.LastSleep.WokeAt != nil {
+		t.Fatalf("bookkeeping upsert stamped woke_at: %+v", e.LastSleep)
+	}
+	// SetAwake(true) stamps it too.
+	if err := s.SetAwake("p1", "sid-1", true); err != nil {
+		t.Fatal(err)
+	}
+	if e, _, _ = s.Get("p1", "sid-1"); e.LastSleep.WokeAt == nil {
+		t.Fatal("SetAwake(true) did not stamp woke_at")
+	}
+}
+
+// An upsert built from a row read earlier must not put back an older
+// sleep record over one written since.
+func TestStore_UpsertKeepsTheNewerSleepRecord(t *testing.T) {
+	s, _ := newStore(t)
+	seedClaude(t, s, "sid-1")
+	old := time.Now().UTC().Add(-time.Hour)
+	if err := s.SetAsleep("p1", "sid-1", proto.SleepRecord{SleptAt: old, Reason: proto.SleepReasonOther}); err != nil {
+		t.Fatal(err)
+	}
+	stale, _, _ := s.Get("p1", "sid-1")
+	newer := time.Now().UTC()
+	if err := s.SetAsleep("p1", "sid-1", proto.SleepRecord{SleptAt: newer, Reason: proto.SleepReasonMemoryBudget}); err != nil {
+		t.Fatal(err)
+	}
+	stale.WasLive = true
+	if err := s.Upsert("p1", stale); err != nil {
+		t.Fatal(err)
+	}
+	e, _, _ := s.Get("p1", "sid-1")
+	if e.LastSleep == nil || e.LastSleep.Reason != proto.SleepReasonMemoryBudget || !e.LastSleep.SleptAt.Equal(newer) {
+		t.Fatalf("LastSleep = %+v, want the newer memory_budget record", e.LastSleep)
+	}
+}
+
+func TestStore_MarkWoken(t *testing.T) {
+	s, _ := newStore(t)
+	seedClaude(t, s, "sid-1")
+	if err := s.SetAsleep("p1", "sid-1", proto.SleepRecord{SleptAt: time.Now().UTC(), Reason: proto.SleepReasonOther}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	if err := s.MarkWoken("p1", "sid-1", at); err != nil {
+		t.Fatal(err)
+	}
+	e, _, _ := s.Get("p1", "sid-1")
+	if e.LastSleep.WokeAt == nil || !e.LastSleep.WokeAt.Equal(at) {
+		t.Fatalf("woke_at = %+v", e.LastSleep)
+	}
+	if err := s.MarkWoken("p1", "nope", at); err != nil {
+		t.Fatal(err)
+	}
+}

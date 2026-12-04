@@ -109,6 +109,9 @@ interface SleepRecord {
   available_mb?: number; total_mb?: number; floor_percent?: number;
   budget_mb?: number; chats_mb?: number; pane_rss_mb?: number;
   need_mb?: number; idle_seconds?: number;
+  making_room?: boolean; // limit crossed only once need_mb was counted
+  reclaiming?: boolean;  // above the floor, still freeing up to target_percent
+  target_percent?: number; // free-memory goal (memory_floor only)
   woke_at?: string;      // RFC3339; set once woken after this sleep
 }
 // Minimal live usage glance for a Claude pane (rail badge). context_pct

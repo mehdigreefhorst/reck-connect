@@ -285,11 +285,10 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 				v := *e.Awake
 				entry.Awake = &v
 			}
-			// Only SetAsleep, or a caller that supplies one (a wake
-			// stamping woke_at), changes the sleep record.
-			if entry.LastSleep == nil && e.LastSleep != nil {
-				entry.LastSleep = e.LastSleep.Clone()
-			}
+			// Only SetAsleep changes the sleep record; an Entry read
+			// earlier never puts back an older one.
+			entry.LastSleep = newerSleep(entry.LastSleep, e.LastSleep)
+			entry.LastSleep = stampWokeIfAwake(entry)
 			entries[i] = entry
 			found = true
 			break
@@ -470,6 +469,7 @@ func (s *Store) SetAwake(projectID, identity string, awake bool) error {
 		}
 		v := awake
 		e.Awake = &v
+		e.LastSleep = stampWokeIfAwake(e)
 		return e, true
 	})
 }

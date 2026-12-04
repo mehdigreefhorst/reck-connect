@@ -135,6 +135,13 @@ type pickResult struct {
 	// still is) under the floor goal, else memory_budget. Empty when no
 	// limit was crossed.
 	reason proto.SleepReason
+	// makingRoom: the limit is crossed only once need is added (a chat
+	// is starting or waking). reclaiming: free memory is above the floor
+	// but still below the floor + hysteresis goal from an earlier
+	// crossing. targetPct: the free-memory goal (floor reason only).
+	makingRoom bool
+	reclaiming bool
+	targetPct  int
 }
 
 func pick(p pickParams) pickResult {
@@ -149,6 +156,7 @@ func pick(p pickParams) pickResult {
 	for _, c := range p.chats {
 		used += c.RSS
 	}
+	used0 := used
 	floor := pct(p.floorPct)
 	floorLow := p.floorPct > 0 && avail < floor+p.need
 	overBudget := p.budget > 0 && used+p.need > p.budget
@@ -199,11 +207,22 @@ func pick(p pickParams) pickResult {
 		avail += c.RSS
 		used -= c.RSS
 	}
-	reason := proto.SleepReasonMemoryBudget
-	if floorLow || reclaimLow {
-		reason = proto.SleepReasonMemoryFloor
+	res := pickResult{ids: ids, triggered: true, floorLow: floorLow, enough: withinLimits()}
+	switch {
+	case floorLow || reclaimLow:
+		res.reason = proto.SleepReasonMemoryFloor
+		res.targetPct = p.floorPct
+		if floorLow || p.reclaiming {
+			res.targetPct = p.floorPct + p.hysteresisPts
+		}
+		belowFloor := p.mem.Available < floor
+		res.reclaiming = !belowFloor && p.reclaiming && p.mem.Available < goal
+		res.makingRoom = !belowFloor && !res.reclaiming
+	default:
+		res.reason = proto.SleepReasonMemoryBudget
+		res.makingRoom = used0 <= p.budget
 	}
-	return pickResult{ids: ids, triggered: true, floorLow: floorLow, enough: withinLimits(), reason: reason}
+	return res
 }
 
 // memSleeper is the manager's smart-hibernation state.
@@ -330,6 +349,9 @@ type sleepPlan struct {
 	// rss is each measured chat's memory; chatsRSS their total.
 	rss      map[string]uint64
 	chatsRSS uint64
+	// See pickResult.
+	makingRoom, reclaiming bool
+	targetPct              int
 }
 
 // planSleep reads memory and, when a limit is crossed, picks the chats
@@ -443,6 +465,7 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 	return sleepPlan{
 		ids: res.ids, measured: measured, mem: mem, floorPct: floorPct, budget: budget,
 		need: need, reason: res.reason, rss: rss, chatsRSS: chatsRSS,
+		makingRoom: res.makingRoom, reclaiming: res.reclaiming, targetPct: res.targetPct,
 	}
 }
 

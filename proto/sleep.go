@@ -48,6 +48,17 @@ type SleepRecord struct {
 	PaneRSSMB uint64 `json:"pane_rss_mb,omitempty"`
 	// NeedMB: room being made for a chat that was starting or waking.
 	NeedMB uint64 `json:"need_mb,omitempty"`
+	// MakingRoom: a limit was crossed only once the memory of a chat that
+	// was starting or waking (NeedMB) was counted; without it the machine
+	// was within its limits.
+	MakingRoom bool `json:"making_room,omitempty"`
+	// Reclaiming: free memory was above the floor but still below
+	// TargetPercent, the floor + 5 points the daemon frees up to after a
+	// crossing.
+	Reclaiming bool `json:"reclaiming,omitempty"`
+	// TargetPercent: the free-memory share the daemon was freeing up to
+	// (memory_floor only).
+	TargetPercent int `json:"target_percent,omitempty"`
 	// IdleSeconds: how long the chat had been idle.
 	IdleSeconds int64 `json:"idle_seconds,omitempty"`
 	// WokeAt is set once the chat has been woken after this sleep.
