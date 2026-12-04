@@ -96,17 +96,25 @@ export function showContextMenu(x: number, y: number, items: ContextMenuItem[]):
     if (!menu.contains(e.target as Node)) close();
   };
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
+    if (e.key !== "Escape") return;
+    // Taken off the page by something else: tidy up, and let Escape
+    // reach whatever is underneath.
+    if (!menu.isConnected) {
       close();
+      return;
     }
+    // It closes the menu, so the pane or dialog below must not act on it too.
+    e.stopPropagation();
+    close();
   };
+  // Any click in the menu closes it, as the rail's menu always did
+  // (padding and separators too); a disabled item does nothing.
   menu.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-action]");
     const action = btn ? actions.get(btn.dataset.action ?? "") : undefined;
-    if (!action || action.disabled) return;
+    if (action?.disabled) return;
     close();
-    action.onSelect();
+    action?.onSelect();
   });
   // A right-click inside the menu must not open the browser's own.
   menu.addEventListener("contextmenu", (e) => e.preventDefault());

@@ -54,6 +54,48 @@ describe("showContextMenu", () => {
     expect(menu()).toBeNull();
   });
 
+  it("closes on a click on its padding or a separator, as the rail's menu always did", () => {
+    showContextMenu(0, 0, [{ id: "a", label: "Alpha", onSelect: () => {} }, { separator: true }]);
+    menu()!.querySelector<HTMLElement>(".context-menu-separator")!.click();
+    expect(menu()).toBeNull();
+    const onSelect = vi.fn();
+    showContextMenu(0, 0, [{ id: "a", label: "Alpha", onSelect }]);
+    menu()!.click();
+    expect(menu()).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("takes Escape for itself while open, and lets it through otherwise", async () => {
+    const below = vi.fn();
+    window.addEventListener("keydown", below);
+    try {
+      showContextMenu(0, 0, [{ id: "a", label: "Alpha", onSelect: () => {} }]);
+      await flush();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(menu()).toBeNull();
+      expect(below).not.toHaveBeenCalled(); // it closed the menu: not passed on
+
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(below).toHaveBeenCalledTimes(1); // no menu: untouched
+
+      // A menu something else took off the page does not swallow Escape.
+      showContextMenu(0, 0, [{ id: "a", label: "Alpha", onSelect: () => {} }]);
+      await flush();
+      menu()!.remove();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(below).toHaveBeenCalledTimes(2);
+
+      // Other keys always pass.
+      showContextMenu(0, 0, [{ id: "a", label: "Alpha", onSelect: () => {} }]);
+      await flush();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+      expect(below).toHaveBeenCalledTimes(3);
+      expect(menu()).not.toBeNull();
+    } finally {
+      window.removeEventListener("keydown", below);
+    }
+  });
+
   it("keeps one menu at a time", () => {
     showContextMenu(0, 0, [{ id: "a", label: "Alpha", onSelect: () => {} }]);
     showContextMenu(5, 5, [{ id: "b", label: "Bravo", onSelect: () => {} }]);
