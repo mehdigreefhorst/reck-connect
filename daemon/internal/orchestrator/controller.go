@@ -413,7 +413,27 @@ func (c *Controller) launchOptions(id, token string, appExtras []string, useUser
 		ExtraArgs:      append(args, user...),
 		ExtraEnv:       []string{TokenEnv + "=" + token},
 		GlobalPreamble: extraInstructionsPreamble(name, perms.ExtraInstructions),
+		PinnedFlags:    pinnedLaunchFlags(perms.Launch, useUserFlags),
 	}, user
+}
+
+// pinnedLaunchFlags are the flags a resumed conversation's own model and
+// effort must not override (issue #233). Precedence: this orchestrator's
+// own launch preference > the conversation's last model/effort > the
+// shared launch flags. A start without the user's flags (they made Claude
+// exit) pins both, so it runs on Claude's defaults alone.
+func pinnedLaunchFlags(l proto.OrchestratorLaunchPrefs, useUserFlags bool) []string {
+	if !useUserFlags {
+		return []string{"--model", "--effort"}
+	}
+	var pinned []string
+	if l.Model != "" {
+		pinned = append(pinned, "--model")
+	}
+	if l.Effort != "" {
+		pinned = append(pinned, "--effort")
+	}
+	return pinned
 }
 
 func localLister(cfg Config) *chats.Lister {
