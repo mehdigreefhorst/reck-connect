@@ -1431,6 +1431,11 @@ type CreatePaneOptions struct {
 	// string ⇒ no global layer (no separator emitted). Silently ignored
 	// by non-Claude adapters.
 	GlobalPreamble string
+	// PinnedFlags names flags in ExtraArgs ("--model", "--effort") the
+	// caller chose on purpose. A resumed Claude session otherwise takes
+	// the model/effort it last ran with over ExtraArgs (issue #233); a
+	// pinned flag keeps the caller's value. Recorded with the launch.
+	PinnedFlags []string
 }
 
 // CreatePaneWith is the fuller form of CreatePane; callers that don't
@@ -1619,6 +1624,10 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		}()
 	}
 
+	var resumeModel sessions.ModelSettings
+	if resumeEntry != nil {
+		resumeModel = m.sessionModelFor(*resumeEntry)
+	}
 	plan, err := adapter.BuildSpawn(agent.SpawnRequest{
 		Project:          proj,
 		ResumeSessionID:  opts.ResumeSessionID,
@@ -1631,6 +1640,8 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		GlobalPreamble:   opts.GlobalPreamble,
 		FreshSession:     emptySession,
 		Name:             agent.CleanSessionName(opts.Name),
+		SessionModel:     resumeModel,
+		PinnedFlags:      opts.PinnedFlags,
 	})
 	if err != nil {
 		return nil, err
