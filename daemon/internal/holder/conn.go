@@ -55,7 +55,6 @@ func (cn *conn) poke() {
 
 func (cn *conn) writeLoop() {
 	defer close(cn.flushed)
-	defer cn.c.Close()
 	for {
 		select {
 		case <-cn.wake:
@@ -68,12 +67,18 @@ func (cn *conn) writeLoop() {
 		cn.mu.Unlock()
 		if len(buf) > 0 {
 			if _, err := cn.c.Write(buf); err != nil {
+				// The client went away (EPIPE). Stop writing, but leave the
+				// socket open: frames it sent before leaving (its last input)
+				// are still waiting to be read by serve, which closes it.
+				_ = cn.c.CloseWrite()
 				return
 			}
 		}
 		if closing {
 			_ = cn.c.SetWriteDeadline(time.Now().Add(finalWriteTimeout))
 			_, _ = cn.c.Write(final)
+			// A deliberate drop (replaced, slow, stopping): end the reads too.
+			_ = cn.c.Close()
 			return
 		}
 	}

@@ -147,6 +147,22 @@ func requestState(t *testing.T, c *client.Conn) proto.State {
 	return st
 }
 
+// waitDetached waits until the holder has finished with the previously
+// attached client (read everything it sent, then its EOF). Attaching before
+// that would replace it, and a replaced client's unread input is dropped.
+func waitDetached(t *testing.T, path string) {
+	t.Helper()
+	c := dial(t, path)
+	defer c.Close()
+	deadline := time.Now().Add(waitLong)
+	for requestState(t, c).Attached {
+		if time.Now().After(deadline) {
+			t.Fatal("previous client still attached")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 func waitGone(t *testing.T, pid int) {
@@ -261,6 +277,7 @@ func TestHolder_ringBoundedAndChildNeverBlocksWhileDetached(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Close() // abrupt detach
+	waitDetached(t, path)
 
 	deadline := time.Now().Add(waitLong)
 	for {
