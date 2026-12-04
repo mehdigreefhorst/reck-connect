@@ -86,6 +86,15 @@ type SpawnRequest struct {
 	// working. The caller must have moved the old transcript aside, since
 	// Claude refuses a --session-id whose transcript already exists.
 	FreshSession *sessions.Entry
+	// SessionModel is the model and effort the resumed session last ran
+	// with (read from its transcript by the caller). The claude adapter
+	// applies it over ExtraArgs when ResumeEntry is set and ignores it
+	// otherwise. See ApplySessionModel for the precedence.
+	SessionModel sessions.ModelSettings
+	// PinnedFlags names flags in ExtraArgs ("--model", "--effort") the
+	// caller set on purpose; SessionModel never overrides them. A pinned
+	// flag absent from ExtraArgs means "leave it to Claude's default".
+	PinnedFlags []string
 }
 
 // SpawnPlan is the adapter's answer: the argv to exec, plus per-agent

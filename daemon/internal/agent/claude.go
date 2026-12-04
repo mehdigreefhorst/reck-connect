@@ -110,7 +110,12 @@ func (a *claudeAdapter) BuildSpawn(req SpawnRequest) (SpawnPlan, error) {
 		plan.SessionName = name
 	}
 
-	argv = append(argv, req.ExtraArgs...)
+	extra := req.ExtraArgs
+	if req.ResumeEntry != nil {
+		// A resumed chat keeps the model/effort it last ran with (#233).
+		extra = ApplySessionModel(extra, req.SessionModel, req.PinnedFlags)
+	}
+	argv = append(argv, extra...)
 	plan.Argv = argv
 	return plan, nil
 }

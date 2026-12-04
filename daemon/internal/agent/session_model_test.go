@@ -1,0 +1,114 @@
+package agent
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+)
+
+func TestApplySessionModel(t *testing.T) {
+	fable := sessions.ModelSettings{Model: "claude-fable-5-2", Effort: "high"}
+	cases := []struct {
+		name   string
+		extra  []string
+		s      sessions.ModelSettings
+		pinned []string
+		want   []string
+	}{
+		{"replaces separate-form flags", []string{"--model", "opus", "--remote-control", "--effort", "medium"}, fable, nil,
+			[]string{"--remote-control", "--model", "claude-fable-5-2", "--effort", "high"}},
+		{"replaces joined-form flags", []string{"--model=opus", "--effort=medium", "--chrome"}, fable, nil,
+			[]string{"--chrome", "--model", "claude-fable-5-2", "--effort", "high"}},
+		{"replaces every duplicate", []string{"--model", "opus", "--model", "sonnet"}, sessions.ModelSettings{Model: "fable"}, nil,
+			[]string{"--model", "fable"}},
+		{"adds when absent", []string{"--chrome"}, fable, nil,
+			[]string{"--chrome", "--model", "claude-fable-5-2", "--effort", "high"}},
+		{"keeps an alias of the same family", []string{"--model", "opus", "--effort", "high"}, sessions.ModelSettings{Model: "claude-opus-5-5", Effort: "high"}, nil,
+			[]string{"--model", "opus", "--effort", "high"}},
+		{"keeps the 1m variant of the same family", []string{"--model", "opus[1m]"}, sessions.ModelSettings{Model: "claude-opus-5-5"}, nil,
+			[]string{"--model", "opus[1m]"}},
+		{"keeps a full id when the session switched to its alias", []string{"--model", "claude-fable-5-2"}, sessions.ModelSettings{Model: "fable"}, nil,
+			[]string{"--model", "claude-fable-5-2"}},
+		{"empty settings change nothing", []string{"--model", "opus"}, sessions.ModelSettings{}, nil,
+			[]string{"--model", "opus"}},
+		{"pinned model wins", []string{"--model", "sonnet", "--effort", "low"}, fable, []string{"--model"},
+			[]string{"--model", "sonnet", "--effort", "high"}},
+		{"pinned effort wins", []string{"--model", "opus", "--effort", "low"}, fable, []string{"--effort"},
+			[]string{"--effort", "low", "--model", "claude-fable-5-2"}},
+		{"pinned with no flag adds nothing", []string{"--chrome"}, fable, []string{"--model", "--effort"},
+			[]string{"--chrome"}},
+		{"invalid values are ignored", []string{"--model", "opus"}, sessions.ModelSettings{Model: "--evil", Effort: "turbo"}, nil,
+			[]string{"--model", "opus"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := slices.Clone(tc.extra)
+			got := ApplySessionModel(tc.extra, tc.s, tc.pinned)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			if !slices.Equal(tc.extra, in) {
+				t.Fatalf("input mutated: %q", tc.extra)
+			}
+		})
+	}
+}
+
+func TestClaudeAdapter_ResumeAppliesSessionModel(t *testing.T) {
+	a := &claudeAdapter{}
+	entry := &sessions.Entry{SessionID: "11111111-2222-4333-8444-555555555555", Cwd: "/tmp"}
+	plan, err := a.BuildSpawn(SpawnRequest{
+		Project:          config.Project{ID: "p", Cwd: "/tmp"},
+		DefaultClaudeCmd: []string{"claude"},
+		ResumeSessionID:  entry.SessionID,
+		ResumeEntry:      entry,
+		ExtraArgs:        []string{"--model", "opus", "--remote-control", "--effort", "medium"},
+		SessionModel:     sessions.ModelSettings{Model: "claude-fable-5-2", Effort: "medium"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasPair(plan.Argv, "--model", "claude-fable-5-2") || countOf(plan.Argv, "--model") != 1 {
+		t.Fatalf("argv = %q, want exactly one --model claude-fable-5-2", plan.Argv)
+	}
+	if !hasPair(plan.Argv, "--resume", entry.SessionID) || !slices.Contains(plan.Argv, "--remote-control") {
+		t.Fatalf("argv = %q lost resume or other flags", plan.Argv)
+	}
+}
+
+func TestClaudeAdapter_FreshSpawnIgnoresSessionModel(t *testing.T) {
+	a := &claudeAdapter{}
+	plan, err := a.BuildSpawn(SpawnRequest{
+		Project:          config.Project{ID: "p", Cwd: "/tmp"},
+		DefaultClaudeCmd: []string{"claude"},
+		ExtraArgs:        []string{"--model", "opus"},
+		SessionModel:     sessions.ModelSettings{Model: "claude-fable-5-2"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasPair(plan.Argv, "--model", "opus") {
+		t.Fatalf("argv = %q, a fresh chat keeps the launch flags", plan.Argv)
+	}
+}
+
+func hasPair(argv []string, flag, val string) bool {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == flag && argv[i+1] == val {
+			return true
+		}
+	}
+	return false
+}
+
+func countOf(argv []string, flag string) int {
+	n := 0
+	for _, a := range argv {
+		if a == flag {
+			n++
+		}
+	}
+	return n
+}
