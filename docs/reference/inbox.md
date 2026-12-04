@@ -7,8 +7,9 @@ This page is everything a sender needs. The design and the reasons behind it are
 
 ## What a sender needs
 
-1. **An inbox name**, for example `git-hub`. Inboxes are made by the user, through the
-   orchestrator (`create_inbox`), or in the Inbox view of the Reck app.
+1. **An inbox name**, for example `git-hub`. Inboxes are made through the orchestrator
+   (`create_inbox`); the user then picks which chats get it, through the orchestrator or in the
+   Inbox view of the Reck app (the tray button in the app bar).
 2. **A sender key** for that inbox, `rk_` followed by 43 characters. The orchestrator's
    `add_sender` makes one and shows it **once**; Reck keeps only its hash, so a lost key cannot be
    shown again, only replaced. Store it like a password (an environment variable or a 0600 file),
@@ -16,6 +17,24 @@ This page is everything a sender needs. The design and the reasons behind it are
 3. **The station.** Posts are taken from the station itself only: `http://127.0.0.1:7315`.
 
 That is all. A sender needs no Reck account, no daemon token, and no chat ids.
+
+### Getting the inbox and the key
+
+A sender cannot make either itself. Ask the user, who asks the orchestrator, for example:
+
+> Create an inbox `git-hub`, subscribe yourself to it, and make a sender key for it labelled
+> "CyborgStudio git hub".
+
+The orchestrator answers with the key, once. The user passes it to the sender's operator, who
+stores it where the sender reads it. A key can post only to the inboxes it was made for. Which
+chats get those inboxes can change at any time without a new key.
+
+### Replacing or revoking a key
+
+There is no rotation call. The orchestrator makes a new key (`add_sender`) and revokes the old one
+(`revoke_sender`). A revoked key is answered `401` from then on, the same answer as an unknown
+inbox. So a sender that suddenly gets `401` on every post has had its key revoked, or its inbox
+renamed: ask the user. Do not retry.
 
 ## Two kinds of inbox
 
@@ -107,6 +126,11 @@ outbox:
 
 Reck waits **45 seconds** after the first message for a chat, so that what arrives close together
 reaches it as one notice ("3 new: 2 in git-hub, 1 report"). The chat then reads all of them at once.
+A Claude chat gets the notice as a channel event and reads the messages with its `read_inbox`
+tool. A chat without the channel, such as Codex, has the messages typed into it, each as one line
+(`[reck inbox] git-hub from git-hub: Issue #42 assigned … (inb-17)`) with its body below, the
+body at most 2 KiB there. In both cases `from` and `title` are shown exactly as sent, so keep them
+short and plain.
 Each message shows its inbox, `from`, `title`, `url`, `body`, id and time. Each chat has one
 setting for inbox messages: read them and ask the user first (the default), or act on them. So
 write the title and body as information for someone deciding what to do, not as commands.
@@ -159,11 +183,13 @@ post_to_reck("git-hub", {
 
 ## Checklist for a new sender
 
-- [ ] The user made the inbox and gave you a key; the key is stored outside the code.
+- [ ] The user had the orchestrator make the inbox and a key, and passed you the key; it is
+      stored outside the code.
 - [ ] Every event has a stable `ref`.
 - [ ] `title` is one line and says what happened; details go in `body`, the link in `url`.
 - [ ] Retries back off and honour `Retry-After`; `400`, `401` and `403` are not retried.
 - [ ] One test post with `curl` answered `202`, and the same post again answered `200`.
+- [ ] A post without the key answered `401`, and your sender does not retry it.
 
 ## The Reck channel (for whoever runs the station)
 
