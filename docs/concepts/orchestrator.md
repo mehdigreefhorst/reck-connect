@@ -52,7 +52,11 @@ The view takes the place of a project. Each orchestrator has a tab pinned at the
 
 ## Home daemon
 
-The orchestrators run on the **home daemon**: the station when one is configured, otherwise the local daemon. They live in a hidden project, `__reck_orchestrator__`, which no project list shows. Their shared working directory is `.orchestrator/` under the home daemon's project root, holding:
+The orchestrators run on the **home daemon**: the station when one is configured, otherwise the local daemon. They live in a hidden project, `__reck_orchestrator__`, which no project list shows and which cannot be removed or archived (removing it would delete its folder, with your CLAUDE.md and its memory).
+
+Their chats, though, are ordinary chats (#222). They have chat ids of the usual form, `station|__reck_orchestrator__|s:<session>`, appear in `GET /chats` (a chat line names its project; an orchestrator's reads "Orchestrator / <chat>"), and take messages by id through `POST /chats/send` and the Reck inbox. Why not keep them hidden: the inbox delivers to chats by id, and "orchestrator or chat is the same". The orchestrators' own tools still cannot reach any orchestrator (#225): `list_chats`, `search_chats`, `read_chat`, `send_message` and the tab tools leave them out or refuse them, so two orchestrators cannot drive each other. `POST /chats/open` and `POST /chats/resume` refuse them too: their tabs are the controller's. The project itself stays off every project list. The Orchestrate view does not show them as chat tabs, since they already have their pinned ones.
+
+Their shared working directory is `.orchestrator/` under the home daemon's project root, holding:
 
 | File | Owner | Purpose |
 |---|---|---|

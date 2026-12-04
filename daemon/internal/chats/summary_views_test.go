@@ -151,10 +151,12 @@ func TestSummaries_OrchestratorChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	listed := false
 	for _, c := range list {
-		if c.ProjectID == orch {
-			t.Fatalf("the orchestrator's chat is listed: %+v", c)
-		}
+		listed = listed || (c.ProjectID == orch && c.SessionID == sid)
+	}
+	if !listed {
+		t.Fatal("the orchestrator's chat is addressable, so it is listed (#222)")
 	}
 
 	// Closed: summarised from its session row; the fork's argv drops the

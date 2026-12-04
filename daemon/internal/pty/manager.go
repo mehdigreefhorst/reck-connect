@@ -1014,11 +1014,21 @@ func (m *Manager) paneIDsLocked(id string) []string {
 // Projects returns all user-visible registered projects with their
 // aggregate stoplight. Hidden (internal) projects are excluded.
 func (m *Manager) Projects() []proto.Project {
+	return m.projectList(false)
+}
+
+// InternalProjects lists the hidden projects (the orchestrator's), which
+// Projects leaves out. Their chats are addressable like any other.
+func (m *Manager) InternalProjects() []proto.Project {
+	return m.projectList(true)
+}
+
+func (m *Manager) projectList(hidden bool) []proto.Project {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	out := make([]proto.Project, 0, len(m.projects))
 	for id, p := range m.projects {
-		if IsHiddenProjectID(id) {
+		if IsHiddenProjectID(id) != hidden {
 			continue
 		}
 		out = append(out, proto.Project{
@@ -2647,8 +2657,8 @@ func (m *Manager) NotifyPaneEvent(p *Pane, e events.Event) {
 }
 
 // EnsureHiddenProject registers an internal project that lives only in
-// memory: it is never listed, never written to projects.toml and cannot
-// be removed or archived. Calling it again updates name, cwd and preamble.
+// memory: it is never in Projects, never written to projects.toml and
+// cannot be removed or archived. Its chats are listed (InternalProjects). Calling it again updates name, cwd and preamble.
 func (m *Manager) EnsureHiddenProject(id, name, cwd, preamble string) error {
 	if !IsHiddenProjectID(id) {
 		return fmt.Errorf("%q is not an internal project id", id)
