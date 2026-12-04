@@ -328,7 +328,10 @@ panes are not chats, and the hidden orchestrator project is never listed.
 chat, plus recent terminal output when the chat is running. 404 for an
 unknown chat, 400 for a chat id that names another machine.
 
-`GET /chats/search?q=<text>&limit=<n>` → `ChatSearchResponse`.
+`GET /chats/search?q=<text>&limit=<n>[&project=<id>...]` → `ChatSearchResponse`.
+Given one or more `project` ids (at most 500), only those projects' chats are
+searched, before the limit applies; an invalid id is 400. The bridge's
+`chats.search` takes them as `projects`.
 Case-insensitive search over chat names and over user and assistant
 message text, across every project including archived ones. One hit per
 chat, name matches first, then newest activity first. `limit` defaults to
@@ -396,6 +399,31 @@ The daemon starts it within a second. `PATCH /orchestrator/{id}` with
 pane closes, its token stops working, its conversation stays on disk);
 both answer `OrchestratorList`. Removing the first is 400; an unknown id
 is 404.
+
+`POST /orchestrator/{id}/close` → `OrchestratorList`. Stops that
+orchestrator's pane and keeps it listed with `closed: true`: its
+conversation, token, view and permissions stay, and neither the daemon nor
+`POST /orchestrator/open` (409) starts it until `POST
+/orchestrator/{id}/reopen` (→ `OrchestratorList`). The first cannot be
+closed (400). Closed orchestrators carry `closed` in the channel's view
+entries too.
+
+`GET /orchestrator/{id}/permissions` → `OrchestratorPermissions`; `PUT`
+with one stores it and answers what was stored. Fields:
+`projects` (`mode` `all` or `list`; `list` of `{machine: "station"|"mac",
+project_id}`, at most 500), `actions` (`read`, `send`, `open`, `close`,
+`place`: booleans), `reports` (boolean), `launch` (`model`, `effort`
+empty or `low|medium|high|xhigh|max`, `remote_control`
+`inherit|on|off`), `extra_instructions` (at most 4000 characters, no
+control characters but newline and tab) and `inbox` (reserved). A field
+left out keeps its default; the defaults allow everything. Unknown
+fields, wrong types and invalid values are 400, and so are
+`extra_instructions` that, with the baseline and the shared role prompt,
+would make the system prompt longer than the 16 KiB a pane launches
+with (`PUT /orchestrator/settings` refuses a role prompt that would do
+that for any orchestrator, likewise); an unknown id is 404.
+Tool rules apply to the next tool call; `launch` and
+`extra_instructions` at the orchestrator's next start.
 
 `POST /orchestrator/open` with optional `{"cols", "rows", "extra_args",
 "orchestrator"}` → `OrchestratorOpenResponse` (`project_id`, `pane_id`,
@@ -479,4 +507,7 @@ JSON responses) serving the orchestrators' tools. It is exempt from the
 daemon bearer and accepts only `Authorization: Bearer <orchestrator
 token>`, the credential placed in each orchestrator pane's
 `RECK_ORCH_TOKEN`. Each orchestrator has its own token, and the token alone
-decides which orchestrator the call acts as.
+decides which orchestrator the call acts as, and so which permissions
+apply: `tools/list` lists only the tools whose action is on, a call to
+any other is refused, and chats and projects outside the allowed ones
+(on either machine) are left out of lists and refused by the chat tools.

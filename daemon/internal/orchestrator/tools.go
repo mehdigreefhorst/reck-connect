@@ -19,7 +19,8 @@ import (
 type Backend interface {
 	Machine() string
 	ListChats(ctx context.Context, f chats.Filter) ([]proto.Chat, error)
-	SearchChats(ctx context.Context, q string, limit int) (hits []proto.ChatSearchHit, truncated bool, err error)
+	// SearchChats searches the chats of projects only; nil is every project.
+	SearchChats(ctx context.Context, q string, limit int, projects []string) (hits []proto.ChatSearchHit, truncated bool, err error)
 	ReadChat(ctx context.Context, chatID string, messages int) (proto.ChatReadResponse, error)
 	ListProjects(ctx context.Context) ([]proto.Project, error)
 	// CreatePane opens a new Claude chat in the project.
@@ -55,6 +56,9 @@ type Tools struct {
 	// Orchestrator is the id of the orchestrator these tools act for,
 	// fixed when they are made; the turns they start are reported to it.
 	Orchestrator string
+	// Perms returns the permissions these tools act under, read on every
+	// call; nil allows everything.
+	Perms func() Permissions
 }
 
 func (t *Tools) remotes() ([]Backend, []string) {
@@ -91,6 +95,9 @@ func (t *Tools) findChat(ctx context.Context, chatID string) (Backend, proto.Cha
 	}
 	if hidden(projectID) {
 		return nil, proto.Chat{}, errors.New("that project is internal and cannot be used")
+	}
+	if !t.allowedProject(machine, projectID) {
+		return nil, proto.Chat{}, errProjectNotAllowed
 	}
 	b, err := t.backendFor(machine)
 	if err != nil {
@@ -203,7 +210,7 @@ func (t *Tools) findProjects(ctx context.Context, query string) ([]foundProject,
 			continue
 		}
 		for _, p := range projects {
-			if hidden(p.ID) {
+			if hidden(p.ID) || !t.allowedProject(b.Machine(), p.ID) {
 				continue
 			}
 			if p.ID == query || strings.EqualFold(p.Name, query) || (p.DisplayName != "" && strings.EqualFold(p.DisplayName, query)) {
@@ -223,6 +230,9 @@ func projectLabel(p proto.Project) string {
 
 // ListProjects lists the projects of every reachable machine.
 func (t *Tools) ListProjects(ctx context.Context) (string, error) {
+	if err := t.allow(ActionRead); err != nil {
+		return "", err
+	}
 	live, missing := t.remotes()
 	type row struct {
 		p        proto.Project
@@ -240,7 +250,7 @@ func (t *Tools) ListProjects(ctx context.Context) (string, error) {
 			continue
 		}
 		for _, p := range projects {
-			if hidden(p.ID) {
+			if hidden(p.ID) || !t.allowedProject(b.Machine(), p.ID) {
 				continue
 			}
 			r, ok := rows[p.ID]
@@ -289,6 +299,9 @@ func parseStates(states []string) ([]proto.ChatState, error) {
 
 // ListChats lists chats on every reachable machine, newest activity first.
 func (t *Tools) ListChats(ctx context.Context, project string, states []string) (string, error) {
+	if err := t.allow(ActionRead); err != nil {
+		return "", err
+	}
 	want, err := parseStates(states)
 	if err != nil {
 		return "", err
@@ -316,7 +329,7 @@ func (t *Tools) ListChats(ctx context.Context, project string, states []string) 
 			continue
 		}
 		for _, c := range list {
-			if hidden(c.ProjectID) || (projectIDs != nil && !projectIDs[c.ProjectID]) {
+			if hidden(c.ProjectID) || !t.allowedProject(b.Machine(), c.ProjectID) || (projectIDs != nil && !projectIDs[c.ProjectID]) {
 				continue
 			}
 			all = append(all, c)
@@ -343,6 +356,9 @@ func (t *Tools) ListChats(ctx context.Context, project string, states []string) 
 // SearchChats searches chat names and message text on every reachable
 // machine, archived projects included.
 func (t *Tools) SearchChats(ctx context.Context, query string) (string, error) {
+	if err := t.allow(ActionRead); err != nil {
+		return "", err
+	}
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return "", errors.New("give some text to search for")
@@ -351,7 +367,11 @@ func (t *Tools) SearchChats(ctx context.Context, query string) (string, error) {
 	var hits []proto.ChatSearchHit
 	more := false
 	for _, b := range append([]Backend{t.Local}, live...) {
-		got, truncated, err := b.SearchChats(ctx, query, maxSearchLines)
+		projects, none := t.searchScope(b.Machine())
+		if none {
+			continue
+		}
+		got, truncated, err := b.SearchChats(ctx, query, maxSearchLines, projects)
 		if err != nil {
 			if b == t.Local {
 				return "", err
@@ -361,7 +381,7 @@ func (t *Tools) SearchChats(ctx context.Context, query string) (string, error) {
 		}
 		more = more || truncated
 		for _, h := range got {
-			if !hidden(h.Chat.ProjectID) {
+			if !hidden(h.Chat.ProjectID) && t.allowedProject(b.Machine(), h.Chat.ProjectID) {
 				hits = append(hits, h)
 			}
 		}
@@ -415,6 +435,9 @@ func lastLines(s string, n int) string {
 // ReadChat returns a chat's last messages and, when it is running, the
 // tail of its terminal.
 func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (string, error) {
+	if err := t.allow(ActionRead); err != nil {
+		return "", err
+	}
 	b, _, err := t.findChat(ctx, chatID)
 	if err != nil {
 		return "", err
@@ -459,6 +482,9 @@ func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (stri
 // OpenChat starts a new Claude chat in a project, optionally with a first
 // message, and puts it in the Orchestrate view.
 func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessage string) (string, error) {
+	if err := t.allow(ActionOpen); err != nil {
+		return "", err
+	}
 	name = agent.CleanSessionName(name)
 	if name == "" {
 		return "", errors.New("give the chat a name: 1 to 3 words in kebab-case saying what it is for, such as login-timeout")
@@ -521,6 +547,9 @@ func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessa
 // ResumeChat brings a closed chat back. A chat in an archived project has
 // its project unarchived first.
 func (t *Tools) ResumeChat(ctx context.Context, chatID string) (string, error) {
+	if err := t.allow(ActionOpen); err != nil {
+		return "", err
+	}
 	b, c, err := t.findChat(ctx, chatID)
 	if err != nil {
 		return "", err
@@ -554,6 +583,9 @@ func (t *Tools) ResumeChat(ctx context.Context, chatID string) (string, error) {
 
 // CloseChat closes a chat's pane. The conversation stays resumable.
 func (t *Tools) CloseChat(ctx context.Context, chatID string) (string, error) {
+	if err := t.allow(ActionClose); err != nil {
+		return "", err
+	}
 	b, c, err := t.findChat(ctx, chatID)
 	if err != nil {
 		return "", err
@@ -571,6 +603,9 @@ func (t *Tools) CloseChat(ctx context.Context, chatID string) (string, error) {
 
 // SendMessage types a message into a chat and submits it.
 func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, error) {
+	if err := t.allow(ActionSend); err != nil {
+		return "", err
+	}
 	b, c, err := t.findChat(ctx, chatID)
 	if err != nil {
 		return "", err
@@ -594,6 +629,9 @@ func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, e
 
 // PlaceChat adds a chat to the Orchestrate view.
 func (t *Tools) PlaceChat(ctx context.Context, chatID string) (string, error) {
+	if err := t.allow(ActionPlace); err != nil {
+		return "", err
+	}
 	_, c, err := t.findChat(ctx, chatID)
 	if err != nil {
 		return "", err
@@ -608,12 +646,18 @@ func (t *Tools) PlaceChat(ctx context.Context, chatID string) (string, error) {
 // RemoveChat takes a chat out of the Orchestrate view. The chat itself is
 // not touched.
 func (t *Tools) RemoveChat(_ context.Context, chatID string) (string, error) {
+	if err := t.allow(ActionPlace); err != nil {
+		return "", err
+	}
 	t.View.Remove(strings.TrimSpace(chatID))
 	return "Removed from the Orchestrate view. The chat itself is untouched.", nil
 }
 
 // ShowChat puts a chat in front of the user on their computer.
 func (t *Tools) ShowChat(ctx context.Context, chatID string) (string, error) {
+	if err := t.allow(ActionPlace); err != nil {
+		return "", err
+	}
 	_, c, err := t.findChat(ctx, chatID)
 	if err != nil {
 		return "", err
@@ -627,6 +671,9 @@ func (t *Tools) ShowChat(ctx context.Context, chatID string) (string, error) {
 
 // UnarchiveProject restores an archived project.
 func (t *Tools) UnarchiveProject(ctx context.Context, machine, project string) (string, error) {
+	if err := t.allow(ActionOpen); err != nil {
+		return "", err
+	}
 	found, err := t.findProjects(ctx, project)
 	if err != nil {
 		return "", err

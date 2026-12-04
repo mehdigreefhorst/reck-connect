@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -53,6 +52,21 @@ type entry struct {
 	// of a folder from before the list existed is not adopted; it then
 	// continues the folder's most recent conversation, as it always did.
 	Adopted bool `json:"adopted"`
+	// Permissions are what it may do; nil (an entry from before there
+	// were permissions) allows everything.
+	Permissions *Permissions `json:"permissions,omitempty"`
+	// Closed: the user closed it. It keeps its conversation, credential,
+	// view and permissions, but is not started until opened again. The
+	// first orchestrator is never closed.
+	Closed bool `json:"closed,omitempty"`
+}
+
+// permissions are the entry's permissions, the defaults when it has none.
+func (e entry) permissions() Permissions {
+	if e.Permissions == nil {
+		return DefaultPermissions()
+	}
+	return e.Permissions.normalized()
 }
 
 type registryFileBody struct {
@@ -93,46 +107,6 @@ func newExtraID() (string, error) {
 		return "", err
 	}
 	return "o-" + hex.EncodeToString(b[:]), nil
-}
-
-// loadRegistry reads the list. A missing file, or one without the first
-// orchestrator, gets the first orchestrator unadopted at the front; an
-// entry with a bad id is skipped.
-func loadRegistry(folder string) ([]entry, error) {
-	first := entry{ID: FirstID, Name: firstName}
-	raw, err := os.ReadFile(filepath.Join(folder, registryFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return []entry{first}, nil
-	}
-	if err != nil {
-		return []entry{first}, err
-	}
-	var body registryFileBody
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return []entry{first}, fmt.Errorf("orchestrator list: %w", err)
-	}
-	out := []entry{first}
-	seen := map[string]bool{}
-	for _, e := range body.Orchestrators {
-		if !ValidID(e.ID) || e.ID == "" || seen[e.ID] {
-			continue
-		}
-		seen[e.ID] = true
-		if name, err := cleanName(e.Name); err == nil {
-			e.Name = name
-		} else if e.ID == FirstID {
-			e.Name = firstName
-		} else {
-			e.Name = e.ID
-		}
-		if e.ID == FirstID {
-			out[0] = e
-			continue
-		}
-		e.Adopted = true
-		out = append(out, e)
-	}
-	return out, nil
 }
 
 // saveRegistry writes the list, readable by the owner only.

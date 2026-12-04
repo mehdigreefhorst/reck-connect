@@ -730,6 +730,9 @@ type OrchestratorInfo struct {
 	Name string `json:"name"`
 	// First is the orchestrator every daemon has; it cannot be removed.
 	First bool `json:"first"`
+	// Closed: the user closed it. It keeps its conversation and
+	// permissions and is not started until POST /orchestrator/{id}/reopen.
+	Closed bool `json:"closed,omitempty"`
 	// PaneID is its running pane, "" while it has none.
 	PaneID    string    `json:"pane_id,omitempty"`
 	Stoplight Stoplight `json:"stoplight"`
@@ -747,6 +750,61 @@ type OrchestratorList struct {
 // PATCH /orchestrator/{id}: 1 to 40 characters, no control characters.
 type OrchestratorNameRequest struct {
 	Name string `json:"name"`
+}
+
+// OrchestratorPermissions are what one orchestrator may do with the Reck
+// tools: GET and PUT /orchestrator/{id}/permissions, stored in its entry
+// of orchestrators.json. A field missing from a stored entry or a PUT
+// keeps its default, and the defaults allow everything (the behaviour
+// from before there were permissions). They bind the Reck tools only:
+// the orchestrator's own shell is not sandboxed.
+type OrchestratorPermissions struct {
+	Projects OrchestratorProjectScope `json:"projects"`
+	Actions  OrchestratorActions      `json:"actions"`
+	// Reports: the orchestrator receives the reports of the chats it
+	// started.
+	Reports bool                    `json:"reports"`
+	Launch  OrchestratorLaunchPrefs `json:"launch"`
+	// ExtraInstructions are added to the shared role prompt for this
+	// orchestrator only, from its next start.
+	ExtraInstructions string `json:"extra_instructions"`
+	// Inbox is reserved for the Reck inbox; it does nothing yet.
+	Inbox bool `json:"inbox"`
+}
+
+// OrchestratorProjectScope is Mode "all", or "list": only the projects
+// in List.
+type OrchestratorProjectScope struct {
+	Mode string                `json:"mode"`
+	List []OrchestratorProject `json:"list"`
+}
+
+// OrchestratorProject is one allowed project: Machine "station" or "mac"
+// (the satellite's own machine) and the project's id there.
+type OrchestratorProject struct {
+	Machine   string `json:"machine"`
+	ProjectID string `json:"project_id"`
+}
+
+// OrchestratorActions are the groups of Reck tools an orchestrator may
+// call. read: list_projects, list_chats, search_chats, read_chat. send:
+// send_message. open: open_chat, resume_chat, unarchive_project. close:
+// close_chat. place: place_chat, remove_chat, show_chat.
+type OrchestratorActions struct {
+	Read  bool `json:"read"`
+	Send  bool `json:"send"`
+	Open  bool `json:"open"`
+	Close bool `json:"close"`
+	Place bool `json:"place"`
+}
+
+// OrchestratorLaunchPrefs override the shared launch flags for one
+// orchestrator, from its next start. An empty Model or Effort leaves the
+// shared flags in charge. RemoteControl is "inherit", "on" or "off".
+type OrchestratorLaunchPrefs struct {
+	Model         string `json:"model"`
+	Effort        string `json:"effort"`
+	RemoteControl string `json:"remote_control"`
 }
 
 // OrchestratorSettingsUpdate is the body of PUT /orchestrator/settings.
@@ -836,9 +894,11 @@ type OrchViewMessage struct {
 // pane, and the chats it placed and asked to show. Show sequence numbers
 // count per orchestrator.
 type OrchViewEntry struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	First     bool      `json:"first"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	First bool   `json:"first"`
+	// Closed: the user closed it; it has no tab until opened again.
+	Closed    bool      `json:"closed,omitempty"`
 	PaneID    string    `json:"pane_id,omitempty"`
 	Stoplight Stoplight `json:"stoplight"`
 	Placed    []string  `json:"placed"`
@@ -947,6 +1007,8 @@ type OrchChatsListArgs struct {
 type OrchChatsSearchArgs struct {
 	Q     string `json:"q"`
 	Limit int    `json:"limit"`
+	// Projects narrows the search to these projects; absent is every one.
+	Projects []string `json:"projects,omitempty"`
 }
 
 type OrchChatsReadArgs struct {

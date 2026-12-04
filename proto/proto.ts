@@ -672,10 +672,57 @@ export interface OrchestratorInfo {
   name: string;
   /** The orchestrator every daemon has; it cannot be removed. */
   first: boolean;
+  /** Closed by the user: kept, but not started until reopened. */
+  closed?: boolean;
   /** Its running pane; absent while it has none. */
   pane_id?: string;
   stoplight: Stoplight;
   last_start_error?: string;
+}
+
+/**
+ * GET/PUT /orchestrator/{id}/permissions: what one orchestrator may do
+ * with the Reck tools. Defaults allow everything. They bind the Reck
+ * tools only; the orchestrator's own shell is not sandboxed.
+ */
+export interface OrchestratorPermissions {
+  projects: OrchestratorProjectScope;
+  actions: OrchestratorActions;
+  /** It receives the reports of the chats it started. */
+  reports: boolean;
+  launch: OrchestratorLaunchPrefs;
+  /** Added to the shared role prompt for this orchestrator, from its next start. */
+  extra_instructions: string;
+  /** Reserved for the Reck inbox. */
+  inbox: boolean;
+}
+
+export type OrchestratorMachine = "station" | "mac";
+
+export interface OrchestratorProjectScope {
+  mode: "all" | "list";
+  list: OrchestratorProject[];
+}
+
+export interface OrchestratorProject {
+  machine: OrchestratorMachine;
+  project_id: string;
+}
+
+export interface OrchestratorActions {
+  read: boolean;
+  send: boolean;
+  open: boolean;
+  close: boolean;
+  place: boolean;
+}
+
+export interface OrchestratorLaunchPrefs {
+  /** Empty: the shared flags decide. */
+  model: string;
+  /** "" or low, medium, high, xhigh, max. */
+  effort: string;
+  remote_control: "inherit" | "on" | "off";
 }
 
 /** GET /orchestrator/list; PATCH and DELETE /orchestrator/{id} answer it too. */
@@ -767,6 +814,8 @@ export interface OrchViewEntry {
   id: string;
   name: string;
   first: boolean;
+  /** Closed by the user: no tab until opened again. */
+  closed?: boolean;
   pane_id?: string;
   stoplight: Stoplight;
   placed: string[];
@@ -867,6 +916,8 @@ export interface OrchChatsListArgs {
 export interface OrchChatsSearchArgs {
   q: string;
   limit: number;
+  /** Narrows the search to these projects; absent is every one. */
+  projects?: string[];
 }
 
 export interface OrchChatsReadArgs {

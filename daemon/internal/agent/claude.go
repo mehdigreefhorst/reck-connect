@@ -3,7 +3,6 @@ package agent
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 )
@@ -59,18 +58,7 @@ func (a *claudeAdapter) BuildSpawn(req SpawnRequest) (SpawnPlan, error) {
 	// leading/trailing). Only emit the flag when at least one layer is
 	// non-empty — otherwise we'd pass a literal "" that does nothing on
 	// the CLI side but still inflates argv and muddies logs.
-	layers := make([]string, 0, 3)
-	if s := BaseStationPreamble(req.Preamble); s != "" {
-		layers = append(layers, s)
-	}
-	if req.GlobalPreamble != "" {
-		layers = append(layers, req.GlobalPreamble)
-	}
-	if req.Project.Preamble != "" {
-		layers = append(layers, req.Project.Preamble)
-	}
-	if len(layers) > 0 {
-		combined := strings.Join(layers, preambleSeparator)
+	if combined := ComposePreamble(req.Preamble, req.GlobalPreamble, req.Project.Preamble); combined != "" {
 		if len(combined) > MaxPreambleBytes {
 			return SpawnPlan{}, fmt.Errorf("claude preamble too large: %d bytes > %d", len(combined), MaxPreambleBytes)
 		}

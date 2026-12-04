@@ -147,10 +147,14 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 		t.Fatalf("%v %v", list, err)
 	}
 	expect("chats.list", `{"project_id":"n","states":["closed"]}`)
-	if hits, truncated, err := b.SearchChats(ctx, "q", 20); err != nil || len(hits) != 1 || !truncated {
+	if hits, truncated, err := b.SearchChats(ctx, "q", 20, nil); err != nil || len(hits) != 1 || !truncated {
 		t.Fatalf("%v %v %v", hits, truncated, err)
 	}
 	expect("chats.search", `{"q":"q","limit":20}`)
+	if _, _, err := b.SearchChats(ctx, "q", 20, []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	expect("chats.search", `{"q":"q","limit":20,"projects":["a","b"]}`)
 	if r, err := b.ReadChat(ctx, "x", 5); err != nil || len(r.Messages) != 1 {
 		t.Fatalf("%v %v", r, err)
 	}

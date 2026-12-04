@@ -1880,17 +1880,21 @@ html, body, #app {
   border-color: var(--claude-orange);
 }
 
+/* Danger buttons: a dark rose that light text stays readable on (about
+   5:1), darker still on hover. Excluded from the secondary rule below,
+   which would otherwise blank them at rest and put orange on pink on hover. */
 .btn-danger,
 .new-pane-dialog button.danger {
-  background: var(--wes-rose);
+  background: #a9504b;
   color: var(--claude-cream);
-  border-color: var(--wes-rose);
+  border-color: #a9504b;
 }
 
 .btn-danger:hover,
 .new-pane-dialog button.danger:hover {
-  background: #d68986;
-  border-color: #d68986;
+  background: #8c3f3b;
+  border-color: #8c3f3b;
+  color: var(--claude-cream);
 }
 
 .btn-primary:hover,
@@ -1901,14 +1905,14 @@ html, body, #app {
 }
 
 .btn-secondary,
-.new-pane-dialog button:not(.primary) {
+.new-pane-dialog button:not(.primary):not(.danger) {
   background: none;
   color: var(--app-text-dim);
   border-color: var(--app-border);
 }
 
 .btn-secondary:hover,
-.new-pane-dialog button:not(.primary):hover {
+.new-pane-dialog button:not(.primary):not(.danger):hover {
   border-color: var(--claude-orange);
   color: var(--claude-orange);
 }
@@ -2340,7 +2344,7 @@ html, body, #app {
   border-color: var(--claude-orange);
 }
 
-.rail-context-menu {
+.context-menu {
   position: fixed;
   z-index: 1000;
   min-width: 180px;
@@ -2352,7 +2356,7 @@ html, body, #app {
   font-size: 13px;
   color: var(--app-text);
 }
-.rail-context-menu button {
+.context-menu button {
   display: block;
   width: 100%;
   background: transparent;
@@ -2363,11 +2367,23 @@ html, body, #app {
   border-radius: 4px;
   cursor: pointer;
 }
-.rail-context-menu button:hover {
+.context-menu button:hover {
   background: var(--app-hover);
 }
-.rail-context-menu button.danger {
+.context-menu button.danger {
   color: var(--wes-rose);
+}
+.context-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.context-menu button:disabled:hover {
+  background: transparent;
+}
+.context-menu-separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--app-border);
 }
 
 /* === Dictation context menu (right-click the mic): Language ▸ submenu === */
@@ -4425,6 +4441,80 @@ textarea.file-viewer-merge-pane {
 .orch-list-row .orch-list-name,
 .orch-settings-list #s-orch-new-name {
   flex: 1;
+}
+.orch-list-closed .orch-list-name {
+  opacity: 0.6;
+}
+.orch-list-closed-mark {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--app-text-muted, var(--app-text));
+  opacity: 0.7;
+}
+/* One orchestrator's settings pop-up (ui/orchestrator-dialog.ts). */
+.new-pane-dialog .options.orch-dialog {
+  width: min(560px, calc(100vw - 48px));
+  max-width: 560px;
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+}
+.orch-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.orch-dialog-x {
+  background: transparent;
+  border: 0;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  color: inherit;
+}
+.orch-dialog-body {
+  overflow-y: auto;
+  margin-top: 8px;
+}
+.orch-dialog-name {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.orch-dialog-group {
+  margin: 10px 0 0;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+}
+.orch-dialog-group legend {
+  padding: 0 4px;
+  font-weight: 600;
+}
+.orch-dialog-group label {
+  display: block;
+  margin-top: 4px;
+}
+.orch-dialog-group textarea,
+.orch-dialog-group input[type="text"] {
+  width: 100%;
+}
+.orch-dialog-projects {
+  max-height: 180px;
+  overflow-y: auto;
+  margin: 4px 0 0 20px;
+}
+.orch-dialog-machine-title {
+  font-weight: 600;
+  margin-top: 6px;
+}
+.orch-dialog-reserved {
+  opacity: 0.6;
+}
+.orch-dialog-buttons .orch-dialog-delete {
+  margin-right: auto;
 }
 /* "Summaries and reports" group (ui/orchestrator-summaries-settings.ts). */
 .orch-summaries {

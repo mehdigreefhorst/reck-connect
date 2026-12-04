@@ -29,6 +29,7 @@ import { installVoiceErrorHint } from "../transcription/voiceErrorHint";
 import { computeReorder } from "./reorder";
 import { zoomedTerminalFontSize } from "./content-zoom";
 import { HoverFocusController } from "./hover-focus-controller";
+import { ORCHESTRATOR_NAME_MAX_CHARS } from "../orchestrate/names";
 
 export interface PaneLayoutCallbacks {
   root: HTMLElement;
@@ -223,6 +224,17 @@ export interface PaneLayoutCallbacks {
   onTabStripHover?: (hovering: boolean) => void;
   /** "New conversation" on a pinned orchestrator tab; `tabId` says which. */
   onResetOrchestrator?: (tabId: string) => void;
+  /**
+   * Right-click in the Orchestrate view's orchestrator tab bar: on a
+   * pinned orchestrator tab (`tabId`), or on the bar's empty part (null).
+   * (x, y) is the pointer, in window coordinates.
+   */
+  onOrchestratorContextMenu?: (tabId: string | null, x: number, y: number) => void;
+  /**
+   * A pinned orchestrator tab's name was edited in place (double-click).
+   * `name` is trimmed and not empty. Without it the name cannot be edited.
+   */
+  onRenameOrchestratorTab?: (tabId: string, name: string) => void;
   /**
    * The user flipped a Claude pane's keep-awake toggle. When present, the
    * toggle is mounted in the pane's control stack. `next` is the value
@@ -660,6 +672,15 @@ export class PaneLayout {
       // button. These are attached once per leaf; per-tab drops call
       // stopPropagation() so they don't fire both. The bar still falls
       // back to appending at the end of its leaf.
+      // Right-click on the empty part of the bar holding the pinned
+      // orchestrator tabs (a tab's own right-click is handled per tab).
+      tabBar.addEventListener("contextmenu", (e) => {
+        if (!this.cb.onOrchestratorContextMenu || !this.orchestrateMode()) return;
+        if ((e.target as HTMLElement).closest(".tab")) return;
+        if (!tabBar.querySelector(".tab-pinned")) return;
+        e.preventDefault();
+        this.cb.onOrchestratorContextMenu(null, e.clientX, e.clientY);
+      });
       tabBar.addEventListener("pointerenter", () => this.cb.onTabStripHover?.(true));
       tabBar.addEventListener("pointerleave", () => this.cb.onTabStripHover?.(false));
       tabBar.addEventListener("dragover", (e) => {
@@ -1132,6 +1153,13 @@ export class PaneLayout {
       if (!t.pinned) tabEl.appendChild(closeEl);
 
       tabEl.addEventListener("mousedown", (e) => e.stopPropagation());
+      if (t.pinned && orch && this.cb.onOrchestratorContextMenu) {
+        tabEl.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          this.cb.onOrchestratorContextMenu?.(t.id, e.clientX, e.clientY);
+        });
+      }
 
       tabEl.draggable = !fixed;
       tabEl.addEventListener("dragstart", (e) => {
@@ -1230,7 +1258,9 @@ export class PaneLayout {
 
       // Detect double-click on the title via timing on tabId (resilient to DOM re-render).
       titleEl.addEventListener("mousedown", (e) => {
-        if (t.pinned) return; // the orchestrator tab keeps its name
+        // A pinned (orchestrator) tab is renamed only where the host
+        // says how: the orchestrator's name lives on its daemon.
+        if (t.pinned && !this.cb.onRenameOrchestratorTab) return;
         const now = Date.now();
         if (PaneLayout.lastTitleDownTabId === t.id && now - PaneLayout.lastTitleDownTs < 320) {
           // Treat as rename gesture.
@@ -1241,7 +1271,7 @@ export class PaneLayout {
           queueMicrotask(() => {
             const liveTitle =
               this.cb.root.querySelector<HTMLElement>(`.tab[data-tab-id="${t.id}"] .tab-title`) ?? titleEl;
-            this.startTabRename(t.id, liveTitle);
+            this.startTabRename(t.id, liveTitle, !!t.pinned);
           });
           return;
         }
@@ -1426,12 +1456,17 @@ export class PaneLayout {
     view.tabBarEl.appendChild(actions);
   }
 
-  private startTabRename(tabId: string, titleEl: HTMLElement) {
+  /**
+   * Edit a tab's title in place. `pinned`: an orchestrator's tab, whose
+   * name is the orchestrator's (same length limit as the daemon's).
+   */
+  private startTabRename(tabId: string, titleEl: HTMLElement, pinned = false) {
     const original = titleEl.textContent ?? "";
     const input = document.createElement("input");
     input.type = "text";
     input.className = "tab-title-edit";
     input.value = original;
+    if (pinned) input.maxLength = ORCHESTRATOR_NAME_MAX_CHARS;
     titleEl.replaceWith(input);
     input.focus();
     input.select();
@@ -1453,7 +1488,7 @@ export class PaneLayout {
           queueMicrotask(() => {
             const liveTitle =
               this.cb.root.querySelector<HTMLElement>(`.tab[data-tab-id="${tabId}"] .tab-title`) ?? newTitle;
-            this.startTabRename(tabId, liveTitle);
+            this.startTabRename(tabId, liveTitle, pinned);
           });
           return;
         }
@@ -1462,7 +1497,8 @@ export class PaneLayout {
       });
       input.replaceWith(newTitle);
       if (commit && next && next !== original) {
-        this.cb.onRenameTab(tabId, next);
+        if (pinned) this.cb.onRenameOrchestratorTab?.(tabId, next);
+        else this.cb.onRenameTab(tabId, next);
       }
     };
     const onKey = (e: KeyboardEvent) => {

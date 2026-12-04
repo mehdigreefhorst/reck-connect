@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,12 +50,22 @@ func (f *fakeBackend) ListChats(_ context.Context, flt chats.Filter) ([]proto.Ch
 	}
 	return out, nil
 }
-func (f *fakeBackend) SearchChats(_ context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
+func (f *fakeBackend) SearchChats(_ context.Context, q string, limit int, projects []string) ([]proto.ChatSearchHit, bool, error) {
 	if f.down != nil {
 		return nil, false, f.down
 	}
-	f.log("search %s %d", q, limit)
-	return f.hits, false, nil
+	if projects == nil {
+		f.log("search %s %d all", q, limit)
+		return f.hits, false, nil
+	}
+	f.log("search %s %d %v", q, limit, projects)
+	var out []proto.ChatSearchHit
+	for _, h := range f.hits {
+		if slices.Contains(projects, h.Chat.ProjectID) {
+			out = append(out, h)
+		}
+	}
+	return out, false, nil
 }
 func (f *fakeBackend) ReadChat(_ context.Context, id string, n int) (proto.ChatReadResponse, error) {
 	if f.down != nil {

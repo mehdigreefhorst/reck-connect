@@ -170,7 +170,11 @@ export class OrchestrateController {
       firstOpen.catch(() => {}); // read below, once the list is in
       const listed = await this.listOrchestrators(api);
       this.orchs = entriesFromList(listed, this.orchs);
-      const ids = [FIRST_ORCHESTRATOR_ID, ...this.orchs.map((o) => o.id).filter((id) => id !== FIRST_ORCHESTRATOR_ID)];
+      // A closed orchestrator stays closed until the user opens it.
+      const ids = [
+        FIRST_ORCHESTRATOR_ID,
+        ...this.orchs.filter((o) => o.id !== FIRST_ORCHESTRATOR_ID && !o.closed).map((o) => o.id),
+      ];
       const results = await Promise.allSettled([
         firstOpen,
         ...ids.slice(1).map((id) => api.openOrchestrator(this.openBody(id, extraArgs))),
@@ -199,6 +203,31 @@ export class OrchestrateController {
       console.warn("[orchestrate] orchestrator list unavailable", e);
       return [];
     }
+  }
+
+  /** Orchestrator `id` as last known, or null. */
+  entry(id: string): OrchEntry | null {
+    return this.orchs.find((o) => o.id === id) ?? null;
+  }
+
+  /** The orchestrators the user closed, for "Open …" items. */
+  closedOrchestrators(): { id: string; name: string }[] {
+    return this.orchs.filter((o) => o.closed).map((o) => ({ id: o.id, name: o.name }));
+  }
+
+  /**
+   * Read the list again after it changed here (added, renamed, closed,
+   * reopened or deleted), start any open orchestrator without a pane,
+   * and repaint.
+   */
+  async refreshList(): Promise<void> {
+    const api = this.deps.api(this.deps.home);
+    this.orchs = entriesFromList(await this.listOrchestrators(api), this.orchs);
+    if (!this.opened) return;
+    const starting = this.orchs.filter((o) => !o.closed && o.paneId === null).map((o) => this.openOne(o.id));
+    const results = await Promise.allSettled(starting);
+    for (const r of results) if (r.status === "rejected") console.warn("[orchestrate] could not start", r.reason);
+    this.render();
   }
 
   /** Start one orchestrator the view lost, and paint it. */
@@ -268,7 +297,7 @@ export class OrchestrateController {
   onView(v: OrchViewMessage, first: boolean): void {
     this.homeMachine = v.machine;
     const next = entriesFromView(v);
-    const missing = next.filter((n) => n.paneId === null).map((n) => n.id);
+    const missing = next.filter((n) => n.paneId === null && !n.closed).map((n) => n.id);
     this.orchs = mergeView(this.orchs, next);
     const stoplight = combinedStoplight(this.orchs);
     const stoplightChanged = stoplight !== this.stoplight;

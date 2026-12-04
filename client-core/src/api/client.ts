@@ -42,6 +42,7 @@ import type {
   OrchestratorInfo,
   OrchestratorList,
   OrchestratorNameRequest,
+  OrchestratorPermissions,
   OrchViewRemoveRequest,
 } from "@proto/proto";
 
@@ -948,9 +949,11 @@ export class ApiClient {
     return this.fetch<ChatsListResponse>(qs ? `/chats?${qs}` : "/chats");
   }
 
-  searchChats(query: string, opts: { limit?: number; timeoutMs?: number } = {}) {
+  /** Searches chats; `projects` narrows it to those projects. */
+  searchChats(query: string, opts: { limit?: number; projects?: string[]; timeoutMs?: number } = {}) {
     const q = new URLSearchParams({ q: query });
     if (opts.limit) q.set("limit", String(opts.limit));
+    for (const p of opts.projects ?? []) q.append("project", p);
     return this.fetch<ChatSearchResponse>(`/chats/search?${q}`, this.within(opts));
   }
 
@@ -1066,6 +1069,29 @@ export class ApiClient {
   /** Remove an orchestrator: its pane closes, its conversation stays on disk. */
   removeOrchestrator(id: string) {
     return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  /** Stop an orchestrator and keep it, closed, until it is reopened. */
+  closeOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/close`, { method: "POST" });
+  }
+
+  /** Let a closed orchestrator start again; openOrchestrator starts it. */
+  reopenOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/reopen`, { method: "POST" });
+  }
+
+  /** What one orchestrator may do with the Reck tools. */
+  getOrchestratorPermissions(id: string) {
+    return this.fetch<OrchestratorPermissions>(`/orchestrator/${encodeURIComponent(id)}/permissions`);
+  }
+
+  /** Store one orchestrator's permissions; answers what was stored. */
+  setOrchestratorPermissions(id: string, body: OrchestratorPermissions) {
+    return this.fetch<OrchestratorPermissions>(`/orchestrator/${encodeURIComponent(id)}/permissions`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    });
   }
 
   getOrchestratorSettings() {

@@ -81,6 +81,12 @@ describe("handleBridge", () => {
     expect(res).toEqual({ type: "bridge_response", id: "1", ok: false, error: "machine not connected" });
   });
 
+  it("passes on the projects a search is narrowed to", async () => {
+    const api = fakeApi();
+    await handleBridge(req("chats.search", { q: "x", limit: 20, projects: ["web", "notes"] }), api as unknown as BridgeApi);
+    expect(api.searchChats).toHaveBeenCalledWith("x", { limit: 20, projects: ["web", "notes"], ...SLOW });
+  });
+
   it("refuses arguments of the wrong shape without calling the daemon", async () => {
     const api = fakeApi();
     const bad: [string, unknown][] = [
@@ -91,6 +97,9 @@ describe("handleBridge", () => {
       ["pane.close", { project_id: "notes" }],
       ["chats.read", { chat_id: CHAT, messages: "many" }],
       ["chats.list", { states: "closed" }],
+      ["chats.search", { q: "x", limit: 20, projects: "web" }],
+      ["chats.search", { q: "x", limit: 20, projects: [7] }],
+      ["chats.search", { q: "x", limit: 20, projects: [""] }],
       ["pane.create", null],
       ["pane.create", { project_id: "notes", name: 7 }],
       ["project.unarchive", "notes"],

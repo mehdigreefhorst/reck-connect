@@ -17,7 +17,9 @@ type Info struct {
 	ID   string
 	Name string
 	// First is the orchestrator every daemon has; it cannot be removed.
-	First          bool
+	First bool
+	// Closed: the user closed it; it is not started until reopened.
+	Closed         bool
 	PaneID         string // "" while it has no running pane
 	Stoplight      proto.Stoplight
 	LastStartError string
@@ -59,7 +61,7 @@ func (c *Controller) updateEntry(id string, fn func(entry) entry) error {
 	if !found {
 		return ErrUnknownOrchestrator
 	}
-	if err := c.saveList(c.folder, next); err != nil {
+	if err := c.storeList(next); err != nil {
 		return fmt.Errorf("orchestrator: save list: %w", err)
 	}
 	c.entries = next
@@ -73,7 +75,7 @@ func (c *Controller) List() []Info {
 	c.regMu.RUnlock()
 	out := make([]Info, 0, len(entries))
 	for _, e := range entries {
-		info := Info{ID: e.ID, Name: e.Name, First: e.ID == FirstID, Stoplight: proto.StoplightGray,
+		info := Info{ID: e.ID, Name: e.Name, First: e.ID == FirstID, Closed: e.Closed, Stoplight: proto.StoplightGray,
 			LastStartError: c.lastStartErrorOf(e.ID)}
 		if p, ok := c.PaneFor(e.ID); ok {
 			info.PaneID, info.Stoplight = p.ID, p.Info().Stoplight
@@ -125,7 +127,7 @@ func (c *Controller) Create(name string) (Info, error) {
 	}
 	c.regMu.Lock()
 	next := append(append([]entry(nil), c.entries...), entry{ID: id, Name: name, Adopted: true})
-	if err := c.saveList(c.folder, next); err != nil {
+	if err := c.storeList(next); err != nil {
 		c.regMu.Unlock()
 		_ = c.forget(id)
 		return Info{}, fmt.Errorf("orchestrator: save list: %w", err)
@@ -186,7 +188,7 @@ func (c *Controller) Remove(id string) error {
 	pane, running := c.PaneFor(id)
 	c.regMu.Lock()
 	next := withoutEntry(c.entries, id)
-	if err := c.saveList(c.folder, next); err != nil {
+	if err := c.storeList(next); err != nil {
 		c.regMu.Unlock()
 		return fmt.Errorf("orchestrator: save list: %w", err)
 	}
@@ -287,7 +289,7 @@ func (c *Controller) recordSession(id, sid string) {
 	if !ok || sid == "" || (e.Adopted && e.SessionID == sid) {
 		return
 	}
-	if err := c.updateEntry(id, func(e entry) entry { e.SessionID, e.Adopted = sid, true; return e }); err != nil {
+	if err := c.noteEntry(id, func(e entry) entry { e.SessionID, e.Adopted = sid, true; return e }); err != nil {
 		slog.Warn("orchestrator: record conversation", "orchestrator", id, "err", err)
 	}
 }

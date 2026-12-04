@@ -34,19 +34,22 @@ type instance struct {
 // newInstance loads (or creates) the orchestrator's token and view and
 // wires its tools and reporter.
 func (c *Controller) newInstance(id string) (*instance, error) {
-	token, err := loadOrCreateToken(c.folder, tokenFile(id))
+	token, err := loadOrCreateToken(c.state, tokenFile(id))
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator %s: token: %w", id, err)
 	}
-	view, err := NewView(filepath.Join(c.folder, viewFileName(id)))
+	view, err := NewView(filepath.Join(c.state, viewFileName(id)))
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator %s: view state: %w", id, err)
 	}
 	view.OnChange(c.peers.Broadcast)
 	inst := &instance{id: id, token: token, view: view, starts: c.newStartGuard()}
-	inst.tools = &Tools{Local: c.local, View: view, Remote: c.remoteBackends, Orchestrator: id}
+	inst.tools = &Tools{Local: c.local, View: view, Remote: c.remoteBackends, Orchestrator: id,
+		Perms: func() Permissions { return c.permsFor(id) }}
 	inst.handler = newToolsHandler(inst.tools)
 	inst.reporter = NewReporter(ReporterConfig{
+		// Its permissions may change while a report waits.
+		Keep: func(rep proto.ChatReport) bool { return c.keepReport(id, rep) },
 		Target: func() (ReportTarget, bool) {
 			p, ok := c.PaneFor(id)
 			if !ok {
@@ -78,7 +81,7 @@ func (c *Controller) forget(id string) error {
 		return ErrFirstOrchestrator
 	}
 	for _, name := range []string{tokenFile(id), viewFileName(id)} {
-		if err := os.Remove(filepath.Join(c.folder, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(filepath.Join(c.state, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}

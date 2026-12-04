@@ -79,6 +79,9 @@ func (c *Controller) Autostart() (*pty.Pane, error) { return c.autostart(FirstID
 // nil, on a daemon where it never ran; every other one was added by the
 // user and always runs.
 func (c *Controller) autostart(id string) (*pty.Pane, error) {
+	if c.closed(id) {
+		return nil, nil // closed by the user: started only once reopened
+	}
 	if p, ok := c.PaneFor(id); ok {
 		return p, nil
 	}
@@ -124,6 +127,9 @@ func (c *Controller) EnsureFor(id string, cols, rows int, appExtras []string) (*
 	if _, ok := c.instance(id); !ok {
 		return nil, ErrUnknownOrchestrator
 	}
+	if c.closed(id) {
+		return nil, ErrOrchestratorClosed
+	}
 	c.rememberAppExtras(appExtras)
 	return c.ensureFor(id, cols, rows, appExtras)
 }
@@ -136,6 +142,10 @@ func (c *Controller) ensureFor(id string, cols, rows int, appExtras []string) (*
 	if !ok {
 		return nil, ErrUnknownOrchestrator
 	}
+	if c.closed(id) {
+		// Checked again under the lock: a Close may have come between.
+		return nil, ErrOrchestratorClosed
+	}
 	if p, ok := c.PaneFor(id); ok {
 		return p, nil
 	}
@@ -147,7 +157,7 @@ func (c *Controller) ensureFor(id string, cols, rows int, appExtras []string) (*
 	if err := writeFiles(c.folder, c.cfg.DaemonURL, c.cfg.HookCommand); err != nil {
 		return nil, fmt.Errorf("orchestrator: write files: %w", err)
 	}
-	opts, user := c.launchOptions(inst.token, appExtras, useUserFlags)
+	opts, user := c.launchOptions(id, inst.token, appExtras, useUserFlags)
 	if sid := c.lastSessionFor(id); sid != "" {
 		resume := opts
 		resume.ResumeSessionID = sid

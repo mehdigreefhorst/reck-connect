@@ -5,6 +5,7 @@ import { projectInitials, type RailMode } from "./rail-collapse";
 import { computeReorder } from "./reorder";
 import { createOverlayScrollbar, type OverlayScrollbar } from "../search/OverlayScrollbar";
 import { domScrollSurface } from "../search/scrollSurfaces";
+import { showContextMenu } from "./context-menu";
 
 /** What the Orchestrate button shows; see Rail.setOrchestrate. */
 export interface RailOrchestrateState {
@@ -643,12 +644,15 @@ export class Rail {
       const row = this.rows.get(p.id);
       const isArchived = row?.lastArchived ?? archived;
       const rowName = row?.lastName ?? p.name;
-      showRailContextMenu(e.clientX, e.clientY, {
-        archived: isArchived,
-        onOpen: () => this.props.onOpenInFinder?.(p.id),
-        onDelete: () => this.props.onRequestDelete?.(p.id, rowName),
-        onToggleArchive: () => this.props.onToggleArchive?.(p.id, !isArchived),
-      });
+      showContextMenu(e.clientX, e.clientY, [
+        { id: "open", label: "Open in Finder", onSelect: () => this.props.onOpenInFinder?.(p.id) },
+        {
+          id: "archive",
+          label: isArchived ? "Unarchive" : "Archive",
+          onSelect: () => this.props.onToggleArchive?.(p.id, !isArchived),
+        },
+        { id: "delete", label: "Delete Project…", danger: true, onSelect: () => this.props.onRequestDelete?.(p.id, rowName) },
+      ]);
     });
     el.draggable = true;
     el.addEventListener("dragstart", (e) => {
@@ -775,52 +779,4 @@ export class Rail {
     input.addEventListener("keydown", onKey);
     input.addEventListener("blur", onBlur);
   }
-}
-
-function showRailContextMenu(
-  x: number,
-  y: number,
-  handlers: {
-    archived: boolean;
-    onOpen: () => void;
-    onDelete: () => void;
-    onToggleArchive: () => void;
-  },
-) {
-  const existing = document.querySelector(".rail-context-menu");
-  if (existing) existing.remove();
-
-  const menu = document.createElement("div");
-  menu.className = "rail-context-menu";
-  menu.style.left = `${x}px`;
-  menu.style.top = `${y}px`;
-  const archiveLabel = handlers.archived ? "Unarchive" : "Archive";
-  menu.innerHTML = `
-    <button type="button" data-action="open">Open in Finder</button>
-    <button type="button" data-action="archive">${archiveLabel}</button>
-    <button type="button" data-action="delete" class="danger">Delete Project…</button>
-  `;
-  const close = () => {
-    menu.remove();
-    window.removeEventListener("click", onAnyClick, true);
-    window.removeEventListener("keydown", onKey, true);
-  };
-  const onAnyClick = (e: MouseEvent) => {
-    if (!menu.contains(e.target as Node)) close();
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") close();
-  };
-  menu.addEventListener("click", (e) => {
-    const action = (e.target as HTMLElement).dataset.action;
-    if (action === "open") handlers.onOpen();
-    if (action === "archive") handlers.onToggleArchive();
-    if (action === "delete") handlers.onDelete();
-    close();
-  });
-  document.body.appendChild(menu);
-  setTimeout(() => {
-    window.addEventListener("click", onAnyClick, true);
-    window.addEventListener("keydown", onKey, true);
-  }, 0);
 }

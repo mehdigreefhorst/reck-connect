@@ -48,7 +48,8 @@ type Config struct {
 // the list of orchestrators.
 type Controller struct {
 	cfg    Config
-	folder string
+	folder string // the panes' working folder
+	state  string // credentials, the list and the views; see state.go
 	peers  *Peers
 	local  Backend
 	mcp    http.Handler
@@ -59,7 +60,10 @@ type Controller struct {
 
 	regMu   sync.RWMutex
 	entries []entry // the list, in order; the first orchestrator first
-	insts   map[string]*instance
+	// listHeld: the list file could not be read; the daemon does not
+	// overwrite it on its own until the user saves a change.
+	listHeld bool
+	insts    map[string]*instance
 
 	settingsMu sync.Mutex
 	settings   Settings
@@ -95,14 +99,19 @@ func New(cfg Config) (*Controller, error) {
 	if err := cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", folder, settings.EffectivePrompt()); err != nil {
 		return nil, err
 	}
-	entries, err := loadRegistry(folder)
+	state, err := prepareState(cfg.Root, folder)
 	if err != nil {
-		// The first orchestrator still works; the others come back once
-		// the list is readable again.
-		slog.Warn("orchestrator: list unreadable, starting with the first only", "err", err)
+		return nil, err
 	}
-	c := &Controller{cfg: cfg, folder: folder, settings: settings, insts: map[string]*instance{},
+	entries, err := loadRegistry(state)
+	if err != nil {
+		// The first orchestrator still runs, allowed nothing until its
+		// permissions are saved; the file is left as it is.
+		slog.Warn("orchestrator: list unreadable, starting the first only, with nothing allowed", "err", err)
+	}
+	c := &Controller{cfg: cfg, folder: folder, state: state, settings: settings, insts: map[string]*instance{},
 		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase, saveList: saveRegistry}
+	c.listHeld = err != nil
 	c.peers = NewPeers(c.Snapshot)
 	c.local = NewLocalBackend(cfg.Manager, localLister(cfg))
 	for _, e := range entries {
@@ -128,18 +137,26 @@ func New(cfg Config) (*Controller, error) {
 }
 
 // toolsForBearer is the tools of the orchestrator whose token the
-// Authorization header carries, nil when it is none of theirs. Every
-// token is compared, in constant time.
+// Authorization header carries, nil when it is none of theirs or that
+// orchestrator is closed. Every token is compared, in constant time.
 func (c *Controller) toolsForBearer(authorization string) http.Handler {
 	c.regMu.RLock()
 	defer c.regMu.RUnlock()
-	var found http.Handler
+	var found *instance
 	for _, inst := range c.insts {
 		if inst.token != "" && subtle.ConstantTimeCompare([]byte(authorization), []byte("Bearer "+inst.token)) == 1 {
-			found = inst.handler
+			found = inst
 		}
 	}
-	return found
+	if found == nil {
+		return nil
+	}
+	for _, e := range c.entries {
+		if e.ID == found.id && e.Closed {
+			return nil
+		}
+	}
+	return found.handler
 }
 
 // Report hands a chat's report to the orchestrator that started the
@@ -156,6 +173,10 @@ func (c *Controller) Report(rep proto.ChatReport) {
 	inst, ok := c.instance(id)
 	if !ok {
 		slog.Debug("orchestrator: report for an unknown orchestrator dropped", "orchestrator", id)
+		return
+	}
+	if !c.keepReport(id, rep) {
+		slog.Debug("orchestrator: report not allowed for this orchestrator, dropped", "orchestrator", id)
 		return
 	}
 	inst.reporter.Add(rep)
@@ -252,7 +273,7 @@ func (c *Controller) Snapshot() proto.OrchViewMessage {
 		if !ok {
 			continue
 		}
-		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, PaneID: info.PaneID,
+		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, Closed: info.Closed, PaneID: info.PaneID,
 			Stoplight: info.Stoplight, Placed: inst.view.Placed(), Show: inst.view.LastShow()}
 		m.Orchestrators = append(m.Orchestrators, v)
 		if info.First {
@@ -334,6 +355,9 @@ func (c *Controller) SetSettings(s Settings) error {
 	if err := s.Validate(c.folder); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
 	}
+	if err := c.checkRolePrompt(s.EffectivePrompt()); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
+	}
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
 	s.LastAppExtras = c.settings.normalized().LastAppExtras
@@ -358,10 +382,13 @@ var ErrInvalidSettings = errors.New("invalid orchestrator settings")
 
 // launchOptions builds the pane's flags and environment. The fixed flags
 // and the token come first and always. The user's flags (the app's extras
-// for regular Claude panes, or the orchestrator's own) follow when
-// useUserFlags is set, limited to the ones the orchestrator takes; each
-// other token is left out on its own. It also returns the user flags used.
-func (c *Controller) launchOptions(token string, appExtras []string, useUserFlags bool) (pty.CreatePaneOptions, []string) {
+// for regular Claude panes, or the orchestrator's own, with orchestrator
+// id's launch preferences applied) follow when useUserFlags is set,
+// limited to the ones the orchestrator takes; each other token is left
+// out on its own. Its extra instructions ride along with the shared role
+// prompt. It also returns the user flags used.
+func (c *Controller) launchOptions(id, token string, appExtras []string, useUserFlags bool) (pty.CreatePaneOptions, []string) {
+	perms := c.permsFor(id)
 	var user []string
 	if useUserFlags {
 		s := c.Settings()
@@ -370,15 +397,22 @@ func (c *Controller) launchOptions(token string, appExtras []string, useUserFlag
 			raw = s.ExtraArgs
 		}
 		var dropped []string
-		user, dropped = userLaunchArgs(raw, c.folder)
+		user, dropped = userLaunchArgs(applyLaunchPrefs(raw, perms.Launch), c.folder)
 		if len(dropped) > 0 {
-			slog.Warn("orchestrator: launch flags left out", "flags", dropped)
+			slog.Warn("orchestrator: launch flags left out", "orchestrator", id, "flags", dropped)
 		}
 	}
+	name := id
+	if e, ok := c.entryOf(id); ok {
+		name = e.Name
+	}
+	// The fixed flags and the token come first and always; DAEMON_TOKEN
+	// never reaches the pane (the manager's env allow-list drops it).
 	args := []string{"--dangerously-skip-permissions", "--mcp-config", filepath.Join(c.folder, "mcp.json")}
 	return pty.CreatePaneOptions{
-		ExtraArgs: append(args, user...),
-		ExtraEnv:  []string{TokenEnv + "=" + token},
+		ExtraArgs:      append(args, user...),
+		ExtraEnv:       []string{TokenEnv + "=" + token},
+		GlobalPreamble: extraInstructionsPreamble(name, perms.ExtraInstructions),
 	}, user
 }
 

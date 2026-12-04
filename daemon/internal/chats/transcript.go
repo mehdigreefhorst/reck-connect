@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -201,6 +202,13 @@ func firstMatch(path, lowerQuery string) string {
 // search budget is spent, and the result then says it is incomplete, so
 // a search over many large chats answers late rather than not at all.
 func (l *Lister) Search(ctx context.Context, query string, limit int) (hits []proto.ChatSearchHit, truncated bool, err error) {
+	return l.SearchIn(ctx, query, limit, nil)
+}
+
+// SearchIn is Search over the chats of projects only; nil is every
+// project. Other projects are left out before hits are counted, so they
+// cannot use up the limit.
+func (l *Lister) SearchIn(ctx context.Context, query string, limit int, projects []string) (hits []proto.ChatSearchHit, truncated bool, err error) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
 		return nil, false, errors.New("search query is empty")
@@ -214,6 +222,9 @@ func (l *Lister) Search(ctx context.Context, query string, limit int) (hits []pr
 	all, err := l.List(Filter{})
 	if err != nil {
 		return nil, false, err
+	}
+	if projects != nil {
+		all = slices.DeleteFunc(all, func(c proto.Chat) bool { return !slices.Contains(projects, c.ProjectID) })
 	}
 	hits = []proto.ChatSearchHit{}
 	var rest []proto.Chat
