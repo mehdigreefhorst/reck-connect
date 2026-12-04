@@ -147,6 +147,9 @@ var (
 	markerRe = regexp.MustCompile(`\[reck (inbox|report)\]`)
 )
 
+// unmark neutralises Reck's markers in a sender's one-line field.
+func unmark(s string) string { return markerRe.ReplaceAllString(s, "(reck $1)") }
+
 // cleanBody keeps a body's lines but no escape sequences, control
 // characters or Reck marker, so it cannot pose as a line of Reck's.
 func cleanBody(s string) string {
@@ -169,9 +172,9 @@ func typedText(ms []inbox.Message, p inbox.Permission) string {
 	}
 	for _, m := range ms {
 		if isReport(m) {
-			fmt.Fprintf(&b, "\n[reck report] %s: %s", m.From, m.Title)
+			fmt.Fprintf(&b, "\n[reck report] %s: %s", unmark(m.From), unmark(m.Title))
 		} else {
-			fmt.Fprintf(&b, "\n[reck inbox] %s from %s: %s", where(m), m.From, m.Title)
+			fmt.Fprintf(&b, "\n[reck inbox] %s from %s: %s", where(m), unmark(m.From), unmark(m.Title))
 			if m.URL != "" {
 				b.WriteString(" — " + m.URL)
 			}

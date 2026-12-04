@@ -24,6 +24,11 @@ const (
 	// RetryClosed: how soon a chat that could not be resumed is tried
 	// again.
 	RetryClosed = 30 * time.Second
+	// ChannelReadWithin: a channel notice still unread after this is
+	// followed by the messages typed in, and that chat is typed into from
+	// then on. It covers a channel Claude Code ignores (not allowlisted)
+	// and a notice lost on the way.
+	ChannelReadWithin = 3 * time.Minute
 	// ComposingWindow: text the user typed but has not sent holds a typed
 	// delivery back for this long after their last keystroke.
 	ComposingWindow = 60 * time.Second
@@ -87,6 +92,10 @@ type Deliverer struct {
 	// message number it has been told about since the daemon started.
 	armed   map[string]bool
 	noticed map[string]int
+	// typeOnly: chats whose channel notice went unread.
+	// ponytail: for the daemon's run; a chat whose channel starts working
+	// later is still typed into until the next restart.
+	typeOnly map[string]bool
 }
 
 func New(cfg Config) *Deliverer {
@@ -102,7 +111,7 @@ func New(cfg Config) *Deliverer {
 	if cfg.Gather <= 0 {
 		cfg.Gather = GatherWindow
 	}
-	return &Deliverer{cfg: cfg, armed: map[string]bool{}, noticed: map[string]int{}}
+	return &Deliverer{cfg: cfg, armed: map[string]bool{}, noticed: map[string]int{}, typeOnly: map[string]bool{}}
 }
 
 // Tell says chats have new messages. Each chat's first Tell starts its
@@ -153,11 +162,14 @@ func (d *Deliverer) flush(chatID string) {
 		d.again(chatID, Recheck)
 		return
 	}
-	if d.cfg.Channel.Connected(paneID) {
+	d.mu.Lock()
+	typeOnly := d.typeOnly[chatID]
+	d.mu.Unlock()
+	if !typeOnly && d.cfg.Channel.Connected(paneID) {
 		d.notify(chatID, paneID, pending)
 		return
 	}
-	if d.cfg.Chats.AwaitChannel(paneID) {
+	if !typeOnly && d.cfg.Chats.AwaitChannel(paneID) {
 		d.again(chatID, Recheck)
 		return
 	}
@@ -184,13 +196,37 @@ func (d *Deliverer) notify(chatID, paneID string, pending []inbox.Message) {
 		return
 	}
 	d.done(chatID, pending)
+	upTo := maxSeq(pending)
+	d.cfg.AfterFunc(ChannelReadWithin, func() { d.checkRead(chatID, upTo) })
 }
 
+// checkRead types in what a channel notice told of if it is still unread.
+func (d *Deliverer) checkRead(chatID string, upTo int) {
+	unread := false
+	for _, m := range d.cfg.Store.Pending(chatID) {
+		unread = unread || maxSeq([]inbox.Message{m}) <= upTo
+	}
+	if !unread {
+		return
+	}
+	slog.Warn("inbox: a channel notice went unread; typing the messages in", "chat", chatID)
+	d.mu.Lock()
+	d.typeOnly[chatID] = true
+	d.noticed[chatID] = 0
+	d.mu.Unlock()
+	d.arm(chatID, 0)
+}
+
+// done ends a flush. A Tell that came during it found the chat armed and
+// did nothing, so anything newer than what was sent starts a new gather.
 func (d *Deliverer) done(chatID string, pending []inbox.Message) {
 	d.mu.Lock()
 	d.noticed[chatID] = maxSeq(pending)
 	d.armed[chatID] = false
 	d.mu.Unlock()
+	if maxSeq(d.cfg.Store.Pending(chatID)) > maxSeq(pending) {
+		d.arm(chatID, d.cfg.Gather)
+	}
 }
 
 // errHeld: the chat cannot be typed into after all.
@@ -214,11 +250,14 @@ func (d *Deliverer) typeIn(chatID string, t Target, pending []inbox.Message) {
 		d.again(chatID, Recheck)
 		return
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, chats.ErrNotSubmitted) {
+		// Nothing reached the chat: keep them unread and try again.
 		slog.Warn("inbox: typed delivery failed", "err", err, "chat", chatID, "messages", len(pending))
+		d.again(chatID, RetryClosed)
+		return
 	}
-	// Typed means read: the text is in the chat whatever happened to Enter
-	// (Submit marks it a draft when it was not submitted).
+	// Typed means read, also when Enter did not take: the text is then in
+	// the chat's input box (Submit marks it a draft).
 	if err := d.cfg.Store.MarkRead(chatID, pending); err != nil {
 		slog.Warn("inbox: mark read", "err", err, "chat", chatID)
 	}
