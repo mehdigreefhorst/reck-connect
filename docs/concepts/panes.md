@@ -77,6 +77,10 @@ Codex panes have neither field.
 4. On exit, the sessions store `Touch` fires to update `LastActiveAt`.
 5. On graceful `DeletePane`, `WasLive` is cleared — no restore prompt next time.
 
+### What a resumed chat keeps
+
+Every resume of an existing Claude session (wake from sleep, restore after a daemon restart, resume from history, the orchestrator's own restarts) runs `claude --resume <uuid>` with the session's recorded launch flags, but **with the model and effort the session last ran with**: the daemon reads the tail of its transcript (at most 256 KiB, once 4 MiB when the end is one huge line) for the newest reply's `requestedModel`/`effort`, or a later `/model` or `/effort` command, and replaces any `--model`/`--effort` in the flags with those values (an alias of the same family, such as `opus` for `claude-opus-5-5`, is kept as it is). So a `/model` switch to Fable survives every restart. Precedence: a flag the launcher pinned on purpose (an orchestrator's own model or effort from its launch preferences) > the session's last model/effort > the shared launch flags. A missing or unreadable transcript, or one that names neither, leaves the launch flags as they are; values must match `^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$` (effort: `low`, `medium`, `high`, `xhigh`, `max`) before they reach argv. A brand-new chat always starts with the launch flags. The recorded launch (`launch.extra_args`, plus `launch.pinned_flags`) is never rewritten with the session's model, so each resume reads the transcript afresh. Codex panes are unchanged.
+
 ### Awake or asleep after a daemon restart
 
 Each Claude session row records `awake`: true while its pane runs, false once it is hibernated (asleep). At boot, rows marked awake come back running and rows marked asleep come back as sleeping panes that start when you type.
