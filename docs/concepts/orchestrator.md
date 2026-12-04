@@ -28,7 +28,7 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 | Setting | Effect | Applies |
 |---|---|---|
 | Projects | All projects, or only those you tick, per machine (the station's and this Mac's projects are listed) | next tool call |
-| Actions | *Read chats* (`list_projects`, `list_chats`, `search_chats`, `read_chat`), *Send messages* (`send_message`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`), *Send messages and manage inboxes* (`send_message`, `create_inbox`, `pause_inbox`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
 | Reports | Whether it receives the reports of the chats it started | next report |
 | Launch | Its own model, effort and remote control (*as the shared settings say*, on, off), over the shared launch settings | next start |
 | Extra instructions | Text added to the shared role prompt for this orchestrator only | next start |
@@ -112,6 +112,14 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `place_chat` / `remove_chat` | Add a chat to, or take it out of, the Orchestrate view |
 | `show_chat` | Make the chat the active tab and bring the window to the front |
 | `unarchive_project` | Restore an archived project |
+| `list_inboxes` | This machine's inboxes: subscribers, paused or not, last message, and the sender keys (never the keys themselves) |
+| `create_inbox` / `pause_inbox` | Make a named inbox; refuse its posts for a while, or take them again |
+| `subscribe_chat` / `unsubscribe_chat` | A chat on this machine, or the orchestrator itself (`me`), starts or stops getting an inbox |
+| `set_inbox_permission` | Whether a chat asks you before acting on its inbox messages (`ask`, the default) or acts (`act`) |
+| `add_sender` / `revoke_sender` | Make a sender key, shown once in the chat, or revoke one |
+| `inbox_log` | An inbox's messages, newest first, and how far each subscriber has read; also a chat's personal inbox (`me` for its own) |
+
+The inbox tools reach chats on this machine only, because inboxes and their delivery belong to one daemon. They never reach another orchestrator's chat or personal inbox: the rule from #225 that one orchestrator's tools reach no other holds here too. An orchestrator can subscribe its own chat (`me`), so an outside sender such as a git hub can tell it directly. Why these come under the existing *read* and *send* permissions rather than a new one: subscribing a chat, giving out a key or letting a chat act on messages all decide what reaches chats, which is what *send* already guards. The sender contract is [`docs/reference/inbox.md`](../reference/inbox.md).
 
 Chats are named by id: `<machine>|<project>|s:<session id>` for Claude, `…|p:<pane id>` for Codex. `<machine>` is `station` or `local:<8 hex>`.
 
