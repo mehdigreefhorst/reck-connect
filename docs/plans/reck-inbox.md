@@ -376,19 +376,23 @@ A view in the satellite, opened from an app-bar button next to Usage
   something; each with its subscriber count, paused state and last message.
 - **Subscriptions**: for the selected inbox, its chats; add a chat (picker over `list_chats`) or
   remove one. The orchestrator appears as a chat like any other.
-- **Recent deliveries**: newest first, each with its state per subscriber (delivered, held and
-  why, failed), and a link that opens the chat.
-- **Each chat's permission**: a toggle, ask first / act, the same setting the orchestrator sets.
+- **Recent messages**: newest first, each with the chats that have and have not read it.
+- **Each chat's permission**: ask first / act, the same setting the orchestrator sets (and the
+  only place an orchestrator's own setting can be changed).
 
 Not in the view for now: creating inboxes and sender keys (the orchestrator's tools do that; a key
 is shown once, which belongs in a chat, not a list), and anything that removes or archives the
 orchestrator.
 
-Daemon routes behind the daemon bearer (the satellite's credential), typed in `proto/`:
-`GET /inboxes`, `GET /inboxes/{name}/messages?limit=`, `POST /inboxes/{name}/subscribe` and
-`/unsubscribe` (`{chat_id}`), `POST /chats/inbox-permission` (`{chat_id, mode}`). The view is
-built from small components (inbox list, subscriber table, delivery list, permission toggle) and
-refreshes on the daemon's websocket events rather than polling.
+**As built (#242).** Daemon routes behind the bearer, typed in `proto/`: `GET /inboxes`,
+`GET /inboxes/messages?inbox=&limit=`, `POST /inboxes/subscribe` and `/inboxes/unsubscribe`
+(`{inbox, chat_id}`), `POST /inboxes/permission` (`{chat_id, mode}`). The inbox name travels in
+the query or body because a personal inbox's name holds a chat id, which contains `|`. The view is
+an overlay on the station (like Usage), built from small components in
+`satellite/renderer/src/ui/inbox/`. It refreshes every 10 s while open rather than on websocket
+events: the daemon is local and the view is rarely open, so a new event type was not worth it.
+Read and unread stand in for "delivered, held and why": the deliverer's hold reasons are not kept
+anywhere the view could read them.
 
 ## Phase 6 — sender docs and the contract
 
