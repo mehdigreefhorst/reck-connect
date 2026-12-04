@@ -44,7 +44,8 @@
 | Path | Description |
 |---|---|
 | `internal/orchestrator/controller.go` | Owns the orchestrators' shared folder and settings; routes reports and MCP calls to the right orchestrator |
-| `internal/orchestrator/registry.go`, `multi.go` | The list of orchestrators (`orchestrators.json`): add, rename, remove; which pane and conversation is whose |
+| `internal/orchestrator/registry.go`, `registry_load.go`, `multi.go` | The list of orchestrators (`orchestrators.json`): add, rename, remove; which pane and conversation is whose; a damaged list contained |
+| `internal/orchestrator/state.go` | The state folder `.orchestrator-state/` (tokens, list, views) beside the panes' folder, and moving older files into it |
 | `internal/orchestrator/instance.go` | One orchestrator at run time: its token, view, tools and reporter |
 | `internal/orchestrator/lifecycle.go`, `start_guard.go` | Starting (and autostarting), restarting and resetting each orchestrator |
 | `internal/orchestrator/tools.go`, `backend.go` | The thirteen tools, over a local backend and (through the bridge) a remote one |

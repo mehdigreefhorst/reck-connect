@@ -34,11 +34,11 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 | Extra instructions | Text added to the shared role prompt for this orchestrator only | next start |
 | Inbox | Reserved; available once the Reck inbox exists | — |
 
-The defaults allow everything, so an orchestrator you never changed (and every one from before this existed) behaves as before. The daemon stores them in that orchestrator's entry of `orchestrators.json` and enforces them in its tool layer, keyed by the token the calling pane presents, never by anything the model sends: a tool whose action is off is not listed to the model and is refused if called anyway; chats and projects outside the allowed ones are left out of lists and searches and refused by every chat tool, on both machines. Stored permissions that cannot be read allow nothing until they are saved again. Launch preferences go through the same flag allow-list as the shared launch settings, and never remove the fixed flags or the token.
+The defaults allow everything, so an orchestrator you never changed (and every one from before this existed) behaves as before. The daemon stores them in that orchestrator's entry of `orchestrators.json` and enforces them in its tool layer, keyed by the token the calling pane presents, never by anything the model sends: a tool whose action is off is not listed to the model and is refused if called anyway; chats and projects outside the allowed ones are left out of lists and searches and refused by every chat tool, on both machines. Stored permissions that cannot be read allow nothing until they are saved again. A search with an allow-list runs over the allowed projects only, so other projects never crowd them out. Reports are checked against the Reports setting and the allowed projects when they arrive and again just before they are typed. A closed orchestrator's token opens nothing until it is reopened. Extra instructions that, with the shared role prompt, would make the system prompt longer than a pane can launch with (16 KiB) are refused when you save them, and so is a role prompt that would do that for any orchestrator. Launch preferences go through the same flag allow-list as the shared launch settings, and never remove the fixed flags or the token.
 
-**The limit:** these rules bind the Reck tools only. The orchestrator's own shell (Bash, file edits) is not sandboxed: with `--dangerously-skip-permissions` it can still read files and run commands on the home machine, including in projects it is not allowed to use through the tools. Treat the permissions as a way to keep an orchestrator focused, not as a security boundary.
+**The limit:** these rules bind the Reck tools only. The orchestrator's own shell (Bash, file edits) is not sandboxed: with `--dangerously-skip-permissions` it runs as you, so it can read files and run commands on the home machine, including in projects it is not allowed to use through the tools. That shell can also read any token on the machine (every orchestrator's, in `.orchestrator-state/` or in another pane's environment, and the daemon's own) and call the daemon with it. Keeping the tokens out of its working folder keeps them out of its way; it does not stop a shell that goes looking. Treat the permissions as a way to keep an orchestrator focused, not as a security boundary.
 
-The first orchestrator keeps the id (`main`) and files it always had (`.token`, `view.json`), so a folder from before there could be more than one works unchanged: with no list file, the first orchestrator continues the folder's most recent conversation, as it always did.
+The first orchestrator keeps the id (`main`) and the file names it always had (`.token`, `view.json`), so a folder from before there could be more than one works unchanged: with no list file, the first orchestrator continues the folder's most recent conversation, as it always did.
 
 ## The Orchestrate view
 
@@ -59,10 +59,19 @@ The orchestrators run on the **home daemon**: the station when one is configured
 | `CLAUDE.md` | you | Your notes to the orchestrator. Written once from a template, never overwritten. The orchestrator adds to it when you tell it to remember something. |
 | `.claude/settings.json`, `mcp.json` | daemon | The pre-edit hook and the tools endpoint. Rewritten on every start. |
 | `settings.json` | you, through Settings | Launch settings: whether to launch like your other Claude chats or with its own flags, and the role prompt (empty means the built-in one). Mode 0600. |
-| `orchestrators.json` | daemon | The list: each orchestrator's id, name, conversation, permissions and whether it is closed. Mode 0600. Absent until a second orchestrator is added or the first has started. |
-| `.token`, `view.json` | daemon | The first orchestrator's tools credential (0600) and placed chats. |
-| `.token-<id>`, `view-<id>.json` | daemon | The same for each other orchestrator (`o-` and 8 hex). Kept when it is closed, deleted when it is deleted. |
 | `.hook-state/` | daemon | Which edits the pre-edit check has already asked about. |
+
+The daemon's own state is kept beside it, in `.orchestrator-state/` (mode 0700, files 0600), never inside the panes' working folder, and no launch flag can add it:
+
+| File | Purpose |
+|---|---|
+| `orchestrators.json` | The list: each orchestrator's id, name, conversation, permissions and whether it is closed. Absent until a second orchestrator is added or the first has started. |
+| `.token`, `view.json` | The first orchestrator's tools credential and placed chats. |
+| `.token-<id>`, `view-<id>.json` | The same for each other orchestrator (`o-` and 8 hex). Kept when it is closed, deleted when it is deleted. |
+
+A daemon from before this kept these files in `.orchestrator/`; they are moved on start, unchanged, so running panes keep their tokens, and no copy is left behind.
+
+If `orchestrators.json` cannot be read at all, the daemon keeps a copy as `orchestrators.json.damaged-<time>`, leaves the file as it is, and starts the first orchestrator alone, allowed nothing; it does not write the list on its own until you save a change. A wrong value in one entry damages that entry only: it keeps its name and conversation, is allowed nothing and stays closed until you open it.
 
 The first time it starts, Claude Code asks inside the pane whether this new folder is trusted. Answer it there; the daemon does not pre-accept it.
 
@@ -145,7 +154,7 @@ Two more rules are in its instructions rather than enforced: it unarchives a pro
 
 ## Credentials
 
-No orchestrator pane is ever given the daemon's bearer token. Each orchestrator has its own token, generated by the daemon and passed to its pane as `RECK_ORCH_TOKEN`; the tools endpoint accepts these tokens and nothing else, and they open nothing else. The token is how the daemon knows which orchestrator made a tool call: the model cannot name another one, so its sends, placements and reports are always its own. An orchestrator's tools cannot read, message, close or show any orchestrator's chat, its own included (the hidden project is refused). Whatever the flags, each orchestrator always starts with `--dangerously-skip-permissions`, `--mcp-config <folder>/mcp.json` and its own token; its launch preferences cannot change that. See [auth.md](./auth.md).
+No orchestrator pane is ever given the daemon's bearer token. Each orchestrator has its own token, generated by the daemon and passed to its pane as `RECK_ORCH_TOKEN`; the tools endpoint accepts these tokens and nothing else, and they open nothing else. The token is how the daemon knows which orchestrator made a tool call: no tool argument can name another orchestrator, so through its tools its sends, placements and reports are always its own. This holds for the tools only: the pane's shell runs as you and can read another orchestrator's token (or the daemon's) and present it, so the tokens tell orchestrators apart, they do not wall them off from each other. A closed orchestrator's token is refused until it is reopened, and a deleted one's stops working at once. An orchestrator's tools cannot read, message, close or show any orchestrator's chat, its own included (the hidden project is refused). Whatever the flags, each orchestrator always starts with `--dangerously-skip-permissions`, `--mcp-config <folder>/mcp.json` and its own token; its launch preferences cannot change that. See [auth.md](./auth.md).
 
 ## Source
 
@@ -154,7 +163,8 @@ No orchestrator pane is ever given the daemon's bearer token. Each orchestrator 
 | Controller, tools, MCP endpoint, bridge peers, reporter, view state | `daemon/internal/orchestrator/` |
 | Chat list, search, read | `daemon/internal/chats/` |
 | Summaries and the report scheduler | `daemon/internal/summaries/` |
-| Permissions: model, enforcement in the tools, close and reopen | `daemon/internal/orchestrator/permissions*.go`, `tools_perms.go` |
+| Permissions: model, enforcement in the tools, close and reopen | `daemon/internal/orchestrator/permissions*.go`, `tools_perms.go`, `preamble_size.go` |
+| State folder, the list and its damage handling | `daemon/internal/orchestrator/state.go`, `registry*.go` |
 | HTTP and websocket routes | `daemon/internal/http/orchestrator*.go`, `chats.go` |
 | View model, layout tree, controller, channel, bridge, tab-bar menus | `satellite/renderer/src/orchestrate/` |
 | Settings pop-up, shared context menu | `satellite/renderer/src/ui/orchestrator-dialog.ts`, `orchestrator-permissions-form.ts`, `context-menu.ts` |
