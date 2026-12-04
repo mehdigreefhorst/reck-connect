@@ -19,6 +19,7 @@ goes in. The inbox series:
 | #241 | 4 | the orchestrator's inbox tools, with inbox and key ownership |
 | #245 | 5 | the Inbox view and its routes |
 | #246 | 6 | the complete sender contract |
+| #248 | #243 | chats the orchestrator opens start on Opus with remote control (user's decision: "Opus by default"); configurable per project and per `open_chat` |
 
 Also merged in the same window: #209, #210, #214, #216, #217, #225, #229, #230, #232, #234.
 
@@ -26,14 +27,22 @@ Also merged in the same window: #209, #210, #214, #216, #217, #225, #229, #230, 
 
 The orchestrator plans the moment with the user. Nothing here is run by an agent.
 
+**Order, and why.** The station reboots tonight anyway, for the USB adapter fix the hub chat
+needs. So: install first, allowlist second, then that one reboot. The reboot then starts
+everything on the new build: the daemon, the orchestrator, and every Claude chat with the channel
+allowed. No separate `systemctl --user restart` is needed. One catch: the install script itself
+restarts the daemon once at its end (it always does), so **open chats stop at step 2, not
+step 4**. Wrap up running work before step 2. Closed chats come back as closed chats and can be
+resumed after the reboot.
+
 ```bash
 # 1. Update the build checkout (it should be clean).
 cd ~/src/reck-connect
 git status --short
-git pull --ff-only origin main        # main at c9900fb or later
+git pull --ff-only origin main        # main at 780d138 (#248) or later
 
 # 2. Build and install: daemon, launcher and the Reck channel plugin.
-#    This restarts the daemon once; every open chat stops here.
+#    The script restarts the daemon once here; every open chat stops.
 ./ops/install-station-linux.sh
 
 # 3. Allowlist the Reck channel (root, once). Check the JSON first: a
@@ -42,18 +51,26 @@ python3 -m json.tool ops/claude-plugin/reck-channels.json
 sudo install -D -m 0644 ops/claude-plugin/reck-channels.json \
   /etc/claude-code/managed-settings.d/reck-channels.json
 
-# 4. Reboot (the disk adapter fix). The daemon comes back on its own
-#    (systemd user unit with linger); Claude chats started after this
-#    have the channel.
+# 4. The one reboot, together with the USB adapter fix. The daemon comes
+#    back on its own (systemd user unit with linger), and so does the
+#    orchestrator; chats started from now on have the channel.
 sudo reboot
 ```
 
-5. On the laptop, rebuild the Reck app so it has the Inbox view and the new permission labels.
-   Run `./ops/build-app.sh --install` from the laptop's own clone, after a `git pull` there. The
-   old app keeps working against the new daemon in the meantime; it just has no tray button.
+**On the laptop (the user).** Rebuild the Reck app, so it has the Inbox view (tray button), the
+new permission labels and Settings → Orchestrator → New chats. Do it from a local clone on the
+laptop, not the `~/reck/projects/reck-connect` mount (that leaves out `node_modules`):
 
-Without the reboot, step 4 is `systemctl --user restart reck-stationd`: chats started between
-steps 2 and 3 have no channel until they are next started, and get notices typed in.
+```bash
+git pull --ff-only origin main
+./ops/build-app.sh --install
+```
+
+Any time after step 1. The old app keeps working against the new daemon in the meantime; it just
+lacks those three things.
+
+Without a reboot, step 4 would be `systemctl --user restart reck-stationd`. Chats started
+between steps 2 and 3 have no channel until they are next started, and get notices typed in.
 
 ### What the allowlist replaces
 
@@ -108,10 +125,16 @@ types notices in instead.
 7. The Inbox view (rebuilt app). The tray button opens it. `smoke` shows its two chats as "all
    read", and the message lists both under "read". Switch one chat to "Act on them" and back.
 8. Clean up: ask the orchestrator to revoke the `smoke` key and pause `smoke`.
-9. The earlier PRs:
+9. New chats start on Opus (#248). Ask the orchestrator to open a chat in any project, then:
+   ```bash
+   ps -eo args | grep -- "--model opus" | grep -c -- "--remote-control"
+   ```
+   The count is at least 1, and the chat itself shows Opus. In the rebuilt app,
+   Settings → Orchestrator → New chats shows "Every project: opus, on".
+10. The earlier PRs:
    - #221: `open_chat` with a first message says it was sent only once the chat took it.
    - #223: the orchestrator's chat appears in `GET /chats`, with an id.
-10. For the CyborgStudio hub: have the orchestrator create its inbox (for example `git-hub`) and a
+11. For the CyborgStudio hub: have the orchestrator create its inbox (for example `git-hub`) and a
     key labelled "CyborgStudio git hub", subscribe the orchestrator itself, and pass the key to
     the hub's chat with `docs/reference/inbox.md`.
 
