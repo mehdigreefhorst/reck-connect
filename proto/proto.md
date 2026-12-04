@@ -417,7 +417,11 @@ empty or `low|medium|high|xhigh|max`, `remote_control`
 `inherit|on|off`), `extra_instructions` (at most 4000 characters, no
 control characters but newline and tab) and `inbox` (reserved). A field
 left out keeps its default; the defaults allow everything. Unknown
-fields, wrong types and invalid values are 400; an unknown id is 404.
+fields, wrong types and invalid values are 400, and so are
+`extra_instructions` that, with the baseline and the shared role prompt,
+would make the system prompt longer than the 16 KiB a pane launches
+with (`PUT /orchestrator/settings` refuses a role prompt that would do
+that for any orchestrator, likewise); an unknown id is 404.
 Tool rules apply to the next tool call; `launch` and
 `extra_instructions` at the orchestrator's next start.
 

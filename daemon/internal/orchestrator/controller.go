@@ -355,6 +355,9 @@ func (c *Controller) SetSettings(s Settings) error {
 	if err := s.Validate(c.folder); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
 	}
+	if err := c.checkRolePrompt(s.EffectivePrompt()); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
+	}
 	c.settingsMu.Lock()
 	defer c.settingsMu.Unlock()
 	s.LastAppExtras = c.settings.normalized().LastAppExtras

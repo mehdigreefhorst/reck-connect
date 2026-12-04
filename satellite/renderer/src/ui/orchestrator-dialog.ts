@@ -7,6 +7,7 @@
 // confirm, and never for the first orchestrator.
 
 import type { OrchestratorList, OrchestratorPermissions } from "@proto/proto";
+import { HttpError } from "@client-core/api/client";
 import { cleanOrchestratorName, ORCHESTRATOR_NAME_MAX_CHARS } from "../orchestrate/names";
 import { loadProjectGroups, type ProjectLister } from "../orchestrate/project-groups";
 import type { HostRef } from "../host";
@@ -58,7 +59,9 @@ export function orchestratorSettingsOpener(
     });
 }
 
+/** An error as the user reads it: a daemon refusal in the daemon's own words. */
 function message(e: unknown): string {
+  if (e instanceof HttpError && e.body.trim()) return e.body.trim();
   return e instanceof Error ? e.message : String(e);
 }
 
@@ -112,6 +115,9 @@ export function openOrchestratorDialog(deps: OrchestratorDialogDeps): Promise<vo
 
     let base: OrchestratorPermissions | null = null;
     let busy = false;
+    // What the daemon holds now, so a second Save sends only what is left.
+    let savedName = o.name;
+    let savedPerms: string | null = null;
     const finish = (): void => {
       overlay.remove();
       window.removeEventListener("keydown", onKey, true);
@@ -141,16 +147,40 @@ export function openOrchestratorDialog(deps: OrchestratorDialogDeps): Promise<vo
       save.disabled = true;
       status.textContent = "Saving…";
       try {
-        if (name !== o.name) await deps.api.renameOrchestrator(o.id, name);
-        await deps.api.setOrchestratorPermissions(o.id, readPermissionsForm(form, base));
-        deps.onChanged();
-        finish();
-      } catch (e) {
-        status.textContent = `Not saved: ${message(e)}`;
-        save.disabled = false;
+        await saveAll(name, readPermissionsForm(form, base));
       } finally {
         busy = false;
+        save.disabled = false;
       }
+    };
+
+    // The permissions first: a refused save (too long, invalid) then
+    // renames nothing. A name refused after them is said as it is.
+    const saveAll = async (name: string, perms: OrchestratorPermissions): Promise<void> => {
+      const key = JSON.stringify(perms);
+      let permsChanged = false;
+      if (key !== savedPerms) {
+        try {
+          await deps.api.setOrchestratorPermissions(o.id, perms);
+        } catch (e) {
+          status.textContent = `Not saved: ${message(e)}`;
+          return;
+        }
+        savedPerms = key;
+        permsChanged = true;
+      }
+      if (name !== savedName) {
+        try {
+          await deps.api.renameOrchestrator(o.id, name);
+        } catch (e) {
+          if (permsChanged) deps.onChanged();
+          status.textContent = `Permissions saved; the name was not: ${message(e)}`;
+          return;
+        }
+        savedName = name;
+      }
+      deps.onChanged();
+      finish();
     };
 
     const remove = async (btn: HTMLButtonElement): Promise<void> => {

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OrchestratorPermissions } from "@proto/proto";
+import { HttpError } from "@client-core/api/client";
 import { openOrchestratorDialog, type OrchestratorDialogDeps } from "./orchestrator-dialog";
 
 function defaults(): OrchestratorPermissions {
@@ -144,6 +145,47 @@ describe("openOrchestratorDialog", () => {
     q<HTMLButtonElement>('[data-action="save"]').click();
     await vi.waitFor(() => expect(q(".orch-dialog-status").textContent).toContain("effort is wrong"));
     expect(document.querySelector(".orch-dialog")).not.toBeNull();
+  });
+
+  it("shows the daemon's own words for a refused save, such as instructions that are too long", async () => {
+    const { api } = setup();
+    api.setOrchestratorPermissions.mockRejectedValueOnce(
+      new HttpError(400, "Bad Request", "invalid orchestrator permissions: the extra instructions are too long: 900 bytes over\n"),
+    );
+    await loaded();
+    q<HTMLButtonElement>('[data-action="save"]').click();
+    await vi.waitFor(() =>
+      expect(q(".orch-dialog-status").textContent).toBe(
+        "Not saved: invalid orchestrator permissions: the extra instructions are too long: 900 bytes over",
+      ),
+    );
+  });
+
+  it("saves the permissions before the name, so a refused save renames nothing", async () => {
+    const { api } = setup();
+    api.setOrchestratorPermissions.mockRejectedValueOnce(new Error("too long"));
+    await loaded();
+    q<HTMLInputElement>('input[name="name"]').value = "Ops";
+    q<HTMLButtonElement>('[data-action="save"]').click();
+    await vi.waitFor(() => expect(q(".orch-dialog-status").textContent).toContain("too long"));
+    expect(api.renameOrchestrator).not.toHaveBeenCalled();
+  });
+
+  it("says plainly when the permissions were saved but the name was not", async () => {
+    const { api, deps } = setup();
+    api.renameOrchestrator.mockRejectedValueOnce(new Error("name taken"));
+    await loaded();
+    q<HTMLInputElement>('input[name="name"]').value = "Ops";
+    q<HTMLButtonElement>('[data-action="save"]').click();
+    await vi.waitFor(() =>
+      expect(q(".orch-dialog-status").textContent).toBe("Permissions saved; the name was not: name taken"),
+    );
+    expect(api.setOrchestratorPermissions).toHaveBeenCalledTimes(1);
+    expect(deps.onChanged).toHaveBeenCalled();
+    expect(document.querySelector(".orch-dialog")).not.toBeNull();
+    // Saving again only retries the name.
+    q<HTMLButtonElement>('[data-action="save"]').click();
+    await vi.waitFor(() => expect(api.renameOrchestrator).toHaveBeenCalledTimes(2));
   });
 
   describe("Delete orchestrator", () => {

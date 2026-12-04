@@ -22,6 +22,21 @@ import (
 // rather than a mysterious exec failure or silent CLI truncation.
 const MaxPreambleBytes = 16 * 1024
 
+// ComposePreamble is the --append-system-prompt value a Claude pane gets:
+// the baseline for ctx, the global layer and the project's own, each
+// only when non-empty, joined by preambleSeparator. "" means no flag.
+// Callers check its length against MaxPreambleBytes before saving
+// settings that feed it.
+func ComposePreamble(ctx PreambleCtx, global, project string) string {
+	layers := make([]string, 0, 3)
+	for _, s := range []string{BaseStationPreamble(ctx), global, project} {
+		if s != "" {
+			layers = append(layers, s)
+		}
+	}
+	return strings.Join(layers, preambleSeparator)
+}
+
 // reckDisableBaselineEnv is the kill-switch environment variable:
 // setting it to a non-empty value ("1", "true", anything) at daemon
 // startup time makes BaseStationPreamble return "". Project-level

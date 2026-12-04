@@ -46,6 +46,9 @@ func (c *Controller) SetPermissions(id string, p Permissions) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	if err := c.checkExtraInstructions(id, p.ExtraInstructions); err != nil {
+		return err
+	}
 	if err := c.updateEntry(id, func(e entry) entry { e.Permissions = &p; return e }); err != nil {
 		return err
 	}
