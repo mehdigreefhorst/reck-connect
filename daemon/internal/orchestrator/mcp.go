@@ -96,10 +96,9 @@ type inboxPermArgs struct {
 }
 
 type addSenderArgs struct {
-	Label    string   `json:"label" jsonschema:"who the key is for, such as 'CyborgStudio git hub'"`
-	Inboxes  []string `json:"inboxes,omitempty" jsonschema:"named inboxes it may post to"`
-	Personal string   `json:"personal,omitempty" jsonschema:"'all' to let it post to every chat's personal inbox; usually left out"`
-	Chats    []string `json:"chats,omitempty" jsonschema:"chats whose personal inbox it may post to, by chat id or 'me'"`
+	Label   string   `json:"label" jsonschema:"who the key is for, such as 'CyborgStudio git hub'"`
+	Inboxes []string `json:"inboxes,omitempty" jsonschema:"named inboxes it may post to"`
+	Chats   []string `json:"chats,omitempty" jsonschema:"chats whose personal inbox it may post to, by chat id or 'me'"`
 }
 
 type senderArg struct {
@@ -170,7 +169,7 @@ func addInboxTools(s *mcp.Server, allowed func(string) bool, t *Tools) {
 		})
 	addTool(s, allowed, "add_sender", "Make a key for a sender to post to inboxes. The key is shown once: give it to the user, never write it into a repository. Ask the user first.",
 		func(ctx context.Context, a addSenderArgs) (string, error) {
-			text, _, err := t.AddSender(ctx, a.Label, a.Inboxes, a.Personal, a.Chats)
+			text, _, err := t.AddSender(ctx, a.Label, a.Inboxes, a.Chats)
 			return text, err
 		})
 	addTool(s, allowed, "revoke_sender", "Revoke a sender's key: its posts are refused from then on.",

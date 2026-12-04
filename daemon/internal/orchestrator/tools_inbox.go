@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
@@ -22,9 +23,81 @@ const (
 	selfChatWord   = "me"
 	defaultLogSize = 20
 	maxLogSize     = 100
+	maxLogBody     = 2000
+	maxSenderLabel = 100
 )
 
-var errNoInbox = errors.New("inboxes are not available on this daemon")
+var (
+	errNoInbox = errors.New("inboxes are not available on this daemon")
+	// errInboxNotYours: the inbox is unknown, or another orchestrator is
+	// subscribed to it. One answer for both.
+	errInboxNotYours = errors.New("there is no inbox by that name that you may use; see list_inboxes")
+	errNoSender      = errors.New("no sender you may manage has that id; see list_inboxes")
+)
+
+// mayName reports whether chat id is one this orchestrator may see: its
+// own, or a chat in an allowed, ordinary project.
+func (t *Tools) mayName(id string) bool {
+	if self, err := t.self(); err == nil && id == self {
+		return true
+	}
+	machine, projectID, _, _, err := chats.ParseID(id)
+	return err == nil && !hidden(projectID) && t.allowedProject(machine, projectID)
+}
+
+// reachableInbox is the named inbox, unless another orchestrator is
+// subscribed to it: then it is that one's, and not reachable (#225).
+func (t *Tools) reachableInbox(st *inbox.Store, name string) (*inbox.Inbox, error) {
+	in := st.Inbox(strings.TrimSpace(name))
+	if in == nil {
+		return nil, errInboxNotYours
+	}
+	self, _ := t.self()
+	for _, c := range in.Subscribers {
+		if _, projectID, _, _, err := chats.ParseID(c); err == nil && hidden(projectID) && c != self {
+			return nil, errInboxNotYours
+		}
+	}
+	return in, nil
+}
+
+// senderReachable: every inbox the sender may post to is one this
+// orchestrator may use. A key for every personal inbox ("@") never is.
+func (t *Tools) senderReachable(st *inbox.Store, snd inbox.Sender) bool {
+	for _, sc := range snd.Scopes {
+		switch {
+		case sc == inbox.PersonalAny:
+			return false
+		case inbox.IsPersonal(sc):
+			if !t.mayName(strings.TrimPrefix(sc, "@")) {
+				return false
+			}
+		default:
+			if _, err := t.reachableInbox(st, sc); err != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// subscriberLines names the subscribers this orchestrator may see and
+// counts the rest.
+func (t *Tools) subscriberLines(subs []string, line func(id string) string) string {
+	var b strings.Builder
+	others := 0
+	for _, c := range subs {
+		if t.mayName(c) {
+			b.WriteString(line(c))
+		} else {
+			others++
+		}
+	}
+	if others > 0 {
+		fmt.Fprintf(&b, "  - and %d chat%s outside your projects\n", others, map[bool]string{true: "", false: "s"}[others == 1])
+	}
+	return b.String()
+}
 
 // store returns the inbox store once action a is allowed.
 func (t *Tools) store(a Action) (*inbox.Store, error) {
@@ -108,7 +181,10 @@ func (t *Tools) ListInboxes(ctx context.Context) (string, error) {
 		b.WriteString("No inboxes yet; create one with create_inbox.\n")
 	}
 	for _, n := range inboxes {
-		in := st.Inbox(n)
+		in, err := t.reachableInbox(st, n)
+		if err != nil {
+			continue
+		}
 		fmt.Fprintf(&b, "%s: %d subscribers", n, len(in.Subscribers))
 		if in.Paused {
 			b.WriteString(", paused")
@@ -117,11 +193,14 @@ func (t *Tools) ListInboxes(ctx context.Context) (string, error) {
 			fmt.Fprintf(&b, ", last %s: %s", age(last[0].At.Format(time.RFC3339), time.Now()), last[0].Title)
 		}
 		b.WriteString("\n")
-		for _, c := range in.Subscribers {
-			fmt.Fprintf(&b, "  - %s\n", nameOr(names, c))
+		b.WriteString(t.subscriberLines(in.Subscribers, func(c string) string { return "  - " + nameOr(names, c) + "\n" }))
+	}
+	var senders []inbox.Sender
+	for _, snd := range st.Senders() {
+		if t.senderReachable(st, snd) {
+			senders = append(senders, snd)
 		}
 	}
-	senders := st.Senders()
 	if len(senders) > 0 {
 		b.WriteString("\nSender keys (the keys themselves are never shown again):\n")
 		for _, s := range senders {
@@ -147,6 +226,9 @@ func (t *Tools) PauseInbox(_ context.Context, name string, paused bool) (string,
 	if err != nil {
 		return "", err
 	}
+	if _, err := t.reachableInbox(st, name); err != nil {
+		return "", err
+	}
 	if err := st.SetPaused(name, paused); err != nil {
 		return "", err
 	}
@@ -159,6 +241,9 @@ func (t *Tools) PauseInbox(_ context.Context, name string, paused bool) (string,
 func (t *Tools) SubscribeChat(ctx context.Context, name, chat string) (string, error) {
 	st, err := t.store(ActionSend)
 	if err != nil {
+		return "", err
+	}
+	if _, err := t.reachableInbox(st, name); err != nil {
 		return "", err
 	}
 	id, err := t.inboxChat(ctx, chat, true)
@@ -174,6 +259,9 @@ func (t *Tools) SubscribeChat(ctx context.Context, name, chat string) (string, e
 func (t *Tools) UnsubscribeChat(ctx context.Context, name, chat string) (string, error) {
 	st, err := t.store(ActionSend)
 	if err != nil {
+		return "", err
+	}
+	if _, err := t.reachableInbox(st, name); err != nil {
 		return "", err
 	}
 	id, err := t.inboxChat(ctx, chat, false)
@@ -195,7 +283,11 @@ func (t *Tools) SetInboxPermission(ctx context.Context, chat, mode string) (stri
 	if err != nil {
 		return "", err
 	}
-	if err := st.SetPermission(id, inbox.Permission(strings.TrimSpace(mode))); err != nil {
+	mode = strings.TrimSpace(mode)
+	if self, _ := t.self(); id == self && mode == string(inbox.PermissionAct) {
+		return "", errors.New("whether you act on outside messages without asking is the user's to set, in the Reck app's Inbox view")
+	}
+	if err := st.SetPermission(id, inbox.Permission(mode)); err != nil {
 		return "", err
 	}
 	if mode == string(inbox.PermissionAct) {
@@ -204,22 +296,26 @@ func (t *Tools) SetInboxPermission(ctx context.Context, chat, mode string) (stri
 	return fmt.Sprintf("%s reads its inbox messages and asks the user before acting.", nameOr(t.chatNames(ctx), id)), nil
 }
 
-// AddSender makes a key. inboxes are named inboxes; personal is "" (none),
-// "all" (every chat's personal inbox) or "listed" (implied by chats), and
-// chats lists personal inboxes by chat id or "me". It returns the text and
-// the key.
-func (t *Tools) AddSender(ctx context.Context, label string, inboxes []string, personal string, chatIDs []string) (string, string, error) {
+// AddSender makes a key for named inboxes and for the personal inboxes
+// of chats (chat ids or "me"). It returns the text and the key.
+func (t *Tools) AddSender(ctx context.Context, label string, inboxes, chatIDs []string) (string, string, error) {
 	st, err := t.store(ActionSend)
 	if err != nil {
 		return "", "", err
 	}
-	scopes := append([]string(nil), inboxes...)
-	switch personal {
-	case "", "listed":
-	case "all":
-		scopes = append(scopes, inbox.PersonalAny)
-	default:
-		return "", "", errors.New(`personal is "all" (every chat's personal inbox) or left out`)
+	label = strings.TrimSpace(label)
+	if label == "" || len(label) > maxSenderLabel || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+		return "", "", fmt.Errorf("a sender's label is one line of at most %d bytes", maxSenderLabel)
+	}
+	var scopes []string
+	for _, name := range inboxes {
+		if strings.HasPrefix(strings.TrimSpace(name), "@") {
+			return "", "", errors.New(`personal inboxes go in "chats", by chat id or "me"`)
+		}
+		if _, err := t.reachableInbox(st, name); err != nil {
+			return "", "", err
+		}
+		scopes = append(scopes, strings.TrimSpace(name))
 	}
 	for _, c := range chatIDs {
 		id, err := t.inboxChat(ctx, c, false)
@@ -243,7 +339,15 @@ func (t *Tools) RevokeSender(_ context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := st.RevokeSender(strings.TrimSpace(id)); err != nil {
+	id = strings.TrimSpace(id)
+	ok := false
+	for _, snd := range st.Senders() {
+		ok = ok || snd.ID == id && t.senderReachable(st, snd)
+	}
+	if !ok {
+		return "", errNoSender
+	}
+	if err := st.RevokeSender(id); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Sender %s is revoked: its key is refused from now on.", id), nil
@@ -264,12 +368,14 @@ func (t *Tools) InboxLog(ctx context.Context, name string, n int) (string, error
 	names := t.chatNames(ctx)
 	var subscribers []string
 	key := name
-	if st.Inbox(name) != nil {
-		subscribers = st.Inbox(name).Subscribers
+	if in, err := t.reachableInbox(st, name); err == nil {
+		subscribers = in.Subscribers
+	} else if st.Inbox(name) != nil {
+		return "", err
 	} else {
 		id, err := t.inboxChat(ctx, strings.TrimPrefix(name, "@"), false)
 		if err != nil {
-			return "", fmt.Errorf("no inbox is named %q, and it is not a chat whose personal inbox you may read: %w", name, err)
+			return "", errors.New("that is neither an inbox you may use nor a chat whose personal inbox you may read")
 		}
 		key, subscribers = inbox.Personal(id), []string{id}
 	}
@@ -281,23 +387,29 @@ func (t *Tools) InboxLog(ctx context.Context, name string, n int) (string, error
 		if m.URL != "" {
 			fmt.Fprintf(&b, "link: %s\n", m.URL)
 		}
-		if m.Body != "" {
-			fmt.Fprintf(&b, "```\n%s\n```\n", m.Body)
+		if body := strings.TrimSpace(m.Body); body != "" {
+			if len(body) > maxLogBody {
+				body = strings.ToValidUTF8(body[:maxLogBody], "") + "\n… (cut here)"
+			}
+			fence := "```"
+			for strings.Contains(body, fence) {
+				fence += "`"
+			}
+			fmt.Fprintf(&b, "%s\n%s\n%s\n", fence, body, fence)
 		}
 	}
 	if len(subscribers) > 0 {
 		b.WriteString("\nRead so far:\n")
-		for _, c := range subscribers {
+		b.WriteString(t.subscriberLines(subscribers, func(c string) string {
 			label := nameOr(names, c)
-			if c, ok := names[c]; ok {
-				label = c
+			if n, ok := names[c]; ok {
+				label = n
 			}
 			if r := st.ReadUpTo(c, key); r > 0 {
-				fmt.Fprintf(&b, "  - %s: read up to inb-%d\n", label, r)
-			} else {
-				fmt.Fprintf(&b, "  - %s: nothing read yet\n", label)
+				return fmt.Sprintf("  - %s: read up to inb-%d\n", label, r)
 			}
-		}
+			return fmt.Sprintf("  - %s: nothing read yet\n", label)
+		}))
 	}
 	return b.String(), nil
 }

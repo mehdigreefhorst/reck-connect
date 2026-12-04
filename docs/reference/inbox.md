@@ -26,8 +26,8 @@ That is all. A sender needs no Reck account, no daemon token, and no chat ids.
 
 A sender normally posts to a named inbox, and the user decides which chats subscribe. Personal
 inboxes are for a sender that must reach one particular chat. Every chat has one, the
-orchestrators included. Posting to them needs a key made for personal inboxes (all of them, or
-listed chats). The session id is the last part of the chat's id
+orchestrators included. Posting to them needs a key made for those chats' personal inboxes:
+the orchestrator's `add_sender` makes one for chats it names. The session id is the last part of the chat's id
 (`station|project|s:<session id>`). After `/clear`, `/resume` or the orchestrator's New
 conversation the chat has a new session id: post to the new one. Its subscriptions and setting
 move on their own.
