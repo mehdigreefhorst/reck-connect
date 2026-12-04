@@ -29,8 +29,8 @@ func ApplySessionModel(extra []string, s sessions.ModelSettings, pinned []string
 	out := slices.Clone(extra)
 	if s.Model != "" && sessions.ValidModelArg(s.Model) && !slices.Contains(pinned, modelFlag) {
 		cur, ok := flagValue(out, modelFlag)
-		if !ok || !sameModel(cur, s.Model) {
-			out = append(withoutFlag(out, modelFlag), modelFlag, s.Model)
+		if want := resumeModel(cur, ok, s.Model); !ok || want != cur {
+			out = append(withoutFlag(out, modelFlag), modelFlag, want)
 		}
 	}
 	if s.Effort != "" && sessions.ValidEffortArg(s.Effort) && !slices.Contains(pinned, effortFlag) {
@@ -41,21 +41,33 @@ func ApplySessionModel(extra []string, s sessions.ModelSettings, pinned []string
 	return out
 }
 
-// sameModel reports whether the launch flag value cur already selects the
-// session's model: equal, or the same family (an alias such as "opus" and
-// an id such as "claude-opus-5-5"). Keeping the launch value then keeps any
-// variant it names, such as "opus[1m]".
-func sameModel(cur, session string) bool {
-	if cur == session {
-		return true
+// resumeModel is the --model value a resume launches with, given the
+// launch value cur (present when ok) and the session's last model.
+//
+//   - The session named a bare alias ("fable", "opus[1m]", from /model or
+//     the picker) and the launch value is that alias or a full id of the
+//     same family: the launch value stays, as an equal or more specific
+//     spelling of the same choice.
+//   - Otherwise the session's value wins. A full id from the transcript is
+//     exactly what the session ran on, so it beats a bare alias launch
+//     flag (a deliberately older version stays put); the launch alias's
+//     variant ("opus[1m]") carries over when the id has none.
+func resumeModel(cur string, ok bool, session string) string {
+	if !ok {
+		return session
 	}
-	cb, cs := splitVariant(cur)
-	sb, ss := splitVariant(session)
-	if ss != "" && ss != cs {
-		return false
+	cb, cv := splitVariant(cur)
+	sb, sv := splitVariant(session)
+	if isBareAlias(sb) {
+		if sv == cv && modelHasFamily(cb, sb) {
+			return cur
+		}
+		return session
 	}
-	cf, sf := modelFamily(cb), modelFamily(sb)
-	return cf != "" && cf == sf
+	if sv == "" && cv != "" && isBareAlias(cb) && modelHasFamily(sb, cb) {
+		return session + cv
+	}
+	return session
 }
 
 func splitVariant(v string) (base, variant string) {
@@ -65,22 +77,27 @@ func splitVariant(v string) (base, variant string) {
 	return v, ""
 }
 
-// modelFamily maps "opus" and "claude-opus-5-5" to "opus". Anything else
-// has no known family and only matches itself.
-func modelFamily(v string) string {
-	v = strings.ToLower(v)
-	if rest, ok := strings.CutPrefix(v, "claude-"); ok {
-		if i := strings.IndexByte(rest, '-'); i > 0 {
-			return rest[:i]
-		}
-		return ""
+// isBareAlias reports whether v is a family alias such as "opus".
+func isBareAlias(v string) bool {
+	if v == "" || v == "default" || v == "claude" {
+		return false
 	}
 	for _, r := range v {
 		if r < 'a' || r > 'z' {
-			return ""
+			return false
 		}
 	}
-	return v
+	return true
+}
+
+// modelHasFamily reports whether model ("opus" or "claude-3-5-sonnet-
+// 20241022") names family as one of its dash-separated words. Digits never
+// match, so claude-3-opus and claude-3-5-sonnet are different families.
+func modelHasFamily(model, family string) bool {
+	if !isBareAlias(family) {
+		return false
+	}
+	return slices.Contains(strings.Split(strings.ToLower(model), "-"), family)
 }
 
 // isValued reports whether a is flag, in either the "--flag value" form
