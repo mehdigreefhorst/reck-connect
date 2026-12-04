@@ -107,3 +107,80 @@ func TestPinnedLaunchFlags(t *testing.T) {
 		}
 	}
 }
+
+const badModelReply = `{"type":"assistant","requestedModel":"claude-BADMODEL-1","effort":"high","message":{"model":"claude-BADMODEL-1"}}` + "\n"
+
+// argsOf is the pane's argv as printed by the fake, without its script.
+func argsOf(out string) string {
+	if i := strings.Index(out, "ARGS:"); i >= 0 {
+		return out[i:]
+	}
+	return out
+}
+
+// M2: no user flags at all, and the conversation's model makes Claude exit
+// at once. The resume falls back to the plain flags in place, so the
+// orchestrator comes up and its start guard records no failure.
+func TestEnsure_RecoversWhenTheConversationsModelExitsAtOnce(t *testing.T) {
+	e := newEnv(t)
+	e.ctl.SetStartTiming(2*time.Second, time.Hour)
+	first, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, _ := first.CurrentSession()
+	waitOutput(t, first, "ENV:")
+	appendLine(t, e.writeTranscript(t, e.ctl, sid), badModelReply)
+	if err := e.ctl.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	first.WaitForExit(2 * time.Second)
+
+	p, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := argsOf(waitOutput(t, p, "ENV:"))
+	if strings.Contains(out, "BADMODEL") || !strings.Contains(out, "--resume "+sid) {
+		t.Fatalf("want a resume without the refused model: %s", out)
+	}
+	time.Sleep(2500 * time.Millisecond)
+	if f := e.ctl.startFailures(); f != 0 {
+		t.Fatalf("start failures = %d (%s), want 0", f, e.ctl.LastStartError())
+	}
+}
+
+// L6: once a start failed with the user's flags, the next start resumes
+// without them and without the conversation's model/effort either.
+func TestEnsure_QuickExitStartResumesWithoutTranscriptOverride(t *testing.T) {
+	e := newEnv(t)
+	e.ctl.SetStartTiming(2*time.Second, time.Hour)
+	sid := startSwitchedToFable(t, e)
+	p := DefaultPermissions()
+	p.Launch = proto.OrchestratorLaunchPrefs{Model: "BADMODEL", RemoteControl: RemoteInherit}
+	if err := e.ctl.SetPermissions(FirstID, p); err != nil {
+		t.Fatal(err)
+	}
+	bad, err := e.ctl.EnsureWith(80, 24, appModelFlags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bad.WaitForExit(5 * time.Second) {
+		t.Fatal("a pinned bad model must exit")
+	}
+	waitStartFailures(t, e.ctl, 1)
+
+	next, err := e.ctl.EnsureWith(80, 24, appModelFlags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := argsOf(waitOutput(t, next, "ENV:"))
+	if !strings.Contains(out, "--resume "+sid) {
+		t.Fatalf("want a resume: %s", out)
+	}
+	for _, unwanted := range []string{"BADMODEL", "--model", "--effort"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("a start without user flags must not carry %q: %s", unwanted, out)
+		}
+	}
+}
