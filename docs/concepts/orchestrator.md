@@ -95,6 +95,14 @@ Routes: `GET` and `PUT /orchestrator/settings`, `POST /orchestrator/restart` (ev
 
 The daemon keeps every open orchestrator running; a closed one is not started.
 
+## How the chats it opens start
+
+A chat an orchestrator opens starts on **Opus with remote control**, unless the user configured otherwise in Settings → Orchestrator → New chats. There they set a default model, effort and remote control, and override any of them per project. The orchestrator can override them again for one chat through `open_chat`'s `model`, `effort` and `remote_control` arguments, but only when the user asked for that. Field by field, the call's value wins, then the project's, then the default. An empty field passes to the next layer.
+
+**Why explicit flags.** Without them a new chat takes Claude Code's saved default model, and `/model` in *any* session saves that default, the orchestrator's own pane included. So one `/model fable` in the orchestrator made every chat it opened start on Fable (#243). The configuration is passed as `--model`, `--effort` and `--remote-control` at launch, replacing those flags in the project's last launch. A model chosen this way is not pinned: if the user runs `/model` inside the chat, a later resume keeps their choice.
+
+The configuration lives in the orchestrator's `settings.json` (`chat_start`) and is shared by every orchestrator. `GET /orchestrator/settings` always returns it, filled with the built-in default when the user has set none. A `PUT` without `chat_start`, as an older app sends, keeps the stored one. On the Mac the bridge passes the start through `pane.create`, so chats opened there start the same way.
+
 ## Tools
 
 The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. The tools appear to the model as `mcp__reck__*`:
@@ -105,7 +113,7 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `list_chats` | Chats with their state (running, asleep, closed), newest first |
 | `search_chats` | Find chats by name or by what was said, closed chats and archived projects included |
 | `read_chat` | The latest messages of a chat, and its terminal tail if it is running |
-| `open_chat` | Start a new Claude chat in a project under a name (1 to 3 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes |
+| `open_chat` | Start a new Claude chat in a project under a name (1 to 3 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes. Optional `model`, `effort` and `remote_control` override [how it starts](#how-the-chats-it-opens-start) |
 | `resume_chat` | Bring a closed chat back (unarchives its project if needed) |
 | `close_chat` | Close a chat's pane; the conversation is kept |
 | `send_message` | Type a message into a chat and submit it; wakes a sleeping chat |
