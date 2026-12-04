@@ -22,6 +22,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/codexhooks"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	httpsrv "github.com/rudie-verweij/reck-connect/daemon/internal/http"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/launcher"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/mountprobe"
@@ -560,6 +561,7 @@ func main() {
 		machine = "local:00000000"
 	}
 	srv.Machine = machine
+	srv.Inbox = openInbox(logger, mgr, machine)
 	srv.Reports = chats.NewReportLog()
 	reports := srv.Reports
 	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
@@ -894,4 +896,30 @@ func runSummaryScheduler(ctx context.Context, sched *summaries.Scheduler) {
 			sched.Tick(ctx)
 		}
 	}
+}
+
+// openInbox opens the inbox store beside the session index and keeps each
+// chat's subscriptions and permission under its chat id when the chat moves
+// to a new session. Best-effort: without it POST /inbox answers 503 and
+// everything else runs as before.
+func openInbox(logger *slog.Logger, mgr *pty.Manager, machine string) *inbox.Store {
+	sessDir := sessions.DefaultDir()
+	if sessDir == "" {
+		return nil
+	}
+	dir := filepath.Join(filepath.Dir(sessDir), "inbox")
+	store, err := inbox.Open(dir, nil)
+	if err != nil {
+		logger.Warn("inbox unavailable", "err", err, "dir", dir)
+		return nil
+	}
+	mgr.OnSessionSwitch(func(projectID, from, to string) {
+		oldID := chats.MakeID(machine, projectID, "", from)
+		newID := chats.MakeID(machine, projectID, "", to)
+		if err := store.MoveChat(oldID, newID); err != nil {
+			logger.Warn("inbox: move chat on session switch", "err", err, "project", projectID)
+		}
+	})
+	logger.Info("inbox ready", "dir", dir)
+	return store
 }

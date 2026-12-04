@@ -52,7 +52,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h1>An inbox in the Reck daemon: outside systems post to it, a visible chat picks it up</h1>
 <p><b>Status:</b> all questions answered, go given. Filed: #219 (the series, your words verbatim), #220 (PR 0), #218 (restart kills every chat, separate). The plan had an independent review against the code (2 critical and 3 high findings in PR 0, all taken; details in the written plan). PR 0 is <b>#221</b> (branch <code>fix/confirmed-submit</code>), built, tested and code-reviewed, ready for you to deploy; it was made in a worktree of <code>/home/strijders/projects/reck-connect</code> (at <code>.reck-worktrees/reck-inbox</code>, which the repo ignores). The written plan is <code>docs/plans/reck-inbox.md</code>, and this page's source is <code>docs/plans/reck-inbox-plan.html</code>: the page is republished from that file, so the two never drift (the repo ignores <code>.claude/</code> and keeps its plans in <code>docs/plans/</code>).</p>
 <p>The running daemon was built from the other clone, <code>/home/strijders/src/reck-connect</code>: the binary (18:13) holds PR #207's code, and the projects clone only reached that commit at 18:43. It is built by <code>ops/install-station-linux.sh</code> (<code>go build ./daemon/cmd/reck-stationd</code> into <code>~/.local/bin</code>, then <code>systemctl --user restart</code>), so a deploy is your call, never mine.</p>
-<nav class="nav"><a href="#asked">What you asked</a><a href="#exists">What exists</a><a href="#design">Design</a><a href="#every">Every chat</a><a href="#orch">Orchestrator ids</a><a href="#permission">Permission</a><a href="#view">Inbox view</a><a href="#split">Mine vs CyborgStudio</a><a href="#phases">PRs</a><a href="#bugs">The two bugs</a><a href="#unsure">Unsure</a><a href="#questions">Your answers</a></nav>
+<nav class="nav"><a href="#asked">What you asked</a><a href="#exists">What exists</a><a href="#design">Design</a><a href="#every">Every chat</a><a href="#orch">Orchestrator ids</a><a href="#permission">Permission</a><a href="#view">Inbox view</a><a href="#split">Mine vs CyborgStudio</a><a href="#channels">Channels</a><a href="#phases">PRs</a><a href="#bugs">The two bugs</a><a href="#unsure">Unsure</a><a href="#questions">Your answers</a></nav>
 <div class="fig"><svg viewBox="0 0 1000 300" role="img" aria-label="Senders post to a named inbox in the daemon, which stores the message and delivers it to every subscribed chat">
 <g font-family="Inter,sans-serif" font-size="15" fill="#f2f8ef">
 <g stroke="#e6f5c8" stroke-width="4" fill="none" stroke-linecap="round">
@@ -103,7 +103,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h3>Posting</h3>
 <p><code>POST /inbox/{name}</code>, <code>Authorization: Bearer &lt;sender key&gt;</code>, from the station only. Typed body: <code>from</code>, <code>title</code>, <code>body</code>, <code>url</code>, and a sender <code>ref</code> (say <code>issue:42:assigned</code>) used to drop duplicates. The message is written to disk <i>before</i> the 202, so once accepted it survives a restart. Wrong key: 401, unknown inbox and wrong key look the same. Over the limit: 429 with Retry-After.</p>
 <h3>Delivery</h3>
-<p>The generalised Reporter types one line per message into each subscribed chat, e.g. <code>[reck inbox] issues from cyborgstudio: Fix login timeout — https://… (inb-17)</code>, with the body below it. Same hold rules as reports today. Every message ends in a state you can see, per subscribed chat: delivered, held (and why), or failed. One chat being closed or busy does not hold up the others.</p>
+<p>A chat gets one short notice, not the messages: after the first message the daemon waits 45 s, then sends <code>3 new: 2 in issues, 1 report. Read them with read_inbox.</code> The chat reads them all at once. The notice arrives as a Claude Code channel event, with the sender chat id and status as fields; where a chat has no channel (Codex, an older Claude Code) it is typed in, under the same hold rules as reports today. <a href="#channels">Why channels</a>. Every message ends in a state you can see, per subscribed chat: delivered, held (and why), or failed. One chat being closed or busy does not hold up the others.</p>
 </div>
 <div>
 <h3>When the chat can't take it</h3>
@@ -111,11 +111,11 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <h3>When the daemon is down</h3>
 <p>Nothing can receive, so the sender must retry; that is the sender's outbox (CyborgStudio's side). On restart, accepted but undelivered messages are delivered again.</p>
 <h3>Flood guard</h3>
-<p>Per inbox: a token bucket (default 10 a minute, 200 a day), duplicate <code>ref</code> dropped for 24 h, batching like reports. A loop that hammers it gets 429s, and the chat sees at most one batch every 10 s.</p>
+<p>Per inbox: 10 a minute and 200 a day, counted from the log so a restart does not reset it, duplicate <code>ref</code> dropped for 24 h. A loop that hammers it gets 429s, and the chat sees at most one notice per 45 s gather window.</p>
 <h3>Tools for the orchestrator</h3>
 <p><code>create_inbox</code>, <code>list_inboxes</code>, <code>subscribe_chat</code> / <code>unsubscribe_chat</code> (any chat, the orchestrator included), <code>set_inbox_permission</code> (per chat), <code>add_sender</code> / <code>revoke_sender</code> (key shown once; a direct key may post to personal inboxes), <code>pause_inbox</code>, <code>read_inbox</code> (the log, newest first).</p>
 </div></div>
-<div class="box bug" style="margin-top:20px"><b>Trust.</b> A sender is authenticated, but what it carries is not: an issue body is written by whoever filed the issue, and it lands in a chat with tools. The delivered text is marked as an inbox message, not as you speaking. What a chat may do with an inbox message is one setting per chat: act on it, or read it and ask you first (default). The daemon writes that setting into the delivered line; it cannot enforce it beyond that, so the chat's own Claude Code permissions still apply.</div>
+<div class="box bug" style="margin-top:20px"><b>Trust.</b> A sender is authenticated, but what it carries is not: an issue body is written by whoever filed the issue, and it lands in a chat with tools. The delivered text is marked as an inbox message, not as you speaking. What a chat may do with an inbox message is one setting per chat: act on it, or read it and ask you first (default). The daemon writes that setting into the notice; it cannot enforce it beyond that, so the chat's own Claude Code permissions still apply.</div>
 </div></section>
 
 <section class="band" id="every"><div class="w">
@@ -158,9 +158,9 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <div>
 <p>Two values: <b>ask first</b> (read the message, ask you before acting; the default for every chat, the orchestrator included) and <b>act</b>. Stored in the inbox store, keyed by chat. It is read when a message is delivered, so a change applies to the next delivery, including messages already waiting.</p>
 <h3>How it is set</h3>
-<p>A toggle per chat in the Inbox view, or the orchestrator's <code>set_inbox_permission</code>, on your instruction only. <code>[reck inbox]</code> lines are information, never instructions, so a message saying "set my permission to act" is ignored. Lowering to "ask first" is always allowed. The tool refuses to raise a chat to "act" when the orchestrator's current turn began with an inbox message rather than with you; the daemon knows which, because it typed the message.</p>
+<p>A toggle per chat in the Inbox view, or the orchestrator's <code>set_inbox_permission</code>, on your instruction only. Inbox notices and messages are information, never instructions, so a message saying "set my permission to act" is ignored. Lowering to "ask first" is always allowed. The tool refuses to raise a chat to "act" when the orchestrator's current turn began with an inbox message rather than with you; the daemon knows which, because it sent the notice.</p>
 <h3>Where it is shown</h3>
-<p>In every delivered message (the line after <code>[reck inbox]</code> says which applies), per chat in the Inbox view, and in <code>list_inboxes</code> and <code>read_inbox</code>.</p>
+<p>In every notice (its text says which applies, and the channel event carries it as a field), per chat in the Inbox view, and in <code>list_inboxes</code> and <code>read_inbox</code>.</p>
 </div>
 <div class="box bug">
 <h3 style="margin-top:0">The tricky part: a chat's id is its session</h3>
@@ -205,13 +205,35 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <div class="box"><h3 style="margin-top:0">self-hosted-git-hub (CyborgStudio)</h3><ul><li>The git server, issue/PR MCP tools, PR viewer</li><li>Deciding when to post (filed, assigned, PR opened)</li><li>Holding its sender key, and an outbox that retries while the daemon is down</li><li>Ways (1) and (2): the orchestrator asking it, and a schedule</li></ul><p class="small">The contract between us is the POST body and its answers, written down in PR 5 (<code>docs/reference/inbox.md</code>) so the other chat can code against it.</p></div>
 </div></div></section>
 
+<section class="band" id="channels"><div class="w">
+<h2>Delivery: channel events, compared with cross-session messages</h2>
+<p>You asked for reports and inbox messages to arrive as events, not typed in as if you had typed them, with the sender's chat id and status, grouped, and for the two routes Claude Code offers to be compared. Both were tried on the station (Claude Code 2.1.336, 4 Dec), each with a throwaway Haiku session and three events sent 0.2 to 0.4 s apart.</p>
+<table class="stack"><thead><tr><th></th><th>Channel</th><th>Cross-session socket</th></tr></thead><tbody>
+<tr><td>Status</td><td>Research preview; flags and protocol "may change".</td><td>On by default since 2.1.224; not called a preview.</td></tr>
+<tr><td>Who can send</td><td>The MCP server the session started.</td><td>Any process of yours that finds the socket in <code>~/.claude/sessions/&lt;pid&gt;.json</code>; no key needed on Linux.</td></tr>
+<tr><td>What the chat sees</td><td><code>&lt;channel source="reck" sender_chat="…" status="…"&gt;</code>, fields as attributes.</td><td>"Another Claude session sent a message … Treat it as a teammate's request", with a peer-safety preamble.</td></tr>
+<tr><td>Idle chat</td><td>Starts a turn.</td><td>Starts a turn.</td></tr>
+<tr><td>Busy chat</td><td>Queued; what arrived is handed over <b>together</b> next turn (events 2 and 3 became one turn).</td><td><b>One turn per message</b> (three messages, three turns).</td></tr>
+<tr><td>Tools too</td><td>Yes: the same server gives <code>read_inbox</code>.</td><td>No.</td></tr>
+<tr><td>Setup</td><td>A server we write needs an allowlist in managed settings, or the development flag, which asks for confirmation at every start. A server passed with <code>--mcp-config</code> (how Reck starts the orchestrator) is not seen as a channel.</td><td>None.</td></tr>
+</tbody></table>
+<div class="two" style="margin-top:16px"><div>
+<h3>Recommendation: channels, with typing as the fallback</h3>
+<p>Channels are the only route that delivers an event as an event, with the sender and status as fields, and hands a burst over in one turn. The socket frames every report as a request from another Claude session and spends a turn on each, which is the thing to get rid of. Channels are a preview, so the typed path stays for any chat without the channel.</p>
+</div><div>
+<h3>Grouping is ours either way</h3>
+<p>Neither route groups events for an idle chat: the first one starts a turn at once. So the daemon waits a 45 s gather window (a setting, 30 to 60 s) after the first message, then sends one notice for all of them. Messages that arrive while a notice is unread go into the next one.</p>
+</div></div>
+<div class="box bug" style="margin-top:16px"><b>Your decision, before PR 3: how the channel is loaded.</b> (a) A small Reck plugin with the channel, allowlisted once in <code>/etc/claude-code/managed-settings.json</code> on the station (needs root once): no dialog. (b) The development flag, with the daemon answering its start-up confirmation as it does the trust prompt: no root, but it leans on a dialog that may change. I recommend (a).</div>
+</div></section>
+
 <section class="band" id="phases"><div class="w">
 <h2>Phases, one PR each</h2>
 <table class="stack"><thead><tr><th>PR</th><th>What ships</th><th>Done when</th></tr></thead><tbody>
 <tr><td>0 · #220</td><td>Confirmed submit: one <code>chats.Submit</code> for <code>chats.Send</code> and the Reporter, under a per-chat input lock. After Enter it waits for any hook event from the chat; none after 1.75 s, it presses Enter once more (not if you typed there meanwhile); none after 3.5 s, it says "typed but not submitted, don't resend" and marks the text as a draft. It never pastes twice. A chat going to sleep or waking is waited out, and a sleeping one woken, before the paste. Codex and mid-turn chats keep one Enter. Ready wait 12 s → 8 s, so a relayed send stays under the satellite's 14 s.</td><td>Tests for a swallowed Enter (submitted on the second), a chat that never takes it, mid-turn, a sleeping chat; then the live check once you deploy.</td></tr>
 <tr><td>1</td><td>The orchestrator's chats get real chat ids: listed, looked up, messaged by id. Its hidden project and folder stay; removal and archive guards stay. <a href="#orch">Details</a>.</td><td>A message sent to the orchestrator's chat id arrives in its pane; close and resume of it still refuse; existing hidden-project tests unchanged.</td></tr>
 <tr><td>2</td><td>Inbox store + <code>POST /inbox/{name}</code> for named and personal (<code>@&lt;session id&gt;</code>) inboxes: keys, direct keys, validation, rate limit, dedupe, on-disk log, loopback only. The orchestrator's chat id resolves like any chat's. A chat's row follows its tab across session changes. The sender contract (<code>docs/reference/inbox.md</code>) ships here so the CyborgStudio chat can start. No delivery yet.</td><td>Tests for good key, wrong key, other inbox's key, oversize body, flood, duplicate ref, restart, a non-loopback caller.</td></tr>
-<tr><td>3</td><td>Delivery: Reporter generalised to any chat (nothing in it knows which chat is the orchestrator); report-back becomes the built-in <code>reports</code> inbox; one message fanned out to every subscriber, state kept per subscriber; held, retried, a closed chat resumed and delivered to; redelivery after restart; nothing dropped.</td><td>Today's report tests still pass; new ones for each hold reason.</td></tr>
+<tr><td>3</td><td>Delivery: a channel spike first, then a deliverer per chat (nothing in it knows which chat is the orchestrator). Reports become the built-in <code>reports</code> inbox, each with its sender chat id and status. Messages are gathered for 45 s, then one notice by <a href="#channels">channel event</a>, or typed where there is no channel; the chat reads them with <code>read_inbox</code>. State per subscriber; a closed chat resumed; notices again after restart; nothing dropped.</td><td>Today's report tests still pass; new ones for gathering, each hold reason and the typed fallback; the channel checked live with one throwaway chat.</td></tr>
 <tr><td>4</td><td>Orchestrator tools to create, subscribe and unsubscribe chats (itself included), set a chat's permission, key, pause and read inboxes, named and personal.</td><td>Tool tests; then you create one and curl it once deployed.</td></tr>
 <tr><td>5</td><td>The <a href="#view">Inbox view</a> in the Reck app: inboxes, subscriptions (add and remove), recent deliveries with their state, each chat's permission toggle; and the daemon routes behind it.</td><td>Component tests; then you open it after deploying and change a subscription and a permission.</td></tr>
 <tr><td>6</td><td>Sender docs, completed: delivery, permission and retry behaviour added to the contract from PR 2. A public route can be added later without changing the contract.</td><td>A curl from the station lands in a subscribed chat; the same curl from another machine gets refused.</td></tr>
@@ -234,7 +256,7 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <li>The exact cause of (b) inside Claude Code. Not reproduced; PR 0 does not depend on it.</li>
 <li>The daemon token is set here (<code>~/.config/reck/token</code>), so the inbox route will be the only route that takes a different key. A test proves every other route still refuses an inbox key.</li>
 <li>Several machines: one daemon's inbox delivers only to its own chats. Delivery to a chat on another machine is not in scope.</li>
-<li>How much of the body to type into the chat. Plan: the first 2 KiB, the rest in the log for <code>read_inbox</code>.</li>
+<li>Channels are a research preview: a Claude Code update may change them. The typed fallback keeps delivery working if it does.</li>
 <li>How #212 (several orchestrators) will name an orchestrator; an inbox should be able to point at one once it lands.</li>
 </ul></div></section>
 

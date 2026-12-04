@@ -29,6 +29,12 @@ type instance struct {
 	// paneID is the pane last started or found for it; guarded by
 	// Controller.regMu.
 	paneID string
+	// resetFrom is the session a Reset ended, announced as a session
+	// switch at the next fresh start so the chat's inbox follows its tab.
+	// Guarded by Controller.mu.
+	// ponytail: in memory, so a daemon restart between Reset and the next
+	// start loses the move; persist it in the entry if that bites.
+	resetFrom string
 }
 
 // newInstance loads (or creates) the orchestrator's token and view and

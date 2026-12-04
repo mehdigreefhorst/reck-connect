@@ -162,6 +162,7 @@ func (c *Controller) ensureFor(id string, cols, rows int, appExtras []string) (*
 		resume := opts
 		resume.ResumeSessionID = sid
 		if p, err := c.cfg.Manager.CreatePaneWith(ProjectID, proto.PaneKindClaude, cols, rows, resume); err == nil {
+			inst.resetFrom = "" // a conversation was resumed, not replaced
 			c.started(inst, p, user)
 			return p, nil
 		}
@@ -175,6 +176,13 @@ func (c *Controller) ensureFor(id string, cols, rows int, appExtras []string) (*
 	p, err := c.cfg.Manager.CreatePaneWith(ProjectID, proto.PaneKindClaude, cols, rows, opts)
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: start pane: %w", err)
+	}
+	if inst.resetFrom != "" {
+		// New conversation: the same tab under a new session id.
+		if sid, _ := p.CurrentSession(); sid != "" {
+			c.cfg.Manager.NotifySessionSwitch(ProjectID, inst.resetFrom, sid)
+		}
+		inst.resetFrom = ""
 	}
 	c.started(inst, p, user)
 	return p, nil
@@ -243,10 +251,17 @@ func (c *Controller) ResetFor(id string) error {
 		return ErrUnknownOrchestrator
 	}
 	inst.starts.clear()
+	ended := c.lastSessionFor(id)
 	if p, ok := c.PaneFor(id); ok {
+		if sid, _ := p.CurrentSession(); sid != "" {
+			ended = sid
+		}
 		if err := c.closePane(p); err != nil {
 			return err
 		}
+	}
+	if ended != "" {
+		inst.resetFrom = ended
 	}
 	c.regMu.Lock()
 	inst.paneID = ""

@@ -1030,3 +1030,22 @@ type OrchPaneCloseArgs struct {
 type OrchProjectArgs struct {
 	ProjectID string `json:"project_id"`
 }
+
+// InboxPostRequest is the body a sender posts to POST /inbox/{name} (a
+// named inbox) or POST /inbox/@<session id> (one chat's personal inbox).
+// See docs/reference/inbox.md.
+type InboxPostRequest struct {
+	From  string `json:"from"`           // the sender's label, e.g. "cyborg-hub"
+	Title string `json:"title"`          // one line
+	Body  string `json:"body,omitempty"` // up to 32 KiB
+	URL   string `json:"url,omitempty"`  // http(s) link to the thing it is about
+	// Ref is the sender's id for the event (e.g. "issue:42:assigned"). The
+	// same ref within 24 h is a duplicate: answered 200 with the first id.
+	Ref string `json:"ref,omitempty"`
+}
+
+// InboxPostResponse answers an accepted post (202) or a duplicate (200).
+type InboxPostResponse struct {
+	ID        string `json:"id"` // "inb-17"
+	Duplicate bool   `json:"duplicate,omitempty"`
+}
