@@ -787,6 +787,22 @@ export interface OrchestratorSettingsUpdate {
   prompt: string;
   /** When present, replaces the summaries and reports group. */
   summaries?: SummariesSettings;
+  /** When present, replaces the start configuration; absent keeps it. */
+  chat_start?: ChatStartSettings;
+}
+
+/** How a new chat starts; an empty field leaves it to the next layer. */
+export interface ChatStart {
+  /** e.g. "opus". */
+  model?: string;
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  remote_control?: "on" | "off";
+}
+
+/** Start configuration for chats the orchestrator opens: a default and per-project overrides by project id. */
+export interface ChatStartSettings {
+  default: ChatStart;
+  projects: Record<string, ChatStart>;
 }
 
 /** Limits of chat summaries and reports; ranges in `summaries_ranges`. */
@@ -928,6 +944,8 @@ export interface ChatOpenRequest {
   project_id: string;
   /** The chat's title, as /rename would set it. Optional. */
   name?: string;
+  /** How the chat starts; absent keeps the project's last launch flags. */
+  start?: ChatStart;
 }
 
 /** Body of POST /chats/resume; argument of bridge op "pane.resume". */
