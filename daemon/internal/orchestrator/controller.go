@@ -60,7 +60,10 @@ type Controller struct {
 
 	regMu   sync.RWMutex
 	entries []entry // the list, in order; the first orchestrator first
-	insts   map[string]*instance
+	// listHeld: the list file could not be read; the daemon does not
+	// overwrite it on its own until the user saves a change.
+	listHeld bool
+	insts    map[string]*instance
 
 	settingsMu sync.Mutex
 	settings   Settings
@@ -102,12 +105,13 @@ func New(cfg Config) (*Controller, error) {
 	}
 	entries, err := loadRegistry(state)
 	if err != nil {
-		// The first orchestrator still works; the others come back once
-		// the list is readable again.
-		slog.Warn("orchestrator: list unreadable, starting with the first only", "err", err)
+		// The first orchestrator still runs, allowed nothing until its
+		// permissions are saved; the file is left as it is.
+		slog.Warn("orchestrator: list unreadable, starting the first only, with nothing allowed", "err", err)
 	}
 	c := &Controller{cfg: cfg, folder: folder, state: state, settings: settings, insts: map[string]*instance{},
 		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase, saveList: saveRegistry}
+	c.listHeld = err != nil
 	c.peers = NewPeers(c.Snapshot)
 	c.local = NewLocalBackend(cfg.Manager, localLister(cfg))
 	for _, e := range entries {

@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -108,54 +107,6 @@ func newExtraID() (string, error) {
 		return "", err
 	}
 	return "o-" + hex.EncodeToString(b[:]), nil
-}
-
-// loadRegistry reads the list. A missing file, or one without the first
-// orchestrator, gets the first orchestrator unadopted at the front; an
-// entry with a bad id is skipped.
-func loadRegistry(folder string) ([]entry, error) {
-	first := entry{ID: FirstID, Name: firstName}
-	raw, err := os.ReadFile(filepath.Join(folder, registryFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return []entry{first}, nil
-	}
-	if err != nil {
-		return []entry{first}, err
-	}
-	var body registryFileBody
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return []entry{first}, fmt.Errorf("orchestrator list: %w", err)
-	}
-	out := []entry{first}
-	seen := map[string]bool{}
-	for _, e := range body.Orchestrators {
-		if !ValidID(e.ID) || e.ID == "" || seen[e.ID] {
-			continue
-		}
-		seen[e.ID] = true
-		if name, err := cleanName(e.Name); err == nil {
-			e.Name = name
-		} else if e.ID == FirstID {
-			e.Name = firstName
-		} else {
-			e.Name = e.ID
-		}
-		if e.Permissions != nil && e.Permissions.Validate() != nil {
-			// Damaged permissions must never widen what the user
-			// narrowed: the orchestrator may do nothing until they are
-			// saved again.
-			locked := lockedPermissions()
-			e.Permissions = &locked
-		}
-		if e.ID == FirstID {
-			e.Closed = false
-			out[0] = e
-			continue
-		}
-		e.Adopted = true
-		out = append(out, e)
-	}
-	return out, nil
 }
 
 // saveRegistry writes the list, readable by the owner only.
