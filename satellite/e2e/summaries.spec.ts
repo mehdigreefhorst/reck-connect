@@ -94,3 +94,89 @@ test("summaries panel opens from the corner, pages older entries and runs Summar
   await expect(panel).toHaveCount(0);
   expect(station.unhandled.filter((r) => r.path.startsWith("/chats/summaries"))).toEqual([]);
 });
+
+// Wheel routing (#254): with the pointer over the panel only the summaries
+// scroll; elsewhere on the pane the terminal scrolls as before.
+
+/** A mouse-tracking TUI on the alternate screen, like Claude Code. */
+const TUI_REPLAY = "\x1b[?1049h\x1b[?1000h\x1b[?1006hClaude";
+/** A plain shell with scrollback. */
+const SHELL_REPLAY = Array.from({ length: 200 }, (_, i) => `line ${i}`).join("\r\n");
+const WHEEL_REPORT = /\x1b\[<6[45];/;
+
+async function openPanelWith(page: import("@playwright/test").Page, paneReplay: string) {
+  station = await startMockDaemon({
+    machine: "station",
+    projects: [project("alpha", "Alpha")],
+    chats: [A1],
+    summaries: { [A1.id]: history(10) },
+    paneReplay,
+  });
+  local = await startMockDaemon({ machine: LOCAL, projects: [], chats: [] });
+  await installApp(page, { station, local });
+  await page.goto("/");
+  await expect(page.locator(".rail")).toContainText("Alpha");
+  const terminal = page.locator(".pane-terminal").first();
+  await terminal.locator(".pane-controls-summaries").click();
+  const list = page.locator(".summaries-panel .summaries-list");
+  await expect(list.locator(".summaries-entry")).toHaveCount(10);
+  // The list overflows, so there is something to scroll.
+  expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  return { terminal, list };
+}
+
+/** A point on the terminal well clear of the panel (left of it). */
+async function overTerminal(terminal: import("@playwright/test").Locator) {
+  const box = (await terminal.boundingBox())!;
+  return { x: box.x + 40, y: box.y + box.height / 2 };
+}
+
+async function overList(list: import("@playwright/test").Locator) {
+  const box = (await list.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+test("wheel over the summaries scrolls them, not the Claude pane beneath", async ({ page }) => {
+  const { terminal, list } = await openPanelWith(page, TUI_REPLAY);
+  const wheelReports = () => station.paneInputs.filter((s) => WHEEL_REPORT.test(s)).length;
+
+  const l = await overList(list);
+  await page.mouse.move(l.x, l.y);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  // Give a stray report time to arrive before asserting there was none.
+  await page.waitForTimeout(200);
+  expect(wheelReports()).toBe(0);
+
+  // Elsewhere on the pane the wheel still reaches the TUI, and the list stays put.
+  const before = await list.evaluate((el) => el.scrollTop);
+  const t = await overTerminal(terminal);
+  await page.mouse.move(t.x, t.y);
+  await page.mouse.wheel(0, -120);
+  await expect.poll(wheelReports).toBeGreaterThan(0);
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(before);
+});
+
+test("wheel over the summaries leaves a shell pane's scrollback where it is", async ({ page }) => {
+  const { terminal, list } = await openPanelWith(page, SHELL_REPLAY);
+  const viewport = terminal.locator(".xterm-viewport");
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  const bottom = await viewport.evaluate((el) => el.scrollTop);
+
+  // Scroll the list a little, then wheel up past its top: the overscroll
+  // must not carry on into the terminal.
+  await list.evaluate((el) => { el.scrollTop = 80; });
+  const l = await overList(list);
+  await page.mouse.move(l.x, l.y);
+  await page.mouse.wheel(0, -2000);
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.waitForTimeout(200);
+  expect(await viewport.evaluate((el) => el.scrollTop)).toBe(bottom);
+
+  // Over the terminal the wheel scrolls its scrollback, and not the list.
+  const t = await overTerminal(terminal);
+  await page.mouse.move(t.x, t.y);
+  await page.mouse.wheel(0, -300);
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBeLessThan(bottom);
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+});

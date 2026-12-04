@@ -398,6 +398,7 @@ async function bootPopout(): Promise<void> {
   try {
     const scrollbar = createOverlayScrollbar({
       host: body,
+      scope: term.container,
       surface: terminalScrollSurface(
         term.getXterm() as unknown as Parameters<typeof terminalScrollSurface>[0],
         (bytes) => term.sendInput(bytes),

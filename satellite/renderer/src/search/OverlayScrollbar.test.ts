@@ -323,6 +323,49 @@ describe("OverlayScrollbar — mouse-tracking TUI pane (Claude / less / vim)", (
   });
 });
 
+describe("OverlayScrollbar — TUI wheel is remapped only over the terminal (scope)", () => {
+  // The pane wrapper the capture listener sits on also holds overlays
+  // (summaries panel, History, corner controls). Only a wheel that starts on
+  // the terminal itself may be remapped into the PTY; anything else must
+  // scroll its own DOM natively — no class opt-in needed.
+  function mountScoped() {
+    // A TUI pane on the alternate screen: nothing for xterm to scroll.
+    const f = fakeSurface({ scrollTop: 0, scrollHeight: 25, clientHeight: 25 }, true);
+    const terminal = document.createElement("div");
+    terminal.className = "pane-terminal";
+    const row = document.createElement("span");
+    terminal.appendChild(row);
+    host.appendChild(terminal);
+    const panel = document.createElement("div");
+    panel.className = "summaries-panel";
+    const entry = document.createElement("p");
+    panel.appendChild(entry);
+    host.appendChild(panel);
+    sb = createOverlayScrollbar({ host, surface: f.surface, scope: terminal });
+    return { f, row, entry };
+  }
+
+  it("leaves a wheel over an overlay outside the scope to scroll natively", () => {
+    const { f, entry } = mountScoped();
+    const e = wheelEvent(-200);
+    const pd = vi.spyOn(e, "preventDefault");
+    const si = vi.spyOn(e, "stopImmediatePropagation");
+    entry.dispatchEvent(e);
+    expect(f.surface.lineScroll).not.toHaveBeenCalled();
+    expect(pd).not.toHaveBeenCalled();
+    expect(si).not.toHaveBeenCalled();
+  });
+
+  it("still remaps a wheel that starts on the terminal", () => {
+    const { f, row } = mountScoped();
+    const e = wheelEvent(-200);
+    const pd = vi.spyOn(e, "preventDefault");
+    row.dispatchEvent(e);
+    expect(f.surface.lineScroll).toHaveBeenCalledWith(-1);
+    expect(pd).toHaveBeenCalled();
+  });
+});
+
 describe("OverlayScrollbar — truthful (plain shell) wheel is untouched", () => {
   it("does NOT preventDefault or remap the wheel — native scroll must still work", () => {
     const f = fakeSurface({ scrollTop: 0, scrollHeight: 1000, clientHeight: 100 }, false);

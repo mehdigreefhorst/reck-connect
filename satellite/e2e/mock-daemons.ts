@@ -36,6 +36,8 @@ export interface MockDaemonOptions {
    * is `p_orch_<id>`; set, the view message lists them all.
    */
   extraOrchestrators?: { id: string; name: string; placed?: string[] }[];
+  /** Raw bytes every pane is replayed on attach (scrollback, mode switches). */
+  paneReplay?: string;
 }
 
 export interface MockDaemon {
@@ -46,6 +48,8 @@ export interface MockDaemon {
   unhandled: Recorded[];
   /** Messages the satellite sent on the orchestrator channel. */
   channelMessages: unknown[];
+  /** Input the satellite wrote into a pane's PTY, decoded. */
+  paneInputs: string[];
   pushView(v: Partial<OrchViewMessage>): void;
   setChats(chats: Chat[]): void;
   close(): Promise<void>;
@@ -88,6 +92,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
   const unhandled: Recorded[] = [];
   const channelMessages: unknown[] = [];
   const channels = new Set<WebSocket>();
+  const paneInputs: string[] = [];
   let view: OrchViewMessage = {
     type: "view",
     machine: opts.machine,
@@ -265,7 +270,18 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       ws.send(JSON.stringify(withOrchestrators(view)));
       return;
     }
-    ws.send(JSON.stringify({ type: "hello", replay: "", cols: 80, rows: 24, stoplight: "gray" }));
+    ws.on("message", (d) => {
+      try {
+        const m = JSON.parse(String(d)) as { type?: string; data?: string };
+        if (m.type === "input" && typeof m.data === "string") {
+          paneInputs.push(Buffer.from(m.data, "base64").toString("latin1"));
+        }
+      } catch {
+        // not a pane message
+      }
+    });
+    const replay = opts.paneReplay ? Buffer.from(opts.paneReplay, "latin1").toString("base64") : "";
+    ws.send(JSON.stringify({ type: "hello", replay, cols: 80, rows: 24, stoplight: "gray" }));
   });
 
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -277,6 +293,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     requests,
     unhandled,
     channelMessages,
+    paneInputs,
     pushView(v) {
       view = { ...view, ...v };
       for (const ws of channels) ws.send(JSON.stringify(withOrchestrators(view)));
