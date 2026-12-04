@@ -160,3 +160,27 @@ func TestRecordClaudeSession_carriesKeepAwake(t *testing.T) {
 		t.Fatalf("new session row should carry keep_awake: ok=%v row=%+v", ok, row)
 	}
 }
+
+// The inbox keeps a chat's subscriptions under its chat id, which holds the
+// session id: a switch must be announced so they follow the tab.
+func TestRecordClaudeSession_announcesSwitch(t *testing.T) {
+	mgr, store, cwd := newLaunchTestManager(t)
+	type move struct{ project, from, to string }
+	var got []move
+	mgr.OnSessionSwitch(func(project, from, to string) { got = append(got, move{project, from, to}) })
+	p, err := mgr.CreatePaneWith("p1", proto.PaneKindClaude, 80, 24, CreatePaneOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchID := p.SessionID
+	target := sessions.NewUUID()
+	writeFakeTranscript(t, cwd, target)
+
+	mgr.RecordClaudeSession(p.ID, target, cwd)
+	mgr.RecordClaudeSession(p.ID, target, cwd) // unchanged: no second call
+
+	if len(got) != 1 || got[0] != (move{"p1", launchID, target}) {
+		t.Fatalf("switch announcements = %+v, want one p1 %s -> %s", got, launchID, target)
+	}
+	_ = store
+}

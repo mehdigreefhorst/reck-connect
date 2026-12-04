@@ -73,6 +73,9 @@ type Manager struct {
 	// paneEventCb, when set, is told of every agent hook event after the
 	// pane has recorded it. See OnPaneEvent.
 	paneEventCb atomic.Pointer[func(*Pane, events.Event)]
+	// sessionSwitchCb, when set, is told when a chat moves to a new
+	// session id (see OnSessionSwitch).
+	sessionSwitchCb atomic.Pointer[func(projectID, fromSession, toSession string)]
 	// claudeProjectsDir is the root Claude Code writes per-session JSONL
 	// under (~/.claude/projects by default). Stored so the resume path can
 	// recover a git-worktree session's real runtime cwd (issue #56). Empty
@@ -2642,6 +2645,21 @@ func (m *Manager) recomputeAggregate(projectID string) {
 // after the pane has recorded it. A later call replaces the earlier.
 func (m *Manager) OnPaneEvent(cb func(p *Pane, e events.Event)) {
 	m.paneEventCb.Store(&cb)
+}
+
+// OnSessionSwitch registers cb to be told when a chat's tab moves to a new
+// Claude session id: /clear or /resume inside the pane, or the
+// orchestrator's New conversation. Whatever is keyed by the chat id (inbox
+// subscriptions, the chat's permission) moves with it.
+func (m *Manager) OnSessionSwitch(cb func(projectID, fromSession, toSession string)) {
+	m.sessionSwitchCb.Store(&cb)
+}
+
+// NotifySessionSwitch hands a switch to the OnSessionSwitch callback, if any.
+func (m *Manager) NotifySessionSwitch(projectID, fromSession, toSession string) {
+	if cb := m.sessionSwitchCb.Load(); cb != nil && *cb != nil {
+		(*cb)(projectID, fromSession, toSession)
+	}
 }
 
 // NotifyPaneEvent hands an event to the OnPaneEvent callback, if any.
