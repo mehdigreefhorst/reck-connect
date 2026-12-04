@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -43,23 +44,6 @@ func TestEnsureDir_createsPrivateDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o700 {
-		t.Fatalf("mode = %v, want 0700", fi.Mode().Perm())
-	}
-}
-
-func TestEnsureDir_tightensLooseDir(t *testing.T) {
-	dir := filepath.Join(shortTempDir(t), "h")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := EnsureDir(dir); err != nil {
-		t.Fatalf("EnsureDir: %v", err)
-	}
-	fi, _ := os.Lstat(dir)
 	if fi.Mode().Perm() != 0o700 {
 		t.Fatalf("mode = %v, want 0700", fi.Mode().Perm())
 	}
@@ -157,5 +141,51 @@ func TestListen_rejectsTooLongPath(t *testing.T) {
 	if ln, err := Listen(path); err == nil {
 		ln.Close()
 		t.Fatal("Listen accepted an over-long sun_path")
+	}
+}
+
+func TestEnsureDir_leavesPreexistingDirModeAlone(t *testing.T) {
+	dir := filepath.Join(shortTempDir(t), "h")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chmod(dir, 0o755)
+	if err := EnsureDir(dir); err != nil {
+		t.Fatalf("EnsureDir: %v", err)
+	}
+	if fi, _ := os.Lstat(dir); fi.Mode().Perm() != 0o755 {
+		t.Fatalf("pre-existing dir mode changed to %v", fi.Mode().Perm())
+	}
+}
+
+func TestEnsureDir_refusesWritableByOthers(t *testing.T) {
+	for _, mode := range []os.FileMode{0o777, 0o770, 0o1777} {
+		dir := filepath.Join(shortTempDir(t), "h")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := EnsureDir(dir); err == nil {
+			t.Errorf("EnsureDir accepted a %v dir", mode)
+		}
+		if fi, _ := os.Lstat(dir); fi.Mode().Perm() != mode.Perm() {
+			t.Errorf("mode changed from %v to %v", mode, fi.Mode().Perm())
+		}
+	}
+}
+
+func TestEnsureDir_newDirIs0700(t *testing.T) {
+	old := syscall.Umask(0)
+	defer syscall.Umask(old)
+	dir := filepath.Join(shortTempDir(t), "a", "h")
+	if err := EnsureDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{dir, filepath.Dir(dir)} {
+		if fi, _ := os.Lstat(d); fi.Mode().Perm() != 0o700 {
+			t.Fatalf("%s mode = %v, want 0700", d, fi.Mode().Perm())
+		}
 	}
 }

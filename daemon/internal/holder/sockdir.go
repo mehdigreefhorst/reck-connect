@@ -53,14 +53,19 @@ func SocketPath(dir, id string) (string, error) {
 	return filepath.Join(dir, id+".sock"), nil
 }
 
-// EnsureDir creates dir (and parents) private to the current user and checks
-// that dir is a real directory, not a symlink, owned by us, mode 0700.
+// EnsureDir creates dir (and parents) private to the current user, mode 0700.
+// A dir that already exists must be a real directory (not a symlink) owned
+// by us and not writable by group or others; its mode is never changed.
 func EnsureDir(dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return fmt.Errorf("holder: create parent of %s: %w", dir, err)
 	}
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("holder: create %s: %w", dir, err)
+	created := true
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("holder: create %s: %w", dir, err)
+		}
+		created = false
 	}
 	// Check and fix the mode through an fd opened without following
 	// symlinks, so a swapped-in symlink can't redirect the chmod.
@@ -79,10 +84,17 @@ func EnsureDir(dir string) error {
 	if int(st.Uid) != os.Getuid() {
 		return fmt.Errorf("holder: %s is owned by uid %d, not %d", dir, st.Uid, os.Getuid())
 	}
-	if st.Mode&0o777 != 0o700 {
+	if created {
+		// Ours from the start: make it exactly 0700 whatever the umask was.
 		if err := unix.Fchmod(fd, 0o700); err != nil {
 			return fmt.Errorf("holder: chmod %s: %w", dir, err)
 		}
+		return nil
+	}
+	// A dir that already existed (maybe $HOME, or one the user chose) is
+	// never re-moded; refuse it if others can write to it.
+	if st.Mode&0o022 != 0 {
+		return fmt.Errorf("holder: %s is writable by group or others (mode %o)", dir, st.Mode&0o7777)
 	}
 	return nil
 }
