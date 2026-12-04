@@ -422,11 +422,9 @@ export async function startDaemon(
     },
   );
   // Capture BOTH streams for diagnostics. The daemon's slog JSONHandler
-  // writes to os.Stdout (daemon/cmd/reck-stationd/main.go:49), so the
-  // actionable failure reason — including the `listen failed` bind
-  // error at main.go:402 — lands on STDOUT, not stderr. Stderr still
-  // carries the top-level fatal path (`fmt.Fprintf` at main.go:59), so
-  // both feed the same diagnostic buffer.
+  // writes to os.Stderr (daemon/cmd/reck-stationd/main.go), as does the
+  // top-level fatal path; older daemons logged to stdout. Both feed the
+  // same diagnostic buffer.
   let diagBuf = "";
   const onStdoutCapture = (d: Buffer | string) => {
     const s = d.toString();
@@ -507,9 +505,9 @@ export async function startDaemon(
   }
 
   // EADDRINUSE detection: the daemon's `net.Listen` failure path logs
-  // the err string verbatim via slog to STDOUT (JSONHandler at
-  // daemon/cmd/reck-stationd/main.go:49; `logger.Error("listen
-  // failed", "err", err, ...)` at main.go:402). Match the canonical Go
+  // the err string verbatim via slog to stderr (stdout on older
+  // daemons; `logger.Error("listen failed", "err", err, ...)` in
+  // daemon/cmd/reck-stationd/main.go). Match the canonical Go
   // error substring across the combined capture; if we don't see it
   // but the child never bound, return EUNKNOWN carrying the daemon's
   // own ERROR line so the renderer / user can still diagnose.

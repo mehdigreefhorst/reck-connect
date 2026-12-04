@@ -96,6 +96,8 @@ export interface TranscriptController {
   isSleeping(paneId: string): boolean;
   /** Show on a sleeping view that the wake has started. */
   markWaking(paneId: string): void;
+  /** Show on a sleeping view why the chat is asleep (null hides it). */
+  setSleepReason(paneId: string, text: string | null): void;
   isOpen(paneId: string): boolean;
   /** The open overlay's view (search subsystem wiring), or null. */
   get(paneId: string): { view: TranscriptViewHandle } | null;
@@ -407,6 +409,10 @@ export function createTranscriptController(
     markWaking: (paneId) => {
       const entry = open.get(paneId);
       if (entry?.sleeping) entry.view.setWaking();
+    },
+    setSleepReason: (paneId, text) => {
+      const entry = open.get(paneId);
+      if (entry?.sleeping) entry.view.setSleepReason(text);
     },
     isOpen: (paneId) => open.has(paneId),
     get: (paneId) => {

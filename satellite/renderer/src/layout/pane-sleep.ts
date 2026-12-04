@@ -7,7 +7,7 @@
 // learns them from the periodic `GET /projects/:id` it already makes for
 // tab titles and keeps the latest answer here.
 
-import type { Pane } from "@proto/proto";
+import type { Pane, SleepRecord } from "@proto/proto";
 import type { HostRef } from "../host";
 
 export interface PaneSleepInfo {
@@ -15,6 +15,8 @@ export interface PaneSleepInfo {
   hibernated: boolean;
   /** The user opted this pane out of idle hibernation. */
   keepAwake: boolean;
+  /** Why the pane last went to sleep, when the daemon recorded it. */
+  lastSleep?: SleepRecord;
 }
 
 interface Entry extends PaneSleepInfo {
@@ -27,7 +29,7 @@ export class PaneSleepStore {
   get(paneId: string): PaneSleepInfo | undefined {
     const e = this.byPane.get(paneId);
     return e
-      ? { hibernated: e.hibernated, keepAwake: e.keepAwake }
+      ? { hibernated: e.hibernated, keepAwake: e.keepAwake, lastSleep: e.lastSleep }
       : undefined;
   }
 
@@ -46,13 +48,15 @@ export class PaneSleepStore {
         host,
         hibernated: p.state === "hibernated",
         keepAwake: p.keep_awake === true,
+        lastSleep: p.last_sleep,
       };
       const prev = this.byPane.get(p.id);
       if (
         !prev ||
         prev.host !== host ||
         prev.hibernated !== next.hibernated ||
-        prev.keepAwake !== next.keepAwake
+        prev.keepAwake !== next.keepAwake ||
+        !sameRecord(prev.lastSleep, next.lastSleep)
       ) {
         changed = true;
       }
@@ -72,4 +76,9 @@ export class PaneSleepStore {
     const e = this.byPane.get(paneId);
     if (e) this.byPane.set(paneId, { ...e, keepAwake });
   }
+}
+
+function sameRecord(a: SleepRecord | undefined, b: SleepRecord | undefined): boolean {
+  if (!a || !b) return a === b;
+  return a.slept_at === b.slept_at && a.reason === b.reason && a.woke_at === b.woke_at;
 }

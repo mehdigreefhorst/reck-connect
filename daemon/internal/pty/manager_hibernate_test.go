@@ -475,14 +475,14 @@ func TestHibernatePaneIfQuietSince_RefusesAfterNewInput(t *testing.T) {
 	if err := e.mgr.DeliverInput(pane, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.mgr.hibernatePaneIfQuietSince(pane.ID, measured); err == nil {
+	if err := e.mgr.hibernatePaneIfQuietSince(pane.ID, measured, manualSleepRecord(time.Now())); err == nil {
 		t.Fatal("a pane typed into after it was measured must not be hibernated")
 	}
 	if pane.State() != proto.PaneStateRunning {
 		t.Fatalf("state = %q, want running", pane.State())
 	}
 	// With nothing newer than the measurement it goes through.
-	if err := e.mgr.hibernatePaneIfQuietSince(pane.ID, time.Now()); err != nil {
+	if err := e.mgr.hibernatePaneIfQuietSince(pane.ID, time.Now(), manualSleepRecord(time.Now())); err != nil {
 		t.Fatalf("quiet pane should hibernate: %v", err)
 	}
 }

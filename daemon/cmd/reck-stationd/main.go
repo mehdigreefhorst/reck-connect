@@ -64,7 +64,10 @@ func main() {
 	}
 	flag.Parse()
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	// Logs go to stderr: systemd sends it to the journal on Linux, and the
+	// macOS LaunchAgent appends it to ~/Library/Logs/reck-stationd.log
+	// (stdout goes to the same file there).
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	// Validate --mode early so a typo never reaches Manager construction
 	// (where it would silently fall through to the station-mode preamble

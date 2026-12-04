@@ -94,10 +94,25 @@ interface Pane {
   session_name?: string;
   display_name?: string; // user-set override
   keep_awake?: boolean;  // Claude-only: user opted this pane out of idle hibernation
+  last_sleep?: SleepRecord; // Claude-only: last time the pane was put to sleep and why; kept after a wake (woke_at set)
   auto_name?: string;    // Claude-only daemon-derived fallback — latest custom-title from the session's JSONL transcript; empty when display_name is set or no title exists yet
   slot_id?: string;      // Shell-only stable identity (Scope B)
   capabilities?: PaneCapabilities; // newer daemons always emit; older daemons omit (treat undefined as all-caps-off)
   usage?: PaneUsage;     // Claude-only minimal token/quota glance for a rail badge; absent until the statusline reports, and for non-Claude panes; additive on the wire
+}
+// Why a Claude pane was last put to sleep (also on Chat.last_sleep).
+// Memory figures are MiB; absent = not known or not relevant. Persisted
+// with the session row as `last_sleep`; see docs/concepts/panes.md.
+interface SleepRecord {
+  slept_at: string;      // RFC3339
+  reason: "memory_floor" | "memory_budget" | "restart_legacy" | "restart_low_memory" | "user" | "other";
+  available_mb?: number; total_mb?: number; floor_percent?: number;
+  budget_mb?: number; chats_mb?: number; pane_rss_mb?: number;
+  need_mb?: number; idle_seconds?: number;
+  making_room?: boolean; // limit crossed only once need_mb was counted
+  reclaiming?: boolean;  // above the floor, still freeing up to target_percent
+  target_percent?: number; // free-memory goal (memory_floor only)
+  woke_at?: string;      // RFC3339; set once woken after this sleep
 }
 // Minimal live usage glance for a Claude pane (rail badge). context_pct
 // is per-session; the 5h/weekly quota is account-level (Max only, after

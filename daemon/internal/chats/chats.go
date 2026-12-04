@@ -31,6 +31,8 @@ type PaneView struct {
 	AgentState   proto.AgentState
 	LastActivity time.Time
 	KeepAwake    bool
+	// LastSleep is why the pane last went to sleep (nil if never recorded).
+	LastSleep *proto.SleepRecord
 }
 
 // Source is the daemon state the lister reads. ManagerSource adapts a
@@ -197,6 +199,7 @@ func (l *Lister) List(f Filter) ([]proto.Chat, error) {
 				PaneID:      v.ID,
 				SessionID:   v.SessionID,
 				KeepAwake:   v.KeepAwake,
+				LastSleep:   v.LastSleep,
 			}, v.LastActivity)
 		}
 

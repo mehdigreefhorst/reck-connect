@@ -79,6 +79,7 @@ import {
 import { terminalScrollSurface } from "./search/scrollSurfaces";
 import { createTranscriptController } from "./transcript/TranscriptController";
 import { syncSleepOverlays } from "./layout/sleep-overlays";
+import { sleepReasonLine } from "./layout/sleep-reason";
 import type { TerminalPane } from "@client-core/terminal/terminal-pane";
 import {
   addTab,
@@ -2097,6 +2098,7 @@ export async function boot(splash?: StartupSplashController) {
         .filter((t) => typeof t.paneId === "string")
         .map((t) => ({ paneId: t.paneId as string, kind: t.kind })),
       isHibernated: (paneId) => paneSleep.get(paneId)?.hibernated === true,
+      sleepReason: (paneId) => sleepReasonLine(paneSleep.get(paneId)?.lastSleep),
       controller: transcripts,
       onWake: wakeSleepingPane,
     });

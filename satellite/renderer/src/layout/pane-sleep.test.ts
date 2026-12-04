@@ -47,3 +47,25 @@ describe("PaneSleepStore", () => {
     expect(s.get("ghost")).toBeUndefined();
   });
 });
+
+describe("PaneSleepStore sleep records", () => {
+  const record = { slept_at: "2026-12-04T09:23:00Z", reason: "memory_floor" as const, floor_percent: 25 };
+
+  it("keeps the pane's last sleep record", () => {
+    const s = new PaneSleepStore();
+    s.update("station", [pane("a", { state: "hibernated", last_sleep: record })]);
+    expect(s.get("a")?.lastSleep).toEqual(record);
+    s.update("station", [pane("a", { state: "hibernated" })]);
+    expect(s.get("a")?.lastSleep).toBeUndefined();
+  });
+
+  it("a new record counts as a change", () => {
+    const s = new PaneSleepStore();
+    s.update("station", [pane("a", { state: "hibernated" })]);
+    expect(s.update("station", [pane("a", { state: "hibernated", last_sleep: record })])).toBe(true);
+    expect(s.update("station", [pane("a", { state: "hibernated", last_sleep: { ...record } })])).toBe(false);
+    expect(
+      s.update("station", [pane("a", { state: "hibernated", last_sleep: { ...record, reason: "memory_budget" } })]),
+    ).toBe(true);
+  });
+});

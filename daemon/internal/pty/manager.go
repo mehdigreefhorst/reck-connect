@@ -1263,6 +1263,9 @@ func (m *Manager) ProjectDetail(id string) (proto.ProjectDetail, bool) {
 				entry = e
 				info.DisplayName = e.DisplayName
 				info.KeepAwake = e.KeepAwake
+				if info.Kind == proto.PaneKindClaude {
+					info.LastSleep = e.LastSleep.Clone()
+				}
 			}
 		}
 		// Claude panes: resolve the manual name against Claude's own
@@ -2249,6 +2252,8 @@ func (m *Manager) restoreProjectOrphans(projectID, projectCwd string, cols, rows
 type restoreMemGuard struct {
 	read   bool
 	budget int // chats that may still spawn; -1 = no limit (no reading)
+	// total and avail are the reading, for the sleep record.
+	total, avail uint64
 }
 
 // low reports whether the next Claude spawn should be skipped for lack of
@@ -2256,7 +2261,7 @@ type restoreMemGuard struct {
 func (g *restoreMemGuard) low(m *Manager) bool {
 	if !g.read {
 		g.read = true
-		g.budget = m.restoreSpawnBudget()
+		g.budget, g.total, g.avail = m.restoreSpawnBudgetReading()
 	}
 	switch {
 	case g.budget < 0:
@@ -2399,7 +2404,7 @@ func (m *Manager) restoreProjectOrphansGuarded(projectID, projectCwd string, col
 			err  error
 		)
 		if dormant {
-			pane, err = m.registerDormant(projectID, e)
+			pane, err = m.registerDormant(projectID, e, restoreSleepRecord(e, memorySlept, guard, time.Now()))
 		} else {
 			pane, err = m.CreatePaneWith(projectID, e.Kind, cols, rows, opts)
 		}

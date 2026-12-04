@@ -12,6 +12,7 @@ function fakeController(sleeping: string[] = []) {
       set.delete(id);
     }),
     isSleeping: (id: string) => set.has(id),
+    setSleepReason: vi.fn((_id: string, _text: string | null) => {}),
   };
 }
 
@@ -73,5 +74,23 @@ describe("syncSleepOverlays", () => {
     });
     c.openSleeping.mock.calls[0][1]();
     expect(onWake).toHaveBeenCalledWith("a");
+  });
+
+  it("shows why each sleeping pane is asleep", () => {
+    const c = fakeController(["b"]);
+    syncSleepOverlays({
+      panes: [
+        { paneId: "a", kind: "claude" },
+        { paneId: "b", kind: "claude" },
+        { paneId: "c", kind: "claude" },
+      ],
+      isHibernated: (id) => id !== "c",
+      sleepReason: (id) => (id === "a" ? "Asleep since 09:23" : null),
+      controller: c,
+      onWake: vi.fn(),
+    });
+    expect(c.setSleepReason).toHaveBeenCalledWith("a", "Asleep since 09:23");
+    expect(c.setSleepReason).toHaveBeenCalledWith("b", null);
+    expect(c.setSleepReason).not.toHaveBeenCalledWith("c", expect.anything());
   });
 });

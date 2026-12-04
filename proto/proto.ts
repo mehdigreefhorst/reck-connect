@@ -189,6 +189,11 @@ export interface Pane {
    */
   keep_awake?: boolean;
   /**
+   * Claude-only: the last time this pane was put to sleep and why. Kept
+   * after it wakes (`woke_at` is then set). Absent when none was recorded.
+   */
+  last_sleep?: SleepRecord;
+  /**
    * Daemon-derived fallback label for Claude panes without a user-set
    * `display_name` . Populated from the latest `custom-title`
    * record in the session's JSONL transcript under
@@ -224,6 +229,44 @@ export interface Pane {
  * quota is account-level (Max only, after the first response) and shared
  * across panes. All fields optional.
  */
+/** Why the daemon put a Claude chat to sleep. Mirrors proto.SleepReason. */
+export type SleepReason =
+  | "memory_floor"
+  | "memory_budget"
+  | "restart_legacy"
+  | "restart_low_memory"
+  | "user"
+  | "other";
+
+/**
+ * The last time a chat was put to sleep, why, and the numbers the daemon
+ * decided on (MiB; absent = not known or not relevant). Mirrors
+ * proto.SleepRecord.
+ */
+export interface SleepRecord {
+  /** RFC3339 */
+  slept_at: string;
+  reason: SleepReason;
+  available_mb?: number;
+  total_mb?: number;
+  floor_percent?: number;
+  budget_mb?: number;
+  chats_mb?: number;
+  pane_rss_mb?: number;
+  need_mb?: number;
+  /** A limit was crossed only once need_mb (a starting or waking chat)
+   *  was counted. */
+  making_room?: boolean;
+  /** Free memory was above the floor but below target_percent, the
+   *  floor + 5 the daemon frees up to after a crossing. */
+  reclaiming?: boolean;
+  /** The free-memory share being freed up to (memory_floor only). */
+  target_percent?: number;
+  idle_seconds?: number;
+  /** RFC3339; set once the chat was woken after this sleep. */
+  woke_at?: string;
+}
+
 export interface PaneUsage {
   context_pct?: number;
   five_hour_pct?: number;
@@ -535,6 +578,8 @@ export interface Chat {
   session_id?: string;
   /** The user opted this chat's pane out of idle hibernation. */
   keep_awake?: boolean;
+  /** Why the chat's pane last went to sleep (see Pane.last_sleep). */
+  last_sleep?: SleepRecord;
   /** The chat's newest summary (Claude chats only). */
   latest_summary?: ChatSummary;
   /** A summary of this chat is being written now. */
