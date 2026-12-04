@@ -3,6 +3,7 @@ package pty
 import (
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -70,7 +71,9 @@ var holderDialTimeout = 2 * time.Second
 func (h *execHolderHost) Start(req holderStartRequest) (holderProcess, error) {
 	// Defence in depth: EnablePaneHolders already refuses darwin. On the Mac
 	// the daemon must never become the responsible process of a holder.
-	if h.goos == "darwin" {
+	// Checked on the running OS too, so the refusal can't depend on how
+	// the host was configured.
+	if h.goos == "darwin" || runtime.GOOS == "darwin" {
 		return holderProcess{}, ErrPaneHolderRefusedOnDarwin
 	}
 	dir := h.dir
