@@ -491,6 +491,33 @@ switch exists from phase 2 but stays off on macOS.
 | 9 | Mac holders on (only if phase 8 passes) | `--pane-holder=on` on darwin, the holder in the Mac install, app quit keeps chats, and the "Stop all local chats" menu item. | Go suite; `test:e2e:electron` (quit and reopen reattaches; the menu item puts chats to sleep); repeat the phase 8 check on the release build. |
 | 10 | Optional | Sleep and wake idle chats on old holders on purpose. | Unit. |
 
+### Notes for phase 4 (from phase 2, #251)
+
+- **`detached{replaced}` leaves a holder without a pane.** When another
+  client attaches, the phase 2 backend ends the pane (-1) and does not stop
+  the holder, because the holder is no longer ours. With only one daemon
+  that should never happen. If it does, the holder and its chat keep running
+  with no pane, until something stops them or the boot scan finds them.
+  Phase 4's boot scan must treat such a holder like any other unclaimed
+  holder: reattach it if its meta names a known project, otherwise stop it.
+- **Shutdown must detach, not stop.** Today a closed connection makes the
+  backend reattach at once. Phase 4 needs a "detaching" state that suppresses
+  the reattach, and must send `detach` rather than calling `prepareStop`.
+- **Reattach after a restart** can reuse `holderBackend`: build it from a dial
+  instead of a start, with nothing delivered yet. The replay trimming (attach,
+  then `state?`; the replay ends at `total_bytes` minus the output that came
+  before the state) already handles a first attach.
+- **The meta** is versioned JSON (`holderPaneMeta`, v=1) and is a same-uid
+  secret, because it holds the hook secret. The orchestrator token is left
+  out, so a reattached orchestrated pane needs a fresh one. Push updates with
+  `holderBackend.SetMeta`; a change made while reconnecting is sent on the
+  next attach.
+- **A holder this daemon did not start** has no known process (`Pid`, `Gone`).
+  `forceKill` and the early "exited before listening" check need it. The pid
+  from the holder's hello can stand in.
+- **`Wait` returns only once the holder is gone.** That is what lets a wake
+  reuse the pane id and socket path; keep it.
+
 ### Manual check on the station (after phase 6)
 
 ```sh
