@@ -130,6 +130,8 @@ func readTail(f io.ReaderAt, size, n int64) (tail []byte, whole bool, err error)
 // transcriptRecord holds the fields of a transcript line this file reads.
 type transcriptRecord struct {
 	Type           string `json:"type"`
+	UUID           string `json:"uuid"`
+	ParentUUID     string `json:"parentUuid"`
 	IsSidechain    bool   `json:"isSidechain"`
 	Effort         string `json:"effort"`
 	RequestedModel string `json:"requestedModel"`
@@ -146,9 +148,14 @@ type transcriptRecord struct {
 type modelScan struct {
 	got                         ModelSettings
 	modelDecided, effortDecided bool
-	// pendingSet is the display name from a "Set model to" output whose
-	// command record (the one before it) has not been seen yet.
-	pendingSet *string
+	// pendingSet is a "Set model to" output whose command record has not
+	// been seen yet; it confirms only the command its parentUuid names.
+	pendingSet *pendingOutput
+}
+
+type pendingOutput struct {
+	display string
+	parent  string
 }
 
 func (s *modelScan) decideModel(v string) {
@@ -167,7 +174,7 @@ func (s *modelScan) decideEffort(v string) {
 // record right before it.
 func (s *modelScan) flushPending() {
 	if s.pendingSet != nil {
-		s.decideModel(aliasFromDisplay(*s.pendingSet))
+		s.decideModel(aliasFromDisplay(s.pendingSet.display))
 		s.pendingSet = nil
 	}
 }
@@ -208,7 +215,7 @@ func scanModelSettings(tail []byte) (got ModelSettings, final bool) {
 			}
 			return s.got, true
 		case "user":
-			s.applyUserRecord(contentBlocks(rec.Message.Content))
+			s.applyUserRecord(rec, contentBlocks(rec.Message.Content))
 		}
 	}
 	s.flushPending()
@@ -225,9 +232,11 @@ func mayCarryModel(line []byte) bool {
 // applyUserRecord handles a slash command's records. Only a record whose
 // content starts with the command markup counts as a command (text quoted
 // inside a prompt does not), and a /model command counts only when its
-// output confirms it ("Set model to ...", in the same record or the next):
-// a mistyped or refused model must not become the resume model.
-func (s *modelScan) applyUserRecord(blocks []string) {
+// output confirms it: "Set model to ..." in the same record, or in the
+// output record whose parentUuid is the command's uuid. A mistyped or
+// refused model must not become the resume model; an output that answers
+// some other record stands alone as a picker choice.
+func (s *modelScan) applyUserRecord(rec transcriptRecord, blocks []string) {
 	var setTo *string
 	for _, b := range blocks {
 		if m := setModelRe.FindStringSubmatch(strings.TrimSpace(b)); m != nil {
@@ -244,10 +253,11 @@ func (s *modelScan) applyUserRecord(blocks []string) {
 	}
 	switch cmd {
 	case "model":
-		if setTo == nil {
-			setTo = s.pendingSet
+		if setTo == nil && s.pendingSet != nil && rec.UUID != "" && s.pendingSet.parent == rec.UUID {
+			setTo = &s.pendingSet.display
+			s.pendingSet = nil
 		}
-		s.pendingSet = nil
+		s.flushPending() // an unpaired output is a newer, standalone choice
 		if setTo == nil {
 			return // not confirmed
 		}
@@ -263,15 +273,17 @@ func (s *modelScan) applyUserRecord(blocks []string) {
 		}
 	case "effort":
 		s.flushPending()
-		if ValidEffortArg(arg) {
+		switch {
+		case ValidEffortArg(arg):
 			s.decideEffort(arg)
-		} else {
-			s.decideEffort("") // auto, or anything Claude does not take as a level
+		case strings.EqualFold(arg, "auto"):
+			s.decideEffort("") // back to Claude's own choice
 		}
+		// Any other value was not taken by Claude: no decision.
 	default:
 		s.flushPending()
 		if setTo != nil {
-			s.pendingSet = setTo
+			s.pendingSet = &pendingOutput{display: *setTo, parent: rec.ParentUUID}
 		}
 	}
 }

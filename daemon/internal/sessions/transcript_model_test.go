@@ -265,12 +265,42 @@ func TestLastModelSettings_ModelDefaultDecidesNoOverride(t *testing.T) {
 }
 
 func TestLastModelSettings_EffortAutoDecidesNoOverride(t *testing.T) {
-	for _, arg := range []string{"auto", "turbo"} {
-		got := scanOne(t, assistantLine("claude-fable-5-2", "xhigh"),
-			userText("<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>"+arg+"</command-args>"))
-		if got.Effort != "" || got.Model != "claude-fable-5-2" {
-			t.Fatalf("/effort %s: got %+v", arg, got)
-		}
+	got := scanOne(t, assistantLine("claude-fable-5-2", "xhigh"),
+		userText("<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>auto</command-args>"))
+	if got.Effort != "" || got.Model != "claude-fable-5-2" {
+		t.Fatalf("/effort auto: got %+v", got)
+	}
+}
+
+// L2: a level Claude does not take decides nothing; the older effort stays.
+func TestLastModelSettings_InvalidEffortKeepsOlderEffort(t *testing.T) {
+	got := scanOne(t, assistantLine("claude-fable-5-2", "xhigh"),
+		userText("<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>turbo</command-args>"))
+	if got.Effort != "xhigh" {
+		t.Fatalf("effort = %q, want xhigh", got.Effort)
+	}
+}
+
+func userRec(uuid, parent, text string) string {
+	return `{"type":"user","uuid":"` + uuid + `","parentUuid":"` + parent + `","message":{"role":"user","content":` + jsonString(text) + `}}`
+}
+
+// L1: an output confirms only the command it answers (its parentUuid).
+func TestLastModelSettings_OutputPairsWithItsCommand(t *testing.T) {
+	got := scanOne(t, assistantLine("claude-opus-5-5", "medium"),
+		userRec("c1", "a0", "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>claude-fable-5-2</command-args>"),
+		userRec("o1", "c1", "<local-command-stdout>Set model to `Fable 5.2` and saved as your default for new sessions</local-command-stdout>"))
+	if got.Model != "claude-fable-5-2" {
+		t.Fatalf("paired: model = %q", got.Model)
+	}
+	// A refused /model fabel, then a picker choice whose output answers
+	// something else: the picker's alias wins, never the refused arg.
+	got = scanOne(t, assistantLine("claude-opus-5-5", "medium"),
+		userRec("c1", "a0", modelCmdFabel),
+		`{"type":"user","uuid":"x1","parentUuid":"c1","message":{"role":"user","content":"unrelated"}}`,
+		userRec("o2", "x9", "<local-command-stdout>Set model to `Fable 5.2`</local-command-stdout>"))
+	if got.Model != "fable" {
+		t.Fatalf("unpaired: model = %q, want the picker's fable", got.Model)
 	}
 }
 
