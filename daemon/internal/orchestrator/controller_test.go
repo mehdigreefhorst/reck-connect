@@ -434,3 +434,44 @@ func TestController_SnapshotFollowsPaneAndView(t *testing.T) {
 		t.Fatalf("placed after restart: %v", got)
 	}
 }
+
+// New conversation (Reset, then Ensure) gives the orchestrator a new
+// session id; it is announced as a switch so its inbox follows the tab.
+func TestReset_AnnouncesNewConversationAsSwitch(t *testing.T) {
+	e := newEnv(t)
+	type move struct{ project, from, to string }
+	var got []move
+	e.mgr.OnSessionSwitch(func(project, from, to string) { got = append(got, move{project, from, to}) })
+	first, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldID, _ := first.CurrentSession()
+	if err := e.ctl.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ctl.Reset(); err != nil { // twice before a start: still the first id
+		t.Fatal(err)
+	}
+	second, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newID, _ := second.CurrentSession()
+	if oldID == "" || newID == "" || oldID == newID {
+		t.Fatalf("want two different session ids, got %q and %q", oldID, newID)
+	}
+	if len(got) != 1 || got[0] != (move{ProjectID, oldID, newID}) {
+		t.Fatalf("announcements = %+v, want one %s -> %s", got, oldID, newID)
+	}
+	// A Restart keeps the conversation: nothing to announce.
+	if err := e.ctl.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.ctl.Ensure(80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("restart announced a switch: %+v", got)
+	}
+}

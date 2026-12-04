@@ -56,6 +56,11 @@ type Controller struct {
 	mcp      http.Handler
 	reporter *Reporter
 	mu       sync.Mutex // serialises Ensure, Reset and Restart
+	// resetFrom is the session a Reset ended, announced as a switch to the
+	// next fresh start. Guarded by mu.
+	// ponytail: in memory, so a daemon restart between Reset and the next
+	// start loses the move; persist it in settings if that bites.
+	resetFrom string
 
 	settingsMu sync.Mutex
 	settings   Settings
@@ -426,6 +431,13 @@ func (c *Controller) ensure(cols, rows int, appExtras []string) (*pty.Pane, erro
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator: start pane: %w", err)
 	}
+	if c.resetFrom != "" {
+		// New conversation: the same tab under a new session id.
+		if sid, _ := p.CurrentSession(); sid != "" {
+			c.cfg.Manager.NotifySessionSwitch(ProjectID, c.resetFrom, sid)
+		}
+		c.resetFrom = ""
+	}
 	c.started(p, user)
 	return p, nil
 }
@@ -468,6 +480,13 @@ func (c *Controller) Reset() error {
 	defer c.mu.Unlock()
 	defer c.peers.Broadcast()
 	c.starts.clear()
+	if p, ok := c.Pane(); ok {
+		if sid, _ := p.CurrentSession(); sid != "" {
+			c.resetFrom = sid
+		}
+	} else if sid := c.lastSession(); sid != "" {
+		c.resetFrom = sid
+	}
 	if err := c.closePanes(); err != nil {
 		return err
 	}
