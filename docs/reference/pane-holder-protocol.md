@@ -20,7 +20,7 @@ reck-pane-holder [flags] -- command [args...]
 |---|---|---|
 | `--id` | | Pane id; the socket is `<dir>/<id>.sock`. `[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}` |
 | `--dir` | `~/.reck/holders` (Linux and macOS) | Socket dir, created `0700` |
-| `--socket` | | Explicit socket path instead of `--dir/--id`; its dir gets the same `0700` checks |
+| `--socket` | | Explicit socket path instead of `--dir/--id`; its dir gets the same checks |
 | `--cwd` | holder's cwd | Child working directory |
 | `--cols`, `--rows` | 80, 24 | Initial pty size |
 | `--ring-bytes` | 256 KiB (max 4 MiB) | Output kept while detached |
@@ -46,10 +46,11 @@ disconnecting never ends it.**
 
 - Socket dir: `~/.reck/holders`, not `$XDG_RUNTIME_DIR` (logind deletes that
   when the user's last session ends unless linger is on) and not `/tmp` (macOS
-  cleans it). Created with `Mkdir 0700`, then opened with
-  `O_NOFOLLOW|O_DIRECTORY` and checked on that fd: a real directory owned by
-  the current uid; a looser mode is tightened with `fchmod`, never through a
-  path that could be a symlink.
+  cleans it). Opened with `O_NOFOLLOW|O_DIRECTORY` and checked on that fd: a
+  real directory owned by the current uid. A dir the holder creates is set to
+  `0700` with `fchmod`. A dir that already existed is never re-moded; it is
+  refused if group or others can write to it (so `/tmp` is refused, and
+  `$HOME` keeps its mode).
 - Socket: bound under `umask 0177`, so it is created `0600` with no chmod by
   path. An existing socket is replaced only if connecting to it fails with
   `ECONNREFUSED` (nothing listening); a live one, one it can't probe
@@ -93,9 +94,11 @@ can't be queued, is sent `detached{"reason":"slow"}` (queued output is dropped,
 the detached frame always goes out, with a 5 s write deadline) and closed, so
 the chat never blocks on a slow daemon. It reattaches and gets replay + exit.
 
-Input is queued (at most 1 MiB) for a separate pty writer, so a child that
-doesn't read its input never blocks `resize`, `signal`, `state`, `detach` or
-`stop` on the same connection. Input beyond the queue gets an `error` frame.
+Input and signals share one queue (at most 1 MiB of input) and a separate
+pty writer, so "input, then signal" keeps its order and a child that doesn't
+read its input never blocks `resize`, `state`, `detach` or `stop` on the same
+connection. A signal queued behind input such a child never reads waits with
+it; use `stop` to end it. Input beyond the queue gets an `error` frame.
 
 ## Frames (protocol 1.0)
 
@@ -107,7 +110,7 @@ doesn't read its input never blocks `resize`, `signal`, `state`, `detach` or
 | `0x11` | `detach` | C→H | empty |
 | `0x12` | `input` | C→H | raw bytes for the pty |
 | `0x13` | `resize` | C→H | `{"cols","rows"}` (1-10000) |
-| `0x14` | `signal` | C→H | `{"signal"}` (1-64), sent to the child's process group |
+| `0x14` | `signal` | C→H | `{"signal"}` (1-64), sent to the child's process group, in order after earlier `input` |
 | `0x15` | `set-meta` | C→H | opaque bytes (≤ 64 KiB), returned as `state.meta` |
 | `0x16` | `state?` | C→H | empty; answered with `state` |
 | `0x20` | `replay` | H→C | raw ring bytes, once, right after `attach` |
@@ -119,17 +122,20 @@ doesn't read its input never blocks `resize`, `signal`, `state`, `detach` or
 
 Exit: when the child exits, the holder reads its status **without reaping
 it** (`waitid(WEXITED|WNOWAIT)` on Linux; kqueue `NOTE_EXIT|NOTE_EXITSTATUS`
-on macOS, or `p_xstat` from `kern.proc.pid` if it was already a zombie). The
+on macOS, plus a once-a-second check of `p_xstat` from `kern.proc.pid` so an
+event missed by a late registration can't hang). The
 zombie keeps the child's pid, which is also its pgid and sid, reserved until
 stop, so a later `signal` or `stop`, even after the 24 h linger, can never
 reach an unrelated process that was given a recycled pid. If that wait ever
-fails, the holder reaps at once and, if nothing else is left in the session,
-never signals it again.
+fails, the holder reaps at once and never signals that pid, group or session
+again; the same holds after the reap in `stop`.
 
 `stop`: SIGTERM to the child's session (its process group plus any other
 group in its session, such as an interactive shell's background jobs), wait up
 to the grace for the child to exit and the rest of the session to empty,
-SIGKILL whatever is left, reap the child, send `exit` to the attached client
+SIGKILL whatever is left, reap the child if it has exited (a leader stuck in
+uninterruptible I/O is left for init or launchd rather than hanging the
+holder), send `exit` to the attached client
 and `detached{"stopping"}` to everyone, remove the socket (if still ours),
 exit.
 
