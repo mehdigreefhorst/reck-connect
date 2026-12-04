@@ -167,7 +167,7 @@ func TestMCP_ToolListFollowsPermissions(t *testing.T) {
 	}
 	p.Actions.Send, p.Actions.Close, p.Actions.Place = false, false, false
 	got := toolNames(t, srv.URL)
-	want := []string{"list_chats", "list_projects", "open_chat", "read_chat", "resume_chat", "search_chats", "unarchive_project"}
+	want := []string{"inbox_log", "list_chats", "list_inboxes", "list_projects", "open_chat", "read_chat", "resume_chat", "search_chats", "unarchive_project"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tools/list = %v, want %v", got, want)
 	}

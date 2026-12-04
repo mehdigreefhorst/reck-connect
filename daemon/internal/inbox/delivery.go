@@ -208,3 +208,10 @@ func (s *Store) startReadAtTheEnd() {
 	}
 	s.st.ReadSince = true
 }
+
+// ReadUpTo is the number of the newest message chatID has read in inbox.
+func (s *Store) ReadUpTo(chatID, inbox string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.st.Read[chatID][inbox]
+}

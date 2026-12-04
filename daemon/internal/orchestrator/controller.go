@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -46,6 +47,9 @@ type Config struct {
 	// that orchestrator's chat id: the inbox delivers it. Nil, or an
 	// error, falls back to typing it in with the Reporter.
 	ReportInbox func(orchestratorChatID string, rep proto.ChatReport) error
+	// Inbox is the daemon's inbox store, for the orchestrators' inbox
+	// tools; nil leaves them answering that there are no inboxes.
+	Inbox *inbox.Store
 }
 
 // Controller starts, finds and resets the orchestrator panes and keeps
@@ -184,16 +188,11 @@ func (c *Controller) Report(rep proto.ChatReport) {
 		return
 	}
 	if c.cfg.ReportInbox != nil {
-		sid := c.lastSessionFor(id)
-		if p, ok := c.PaneFor(id); ok {
-			if cur, _ := p.CurrentSession(); cur != "" {
-				sid = cur
-			}
-		}
-		if sid == "" {
+		chatID := c.chatIDFor(id)
+		if chatID == "" {
 			return // it never ran: nobody is there to read it
 		}
-		err := c.cfg.ReportInbox(chats.MakeID(c.cfg.Machine, ProjectID, "", sid), rep)
+		err := c.cfg.ReportInbox(chatID, rep)
 		if err == nil {
 			return
 		}
@@ -460,4 +459,19 @@ func localLister(cfg Config) *chats.Lister {
 	l := chats.NewManagerLister(cfg.Manager, cfg.Machine)
 	l.Summaries = cfg.Summaries
 	return l
+}
+
+// chatIDFor is orchestrator id's chat id: its running conversation, else
+// its last one; "" if it never ran.
+func (c *Controller) chatIDFor(id string) string {
+	sid := c.lastSessionFor(id)
+	if p, ok := c.PaneFor(id); ok {
+		if cur, _ := p.CurrentSession(); cur != "" {
+			sid = cur
+		}
+	}
+	if sid == "" {
+		return ""
+	}
+	return chats.MakeID(c.cfg.Machine, ProjectID, "", sid)
 }

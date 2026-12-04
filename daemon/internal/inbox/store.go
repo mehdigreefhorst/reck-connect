@@ -52,7 +52,14 @@ var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 type Inbox struct {
 	Subscribers []string `json:"subscribers,omitempty"` // chat ids
 	Paused      bool     `json:"paused,omitempty"`
+	// Owner is the orchestrator that made or first changed the inbox; ""
+	// while no orchestrator has. Only its owner's tools may change it, so
+	// one orchestrator cannot reach another through it.
+	Owner string `json:"owner,omitempty"`
 }
+
+// ErrNotOwner: another orchestrator owns the inbox.
+var ErrNotOwner = errors.New("another orchestrator owns that inbox")
 
 // Sender is one sender key. The key itself is shown once, at creation;
 // only its SHA-256 is kept.
@@ -61,7 +68,9 @@ type Sender struct {
 	Label   string `json:"label"`
 	KeyHash string `json:"key_hash"`
 	// Scopes are inbox names, PersonalAny, or Personal(chatID).
-	Scopes    []string  `json:"scopes"`
+	Scopes []string `json:"scopes"`
+	// Owner is the orchestrator that made the key; "" for the user's.
+	Owner     string    `json:"owner,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -200,7 +209,35 @@ func (s *Store) reloadLocked() {
 
 // CreateInbox adds a named inbox. Names are lower case letters, digits
 // and dashes, up to 64.
-func (s *Store) CreateInbox(name string) error {
+// CreateInboxFor makes inbox name owned by an orchestrator.
+func (s *Store) CreateInboxFor(name, owner string) error {
+	return s.createInbox(name, owner)
+}
+
+// Claim makes owner the inbox's owner if it has none; it fails if another
+// owns it. Atomic, so two orchestrators cannot both take an inbox.
+func (s *Store) Claim(name, owner string) error {
+	if owner == "" {
+		return errors.New("an owner is needed")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	in, ok := s.st.Inboxes[name]
+	switch {
+	case !ok:
+		return fmt.Errorf("no inbox is named %q", name)
+	case in.Owner == owner:
+		return nil
+	case in.Owner != "":
+		return ErrNotOwner
+	}
+	in.Owner = owner
+	return s.saveLocked()
+}
+
+func (s *Store) CreateInbox(name string) error { return s.createInbox(name, "") }
+
+func (s *Store) createInbox(name, owner string) error {
 	if !nameRe.MatchString(name) {
 		return fmt.Errorf("an inbox name is lower case letters, digits and dashes, starting with a letter or digit, at most 64: %q", name)
 	}
@@ -209,7 +246,7 @@ func (s *Store) CreateInbox(name string) error {
 	if _, ok := s.st.Inboxes[name]; ok {
 		return fmt.Errorf("inbox %q already exists", name)
 	}
-	s.st.Inboxes[name] = &Inbox{}
+	s.st.Inboxes[name] = &Inbox{Owner: owner}
 	return s.saveLocked()
 }
 
@@ -221,7 +258,7 @@ func (s *Store) Inbox(name string) *Inbox {
 	if !ok {
 		return nil
 	}
-	return &Inbox{Subscribers: slices.Clone(in.Subscribers), Paused: in.Paused}
+	return &Inbox{Subscribers: slices.Clone(in.Subscribers), Paused: in.Paused, Owner: in.Owner}
 }
 
 // Names lists the named inboxes, sorted.
@@ -300,7 +337,16 @@ func (s *Store) SetPermission(chatID string, p Permission) error {
 
 // AddSender creates a sender key for the given scopes and returns the key,
 // which is not kept and cannot be shown again.
+// AddSenderFor makes a key owned by an orchestrator. See AddSender.
+func (s *Store) AddSenderFor(owner, label string, scopes []string) (string, Sender, error) {
+	return s.addSender(owner, label, scopes)
+}
+
 func (s *Store) AddSender(label string, scopes []string) (string, Sender, error) {
+	return s.addSender("", label, scopes)
+}
+
+func (s *Store) addSender(owner, label string, scopes []string) (string, Sender, error) {
 	if strings.TrimSpace(label) == "" {
 		return "", Sender{}, errors.New("a sender needs a label")
 	}
@@ -322,7 +368,7 @@ func (s *Store) AddSender(label string, scopes []string) (string, Sender, error)
 		}
 	}
 	snd := Sender{ID: "snd-" + hex.EncodeToString(id[:]), Label: label, KeyHash: hashKey(key),
-		Scopes: slices.Clone(scopes), CreatedAt: s.now().UTC()}
+		Scopes: slices.Clone(scopes), Owner: owner, CreatedAt: s.now().UTC()}
 	s.st.Senders = append(s.st.Senders, snd)
 	if err := s.saveLocked(); err != nil {
 		return "", Sender{}, err
