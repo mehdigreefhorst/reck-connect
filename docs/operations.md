@@ -27,18 +27,20 @@ journalctl --user -u reck-stationd -f
 
 Units installed before this change appended to `~/.local/state/reck-stationd/reck-stationd.log` instead, so the journal stayed empty; re-run `ops/install-station-linux.sh` to switch.
 
-**macOS station path:** `/var/log/reck-stationd.log` (or `~/Library/Logs/reck-stationd.log`, whichever the installed plist names)
+**macOS station path:** `~/Library/Logs/reck-stationd.log` (the LaunchAgent installed by `install-station.sh`). `/var/log/reck-stationd.log` belonged to the old system LaunchDaemon, which `install-station.sh` disables (renames its plist to `.disabled`).
+
+**This Mac's local daemon** (started by the satellite app, not by launchd) has no log file: the app captures its output and prints it, prefixed `[reck-stationd]`, on its own stdout/stderr. You only see it when the app is started from a terminal.
 
 Daemon stdout and stderr both land here (set by `StandardOutPath` / `StandardErrorPath` in `eu.verwey.reck-stationd.plist.tmpl`). The log is JSON-structured (`slog.NewJSONHandler`).
 
 ```bash
-tail -f /var/log/reck-stationd.log
+tail -f ~/Library/Logs/reck-stationd.log
 ```
 
 **No automatic rotation is in place.** `newsyslog` cannot rotate this file cleanly because launchd opens the `StandardOutPath` fd at job start and passes it to the child — a rename+recreate cycle leaves the daemon writing to the rotated file until it restarts. Real rotation requires daemon-side `SIGHUP` handling to reopen the fd, plus a pidfile — a known gap. In the meantime, truncate manually:
 
 ```bash
-sudo truncate -s 0 /var/log/reck-stationd.log
+truncate -s 0 ~/Library/Logs/reck-stationd.log
 ```
 
 ### Mount watchdog log (laptop)
@@ -175,7 +177,13 @@ The numbers: `available_mb`, `total_mb` (machine memory at the decision),
 together), `pane_rss_mb` (this chat), `need_mb` (room being made for a
 chat that was starting or waking; 0 for the periodic check) and
 `idle_seconds`. A figure that is 0 or missing was not known or not
-relevant.
+relevant. `making_room: true` means the machine was within its limits
+until the starting or waking chat's `need_mb` was counted;
+`reclaiming: true` means free memory was above the floor but still below
+`target_percent` (floor + 5) after an earlier crossing. The overlay line
+says so ("made room for another chat", "still freeing memory") and rounds
+the free share down, so it never shows a share at or above the floor it
+crossed.
 
 The log has one line per chat and, for the memory rule, one line per pass
 that put chats to sleep, all with a message starting `sleep:`:
@@ -183,7 +191,7 @@ that put chats to sleep, all with a message starting `sleep:`:
 ```bash
 # Linux station
 journalctl --user -u reck-stationd | grep '"msg":"sleep:'
-# macOS
+# macOS station
 grep '"msg":"sleep:' ~/Library/Logs/reck-stationd.log
 ```
 

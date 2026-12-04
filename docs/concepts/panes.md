@@ -100,7 +100,7 @@ Each time a Claude pane is put to sleep the daemon stores a sleep record on its 
 }
 ```
 
-`reason` is one of `memory_floor`, `memory_budget`, `restart_low_memory`, `restart_legacy`, `user` (reserved) or `other`. The record is **kept after the chat wakes**, with `woke_at` set, so the last reason stays readable; the next sleep replaces it. Rows written before the record existed have none. The pane list (`GET /projects/:id`) and the chats list carry it as `last_sleep`; the satellite's sleeping-pane overlay turns it into one line such as *Asleep since 09:23 — free memory was 18% (floor 25%)*. How to read the reasons and the log lines: [operations.md](../operations.md#why-a-chat-is-asleep).
+`reason` is one of `memory_floor`, `memory_budget`, `restart_low_memory`, `restart_legacy`, `user` (reserved) or `other`. Two flags say which case of a memory reason it was, so the line shown never has to guess: `making_room` (the limit was crossed only once the ~400 MB of a starting or waking chat, `need_mb`, was counted) and `reclaiming` (free memory was back above the floor, but still under `target_percent`, the floor + 5 the daemon frees up to after a crossing). The record is **kept after the chat wakes**, with `woke_at` set by any write that marks the row awake (wake, resume, session switch), so the last reason stays readable; the next sleep replaces it. Rows written before the record existed have none. The pane list (`GET /projects/:id`) and the chats list carry it as `last_sleep`; the satellite's sleeping-pane overlay turns it into one line such as *Asleep since 09:23 — free memory was 18% (floor 25%)*. How to read the reasons and the log lines: [operations.md](../operations.md#why-a-chat-is-asleep).
 
 ## Shell Pane Lifecycle
 
