@@ -510,6 +510,9 @@ func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessa
 		return text, nil
 	}
 	if _, err := pick.backend.Send(ctx, created.ID, firstMessage, t.Orchestrator); err != nil {
+		if errors.Is(err, chats.ErrNotSubmitted) {
+			return text + "\nThe first message was typed but not submitted. " + err.Error(), nil
+		}
 		return text + "\nThe first message was not sent: " + t.peerErr(pick.backend, err).Error(), nil
 	}
 	return text + "\nThe first message was sent.", nil
@@ -584,7 +587,7 @@ func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, e
 	case queued:
 		return fmt.Sprintf("Sent to %s. The chat is mid-turn; your message will reach it at its next pause.", target), nil
 	case c.State == proto.ChatStateAsleep:
-		return fmt.Sprintf("Sent to %s. It was asleep and is waking up; it gets the message once it is up.", target), nil
+		return fmt.Sprintf("Sent to %s. It was asleep; it was woken and took the message.", target), nil
 	}
 	return fmt.Sprintf("Sent to %s.", target), nil
 }

@@ -101,9 +101,10 @@ func NewID() string {
 
 // Log is a thread-safe ring buffer of Events for one pane.
 type Log struct {
-	mu  sync.Mutex
-	cap int
-	buf []Event
+	mu    sync.Mutex
+	cap   int
+	buf   []Event
+	total uint64
 }
 
 // NewLog creates a Log that keeps at most `cap` events (oldest dropped).
@@ -124,6 +125,16 @@ func (l *Log) Append(e Event) {
 		l.buf = l.buf[:len(l.buf)-1]
 	}
 	l.buf = append(l.buf, e)
+	l.total++
+}
+
+// Total counts every event ever appended, including those the ring has
+// since dropped. Unlike Len it keeps growing, so a caller can tell that
+// something arrived after a point in time.
+func (l *Log) Total() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.total
 }
 
 // Snapshot returns a copy of every event currently held.

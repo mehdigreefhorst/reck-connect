@@ -50,6 +50,43 @@ type fakeTarget struct {
 	typedAt   time.Time
 	typed     bool
 	delivered []string
+	waking    bool
+	events    uint64
+	// swallow: how many Enters the agent ignores before taking one.
+	swallow int
+	input   sync.Mutex
+}
+
+// Deliver records the write; an Enter the agent takes shows up as an event.
+func (f *fakeTarget) Deliver(b []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.delivered = append(f.delivered, string(b))
+	if string(b) == "\r" {
+		if f.swallow > 0 {
+			f.swallow--
+		} else {
+			f.events++
+		}
+	}
+	return nil
+}
+func (f *fakeTarget) EventsSeen() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.events
+}
+func (f *fakeTarget) MarkUnsubmitted(at time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typedAt, f.typed = at, true
+}
+func (f *fakeTarget) InputLock() sync.Locker { return &f.input }
+func (f *fakeTarget) Exited() bool           { return f.State() == proto.PaneStateExited }
+func (f *fakeTarget) Waking() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.waking
 }
 
 func (f *fakeTarget) ReadyForInput() bool {
@@ -114,6 +151,7 @@ type repEnv struct {
 	target *fakeTarget
 	have   bool
 	rep    *Reporter
+	wakes  int
 }
 
 func newRepEnv() *repEnv {
@@ -123,13 +161,8 @@ func newRepEnv() *repEnv {
 		have:   true,
 	}
 	e.rep = NewReporter(ReporterConfig{
-		Target: func() (ReportTarget, bool) { return e.target, e.have },
-		Deliver: func(b []byte) error {
-			e.target.mu.Lock()
-			defer e.target.mu.Unlock()
-			e.target.delivered = append(e.target.delivered, string(b))
-			return nil
-		},
+		Target:    func() (ReportTarget, bool) { return e.target, e.have },
+		Wake:      func() { e.wakes++ },
 		Now:       e.clock.Now,
 		AfterFunc: e.clock.AfterFunc,
 		Pause:     func(time.Duration) {},
@@ -264,13 +297,46 @@ func TestReporter_NoPaneDrops(t *testing.T) {
 	}
 }
 
+// A sleeping orchestrator is woken, and the batch typed only once its new
+// agent is up: typed into the sleeping pane, paste and Enter would be
+// flushed together the moment it starts (#220).
 func TestReporter_WakesSleepingOrchestrator(t *testing.T) {
 	e := newRepEnv()
 	e.target.state, e.target.agent = proto.PaneStateHibernated, proto.AgentStateUnknown
 	e.rep.Add(report(1))
 	e.clock.advance(BatchWindow)
+	if e.wakes == 0 {
+		t.Fatal("a sleeping orchestrator must be woken by a report")
+	}
+	if len(e.target.delivered) != 0 {
+		t.Fatalf("nothing is typed into a sleeping pane: %q", e.target.delivered)
+	}
+	// Waking: the new agent is starting.
+	e.target.mu.Lock()
+	e.target.state, e.target.waking, e.target.ready = proto.PaneStateRunning, true, false
+	e.target.mu.Unlock()
+	e.clock.advance(HoldRecheck)
+	if len(e.target.delivered) != 0 {
+		t.Fatalf("nothing is typed while it wakes: %q", e.target.delivered)
+	}
+	e.target.mu.Lock()
+	e.target.waking, e.target.ready, e.target.agent = false, true, proto.AgentStateIdle
+	e.target.mu.Unlock()
+	e.clock.advance(HoldRecheck)
 	if len(e.target.delivered) != 2 {
-		t.Fatalf("a sleeping orchestrator is woken by the report: %q", e.target.delivered)
+		t.Fatalf("delivered once it is up: %q", e.target.delivered)
+	}
+}
+
+// #220 for reports: an Enter the orchestrator ignores is pressed again.
+func TestReporter_PressesEnterAgainWhenSwallowed(t *testing.T) {
+	e := newRepEnv()
+	e.target.swallow = 1
+	e.rep.Add(report(1))
+	e.clock.advance(BatchWindow)
+	d := e.target.delivered
+	if len(d) != 3 || d[1] != "\r" || d[2] != "\r" {
+		t.Fatalf("want paste, Enter, Enter: %q", d)
 	}
 }
 
@@ -302,6 +368,7 @@ func TestReporter_OneReportPerFinishedTurn(t *testing.T) {
 	}
 	waitOutput(t, orch, "ENV:")
 	orch.RecordEvent(events.Event{Kind: events.KindSessionStart, At: time.Now()})
+	agentTakesSubmits(t, orch)
 	e.ctl.SetReportTiming(30*time.Millisecond, 10*time.Millisecond)
 	log := chats.NewReportLog()
 	log.Subscribe(e.ctl.Report)
@@ -336,5 +403,23 @@ func TestReporter_OneReportPerFinishedTurn(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if n := count(); n != 2*one {
 		t.Fatalf("exactly one more report: %d, want %d", n, 2*one)
+	}
+}
+
+// An orchestrator whose pane has exited (a failed wake) gets no more
+// retries: its held reports are dropped and the reporter stops.
+func TestReporter_ExitedOrchestratorDropsAndStops(t *testing.T) {
+	e := newRepEnv()
+	e.target.state = proto.PaneStateExited
+	e.rep.Add(report(1))
+	e.clock.advance(BatchWindow)
+	pending := 0
+	for _, tm := range e.clock.timers {
+		if !tm.stopped {
+			pending++
+		}
+	}
+	if pending != 0 || len(e.target.delivered) != 0 {
+		t.Fatalf("pending timers=%d delivered=%q, want none", pending, e.target.delivered)
 	}
 }

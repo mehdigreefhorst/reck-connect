@@ -12,8 +12,35 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
+
+// agentTakesSubmits plays a quick agent turn for the stand-in agent: when
+// text typed into the pane is submitted it records user_prompt and then
+// stop, as Claude Code's hooks would. Without it a send to an idle chat
+// never sees proof that the chat took it (chats.ErrNotSubmitted).
+func agentTakesSubmits(t *testing.T, p *pty.Pane) {
+	t.Helper()
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	go func() {
+		wasTyped := false
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			_, typed := p.UnsubmittedInputAt()
+			if wasTyped && !typed {
+				p.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
+				p.RecordEvent(events.Event{Kind: events.KindStop, At: time.Now()})
+			}
+			wasTyped = typed
+		}
+	}()
+}
 
 func TestLocalBackend_CreateSendResumeClose(t *testing.T) {
 	e := newEnv(t)
@@ -37,6 +64,7 @@ func TestLocalBackend_CreateSendResumeClose(t *testing.T) {
 	chatID := list[0].ID
 
 	pane.RecordEvent(events.Event{Kind: events.KindSessionStart, At: time.Now()})
+	agentTakesSubmits(t, pane)
 	if queued, err := b.Send(ctx, chatID, "hello chat", ""); err != nil || queued {
 		t.Fatalf("send: %v %v", queued, err)
 	}

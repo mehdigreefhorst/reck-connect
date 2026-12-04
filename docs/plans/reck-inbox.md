@@ -1,0 +1,187 @@
+# Reck inbox
+
+Epic: #219. Phase 0: #220. Related, separate: #218 (a daemon restart kills every chat).
+
+Plan page (kept in sync with this file): https://claude.ai/artifact/DrqyHoxxHEk21mYs9FgVBJ.
+Its source is [`reck-inbox-plan.html`](reck-inbox-plan.html) in this folder; edit that file and
+republish it from disk, so the repo copy is always what the page shows.
+
+## What it is
+
+The Reck daemon gets **inboxes**: named HTTP endpoints that outside systems on the station post
+messages to. Every chat subscribed to an inbox receives each message as a visible turn it can act
+on and that the user can read back later. This replaces headless Claude runs for work that
+arrives from outside (an issue filed or assigned on the CyborgStudio hub, later Commitify after a
+call): the work happens in ordinary chats.
+
+Decisions (from #219):
+
+| Question | Decision |
+| --- | --- |
+| Target of a message | Every chat subscribed to the inbox; one inbox can have several. A "new chat per message" mode may come later as an option. |
+| What a chat may do with a message | A permission setting on each subscription, chosen per chat: act on it, or read it and ask the user first. |
+| Subscribed chat is closed | The daemon resumes it and delivers right away. A message is never dropped. |
+| Reach | Loopback only for now. Designed so a public route can be added later without changing the contract. |
+| Daemon restart kills chats | Out of scope, #218. |
+
+## Why in the daemon, and why typed into a chat
+
+- The daemon already owns the one thing an inbox needs: getting text into a chat safely (wake a
+  sleeping chat, wait for a starting one, never type over a prompt or the user's draft). The
+  orchestrator's `[reck report]` lines already do this for one chat; the inbox generalises it.
+- Typing the message in as a turn (instead of a side channel the chat polls) is what makes it
+  readable afterwards: it sits in the transcript like everything else.
+- Why not headless runs: the user cannot look back at what they did. That is the point of #219.
+
+## Phase 0 — confirmed submit (#220)
+
+**Symptom.** `open_chat` reported "The first message was sent." for the chat
+`walking-instead-of-bus` (2026-12-03, 13:28:58 local). The daemon log shows that pane's
+`session_start` at 13:28:59 and its `user_prompt` only at 13:30:20, which is when the user pressed
+Enter by hand. Other chats opened the same day with the same flags and longer messages (6.4 KB)
+got `user_prompt` within about a second of `session_start`.
+
+**Not reproduced.** Five runs of a real Claude Code in a PTY with the same flags
+(`--remote-control --chrome --permission-mode plan`), pasting a 17-line message straight after
+the SessionStart hook, all submitted. So it is an intermittent race in Claude Code's startup, not
+something the daemon can time around. The fix is to check, not to guess a better delay.
+
+**Three places type text and press Enter today, none of them checks:**
+
+1. `chats.Send` (`daemon/internal/chats/send.go`): paste, 150 ms, Enter. Used by `open_chat`,
+   `send_message`, `POST /chats/send`, and by peers (`peerBackend.Send` calls the other machine's
+   `/chats/send`).
+2. `orchestrator.Reporter.flush` (`daemon/internal/orchestrator/reporter.go`): its own copy of
+   paste, 150 ms, Enter.
+3. Waking a sleeping chat: `Send` hands paste and Enter to `DeliverInput`, which queues both in one
+   byte buffer; `flushWake` writes them back-to-back the moment `session_start` arrives, with no
+   gap at all.
+
+**Change** (revised after the independent review; see "Review" below).
+
+- New `chats.Submit` (`daemon/internal/chats/submit.go`), holding the pane's new input lock so two
+  writers never interleave: paste, wait 150 ms, press Enter. For an idle Claude chat it then waits
+  for **proof the chat took it: any hook event after the Enter** (`user_prompt` normally;
+  `session_start` for `/clear`; a permission question). Events are counted with a new running
+  total, `events.Log.Total()`, because the ring's `Len()` stops at 256.
+- No proof after 1.75 s: Enter once more, unless the user has typed in that chat since the first
+  Enter (a retry would submit their draft). Still nothing at 3.5 s: `ErrNotSubmitted`, and the
+  pane is marked as holding unsubmitted text, because the pane cleared its own record when the
+  ignored Enter went through the terminal; without the mark the next send would append to it.
+  The text is never pasted twice.
+- Mid-turn Claude chats and all Codex chats: one Enter, no check (neither reports a submit for it).
+- `Send` waits out a pane that is going to sleep or waking (`Pane.Waking()`), wakes a sleeping one
+  (`Manager.WakePane`), and types only once the new agent is up. Nothing pasted by `Send` goes
+  through the wake queue any more.
+- `Reporter.flush` uses `chats.Submit`; a sleeping orchestrator is woken through `ReporterConfig.Wake`
+  (called outside the reporter's lock) and the batch is held ("asleep", then "waking") until it is up.
+- `ErrNotSubmitted` says the text is probably still in the input box and must not be sent again.
+  `open_chat` says "typed but not submitted"; `POST /chats/send` answers 409 (and now also 409 for
+  `ErrChatHasDraft`, which fell through to 500), so a peer passes the text on.
+- `send_message` to a sleeping chat now says it was woken and took the message.
+
+**Timing.** `DefaultReadyTimeout` goes from 12 s to 8 s, so ready wait + 150 ms + 3.5 s stays under
+12 s, inside the satellite's 14 s for a relayed call (`satellite/renderer/src/orchestrate/bridge.ts`).
+
+**Review** (independent, against the code). Taken: a pane going to sleep reads as running and
+ready, so its input still went through the wake queue; the 12 s + confirm budget overran the 14 s
+bridge; agent state is a weak proof (event count instead); retry too early and over the user's
+typing; the stuck text forgotten after a failed submit; Codex left unchecked; per-pane lock against
+interleaving; wake outside the reporter's lock; 409 mapping; the "asleep" reply wording. Left: a
+chat stuck in a stale `working` state gets the mid-turn treatment, as today.
+
+**Code review** (independent, of the diff). Taken: the draft, prompt and mid-turn checks moved
+under the input lock (`SubmitOptions.Ready`), so a second send cannot type onto a message the first
+left stuck, nor decide "mid-turn" from a stale reading; the lock wait is bounded by the send's
+deadline (`ErrChatBusy`, 409); a pane is not put to sleep while a message is being typed into it;
+a chat that exits mid-send is `ErrChatClosed`, with no retry and no draft mark; the Reporter drops
+its reports once the orchestrator's pane has exited instead of retrying every 2 s. Left: the wait
+for proof counts poll steps rather than wall time (it can stretch under heavy load; the 2 s headroom
+under the bridge limit covers it).
+
+**Tests.** `submit_test.go` (first Enter taken; first swallowed, second taken; retry not before
+1.5 s; never taken: error, one paste, draft marked; no retry over the user's typing; no-confirm;
+failed paste; gap; tiny budget). `send_test.go` (never taken: 409-worthy error, pasted once, next
+send refused as a draft; a sleeping chat woken and typed into after it is up). `reporter_test.go`
+(swallowed Enter pressed again; sleeping orchestrator woken, held while waking, then delivered).
+`tools_test.go`, `http/chats_test.go`, `pty/input_guard_test.go`, `events/total_test.go`.
+Integration tests that send into an idle stand-in agent now run a fake hook that records
+`user_prompt` when the text is submitted.
+
+**Live check (after the user deploys):** `open_chat` with a long multi-line first message; and a
+`send_message` to a sleeping chat.
+
+## Phase 1 — inbox store and `POST /inbox/{name}`
+
+- Store: one daemon-owned file next to the sessions store, written atomically (temp file + rename),
+  as the session store does. Per inbox: name, subscriptions (chat id + permission setting), sender
+  keys (SHA-256 of a random 32-byte key, shown once at creation), rate limit, paused flag.
+  Chat ids are the stable `station|project|s:<session>` form, so a subscription survives sleep,
+  close and resume.
+- Message log: append-only JSON lines per inbox, fsynced before the answer. A message is accepted
+  only once it is on disk; then `202 {"id": "inb-17"}`.
+- Request (typed in `proto/`, validated at the boundary): `from` (sender label), `title`,
+  `body` (max 32 KiB), `url` (optional), `ref` (optional; sender's id for the event, e.g.
+  `issue:42:assigned`, used to drop duplicates for 24 h — a duplicate gets `200` with the first
+  message's id, so a retrying sender is not punished).
+- Answers: unknown inbox and wrong key are the same `401` (no probing for names); paused `423`;
+  over the limit `429` with `Retry-After`; bad body `400` naming the field.
+- Auth: the daemon's bearer middleware lets `/inbox/` through to the inbox handler, the way it
+  already does for the orchestrator's MCP path; the handler checks the sender key with a
+  constant-time compare. A test proves every other route still refuses a sender key.
+- Loopback only: the handler refuses any request whose remote address is not loopback (`403`).
+  The daemon listens on `0.0.0.0:7315` for the satellite, so the route must check this itself.
+  A public route later means relaxing this one check behind a setting; the contract stays.
+- Rate limit per inbox: token bucket, default 10 a minute and 200 a day. Duplicates are checked
+  before the limit, so a retrying sender is not counted against it; the 24 h `ref` index is rebuilt
+  from the log at startup.
+- Route matched exactly (`/inbox/{name}` with `name` in `[a-z0-9-]+`), not as a prefix.
+- Loopback is not proof of "on this station" if a tunnel (`tailscale serve`, cloudflared) forwards
+  to the daemon from 127.0.0.1. The sender key is the real protection; loopback only narrows it.
+
+## Phase 2 — delivery to subscribed chats
+
+- The Reporter is generalised into a deliverer per target chat, keeping its rules: batched over
+  10 s, never into a turn, a prompt, or a fresh draft; submitted with `chats.Submit`.
+- Each message is fanned out to every subscriber; its state is kept per subscriber in the log
+  (`pending`, `delivered`, `held: <reason>`). One closed or busy chat does not hold up the others.
+- A closed subscriber is resumed (`resume_chat`'s path) and delivered to once ready.
+- Never dropped: undelivered messages stay pending in the log and are delivered again after a
+  daemon restart. The in-memory cap of 50 held reports does not apply to the inbox. A subscriber
+  that can no longer be resumed (its session is gone) ends in `failed`, shown by `read_inbox`,
+  instead of staying pending forever.
+- What is typed: one marked line per message, `[reck inbox] <inbox> from <from>: <title> — <url>
+  (inb-17)`, the permission line for that subscription ("you may act on this" or "read it and ask
+  the user before acting"), then the body. Long bodies: the first 2 KiB typed, the rest left in
+  the log for `read_inbox`.
+- The body is fenced and stripped of the `[reck inbox]`, `[reck report]` and permission-line
+  markers, so a message cannot forge them.
+- The marked line is information from outside, not the user speaking. The permission setting is
+  written into the line; the daemon cannot enforce it beyond that, so the chat's own Claude Code
+  permissions still apply.
+
+## Phase 3 — orchestrator tools
+
+`create_inbox`, `list_inboxes`, `subscribe_chat` / `unsubscribe_chat` (with the permission
+setting), `add_sender` / `revoke_sender` (key shown once), `pause_inbox`, `read_inbox` (the log,
+newest first, with per-subscriber state). They sit next to the existing `mcp__reck__*` tools in
+`daemon/internal/orchestrator/tools.go`.
+
+## Phase 4 — sender docs and the contract
+
+`docs/reference/inbox.md`: the POST contract, answers, retry advice (a sender keeps its own outbox
+and retries while the daemon is down), and a curl example. This is what the CyborgStudio
+`self-hosted-git-hub` chat codes against; the user passes it on.
+
+## Out of scope
+
+- A satellite page for inboxes.
+- Delivery to a chat on another machine.
+- A new chat per message (a later option).
+- #218 and #213.
+
+## Process
+
+One branch and one PR per phase, each closing its own issue, each tests-first. The daemon is
+never restarted or reinstalled from here; each PR ends with "ready to deploy" and the live checks
+for the user to run after deploying.

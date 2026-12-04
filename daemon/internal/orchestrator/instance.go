@@ -3,12 +3,14 @@ package orchestrator
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
 	"net/http"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -50,14 +52,15 @@ func (c *Controller) newInstance(id string) (*instance, error) {
 			if !ok {
 				return nil, false
 			}
-			return p, true
+			return chats.NewPaneTypist(c.cfg.Manager, p), true
 		},
-		Deliver: func(b []byte) error {
-			p, ok := c.PaneFor(id)
-			if !ok {
-				return errors.New("no orchestrator pane")
+		// Wakes this orchestrator's own pane, never another's.
+		Wake: func() {
+			if p, ok := c.PaneFor(id); ok {
+				if err := c.cfg.Manager.WakePane(p.ID); err != nil {
+					slog.Warn("orchestrator: waking for a report failed", "id", id, "pane", p.ID, "err", err)
+				}
 			}
-			return c.cfg.Manager.DeliverInput(p, b)
 		},
 		Now:       time.Now,
 		AfterFunc: func(d time.Duration, fn func()) func() { t := time.AfterFunc(d, fn); return func() { t.Stop() } },

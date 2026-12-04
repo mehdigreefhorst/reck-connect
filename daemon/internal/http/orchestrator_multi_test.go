@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -138,6 +140,7 @@ func TestChatsSend_RecordsOrchestrator(t *testing.T) {
 	if code := postAgentEvent(t, srv.URL, pane, "?kind=session_start&agent=claude-code", []byte(`{"project_id":"p1"}`)); code != 200 {
 		t.Fatalf("session_start: %d", code)
 	}
+	agentTakesSubmits(t, pane)
 	sid, _ := pane.CurrentSession()
 	id := "station|p1|s:" + sid
 	// A bad machine id is refused.
@@ -152,4 +155,27 @@ func TestChatsSend_RecordsOrchestrator(t *testing.T) {
 	if got := pane.LastTurn().Orchestrator; got != (pty.Sender{ID: "o-0000000b", Machine: "local:0000000a"}) {
 		t.Fatalf("turn orchestrator = %+v", got)
 	}
+}
+
+// agentTakesSubmits plays the stand-in agent's UserPromptSubmit hook, so a
+// send counts as submitted (see chats.Submit).
+func agentTakesSubmits(t *testing.T, pane *pty.Pane) {
+	t.Helper()
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		wasTyped := false
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			_, typed := pane.UnsubmittedInputAt()
+			if wasTyped && !typed {
+				pane.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
+			}
+			wasTyped = typed
+		}
+	}()
 }

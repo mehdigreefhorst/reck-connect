@@ -74,6 +74,30 @@ func (e *sendEnv) pane(t *testing.T, kind proto.PaneKind) (*pty.Pane, string) {
 
 func ev(kind events.Kind) events.Event { return events.Event{Kind: kind, At: time.Now()} }
 
+// agentTakesSubmits plays the agent's UserPromptSubmit hook: whenever text
+// typed into the pane is submitted, it records user_prompt. Without it a
+// Send to an idle Claude chat never sees proof and reports ErrNotSubmitted.
+func agentTakesSubmits(t *testing.T, p *pty.Pane) {
+	t.Helper()
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		wasTyped := false
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+			_, typed := p.UnsubmittedInputAt()
+			if wasTyped && !typed {
+				p.RecordEvent(ev(events.KindUserPrompt))
+			}
+			wasTyped = typed
+		}
+	}()
+}
+
 func waitTail(t *testing.T, p *pty.Pane, needle string) string {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -91,6 +115,7 @@ func TestSend_TypesAndSubmits(t *testing.T) {
 	e := newSendEnv(t)
 	p, id := e.pane(t, proto.PaneKindClaude)
 	p.RecordEvent(ev(events.KindSessionStart))
+	agentTakesSubmits(t, p)
 	queued, err := chats.Send(e.mgr, e.lister, id, "hello there", chats.SendOptions{})
 	if err != nil || queued {
 		t.Fatalf("send: queued=%v err=%v", queued, err)
@@ -105,6 +130,7 @@ func TestSend_MarksOrchestratorTurn(t *testing.T) {
 	e := newSendEnv(t)
 	p, id := e.pane(t, proto.PaneKindClaude)
 	p.RecordEvent(ev(events.KindSessionStart))
+	agentTakesSubmits(t, p)
 	before := time.Now()
 	if _, err := chats.Send(e.mgr, e.lister, id, "do the thing", chats.SendOptions{}); err != nil {
 		t.Fatalf("send: %v", err)
@@ -171,6 +197,7 @@ func TestSend_WaitsUntilReady(t *testing.T) {
 	if strings.Contains(string(p.ReplayTail(1<<16)), "too-early") {
 		t.Fatal("nothing may be typed before the agent is up")
 	}
+	agentTakesSubmits(t, p)
 	go func() {
 		time.Sleep(60 * time.Millisecond)
 		p.RecordEvent(ev(events.KindSessionStart))
@@ -199,6 +226,7 @@ func TestSend_RefusedWhileTheUserIsTypingThere(t *testing.T) {
 	e := newSendEnv(t)
 	p, id := e.pane(t, proto.PaneKindClaude)
 	p.RecordEvent(ev(events.KindSessionStart))
+	agentTakesSubmits(t, p)
 	if err := p.Write([]byte("half a thou")); err != nil {
 		t.Fatal(err)
 	}
@@ -223,10 +251,103 @@ func TestSend_RecordsWhichOrchestratorSent(t *testing.T) {
 	e := newSendEnv(t)
 	p, id := e.pane(t, proto.PaneKindClaude)
 	p.RecordEvent(ev(events.KindSessionStart))
+	agentTakesSubmits(t, p)
 	if _, err := chats.Send(e.mgr, e.lister, id, "do the thing", chats.SendOptions{Orchestrator: pty.Sender{ID: "o-b", Machine: "station"}}); err != nil {
 		t.Fatalf("send: %v", err)
 	}
 	if got := p.LastTurn(); got.Origin != pty.OriginOrchestrator || got.Orchestrator != (pty.Sender{ID: "o-b", Machine: "station"}) {
 		t.Fatalf("turn = %+v, want orchestrator o-b", got)
+	}
+}
+
+// A turn counts as the orchestrator's only once the chat took it: text
+// typed but never submitted leaves the turn unmarked.
+func TestSend_NotSubmittedDoesNotMarkTheTurn(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	opts := chats.SendOptions{SubmitBudget: 200 * time.Millisecond, Orchestrator: pty.Sender{ID: "o-b", Machine: "station"}}
+	if _, err := chats.Send(e.mgr, e.lister, id, "never taken", opts); !errors.Is(err, chats.ErrNotSubmitted) {
+		t.Fatalf("want ErrNotSubmitted, got %v", err)
+	}
+	if got := p.LastTurn(); got.Origin == pty.OriginOrchestrator {
+		t.Fatalf("turn = %+v, want it not marked as the orchestrator's", got)
+	}
+}
+
+// #220: the chat never shows it took the text. Send says so instead of
+// "sent", the text is typed once, and the next send does not append to it.
+func TestSend_ReportsNotSubmittedWhenTheChatNeverTakesIt(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	opts := chats.SendOptions{SubmitBudget: 200 * time.Millisecond}
+	_, err := chats.Send(e.mgr, e.lister, id, "first message", opts)
+	if !errors.Is(err, chats.ErrNotSubmitted) {
+		t.Fatalf("want ErrNotSubmitted, got %v", err)
+	}
+	// The terminal echoes the paste as ^[[200~ and cat writes it back raw;
+	// count the raw copies.
+	if out := waitTail(t, p, "first message"); strings.Count(out, "\x1b[200~first message") != 1 {
+		t.Fatalf("the text must be pasted exactly once: %q", out)
+	}
+	if _, err := chats.Send(e.mgr, e.lister, id, "second", opts); !errors.Is(err, chats.ErrChatHasDraft) {
+		t.Fatalf("the stuck text must count as a draft: got %v", err)
+	}
+}
+
+// A sleeping chat is woken first and typed into once its new agent is up,
+// so the paste and its Enter are not flushed together on wake.
+func TestSend_WakesASleepingChatBeforeTyping(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	p.RecordEvent(ev(events.KindStop))
+	if err := e.mgr.HibernatePane(p.ID); err != nil {
+		t.Fatalf("hibernate: %v", err)
+	}
+	agentTakesSubmits(t, p)
+	// The woken agent reports session_start once its process is up.
+	go func() {
+		for i := 0; i < 400; i++ {
+			time.Sleep(10 * time.Millisecond)
+			if p.State() == proto.PaneStateRunning && !p.ReadyForInput() {
+				p.RecordEvent(ev(events.KindSessionStart))
+				return
+			}
+		}
+	}()
+	if _, err := chats.Send(e.mgr, e.lister, id, "after the wake", chats.SendOptions{}); err != nil {
+		t.Fatalf("send to a sleeping chat: %v", err)
+	}
+	out := waitTail(t, p, "after the wake")
+	if strings.Count(out, "UP") < 2 || strings.LastIndex(out, "after the wake") < strings.LastIndex(out, "UP") {
+		t.Fatalf("the text must be typed into the woken agent, after it came up: %q", out)
+	}
+}
+
+// A second send that arrives while the first is still waiting for proof is
+// checked under the input lock, after the first has marked its stuck text,
+// so it is refused instead of typed onto it.
+func TestSend_SecondSendDoesNotTypeOntoAStuckMessage(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	opts := chats.SendOptions{SubmitBudget: 400 * time.Millisecond}
+	first := make(chan error, 1)
+	go func() {
+		_, err := chats.Send(e.mgr, e.lister, id, "stuck one", opts)
+		first <- err
+	}()
+	waitTail(t, p, "stuck one")
+	_, err := chats.Send(e.mgr, e.lister, id, "second one", opts)
+	if !errors.Is(err, chats.ErrChatHasDraft) {
+		t.Fatalf("second send: %v, want ErrChatHasDraft", err)
+	}
+	if err := <-first; !errors.Is(err, chats.ErrNotSubmitted) {
+		t.Fatalf("first send: %v, want ErrNotSubmitted", err)
+	}
+	if strings.Contains(string(p.ReplayTail(1<<16)), "second one") {
+		t.Fatal("the second message must not be typed onto the stuck one")
 	}
 }

@@ -137,6 +137,8 @@ func TestReportGoesToStartingOrchestrator(t *testing.T) {
 	e.ctl.SetReportTiming(20*time.Millisecond, 20*time.Millisecond)
 
 	chat, chatID := e.chatPane(t)
+	agentTakesSubmits(t, chat)
+	agentTakesSubmits(t, b)
 	if _, err := e.ctl.ToolsFor(info.ID).SendMessage(ctx, chatID, "build it"); err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +183,7 @@ func TestMCPCallCarriesOrchestratorID(t *testing.T) {
 	e := newEnv(t)
 	_, info, _ := e.second(t, "Research")
 	chat, chatID := e.chatPane(t)
+	agentTakesSubmits(t, chat)
 	srv := httptest.NewServer(e.ctl.MCPHandler())
 	defer srv.Close()
 
@@ -465,5 +468,37 @@ func TestFixedFlags_EveryOrchestrator(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("lacks %q: %s", want, out)
 		}
+	}
+}
+
+// A report for a sleeping orchestrator wakes that orchestrator's pane, and
+// only that one, and is typed into it once its agent is up.
+func TestReport_WakesOnlyItsOwnSleepingOrchestrator(t *testing.T) {
+	e := newEnv(t)
+	first, info, b := e.second(t, "Research")
+	for _, p := range []*pty.Pane{first, b} {
+		p.RecordEvent(events.Event{Kind: events.KindSessionStart, At: time.Now()})
+		p.RecordEvent(events.Event{Kind: events.KindStop, At: time.Now()})
+		if err := e.mgr.HibernatePane(p.ID); err != nil {
+			t.Fatalf("hibernate: %v", err)
+		}
+	}
+	agentTakesSubmits(t, b)
+	// The woken agent reports session_start once its process is up.
+	go func() {
+		for i := 0; i < 500; i++ {
+			time.Sleep(10 * time.Millisecond)
+			if b.State() == proto.PaneStateRunning && !b.ReadyForInput() {
+				b.RecordEvent(events.Event{Kind: events.KindSessionStart, At: time.Now()})
+				return
+			}
+		}
+	}()
+	e.ctl.SetReportTiming(20*time.Millisecond, 20*time.Millisecond)
+	e.ctl.Report(proto.ChatReport{Orchestrator: info.ID, OrchestratorMachine: "station", Project: "P1", ChatName: "c", Outcome: "finished"})
+	waitOutput(t, b, "[reck report] P1 / c")
+	time.Sleep(100 * time.Millisecond)
+	if first.State() != proto.PaneStateHibernated {
+		t.Fatalf("the first orchestrator must stay asleep: %v", first.State())
 	}
 }
