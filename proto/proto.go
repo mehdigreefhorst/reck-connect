@@ -1076,6 +1076,63 @@ type InboxMessage struct {
 	At         string `json:"at"` // RFC3339
 }
 
+// InboxSubscriber is one chat that gets an inbox, as the Inbox view
+// shows it. ReadUpTo is the newest message it has read there ("" for
+// none) and Permission what it may do with inbox messages.
+type InboxSubscriber struct {
+	ChatID     string `json:"chat_id"`
+	Name       string `json:"name"` // "project / chat"; "" when the chat is gone
+	ReadUpTo   string `json:"read_up_to"`
+	Unread     int    `json:"unread"`
+	Permission string `json:"permission"` // "ask" | "act"
+}
+
+// InboxInfo is one inbox in GET /inboxes: a named inbox, or a chat's
+// personal inbox ("@<chat id>", Personal) once it has received something.
+// Owner is the orchestrator that owns it, "" for none.
+type InboxInfo struct {
+	Name        string            `json:"name"`
+	Personal    bool              `json:"personal"`
+	Paused      bool              `json:"paused"`
+	Owner       string            `json:"owner"`
+	Subscribers []InboxSubscriber `json:"subscribers"`
+	Messages    int               `json:"messages"`
+	Last        *InboxMessage     `json:"last,omitempty"`
+}
+
+// InboxesResponse answers GET /inboxes: named inboxes by name, then
+// personal ones.
+type InboxesResponse struct {
+	Inboxes []InboxInfo `json:"inboxes"`
+}
+
+// InboxLogEntry is one message with the subscribers that have and have
+// not read it.
+type InboxLogEntry struct {
+	Message  InboxMessage `json:"message"`
+	ReadBy   []string     `json:"read_by"`
+	UnreadBy []string     `json:"unread_by"`
+}
+
+// InboxMessagesResponse answers GET /inboxes/messages?inbox=&limit=,
+// newest first.
+type InboxMessagesResponse struct {
+	Entries []InboxLogEntry `json:"entries"`
+}
+
+// InboxSubscribeRequest is the body of POST /inboxes/subscribe and
+// /inboxes/unsubscribe.
+type InboxSubscribeRequest struct {
+	Inbox  string `json:"inbox"`
+	ChatID string `json:"chat_id"`
+}
+
+// InboxPermissionRequest is the body of POST /inboxes/permission.
+type InboxPermissionRequest struct {
+	ChatID string `json:"chat_id"`
+	Mode   string `json:"mode"` // "ask" | "act"
+}
+
 // InboxReadResponse answers POST /panes/{id}/inbox/read: the chat's unread
 // messages, oldest first, now marked read, and what the chat may do with
 // them ("ask" or "act").

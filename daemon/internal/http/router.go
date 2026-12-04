@@ -205,6 +205,12 @@ func (s *Server) Router() *chi.Mux {
 	// Inboxes: senders on this machine post here with a sender key, not
 	// the daemon bearer. See inbox.go and docs/reference/inbox.md.
 	r.Post("/inbox/{name}", s.handleInboxPost)
+	// The Inbox view (behind the bearer).
+	r.Get("/inboxes", s.handleInboxesList)
+	r.Get("/inboxes/messages", s.handleInboxMessages)
+	r.Post("/inboxes/subscribe", s.handleInboxSubscription(true))
+	r.Post("/inboxes/unsubscribe", s.handleInboxSubscription(false))
+	r.Post("/inboxes/permission", s.handleInboxPermission)
 	r.Post("/orchestrator/open", s.handleOrchestratorOpen)
 	r.Post("/orchestrator/reset", s.handleOrchestratorReset)
 	r.Post("/orchestrator/restart", s.handleOrchestratorRestart)

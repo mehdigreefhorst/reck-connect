@@ -215,3 +215,20 @@ func (s *Store) ReadUpTo(chatID, inbox string) int {
 	defer s.mu.Unlock()
 	return s.st.Read[chatID][inbox]
 }
+
+// PersonalInboxes are the personal inboxes that have received something,
+// sorted.
+func (s *Store) PersonalInboxes() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range s.msgs {
+		if IsPersonal(m.Inbox) && !seen[m.Inbox] {
+			seen[m.Inbox] = true
+			out = append(out, m.Inbox)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
