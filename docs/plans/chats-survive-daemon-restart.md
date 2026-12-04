@@ -5,7 +5,7 @@ Branch: `docs/chats-survive-restart` (written against `main` at 9c41131)
 
 ## Decisions (2026-12-04)
 
-The user answered the four open questions:
+The user answered the open questions:
 
 1. **Quitting the Satellite app** leaves local chats running in the
    background. A new menu item, "Stop all local chats", stops them on purpose,
@@ -21,6 +21,11 @@ The user answered the four open questions:
    the Mac keeps today's behaviour for good: the daemon holds the ptys, and
    chats are resumed after a daemon restart. The station uses holders either
    way. Everything the station needs ships first and never waits on the Mac.
+5. **Cut-off replies get a one-click "Continue"**, never an automatic prompt.
+   When a chat that was mid-reply ends anyway (first deploy, the Mac before
+   phase 9, a holder crash) and is resumed, the satellite offers a Continue
+   button that sends T3's wording. Nothing is sent without the user's click
+   (phase 7).
 
 ## Goal
 
@@ -305,7 +310,7 @@ does not change**: a holder per chat.
 
 | T3 idea | Use for us |
 |---|---|
-| Continue prompt plus a "these jobs were cancelled" note after an unplanned death | For chats that still end: the first deploy, the Mac until phase 9, a holder crash. When a chat that was mid-turn is resumed, show a one-click "Continue" in the satellite that sends T3's wording, rather than sending it automatically (phase 7; see question 1). |
+| Continue prompt plus a "these jobs were cancelled" note after an unplanned death | For chats that still end: the first deploy, the Mac until phase 9, a holder crash. When a chat that was mid-turn is resumed, show a one-click "Continue" in the satellite that sends T3's wording; never sent automatically (phase 7, decision 5). |
 | Save scrollback and replay it with a mode reset | For resumed chats, the old screen stays visible above the new process instead of starting blank. Our sleeping banner already resets a few modes; adopt their fuller reset sequence (phase 7). |
 | Per-chat systemd scope in a dedicated slice, memory from the cgroup | Matches our phase 3. Add a `reck-chats.slice` and read `memory.current` per scope (phase 7). |
 | Watcher that kills the group when the owner's pipe closes, pid registered before launch | Not for chats on holders (they must outlive the daemon), but useful for summary forks (`SpawnDetached`), which should still die with the daemon. |
@@ -481,7 +486,7 @@ switch exists from phase 2 but stays off on macOS.
 | 4 | Detach and reattach | Shutdown detaches instead of calling `p.Kill()`. Boot scans the holder dir, reattaches with the same pane IDs and metadata, then runs `RestoreOrphans`. `set-meta` on every session switch and agent-state change. Stale sockets are removed, holders for unknown projects are stopped, and incompatible holders are reported. | Manager level: create a pane, drop the Manager, build a new one on the same holder dir. Expect the same ID, a replay that contains the earlier output, input that reaches the child, and the child's background `sleep` pid still alive. Restart e2e (Go, build tag `e2e`, run on Linux): run the real `reck-stationd` with a fake `claude` script in a temp HOME, SIGTERM it, start it again, check over HTTP/WS; then the same with SIGKILL. |
 | 5 | Missed events | Hook and statusline scripts spool to `<holder dir>/spool/<pane>.jsonl` when the POST fails. The daemon replays the spool on reattach; it can trust it because the dir is 0700. | Unit: spool parse and replay order. Integration: the POST fails, the spool is written, reattach applies the `Stop` event, and the stoplight goes green. |
 | 6 | Station on | `--pane-holder=on` by default on Linux. Docs; `/health` shows the holder count and versions; uninstall stops holders. **First deploy happens here** (decision 3). | Full Go suite, both satellite e2e suites (`test:e2e` and `test:e2e:electron`), the manual station check below. |
-| 7 | Softer resume (from T3) | For chats that still end: save scrollback and replay it with a full mode reset; a one-click "Continue" for chats cut off mid-turn (see question 1); `reck-chats.slice` with per-scope `memory.current`. Helps the Mac without holders. | Unit: mode-reset suffix and history trimming; Manager test: a pane resumed after restart shows the old scrollback and offers Continue only if it was mid-turn. |
+| 7 | Softer resume (from T3) | For chats that still end: save scrollback and replay it with a full mode reset; a one-click "Continue" button for chats cut off mid-turn, which sends nothing until clicked (decision 5); `reck-chats.slice` with per-scope `memory.current`. Helps the Mac without holders. | Unit: mode-reset suffix and history trimming; Manager test: a pane resumed after restart shows the old scrollback and offers Continue only if it was mid-turn; no input reaches the chat until Continue is clicked. |
 | 8 | Mac no-prompt check | Manual, no user-facing change (procedure below). It decides whether phase 9 happens. | The check itself. |
 | 9 | Mac holders on (only if phase 8 passes) | `--pane-holder=on` on darwin, the holder in the Mac install, app quit keeps chats, and the "Stop all local chats" menu item. | Go suite; `test:e2e:electron` (quit and reopen reattaches; the menu item puts chats to sleep); repeat the phase 8 check on the release build. |
 | 10 | Optional | Sleep and wake idle chats on old holders on purpose. | Unit. |
@@ -600,11 +605,6 @@ knowingly. If the user would rather not run it at all, phase 9 is dropped.
 | A holder bug ends a chat. | Small code, a fuzzed parser, real-pty tests, and holders change rarely. Phase 7 makes the resume softer. |
 | Hook events are lost during the gap. | Phase 5 spool; until then, the snapshot plus the next event fix the state. |
 
-### Question for you
+### Open questions
 
-1. **Continue after a cut-off turn (phase 7).** When a chat that was mid-reply
-   ends anyway (the first deploy, the Mac before phase 9, a holder crash) and
-   is resumed, should the satellite offer a one-click "Continue", or should it
-   send T3's "continue where you left off" prompt automatically? The proposal
-   is one click, because an automatic prompt can repeat a command that already
-   changed something.
+None. All questions are answered in the Decisions section.
