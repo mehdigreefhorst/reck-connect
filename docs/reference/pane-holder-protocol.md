@@ -19,17 +19,20 @@ reck-pane-holder [flags] -- command [args...]
 | Flag | Default | Meaning |
 |---|---|---|
 | `--id` | | Pane id; the socket is `<dir>/<id>.sock`. `[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}` |
-| `--dir` | `$XDG_RUNTIME_DIR/reck/holders` (Linux), `~/.reck/holders` (macOS) | Socket dir, created `0700` |
-| `--socket` | | Explicit socket path instead of `--dir/--id` (its dir must already exist) |
+| `--dir` | `~/.reck/holders` (Linux and macOS) | Socket dir, created `0700` |
+| `--socket` | | Explicit socket path instead of `--dir/--id`; its dir gets the same `0700` checks |
 | `--cwd` | holder's cwd | Child working directory |
 | `--cols`, `--rows` | 80, 24 | Initial pty size |
 | `--ring-bytes` | 256 KiB (max 4 MiB) | Output kept while detached |
 | `--stop-grace` | 2 s | SIGTERM → SIGKILL delay for `stop` |
 | `--exit-linger` | 24 h | How long an uncollected exit status is kept |
-| `--log` | discard | Log file (stderr is redirected there) |
+| `--log` | discard | Log file, opened with `O_NOFOLLOW` and `fchmod 0600` (stderr is redirected there) |
 | `--version` | | Prints `reck-pane-holder <version> (protocol <major>.<minor>)` |
 
-The child inherits the holder's environment. Stdin and stdout go to
+At startup the holder calls `setsid`. If it already leads a process group (the
+launcher starts it as a session leader on a small pty), it drops that
+controlling terminal with `TIOCNOTTY` instead, so the launcher's pty going away
+can't touch it. The child inherits the holder's environment. Stdin and stdout go to
 `/dev/null`. SIGHUP and SIGPIPE are caught and dropped (caught, not ignored,
 so the chat does not inherit an ignored disposition). SIGTERM and SIGINT act
 like a `stop` frame. Exit codes: 0 after a stop, 1 on a startup failure, 2 on
@@ -41,11 +44,17 @@ disconnecting never ends it.**
 
 ## Security
 
-- Socket dir: created with `Mkdir 0700`, then `Lstat`-checked: a real
-  directory, not a symlink, owned by the current uid; a looser mode is
-  tightened to `0700`.
-- Socket: bound under `umask 077`, then `chmod 0600`. A stale socket (nothing
-  listening) is replaced; a live one or a non-socket file is an error.
+- Socket dir: `~/.reck/holders`, not `$XDG_RUNTIME_DIR` (logind deletes that
+  when the user's last session ends unless linger is on) and not `/tmp` (macOS
+  cleans it). Created with `Mkdir 0700`, then opened with
+  `O_NOFOLLOW|O_DIRECTORY` and checked on that fd: a real directory owned by
+  the current uid; a looser mode is tightened with `fchmod`, never through a
+  path that could be a symlink.
+- Socket: bound under `umask 0177`, so it is created `0600` with no chmod by
+  path. An existing socket is replaced only if connecting to it fails with
+  `ECONNREFUSED` (nothing listening); a live one, one it can't probe
+  (`EACCES`, timeout) or a non-socket file is an error. On stop the holder
+  unlinks the path only if it is still the socket it bound (same inode).
 - Every accepted connection's peer uid is read from the kernel (`SO_PEERCRED`
   on Linux, `LOCAL_PEERCRED` on macOS). Another uid is closed without a hello.
 - The client checks the holder the same way, and also that the socket peer's
@@ -77,9 +86,16 @@ disconnecting never ends it.**
    others get an `error` frame.
 6. `detach` or closing the socket only detaches.
 
-A client that falls more than 1024 frames behind is sent
-`detached{"reason":"slow"}` and dropped, so the chat never blocks on a slow
-daemon. It reattaches and gets the ring as replay.
+Each client has a pending-output buffer bounded in bytes (ring size + 1 MiB),
+written in one go whenever the socket accepts more, so many tiny pty reads cost
+nothing. A client that falls further behind, or whose replay or exit frame
+can't be queued, is sent `detached{"reason":"slow"}` (queued output is dropped,
+the detached frame always goes out, with a 5 s write deadline) and closed, so
+the chat never blocks on a slow daemon. It reattaches and gets replay + exit.
+
+Input is queued (at most 1 MiB) for a separate pty writer, so a child that
+doesn't read its input never blocks `resize`, `signal`, `state`, `detach` or
+`stop` on the same connection. Input beyond the queue gets an `error` frame.
 
 ## Frames (protocol 1.0)
 
@@ -101,11 +117,21 @@ daemon. It reattaches and gets the ring as replay.
 | `0x24` | `detached` | H→C | `{"reason"}`: `replaced`, `slow` or `stopping` |
 | `0x25` | `error` | H→C | `{"kind","message"}` |
 
+Exit: when the child exits, the holder reads its status **without reaping
+it** (`waitid(WEXITED|WNOWAIT)` on Linux; kqueue `NOTE_EXIT|NOTE_EXITSTATUS`
+on macOS, or `p_xstat` from `kern.proc.pid` if it was already a zombie). The
+zombie keeps the child's pid, which is also its pgid and sid, reserved until
+stop, so a later `signal` or `stop`, even after the 24 h linger, can never
+reach an unrelated process that was given a recycled pid. If that wait ever
+fails, the holder reaps at once and, if nothing else is left in the session,
+never signals it again.
+
 `stop`: SIGTERM to the child's session (its process group plus any other
 group in its session, such as an interactive shell's background jobs), wait up
-to the grace for the child to be reaped and the session to empty, SIGKILL
-whatever is left, send `exit` to the attached client, `detached{"stopping"}` to
-everyone, remove the socket, exit.
+to the grace for the child to exit and the rest of the session to empty,
+SIGKILL whatever is left, reap the child, send `exit` to the attached client
+and `detached{"stopping"}` to everyone, remove the socket (if still ours),
+exit.
 
 ## Versioning
 
