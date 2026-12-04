@@ -65,18 +65,22 @@ test("the pinned tab stays visible when the strip scrolls", async ({ page }) => 
   await expect(page.locator(".tab")).toHaveCount(32);
 
   const pinned = page.locator(".tab-pinned");
-  const before = (await pinned.boundingBox())!;
+  // Scroll and measure in one synchronous step: each pane's hello still
+  // re-renders the tab bar for a while after the tabs appear, and a
+  // re-render between two separate Playwright calls detaches the element
+  // being measured (boundingBox() → null).
   const strip = page.locator(".tab-bar").first();
-  const scrolled = await strip.evaluate((el) => {
+  const { scrolled, beforeX, afterX } = await strip.evaluate((el) => {
+    const pin = () => el.querySelector(".tab-pinned")!.getBoundingClientRect().x;
+    const beforeX = pin();
     const scroller = [el, ...Array.from(el.querySelectorAll<HTMLElement>("*"))].find(
       (n) => n.scrollWidth > n.clientWidth + 50,
     )!;
     scroller.scrollLeft = 600;
-    return scroller.scrollLeft;
+    return { scrolled: scroller.scrollLeft, beforeX, afterX: pin() };
   });
   expect(scrolled).toBeGreaterThan(100);
-  const after = (await pinned.boundingBox())!;
-  expect(after.x).toBeCloseTo(before.x, 0);
+  expect(afterX).toBeCloseTo(beforeX, 0);
   // It is on top of the tabs that slid under it, and still clickable.
   await pinned.click();
   await expect(pinned).toHaveClass(/active/);
@@ -292,3 +296,64 @@ test.describe("orchestrator tab menus", () => {
   });
 });
 
+
+// Issue #252: Chromium keeps at most 16 WebGL contexts per window and
+// drops the oldest past that, which blanked the orchestrator's pane once
+// the view had ~20 chats. Only shown panes may hold WebGL now, within a
+// budget of 10.
+test("with 30 chats, only shown panes hold WebGL and the orchestrator keeps it", async ({ page }) => {
+  const consoleLines: string[] = [];
+  page.on("console", (m) => consoleLines.push(m.text()));
+  const many = Array.from({ length: 30 }, (_, i) => chat("station", "alpha", `busy-${i}`));
+  await daemons({ station: { chats: many } });
+  await boot(page);
+  const hasWebgl2 = await page.evaluate(() => !!document.createElement("canvas").getContext("webgl2"));
+  test.info().annotations.push({ type: "webgl2", description: String(hasWebgl2) });
+
+  await page.locator(".rail-orchestrate").click();
+  await expect(page.locator(".tab")).toHaveCount(32);
+  await expect(page.locator("[data-reck-pane]")).toHaveCount(32);
+
+  // Walk through many tabs, leave the view and come back: the old code
+  // had created a context per pane by now and lost the orchestrator's.
+  for (const c of many.slice(0, 12)) await tab(page, c.id).click();
+  await page.locator(".rail-item").first().click();
+  await expect(page.locator(".rail-orchestrate")).toHaveAttribute("aria-pressed", "false");
+  await page.locator(".rail-orchestrate").click();
+  await expect(page.locator(".tab-pinned")).toHaveClass(/active/);
+  for (const c of many.slice(12, 20)) await tab(page, c.id).click();
+
+  const webglPanes = page.locator('[data-reck-pane][data-reck-renderer="webgl"]');
+  const shownPanes = page.locator(".pane-terminal:not(.hidden) > [data-reck-pane]");
+  const orchPane = page.locator(".pane-leaf").first().locator(".pane-terminal:not(.hidden) > [data-reck-pane]");
+  const shown = await shownPanes.count();
+  expect(shown).toBeGreaterThan(0);
+  expect(shown).toBeLessThan(5);
+  await expect(orchPane).toHaveCount(1);
+  // Whether each pane has a live WebGL2 canvas, read from the DOM rather
+  // than from our own bookkeeping.
+  const liveWebgl = (panes: typeof shownPanes) =>
+    panes.evaluateAll((els) =>
+      els.map((p) =>
+        Array.from(p.querySelectorAll(".xterm-screen canvas")).some((c) => {
+          const gl = (c as HTMLCanvasElement).getContext("webgl2");
+          return !!gl && !gl.isContextLost();
+        }),
+      ),
+    );
+  if (hasWebgl2) {
+    // Hidden panes hold no context at all...
+    const hiddenLive = await liveWebgl(page.locator(".pane-terminal.hidden > [data-reck-pane]"));
+    expect(hiddenLive.filter(Boolean)).toHaveLength(0);
+    // ...and every shown pane, the pinned orchestrator's included, draws
+    // with a live one.
+    expect(await liveWebgl(shownPanes)).toEqual(Array(shown).fill(true));
+    await expect(webglPanes).toHaveCount(shown);
+    await expect(orchPane).toHaveAttribute("data-reck-renderer", "webgl");
+  } else {
+    // Headless without WebGL2: every pane stays on the DOM renderer.
+    await expect(webglPanes).toHaveCount(0);
+  }
+  expect(await webglPanes.count()).toBeLessThanOrEqual(10);
+  expect(consoleLines.filter((l) => /Too many active WebGL contexts|webglcontextlost|context not restored/.test(l))).toEqual([]);
+});
