@@ -1,0 +1,6 @@
+{
+  "channelsEnabled": true,
+  "allowedChannelPlugins": [
+    { "plugin": "reck", "marketplace": "reck" }
+  ]
+}

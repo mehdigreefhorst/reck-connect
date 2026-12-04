@@ -1,0 +1,5 @@
+{
+  "name": "reck",
+  "version": "1.0.0",
+  "description": "The Reck channel: inbox notices and other chats' reports arrive in a Reck chat as channel events, read with read_inbox. Runs `reck-stationd channel`; offers nothing outside a Reck chat."
+}
