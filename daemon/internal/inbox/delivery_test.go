@@ -97,3 +97,15 @@ func TestPostInternal_FlattensOneLineFields(t *testing.T) {
 		t.Error("an unknown named inbox is an error")
 	}
 }
+
+func TestChatsWithPending(t *testing.T) {
+	s, key, _, _ := withIssues(t)
+	_ = s.Subscribe("issues", chatA)
+	_ = s.Subscribe("issues", chatB)
+	_, _ = s.Post("issues", key, msg("one"))
+	_, _ = s.PostInternal(Personal(orch), Message{From: "r", Title: "t"})
+	_ = s.MarkRead(chatB, s.Pending(chatB))
+	if got := s.ChatsWithPending(); !slices.Equal(got, []string{chatA, orch}) {
+		t.Fatalf("got %v", got)
+	}
+}

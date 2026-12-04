@@ -3,6 +3,7 @@ package inbox
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -130,4 +131,45 @@ func oneLine(v string, max int) string {
 		v = strings.ToValidUTF8(v[:max], "")
 	}
 	return v
+}
+
+// ChatsWithPending lists the chats that have unread messages, for the
+// deliverer to tell after a daemon restart.
+func (s *Store) ChatsWithPending() []string {
+	s.mu.Lock()
+	seen := map[string]bool{}
+	var cands []string
+	add := func(c string) {
+		if !seen[c] {
+			seen[c] = true
+			cands = append(cands, c)
+		}
+	}
+	for _, name := range sortedNames(s.st.Inboxes) {
+		for _, c := range s.st.Inboxes[name].Subscribers {
+			add(c)
+		}
+	}
+	for _, m := range s.msgs {
+		if IsPersonal(m.Inbox) {
+			add(strings.TrimPrefix(m.Inbox, "@"))
+		}
+	}
+	s.mu.Unlock()
+	var out []string
+	for _, c := range cands {
+		if len(s.Pending(c)) > 0 {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func sortedNames(m map[string]*Inbox) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
