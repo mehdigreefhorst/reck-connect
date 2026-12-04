@@ -24,6 +24,10 @@ import (
 type LaunchSpec struct {
 	ExtraArgs      []string `json:"extra_args,omitempty"`
 	GlobalPreamble string   `json:"global_preamble,omitempty"`
+	// PinnedFlags names flags in ExtraArgs ("--model", "--effort") the
+	// launcher chose on purpose, so a resume keeps them rather than the
+	// session's last model/effort (issue #233).
+	PinnedFlags []string `json:"pinned_flags,omitempty"`
 }
 
 // IsEmpty reports whether l is nil or carries no extras.
@@ -39,6 +43,7 @@ func (l *LaunchSpec) Clone() *LaunchSpec {
 	return &LaunchSpec{
 		ExtraArgs:      append([]string(nil), l.ExtraArgs...),
 		GlobalPreamble: l.GlobalPreamble,
+		PinnedFlags:    append([]string(nil), l.PinnedFlags...),
 	}
 }
 

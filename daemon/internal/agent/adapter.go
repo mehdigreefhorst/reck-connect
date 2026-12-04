@@ -86,6 +86,15 @@ type SpawnRequest struct {
 	// working. The caller must have moved the old transcript aside, since
 	// Claude refuses a --session-id whose transcript already exists.
 	FreshSession *sessions.Entry
+	// SessionModel is the model and effort the resumed session last ran
+	// with (read from its transcript by the caller). The claude adapter
+	// applies it over ExtraArgs when ResumeEntry is set and ignores it
+	// otherwise. See ApplySessionModel for the precedence.
+	SessionModel sessions.ModelSettings
+	// PinnedFlags names flags in ExtraArgs ("--model", "--effort") the
+	// caller set on purpose; SessionModel never overrides them. A pinned
+	// flag absent from ExtraArgs means "leave it to Claude's default".
+	PinnedFlags []string
 }
 
 // SpawnPlan is the adapter's answer: the argv to exec, plus per-agent
@@ -105,6 +114,13 @@ type SpawnPlan struct {
 	// SessionName is the human label; mirrored onto Pane.SessionName so
 	// the Satellite can show it in tab bars.
 	SessionName string
+	// SessionOverride lists the --model/--effort pairs a resume took from
+	// the session's transcript over the launch flags; nil when none.
+	SessionOverride []string
+	// FallbackArgv, set with SessionOverride, is Argv with the plain
+	// launch flags: what to run instead if the override makes Claude exit
+	// at once (issue #233).
+	FallbackArgv []string
 	// ResumedSessionID is set when ResumeSessionID was honored.
 	ResumedSessionID string
 	// AgentName identifies the agent for lifecycle-hook event attribution

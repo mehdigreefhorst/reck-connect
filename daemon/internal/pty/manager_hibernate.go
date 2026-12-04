@@ -215,6 +215,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 		"project", projectID,
 		"argv", redactArgv(plan.Argv),
 		"cwd", cwd)
+	pane.armResumeFallback(plan, cwd, pane.launchEnvCopy())
 	if err := pane.Restart(plan.Argv, cwd, pane.launchEnvCopy()); err != nil {
 		undoSetAside()
 		return err
@@ -415,6 +416,10 @@ func (m *Manager) claudeResumePlan(proj config.Project, entry sessions.Entry, em
 		return agent.SpawnPlan{}, nil, err
 	}
 	launch = m.recordedLaunchFor(proj.ID, proto.PaneKindClaude, &entry)
+	var sessionModel sessions.ModelSettings
+	if !empty {
+		sessionModel = m.sessionModelFor(entry)
+	}
 	build := func(l *sessions.LaunchSpec) (agent.SpawnPlan, error) {
 		req := agent.SpawnRequest{
 			Project:          proj,
@@ -425,12 +430,14 @@ func (m *Manager) claudeResumePlan(proj config.Project, entry sessions.Entry, em
 		if l != nil {
 			req.ExtraArgs = append([]string(nil), l.ExtraArgs...)
 			req.GlobalPreamble = l.GlobalPreamble
+			req.PinnedFlags = append([]string(nil), l.PinnedFlags...)
 		}
 		if empty {
 			req.FreshSession = &entry
 		} else {
 			req.ResumeSessionID = entry.SessionID
 			req.ResumeEntry = &entry
+			req.SessionModel = sessionModel
 		}
 		return adapter.BuildSpawn(req)
 	}
