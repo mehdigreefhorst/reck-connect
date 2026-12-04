@@ -597,7 +597,7 @@ func main() {
 	if root, rerr := orchestratorRoot(mode); rerr != nil {
 		logger.Warn("orchestrator unavailable", "err", rerr)
 	} else if ctl, cerr := orchestrator.New(orchestrator.Config{Manager: mgr, Root: root, DaemonURL: daemonURL, Machine: machine, Summaries: sched,
-		ReportInbox: reportInbox(srv.Inbox)}); cerr != nil {
+		ReportInbox: reportInbox(srv.Inbox), Inbox: srv.Inbox}); cerr != nil {
 		logger.Warn("orchestrator unavailable", "err", cerr)
 	} else {
 		srv.Orchestrator = ctl
