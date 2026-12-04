@@ -978,3 +978,71 @@ export interface OrchPaneCloseArgs {
 export interface OrchProjectArgs {
   project_id: string;
 }
+
+// --- Inboxes (docs/reference/inbox.md; the Inbox view) ---
+
+/** One inbox message as a chat reads it. */
+export interface InboxMessage {
+  id: string;
+  /** An inbox name, "direct" (a personal inbox) or "report". */
+  inbox: string;
+  from: string;
+  title: string;
+  body?: string;
+  url?: string;
+  sender_chat?: string;
+  status?: string;
+  /** RFC3339. */
+  at: string;
+}
+
+export type InboxPermission = "ask" | "act";
+
+/** A chat that gets an inbox. read_up_to is "" when it has read nothing. */
+export interface InboxSubscriber {
+  chat_id: string;
+  /** "project / chat"; "" when the chat is gone. */
+  name: string;
+  read_up_to: string;
+  unread: number;
+  permission: InboxPermission;
+}
+
+/** A named inbox, or a chat's personal inbox ("@<chat id>"). owner is the orchestrator that owns it, "" for none. */
+export interface InboxInfo {
+  name: string;
+  personal: boolean;
+  paused: boolean;
+  owner: string;
+  subscribers: InboxSubscriber[];
+  messages: number;
+  last?: InboxMessage;
+}
+
+/** GET /inboxes */
+export interface InboxesResponse {
+  inboxes: InboxInfo[];
+}
+
+export interface InboxLogEntry {
+  message: InboxMessage;
+  read_by: string[];
+  unread_by: string[];
+}
+
+/** GET /inboxes/messages?inbox=&limit=, newest first. */
+export interface InboxMessagesResponse {
+  entries: InboxLogEntry[];
+}
+
+/** POST /inboxes/subscribe and /inboxes/unsubscribe */
+export interface InboxSubscribeRequest {
+  inbox: string;
+  chat_id: string;
+}
+
+/** POST /inboxes/permission */
+export interface InboxPermissionRequest {
+  chat_id: string;
+  mode: InboxPermission;
+}

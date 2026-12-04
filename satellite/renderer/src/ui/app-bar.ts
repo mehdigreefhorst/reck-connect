@@ -1,4 +1,4 @@
-import { iconChart, iconLightbulb, iconMoon, iconRail } from "./icons";
+import { iconChart, iconInbox, iconLightbulb, iconMoon, iconRail } from "./icons";
 import { WINDOW_HEADER_CLASS } from "./window-header";
 
 export type Theme = "light" | "dark";
@@ -8,6 +8,7 @@ export interface AppBarProps {
   onToggleRail: () => void;
   onToggleTheme: () => void;
   onOpenUsage: () => void;
+  onOpenInbox: () => void;
 }
 
 export class AppBar {
@@ -25,6 +26,7 @@ export class AppBar {
         <div class="nav-spacer"></div>
         <div class="nav-actions">
           <button class="icon-btn" id="nav-theme" title="Toggle theme">${iconLightbulb}</button>
+          <button class="icon-btn" id="nav-inbox" title="Inboxes">${iconInbox}</button>
           <button class="icon-btn" id="nav-usage" title="View usage">${iconChart}</button>
           <button class="icon-btn" id="nav-rail" title="Toggle projects rail (⌘B · ⇧←/⇧→)">${iconRail}</button>
         </div>
@@ -37,6 +39,10 @@ export class AppBar {
     (this.props.root.querySelector("#nav-usage") as HTMLButtonElement).addEventListener(
       "click",
       () => this.props.onOpenUsage(),
+    );
+    (this.props.root.querySelector("#nav-inbox") as HTMLButtonElement).addEventListener(
+      "click",
+      () => this.props.onOpenInbox(),
     );
   }
 

@@ -38,6 +38,12 @@ Base URL: `http://<station-host>:7315`
 | POST | `/chats/send` | Type a message into a chat and submit it; wakes a sleeping chat | Required |
 | POST | `/chats/open` | Start a new Claude chat in a project | Required |
 | POST | `/chats/resume` | Bring a closed chat back | Required |
+| POST | `/inbox/:name` | A sender posts a message (`:name` or `@<session id>`); see [`docs/reference/inbox.md`](../reference/inbox.md) | Sender key, from this machine only |
+| GET | `/inboxes` | Every inbox with its subscribers, read positions and permissions (the Inbox view) | Required |
+| GET | `/inboxes/messages` | An inbox's messages, newest first, with who has read each (`?inbox=`, `?limit=`) | Required |
+| POST | `/inboxes/subscribe` · `/inboxes/unsubscribe` | Start or stop a chat getting an inbox (`{inbox, chat_id}`) | Required |
+| POST | `/inboxes/permission` | Whether a chat asks first or acts on inbox messages (`{chat_id, mode}`) | Required |
+| POST | `/panes/:pane_id/inbox/wait` · `/inbox/read` | The Reck channel's long poll and `read_inbox` | The pane's hook signature, loopback only |
 | POST | `/orchestrator/open` | Start (or find) the orchestrator pane | Required |
 | POST | `/orchestrator/reset` | Start a new orchestrator conversation | Required |
 | POST | `/orchestrator/view/remove` | Take a placed chat out of the Orchestrate view | Required |
