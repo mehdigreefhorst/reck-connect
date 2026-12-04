@@ -420,6 +420,7 @@ func (c *Controller) ensure(cols, rows int, appExtras []string) (*pty.Pane, erro
 		resume := opts
 		resume.ResumeSessionID = sid
 		if p, err := c.cfg.Manager.CreatePaneWith(ProjectID, proto.PaneKindClaude, cols, rows, resume); err == nil {
+			c.resetFrom = "" // a conversation was resumed, not replaced
 			c.started(p, user)
 			return p, nil
 		}
@@ -480,15 +481,17 @@ func (c *Controller) Reset() error {
 	defer c.mu.Unlock()
 	defer c.peers.Broadcast()
 	c.starts.clear()
+	ended := c.lastSession()
 	if p, ok := c.Pane(); ok {
 		if sid, _ := p.CurrentSession(); sid != "" {
-			c.resetFrom = sid
+			ended = sid
 		}
-	} else if sid := c.lastSession(); sid != "" {
-		c.resetFrom = sid
 	}
 	if err := c.closePanes(); err != nil {
 		return err
+	}
+	if ended != "" {
+		c.resetFrom = ended
 	}
 	store := c.cfg.Manager.Sessions()
 	if store == nil {
