@@ -2,6 +2,7 @@ package pty
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"runtime"
 	"testing"
@@ -23,6 +24,9 @@ func TestParsePaneHolderMode(t *testing.T) {
 
 // Off is the default: nothing in the package turns holders on by itself.
 func TestPaneHolders_offByDefault(t *testing.T) {
+	if os.Getenv(holderSuiteEnv) != "" {
+		t.Skip("the whole suite runs with holders on")
+	}
 	if PaneHoldersEnabled() {
 		t.Fatal("pane holders are on without anyone enabling them")
 	}
@@ -30,7 +34,8 @@ func TestPaneHolders_offByDefault(t *testing.T) {
 
 // Decision 4: the Mac never starts a holder until the phase 8 check passes.
 func TestEnablePaneHolders_refusedOnDarwin(t *testing.T) {
-	t.Cleanup(DisablePaneHolders)
+	restoreHolderHost(t)
+	DisablePaneHolders()
 	err := enablePaneHolders("darwin", PaneHolderConfig{Bin: "/x/reck-pane-holder", Dir: "/x"})
 	if !errors.Is(err, ErrPaneHolderRefusedOnDarwin) {
 		t.Fatalf("err = %v, want ErrPaneHolderRefusedOnDarwin", err)
@@ -45,7 +50,8 @@ func TestEnablePaneHolders_refusedOnThisMac(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("darwin only")
 	}
-	t.Cleanup(DisablePaneHolders)
+	restoreHolderHost(t)
+	DisablePaneHolders()
 	if err := EnablePaneHolders(PaneHolderConfig{Bin: "/x/reck-pane-holder", Dir: "/x"}); !errors.Is(err, ErrPaneHolderRefusedOnDarwin) {
 		t.Fatalf("err = %v, want ErrPaneHolderRefusedOnDarwin", err)
 	}
@@ -55,12 +61,16 @@ func TestEnablePaneHolders_refusedOnThisMac(t *testing.T) {
 }
 
 func TestEnablePaneHolders_linux(t *testing.T) {
-	t.Cleanup(DisablePaneHolders)
+	restoreHolderHost(t)
+	DisablePaneHolders()
 	if err := enablePaneHolders("linux", PaneHolderConfig{Dir: "/x"}); err == nil {
 		t.Fatal("enabled without a holder binary")
 	}
 	if err := enablePaneHolders("linux", PaneHolderConfig{Bin: "relative/holder", Dir: "/x"}); err == nil {
 		t.Fatal("enabled with a relative holder path")
+	}
+	if PaneHoldersEnabled() {
+		t.Fatal("a failed enable turned holders on")
 	}
 	if err := enablePaneHolders("linux", PaneHolderConfig{Bin: "/x/reck-pane-holder", Dir: "/x"}); err != nil {
 		t.Fatalf("enable: %v", err)

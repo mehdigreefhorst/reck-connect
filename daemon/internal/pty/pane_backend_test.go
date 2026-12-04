@@ -37,7 +37,7 @@ func useFakeHolderHost(t *testing.T) *fakeHolderHost {
 	t.Helper()
 	host := newFakeHolderHost(t)
 	setPaneHolderHost(host)
-	t.Cleanup(DisablePaneHolders)
+	restoreHolderHost(t)
 	return host
 }
 

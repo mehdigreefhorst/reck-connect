@@ -3,6 +3,7 @@ package pty
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -70,33 +72,38 @@ func shortTempDir(t *testing.T) string {
 }
 
 var holderBinOnce struct {
+	sync.Once
 	path string
 	err  error
-	done bool
 }
 
-// buildHolderBinary builds reck-pane-holder once per test binary run.
-func buildHolderBinary(t *testing.T) string {
-	t.Helper()
-	if !holderBinOnce.done {
-		holderBinOnce.done = true
+// buildHolderBinaryOnce builds reck-pane-holder once per test binary run;
+// TestMain removes it.
+func buildHolderBinaryOnce() (string, error) {
+	holderBinOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "rhbin")
 		if err != nil {
 			holderBinOnce.err = err
-		} else {
-			out := filepath.Join(dir, "reck-pane-holder")
-			goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
-			cmd := exec.Command(goBin, "build", "-o", out, "github.com/rudie-verweij/reck-connect/daemon/cmd/reck-pane-holder")
-			if b, err := cmd.CombinedOutput(); err != nil {
-				holderBinOnce.err = errors.New(string(b))
-			}
-			holderBinOnce.path = out
+			return
 		}
+		out := filepath.Join(dir, "reck-pane-holder")
+		holderBinOnce.path = out
+		goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
+		cmd := exec.Command(goBin, "build", "-o", out, "github.com/rudie-verweij/reck-connect/daemon/cmd/reck-pane-holder")
+		if b, err := cmd.CombinedOutput(); err != nil {
+			holderBinOnce.err = fmt.Errorf("build reck-pane-holder: %v: %s", err, b)
+		}
+	})
+	return holderBinOnce.path, holderBinOnce.err
+}
+
+func buildHolderBinary(t *testing.T) string {
+	t.Helper()
+	bin, err := buildHolderBinaryOnce()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if holderBinOnce.err != nil {
-		t.Fatalf("build reck-pane-holder: %v", holderBinOnce.err)
-	}
-	return holderBinOnce.path
+	return bin
 }
 
 type holderHostCase struct {
@@ -128,7 +135,7 @@ func holderHostCases() []holderHostCase {
 func forEachHolderHost(t *testing.T, fn func(t *testing.T, host holderHost)) {
 	for _, hc := range holderHostCases() {
 		t.Run(hc.name, func(t *testing.T) {
-			t.Cleanup(DisablePaneHolders)
+			restoreHolderHost(t)
 			host := hc.make(t)
 			setPaneHolderHost(host)
 			fn(t, host)
