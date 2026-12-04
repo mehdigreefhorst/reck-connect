@@ -120,3 +120,25 @@ func TestInboxChannel_LoopbackOnlyAndNeedsNoBearer(t *testing.T) {
 		t.Errorf("from the network: want 403, got %d", rec.Code)
 	}
 }
+
+// A pane without a secret is refused even with a request signed with the
+// empty key, which anyone could make.
+func TestInboxChannel_PaneWithoutSecretIsRefused(t *testing.T) {
+	s, srv, paneID, _ := channelServer(t)
+	pane, _ := s.Manager.PaneByID(paneID)
+	pane.HookSecret = ""
+	path := "/panes/" + paneID + "/inbox/read"
+	req, _ := nethttp.NewRequest("POST", srv.URL+path, nil)
+	sig, ts, nonce := signHookRequest(t, "", "POST", path, nil)
+	req.Header.Set(HookAuthHeaderSig, sig)
+	req.Header.Set(HookAuthHeaderTs, ts)
+	req.Header.Set(HookAuthHeaderNonce, nonce)
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 403 {
+		t.Errorf("want 403, got %d", resp.StatusCode)
+	}
+}

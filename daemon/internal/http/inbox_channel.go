@@ -45,6 +45,11 @@ func (s *Server) channelPane(w nethttp.ResponseWriter, r *nethttp.Request) (*pty
 		nethttp.Error(w, "pane not found", nethttp.StatusNotFound)
 		return nil, false
 	}
+	if pane.HookSecret == "" {
+		// Signed with an empty key, anyone could forge it.
+		nethttp.Error(w, "this pane has no hook secret", nethttp.StatusForbidden)
+		return nil, false
+	}
 	err := VerifyHookSignature(s.hookNonceStore(), pane.HookSecret, r.Method, r.URL.Path, nil,
 		r.Header.Get(HookAuthHeaderSig), r.Header.Get(HookAuthHeaderTs), r.Header.Get(HookAuthHeaderNonce))
 	if err != nil {
