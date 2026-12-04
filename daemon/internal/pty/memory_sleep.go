@@ -131,6 +131,10 @@ type pickResult struct {
 	floorLow bool
 	// enough: the picks are expected to bring memory within limits.
 	enough bool
+	// reason: memory_floor when free memory is (or, while reclaiming,
+	// still is) under the floor goal, else memory_budget. Empty when no
+	// limit was crossed.
+	reason proto.SleepReason
 }
 
 func pick(p pickParams) pickResult {
@@ -195,7 +199,11 @@ func pick(p pickParams) pickResult {
 		avail += c.RSS
 		used -= c.RSS
 	}
-	return pickResult{ids: ids, triggered: true, floorLow: floorLow, enough: withinLimits()}
+	reason := proto.SleepReasonMemoryBudget
+	if floorLow || reclaimLow {
+		reason = proto.SleepReasonMemoryFloor
+	}
+	return pickResult{ids: ids, triggered: true, floorLow: floorLow, enough: withinLimits(), reason: reason}
 }
 
 // memSleeper is the manager's smart-hibernation state.
@@ -274,11 +282,11 @@ func (m *Manager) chatRSS(p *Pane) uint64 {
 	return m.paneRSS(p, table)
 }
 
-func (m *Manager) stopForMemory(paneID string, measured time.Time) error {
+func (m *Manager) stopForMemory(paneID string, measured time.Time, rec proto.SleepRecord) error {
 	if m.memSleep.stop != nil {
 		return m.memSleep.stop(paneID, measured)
 	}
-	return m.hibernatePaneIfQuietSince(paneID, measured)
+	return m.hibernatePaneIfQuietSince(paneID, measured, rec)
 }
 
 // MakeRoom puts idle chats to sleep, longest idle first, until a new
@@ -317,6 +325,11 @@ type sleepPlan struct {
 	mem      MemInfo
 	floorPct int
 	budget   uint64
+	need     uint64
+	reason   proto.SleepReason
+	// rss is each measured chat's memory; chatsRSS their total.
+	rss      map[string]uint64
+	chatsRSS uint64
 }
 
 // planSleep reads memory and, when a limit is crossed, picks the chats
@@ -360,6 +373,8 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 	ms.scans++
 	var chats []SleepCandidate
 	measured := make(map[string]time.Time)
+	rss := make(map[string]uint64)
+	var chatsRSS uint64
 	for _, pane := range m.AllPanes() {
 		// Codex chats never sleep, so they are left out of the budget.
 		if pane.Kind != proto.PaneKindClaude || ms.stopping[pane.ID] {
@@ -384,10 +399,13 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 			}
 		}
 		measured[pane.ID] = activity
+		paneRSS := m.paneRSS(pane, table)
+		rss[pane.ID] = paneRSS
+		chatsRSS += paneRSS
 		chats = append(chats, SleepCandidate{
 			PaneID:       pane.ID,
 			LastActivity: activity,
-			RSS:          m.paneRSS(pane, table),
+			RSS:          paneRSS,
 			Pinned:       !ShouldHibernate(sig),
 		})
 	}
@@ -422,7 +440,10 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 	for _, id := range res.ids {
 		ms.stopping[id] = true
 	}
-	return sleepPlan{ids: res.ids, measured: measured, mem: mem, floorPct: floorPct, budget: budget}
+	return sleepPlan{
+		ids: res.ids, measured: measured, mem: mem, floorPct: floorPct, budget: budget,
+		need: need, reason: res.reason, rss: rss, chatsRSS: chatsRSS,
+	}
 }
 
 // runSleepPlan stops the planned chats, without holding memSleep.mu,
@@ -430,7 +451,7 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 func (m *Manager) runSleepPlan(plan sleepPlan, why string) int {
 	slept := 0
 	for _, id := range plan.ids {
-		err := m.stopForMemory(id, plan.measured[id])
+		err := m.stopForMemory(id, plan.measured[id], memorySleepRecord(plan, id, time.Now()))
 		m.memSleep.mu.Lock()
 		delete(m.memSleep.stopping, id)
 		m.memSleep.mu.Unlock()
@@ -438,15 +459,10 @@ func (m *Manager) runSleepPlan(plan sleepPlan, why string) int {
 			slog.Warn("hibernate pane failed", "pane", id, "err", err)
 			continue
 		}
-		slog.Info("hibernate pane",
-			"pane", id,
-			"reason", why,
-			"available_mb", plan.mem.Available>>20,
-			"total_mb", plan.mem.Total>>20,
-			"floor_percent", plan.floorPct,
-			"budget_mb", plan.budget>>20,
-			"idle_for", time.Since(plan.measured[id]).Round(time.Second).String())
 		slept++
+	}
+	if len(plan.ids) > 0 {
+		logSleepSweep(why, plan, slept)
 	}
 	return slept
 }

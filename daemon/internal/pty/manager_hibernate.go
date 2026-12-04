@@ -61,7 +61,7 @@ func (m *Manager) HibernatePane(paneID string) error {
 	if m.afterHibernateHook != nil {
 		m.afterHibernateHook(pane)
 	}
-	m.markAwake(pane, false)
+	m.markAsleep(pane, manualSleepRecord(time.Now()))
 	m.recomputeAggregate(pane.ProjectID)
 	return nil
 }
@@ -221,7 +221,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 	}
 
 	now := time.Now().UTC()
-	// Ordered with markAwake(false): see Pane.awakeMu.
+	// Ordered with markAsleep: see Pane.awakeMu.
 	pane.awakeMu.Lock()
 	defer pane.awakeMu.Unlock()
 	switch {
@@ -246,6 +246,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 		entry.LastPaneID = pane.ID
 		entry.WasLive = true
 		entry.Awake = awakeTrue()
+		entry.LastSleep = entry.LastSleep.Woken(now)
 		if uerr := m.sessions.Upsert(projectID, entry); uerr != nil {
 			slog.Warn("sessions: upsert on wake failed", "err", uerr, "project", projectID, "session", shortSessionID(entry.SessionID))
 		}
@@ -301,7 +302,10 @@ func (m *Manager) PaneKeepAwake(pane *Pane) bool {
 // It applies the checks a real resume would, so a session that cannot be
 // resumed is reported now (and handled by the caller exactly like a
 // failed respawn) rather than when the user first types into it.
-func (m *Manager) registerDormant(projectID string, e sessions.Entry) (*Pane, error) {
+//
+// rec is why the restore brought it back sleeping; nil when the chat was
+// already asleep before the restart, which keeps the reason it had.
+func (m *Manager) registerDormant(projectID string, e sessions.Entry, rec *proto.SleepRecord) (*Pane, error) {
 	if m.sessions == nil {
 		return nil, errors.New("session index unavailable")
 	}
@@ -354,6 +358,10 @@ func (m *Manager) registerDormant(projectID string, e sessions.Entry) (*Pane, er
 	resolved.WasLive = true
 	asleep := false
 	resolved.Awake = &asleep
+	if rec != nil {
+		resolved.LastSleep = rec.Clone()
+		logChatSlept(projectID, pane.ID, resolved.SessionID, *rec)
+	}
 	if uerr := m.sessions.Upsert(projectID, resolved); uerr != nil {
 		slog.Warn("sessions: upsert on dormant restore failed", "err", uerr, "project", projectID, "session", shortSessionID(resolved.SessionID))
 	}
@@ -365,7 +373,7 @@ func (m *Manager) registerDormant(projectID string, e sessions.Entry) (*Pane, er
 // hibernatePaneIfQuietSince is HibernatePane for the idle sweep: it
 // also refuses when the pane was used after `measured`, the moment the
 // sweep judged it idle.
-func (m *Manager) hibernatePaneIfQuietSince(paneID string, measured time.Time) error {
+func (m *Manager) hibernatePaneIfQuietSince(paneID string, measured time.Time, rec proto.SleepRecord) error {
 	pane, ok := m.PaneByID(paneID)
 	if !ok {
 		return errors.New("pane not found")
@@ -379,7 +387,7 @@ func (m *Manager) hibernatePaneIfQuietSince(paneID string, measured time.Time) e
 	if m.afterHibernateHook != nil {
 		m.afterHibernateHook(pane)
 	}
-	m.markAwake(pane, false)
+	m.markAsleep(pane, rec)
 	m.recomputeAggregate(pane.ProjectID)
 	return nil
 }
@@ -388,30 +396,6 @@ func (m *Manager) hibernatePaneIfQuietSince(paneID string, measured time.Time) e
 func awakeTrue() *bool {
 	v := true
 	return &v
-}
-
-// markAwake records on the pane's session row whether the pane is running
-// or hibernated, so a daemon restart brings it back the same way.
-//
-// Marking asleep is skipped when the pane is no longer hibernated: a wake
-// that started after the hibernation has written (or will write) awake,
-// and its write must not be overwritten. Both writes hold pane.awakeMu.
-func (m *Manager) markAwake(pane *Pane, awake bool) {
-	if m.sessions == nil {
-		return
-	}
-	pane.awakeMu.Lock()
-	defer pane.awakeMu.Unlock()
-	if !awake && !pane.IsHibernated() {
-		return
-	}
-	sid, _ := pane.CurrentSession()
-	if sid == "" {
-		return
-	}
-	if err := m.sessions.SetAwake(pane.ProjectID, sid, awake); err != nil {
-		slog.Warn("sessions: set awake failed", "err", err, "project", pane.ProjectID, "session", shortSessionID(sid), "awake", awake)
-	}
 }
 
 // claudeResumePlan builds the spawn plan that resumes (or, when empty,

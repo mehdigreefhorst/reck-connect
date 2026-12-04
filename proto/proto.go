@@ -230,6 +230,10 @@ type Pane struct {
 	// KeepAwake is true when the user has opted this Claude pane out of
 	// idle hibernation. Omitted when false.
 	KeepAwake bool `json:"keep_awake,omitempty"`
+	// LastSleep is the last time this Claude pane was put to sleep and
+	// why. Kept after it wakes (woke_at is then set). Omitted when none
+	// was recorded.
+	LastSleep *SleepRecord `json:"last_sleep,omitempty"`
 	// AutoName is the daemon-derived label for Claude panes without a
 	// user-set DisplayName . Populated from the latest
 	// {"type":"custom-title","customTitle":"…"} record in the session's
@@ -588,6 +592,8 @@ type Chat struct {
 	SessionID    string     `json:"session_id,omitempty"`
 	// KeepAwake mirrors Pane.KeepAwake for a chat that has a pane.
 	KeepAwake bool `json:"keep_awake,omitempty"`
+	// LastSleep mirrors Pane.LastSleep for a chat that has a pane.
+	LastSleep *SleepRecord `json:"last_sleep,omitempty"`
 	// LatestSummary is the chat's newest summary (Claude chats only).
 	LatestSummary *ChatSummary `json:"latest_summary,omitempty"`
 	// Summarizing: a summary of this chat is being written now.
