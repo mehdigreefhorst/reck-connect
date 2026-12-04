@@ -546,6 +546,17 @@ describe("TranscriptView on a sleeping pane", () => {
     expect(view.root.classList.contains("transcript-view--sleeping")).toBe(true);
   });
 
+  it("shows why the chat is asleep once told", () => {
+    const reason = () => view.root.querySelector(".transcript-sleep-reason") as HTMLElement | null;
+    expect(reason()?.hidden ?? true).toBe(true);
+    view.setSleepReason("Asleep since 09:23 — free memory was 18% (floor 25%)");
+    expect(reason()?.hidden).toBe(false);
+    expect(reason()?.textContent).toBe("Asleep since 09:23 — free memory was 18% (floor 25%)");
+    expect(bar()?.textContent).toContain("click or type");
+    view.setSleepReason(null);
+    expect(reason()?.hidden).toBe(true);
+  });
+
   it("an ordinary overlay has no sleep bar", () => {
     const other = document.createElement("div");
     document.body.appendChild(other);

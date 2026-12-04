@@ -138,17 +138,18 @@ a{color:var(--teal)}html{scroll-padding-top:20px}
 <div class="two">
 <div class="box"><h3 style="margin-top:0">Relaxed, for addressing</h3><ul>
 <li>The chat lister (<code>chats/chats.go:159</code>): lists its chats, and <code>Find</code> resolves them.</li>
-<li><code>findChat</code> (<code>tools.go:89</code>): <code>read_chat</code>, <code>send_message</code> and the inbox tools accept its id.</li>
-<li><code>list_chats</code> and <code>search_chats</code> (<code>tools.go:316</code>, <code>:358</code>): its chats are listed ("Orchestrator / shown, as project "Orchestrator".lt;chatshown, as project "Orchestrator".gt;"). The project list does not change: the project stays hidden.</li>
-<li><code>GET /chats</code>: included. The Orchestrate view leaves them out of its tab list, since the orchestrator already has its pinned tab.</li>
+<li><code>POST /chats/send</code> and the inbox: its chats take messages by id.</li>
+<li><code>GET /chats</code>: included; a chat line reads "Orchestrator / &lt;chat&gt;". The project list does not change: the project stays hidden.</li>
+<li>Satellite: the Orchestrate view leaves them out of its tab list, since the orchestrator already has its pinned tab.</li>
 </ul></div>
 <div class="box"><h3 style="margin-top:0">Kept</h3><ul>
 <li>Cannot be removed, archived or unarchived (<code>manager.go:576</code>, <code>:1034</code>, <code>backend.go:81</code>).</li>
 <li>Not in <code>projects.toml</code>, not on the rail, not in <code>list_projects</code>; <code>__</code> ids stay reserved.</li>
 <li>Restored by its own controller, no autospawned pane, no report-back for its own turns.</li>
 <li>Its chats are opened, resumed and closed only by its controller: <code>open_chat</code>, <code>resume_chat</code> and <code>close_chat</code> still refuse them.</li>
+<li>No orchestrator's tools reach any orchestrator (#225): <code>list_chats</code>, <code>search_chats</code>, <code>read_chat</code> and <code>send_message</code> leave them out or refuse them, so two orchestrators cannot drive each other. The inbox reaches them through the daemon, not through these tools.</li>
 </ul></div></div>
-<p><b>Tests first:</b> a message sent to the orchestrator's chat id through <code>POST /chats/send</code> arrives in its pane; the lister, <code>list_chats</code>, <code>search_chats</code> and <code>read_chat</code> show it; <code>close_chat</code> and <code>resume_chat</code> refuse it; the existing hidden-project tests pass unchanged; the Orchestrate view shows the orchestrator once.</p>
+<p><b>Tests first:</b> a message sent to the orchestrator's chat id through <code>POST /chats/send</code> arrives in its pane; the lister and <code>GET /chats</code> show it; every orchestrator tool still refuses it; the existing hidden-project tests pass unchanged; the Orchestrate view shows the orchestrator once.</p>
 </div></section>
 
 <section class="band" id="permission"><div class="w">

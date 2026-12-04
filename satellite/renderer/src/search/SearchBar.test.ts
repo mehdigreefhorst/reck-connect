@@ -84,7 +84,84 @@ describe("SearchBar — input & navigation", () => {
     expect(cb.onQueryChange).toHaveBeenCalledWith("deep");
     expect(bar.getQuery()).toBe("deep");
   });
+});
 
+describe("SearchBar — typing debounce", () => {
+  const type = (value: string) => {
+    input().value = value;
+    input().dispatchEvent(new Event("input", { bubbles: true }));
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("waits 500ms after the last keystroke for 1–3 characters", () => {
+    type("d");
+    vi.advanceTimersByTime(400);
+    type("de");
+    vi.advanceTimersByTime(400);
+    type("dee");
+    vi.advanceTimersByTime(499);
+    expect(cb.onQueryChange).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(cb.onQueryChange).toHaveBeenCalledTimes(1);
+    expect(cb.onQueryChange).toHaveBeenCalledWith("dee");
+  });
+
+  it("searches immediately from the 4th character on", () => {
+    type("dee");
+    type("deep");
+    expect(cb.onQueryChange).toHaveBeenCalledTimes(1);
+    expect(cb.onQueryChange).toHaveBeenLastCalledWith("deep");
+    type("deepe");
+    expect(cb.onQueryChange).toHaveBeenLastCalledWith("deepe");
+    // The superseded short query never fires.
+    vi.advanceTimersByTime(1000);
+    expect(cb.onQueryChange).toHaveBeenCalledTimes(2);
+  });
+
+  it("backspacing from 4 to 3 characters waits again", () => {
+    type("deep");
+    cb.onQueryChange.mockClear();
+    type("dee");
+    expect(cb.onQueryChange).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(500);
+    expect(cb.onQueryChange).toHaveBeenCalledWith("dee");
+  });
+
+  it("clearing the input applies immediately and cancels a pending search", () => {
+    type("de");
+    type("");
+    expect(cb.onQueryChange).toHaveBeenCalledWith("");
+    vi.advanceTimersByTime(1000);
+    expect(cb.onQueryChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("Enter runs a pending short search now instead of jumping ahead", () => {
+    type("de");
+    input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(cb.onQueryChange).toHaveBeenCalledWith("de");
+    expect(cb.onNext).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(cb.onQueryChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("dispose() and setQuery() cancel a pending search", () => {
+    type("de");
+    bar.setQuery("other");
+    vi.advanceTimersByTime(1000);
+    type("ab");
+    bar.dispose();
+    vi.advanceTimersByTime(1000);
+    expect(cb.onQueryChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("SearchBar — keyboard & buttons", () => {
   it("Enter triggers next, Shift+Enter triggers previous", () => {
     input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(cb.onNext).toHaveBeenCalledTimes(1);

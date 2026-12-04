@@ -24,7 +24,9 @@ export interface SearchControllerOptions {
   }) => SearchBar;
   /** Resolves the currently-focused searchable surface, or null. */
   getActiveSurface: () => SearchSurfaceAdapter | null;
-  /** Debounce for live search on input. <=0 runs synchronously (tests). */
+  /** Extra debounce for live search on input. <=0 runs synchronously.
+   *  Defaults to 0: typing pacing is owned by `SearchBar` (short queries
+   *  wait for a pause, 4+ chars search on every keystroke). */
   debounceMs?: number;
   /** Optional hook fired whenever the match set changes, with each match's
    *  fractional vertical position (0..1) for the overlay scrollbar ticks.
@@ -32,7 +34,16 @@ export interface SearchControllerOptions {
   onMatchesChanged?: (fractions: number[]) => void;
 }
 
-const DEFAULT_DEBOUNCE_MS = 120;
+const DEFAULT_DEBOUNCE_MS = 0;
+
+/** Matches whose scrollbar tick is computed per slice before yielding to
+ *  the event loop. Each tick costs a layout read, so a 10k-match search
+ *  computed in one pass blocked keystrokes for seconds. Between slices a
+ *  new keystroke gets through and cancels the stale job. */
+const TICK_SLICE_SIZE = 200;
+/** Ticks closer than this (fraction of the track) collapse into one — the
+ *  track is only a few hundred px tall, so 10k ticks are mostly overdraw. */
+const TICK_RESOLUTION = 1000;
 
 export class SearchController {
   private opts: SearchControllerOptions;
@@ -54,6 +65,7 @@ export class SearchController {
   private currentBarContainer: HTMLElement | null = null;
 
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  private tickTimer: ReturnType<typeof setTimeout> | null = null;
   private open_ = false;
   private disposed = false;
 
@@ -83,6 +95,7 @@ export class SearchController {
 
   close(): void {
     this.open_ = false;
+    this.cancelTicks();
     this.currentBar?.hide();
     this.currentSurface?.clearHighlights();
   }
@@ -94,6 +107,7 @@ export class SearchController {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.cancelTicks();
     if (this.searchTimer) {
       clearTimeout(this.searchTimer);
       this.searchTimer = null;
@@ -148,6 +162,8 @@ export class SearchController {
   }
 
   private runSearch(): void {
+    // Whatever the previous search was still computing is now stale.
+    this.cancelTicks();
     const surface = this.currentSurface;
     if (!surface) return;
 
@@ -203,16 +219,47 @@ export class SearchController {
     this.currentBar?.setMatchInfo(info);
   }
 
+  private cancelTicks(): void {
+    if (this.tickTimer === null) return;
+    clearTimeout(this.tickTimer);
+    this.tickTimer = null;
+  }
+
+  /** Compute the scrollbar tick fractions in slices, yielding between
+   *  them so typing stays responsive; publishes once, when complete. A
+   *  new search / close / dispose cancels via `cancelTicks()`. */
   private publishMatches(): void {
-    if (!this.opts.onMatchesChanged) return;
+    const publish = this.opts.onMatchesChanged;
+    if (!publish) return;
     const surface = this.currentSurface;
-    const fractions: number[] = [];
-    if (surface?.fractionForOffset) {
-      for (const m of this.matches) {
-        const f = surface.fractionForOffset(m.start);
-        if (f !== null && f !== undefined) fractions.push(f);
-      }
+    const fractionFor = surface?.fractionForOffset?.bind(surface);
+    const matches = this.matches;
+    if (!fractionFor || matches.length === 0) {
+      publish([]);
+      return;
     }
-    this.opts.onMatchesChanged(fractions);
+
+    const seen = new Set<number>();
+    const fractions: number[] = [];
+    let i = 0;
+    const slice = (): void => {
+      this.tickTimer = null;
+      const end = Math.min(i + TICK_SLICE_SIZE, matches.length);
+      for (; i < end; i++) {
+        const f = fractionFor(matches[i].start);
+        if (f === null || f === undefined) continue;
+        const key = Math.round(f * TICK_RESOLUTION);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        fractions.push(key / TICK_RESOLUTION);
+      }
+      if (i < matches.length) {
+        this.tickTimer = setTimeout(slice, 0);
+        return;
+      }
+      publish(fractions);
+    };
+    // The first slice runs inline; small match sets finish synchronously.
+    slice();
   }
 }

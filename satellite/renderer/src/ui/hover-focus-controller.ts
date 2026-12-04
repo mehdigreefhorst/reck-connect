@@ -23,7 +23,7 @@
  *   4. No modal/dialog open. All satellite overlays share the CSS
  *      class `new-pane-dialog`, observed via `MutationObserver` on
  *      `document.body`.
- *   5. No context menu open (`.rail-context-menu`) + short cooldown
+ *   5. No context menu open (`.context-menu`) + short cooldown
  *      after `contextmenu` dismissal.
  *   6. `document.activeElement` is not a non-terminal editable element
  *      (input / textarea / contentEditable outside xterm's own hidden
@@ -90,7 +90,7 @@ export class HoverFocusController {
   // document. Maintained by a MutationObserver installed in `attach()`.
   private modalOpen = false;
 
-  // True while any `.rail-context-menu` is attached. Separate from
+  // True while any `.context-menu` is attached. Separate from
   // modalOpen so a short cooldown can apply to the context menu
   // specifically (contextmenu dismissal + instant hover re-fire is
   // the common regression path — see codex review).
@@ -212,7 +212,7 @@ export class HoverFocusController {
 
     // MutationObserver on body to detect modal overlays
     // (`.new-pane-dialog`) and rail context menus
-    // (`.rail-context-menu`). All existing dialogs share the
+    // (`.context-menu`). All existing dialogs share the
     // `new-pane-dialog` class (add-project, confirm-delete,
     // token-prompt, claude-launch, new-pane, copy-progress, etc.).
     // Whenever a new modal class is introduced, add it to
@@ -221,7 +221,7 @@ export class HoverFocusController {
     const MODAL_SELECTORS = ".new-pane-dialog";
     const recount = () => {
       const modal = documentRef.querySelector(MODAL_SELECTORS) !== null;
-      const ctxMenu = documentRef.querySelector(".rail-context-menu") !== null;
+      const ctxMenu = documentRef.querySelector(".context-menu") !== null;
       if (modal !== this.modalOpen) {
         this.modalOpen = modal;
         // Closing a modal shouldn't instantly refocus a terminal —

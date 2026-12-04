@@ -57,8 +57,11 @@ type PaneView struct {
 	Hidden, Claude                                                           bool
 	Origin                                                                   pty.TurnOrigin
 	OriginAt                                                                 time.Time
-	Activity                                                                 Activity
-	Argv, Env                                                                []string
+	// Orchestrator is the id of the orchestrator that started the turn;
+	// its report goes to that orchestrator only.
+	Orchestrator pty.Sender
+	Activity     Activity
+	Argv, Env    []string
 	// Set on a turn's end only: the transcript's length then (its reply
 	// is the last one before that point), and whether another submitted
 	// prompt has already started.
@@ -208,6 +211,9 @@ func (s *Scheduler) report(v PaneView, outcome, text, kind string) {
 		Summary:     text,
 		SummaryKind: kind,
 		At:          s.now().UTC().Format(time.RFC3339),
+		// The orchestrator that started the turn gets the report.
+		Orchestrator:        v.Orchestrator.ID,
+		OrchestratorMachine: v.Orchestrator.Machine,
 	})
 }
 

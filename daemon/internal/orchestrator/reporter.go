@@ -40,6 +40,9 @@ type ReportTarget interface {
 // BatchWindow and HoldRecheck.
 type ReporterConfig struct {
 	Target func() (ReportTarget, bool)
+	// Keep, when set, is asked about each report just before it is typed;
+	// one it refuses is dropped. It is called without the reporter's lock.
+	Keep func(proto.ChatReport) bool
 	// Wake wakes a sleeping orchestrator. It may block until the new
 	// process has started; flush calls it without holding the lock.
 	Wake      func()
@@ -159,6 +162,11 @@ func (r *Reporter) flush() {
 	r.held, r.dropped = nil, 0
 	r.mu.Unlock()
 
+	batch = r.kept(batch)
+	if len(batch) == 0 && dropped == 0 {
+		r.settle()
+		return
+	}
 	lines := make([]string, 0, len(batch)+1)
 	if dropped > 0 {
 		lines = append(lines, fmt.Sprintf("[reck report] (%d earlier reports dropped)", dropped))
@@ -190,6 +198,12 @@ func (r *Reporter) flush() {
 		slog.Warn("orchestrator: report delivery failed", "err", err, "reports", len(batch))
 	}
 
+	r.settle()
+}
+
+// settle arms the next flush if reports arrived meanwhile, and otherwise
+// lets the next Add arm it.
+func (r *Reporter) settle() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.held) > 0 {
@@ -197,6 +211,20 @@ func (r *Reporter) flush() {
 		return
 	}
 	r.armed = false
+}
+
+// kept is batch without the reports Keep refuses now.
+func (r *Reporter) kept(batch []proto.ChatReport) []proto.ChatReport {
+	if r.cfg.Keep == nil {
+		return batch
+	}
+	out := make([]proto.ChatReport, 0, len(batch))
+	for _, rep := range batch {
+		if r.cfg.Keep(rep) {
+			out = append(out, rep)
+		}
+	}
+	return out
 }
 
 var (

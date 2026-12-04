@@ -7,7 +7,15 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Page } from "@playwright/test";
-import type { Chat, ChatSummary, OrchViewMessage, Pane, Project } from "../../proto/proto";
+import type {
+  Chat,
+  ChatSummary,
+  OrchestratorPermissions,
+  OrchViewEntry,
+  OrchViewMessage,
+  Pane,
+  Project,
+} from "../../proto/proto";
 
 export interface Recorded {
   method: string;
@@ -23,6 +31,11 @@ export interface MockDaemonOptions {
   openDelayMs?: number;
   /** Stored summaries by chat id, newest first. */
   summaries?: Record<string, ChatSummary[]>;
+  /**
+   * Orchestrators after the first, which every daemon has. Each one's pane
+   * is `p_orch_<id>`; set, the view message lists them all.
+   */
+  extraOrchestrators?: { id: string; name: string; placed?: string[] }[];
 }
 
 export interface MockDaemon {
@@ -39,6 +52,18 @@ export interface MockDaemon {
 }
 
 export const ORCH_PROJECT = "__reck_orchestrator__";
+
+/** What a daemon answers for an orchestrator whose permissions were never set. */
+export function defaultPermissions(): OrchestratorPermissions {
+  return {
+    projects: { mode: "all", list: [] },
+    actions: { read: true, send: true, open: true, close: true, place: true },
+    reports: true,
+    launch: { model: "", effort: "", remote_control: "inherit" },
+    extra_instructions: "",
+    inbox: false,
+  };
+}
 export const ORCH_PANE = "p_orch";
 
 function panesOf(chats: Chat[], projectId: string): Pane[] {
@@ -68,6 +93,26 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     machine: opts.machine,
     stoplight: "gray",
     placed: [],
+  };
+  const extras = opts.extraOrchestrators ?? [];
+  const paneOf = (id: string) => (id === "main" ? ORCH_PANE : `${ORCH_PANE}_${id}`);
+  const started = new Set<string>();
+  const closed = new Set<string>();
+  const permissions = new Map<string, OrchestratorPermissions>();
+  /** The view as sent: every orchestrator listed when there is more than one. */
+  const withOrchestrators = (v: OrchViewMessage): OrchViewMessage => {
+    if (extras.length === 0) return v;
+    const entry = (id: string, name: string, first: boolean, placed: string[]): OrchViewEntry => ({
+      id, name, first, stoplight: "gray", placed, ...(started.has(id) ? { pane_id: paneOf(id) } : {}),
+      ...(closed.has(id) ? { closed: true } : {}),
+    });
+    return {
+      ...v,
+      orchestrators: v.orchestrators ?? [
+        entry("main", "Orchestrator", true, v.placed),
+        ...extras.map((o) => entry(o.id, o.name, false, o.placed ?? [])),
+      ],
+    };
   };
 
   const route = (method: string, path: string, body: unknown): unknown | undefined => {
@@ -109,9 +154,37 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       const wanted = states.flatMap((s) => s.split(",")).filter(Boolean);
       return { chats: wanted.length ? chats.filter((c) => wanted.includes(c.state)) : chats };
     }
+    const list = () => ({
+      orchestrators: [
+        { id: "main", name: "Orchestrator", first: true, stoplight: "gray" },
+        ...extras.map((o) => ({ id: o.id, name: o.name, first: false, stoplight: "gray", closed: closed.has(o.id) })),
+      ],
+    });
+    if (method === "GET" && p === "/orchestrator/list") return list();
+    const om = /^\/orchestrator\/([^/]+)\/(permissions|close|reopen)$/.exec(p);
+    if (om) {
+      const id = decodeURIComponent(om[1]);
+      if (id !== "main" && !extras.some((o) => o.id === id)) return undefined;
+      if (om[2] === "permissions" && method === "GET") return permissions.get(id) ?? defaultPermissions();
+      if (om[2] === "permissions" && method === "PUT") {
+        permissions.set(id, body as OrchestratorPermissions);
+        return body;
+      }
+      if (om[2] === "close" && method === "POST" && id !== "main") {
+        closed.add(id);
+        started.delete(id);
+        return list();
+      }
+      if (om[2] === "reopen" && method === "POST") {
+        closed.delete(id);
+        return list();
+      }
+    }
     if (method === "POST" && p === "/orchestrator/open") {
-      view = { ...view, pane_id: ORCH_PANE };
-      return { project_id: ORCH_PROJECT, pane_id: ORCH_PANE };
+      const id = (body as { orchestrator?: string } | null)?.orchestrator || "main";
+      started.add(id);
+      if (id === "main") view = { ...view, pane_id: ORCH_PANE };
+      return { project_id: ORCH_PROJECT, pane_id: paneOf(id), orchestrator: id };
     }
     if (method === "POST" && p === "/orchestrator/view/remove") {
       const id = (body as { chat_id?: string } | null)?.chat_id;
@@ -126,7 +199,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         if (id === ORCH_PROJECT) {
           return {
             id, name: "Orchestrator", cwd: "/orch",
-            panes: [{ id: ORCH_PANE, kind: "claude", state: "running", stoplight: "gray" }],
+            panes: ["main", ...extras.map((o) => o.id)].map((o) => ({ id: paneOf(o), kind: "claude", state: "running", stoplight: "gray" })),
           };
         }
         const proj = opts.projects.find((x) => x.id === id);
@@ -189,7 +262,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
           channelMessages.push(String(d));
         }
       });
-      ws.send(JSON.stringify(view));
+      ws.send(JSON.stringify(withOrchestrators(view)));
       return;
     }
     ws.send(JSON.stringify({ type: "hello", replay: "", cols: 80, rows: 24, stoplight: "gray" }));
@@ -206,7 +279,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     channelMessages,
     pushView(v) {
       view = { ...view, ...v };
-      for (const ws of channels) ws.send(JSON.stringify(view));
+      for (const ws of channels) ws.send(JSON.stringify(withOrchestrators(view)));
     },
     setChats(next) {
       chats = next;

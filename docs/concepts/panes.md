@@ -84,7 +84,23 @@ Each Claude session row records `awake`: true while its pane runs, false once it
 - **Rows from before the flag** (no `awake`) follow the hibernation setting. With hibernation off they come back running, as they always did; with it off there is no sleeping state to restore to.
 - **Memory guard (Linux).** Before spawning, the daemon reads available memory once and allows (available − 25% of total) / 400 MB chats to start, newest first. The rest come back asleep. A new Claude takes a while to grow to its 300–500 MB, so the daemon budgets from that one reading rather than re-reading after each spawn. On macOS there is no reading yet, so every awake row starts.
 - **Chats the guard sent to sleep stay asleep** on later restarts, until you type into them: their row now says asleep.
+- **Why it came back asleep** is recorded on the row as `last_sleep` (see below): `restart_low_memory` when the memory guard kept it asleep, `restart_legacy` for a row from before the flag. A row that was already asleep keeps the record from when it went to sleep.
 - **A chat that exited by itself** keeps `awake` true and starts again at the next boot. This is accepted. On the station the service runs with `KillMode=control-group`, so a daemon stop takes its chats down with it while the daemon is still running. The daemon cannot tell those exits from a chat ending on its own, so it does not clear the flag on exit.
+
+### Why a chat is asleep (`last_sleep`)
+
+Each time a Claude pane is put to sleep the daemon stores a sleep record on its session row, in the same write that marks it asleep, and logs one `sleep: chat put to sleep` line:
+
+```json
+"last_sleep": {
+  "slept_at": "2026-12-04T09:23:00Z",
+  "reason": "memory_floor",
+  "available_mb": 2950, "total_mb": 16000, "floor_percent": 25,
+  "chats_mb": 9800, "pane_rss_mb": 410, "idle_seconds": 5520
+}
+```
+
+`reason` is one of `memory_floor`, `memory_budget`, `restart_low_memory`, `restart_legacy`, `user` (reserved) or `other`. Two flags say which case of a memory reason it was, so the line shown never has to guess: `making_room` (the limit was crossed only once the ~400 MB of a starting or waking chat, `need_mb`, was counted) and `reclaiming` (free memory was back above the floor, but still under `target_percent`, the floor + 5 the daemon frees up to after a crossing). The record is **kept after the chat wakes**, with `woke_at` set by any write that marks the row awake (wake, resume, session switch), so the last reason stays readable; the next sleep replaces it. Rows written before the record existed have none. The pane list (`GET /projects/:id`) and the chats list carry it as `last_sleep`; the satellite's sleeping-pane overlay turns it into one line such as *Asleep since 09:23 — free memory was 18% (floor 25%)*. How to read the reasons and the log lines: [operations.md](../operations.md#why-a-chat-is-asleep).
 
 ## Shell Pane Lifecycle
 

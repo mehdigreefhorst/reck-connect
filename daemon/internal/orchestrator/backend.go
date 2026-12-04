@@ -24,8 +24,8 @@ func (b *localBackend) ListChats(_ context.Context, f chats.Filter) ([]proto.Cha
 	return b.l.List(f)
 }
 
-func (b *localBackend) SearchChats(ctx context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
-	return b.l.Search(ctx, q, limit)
+func (b *localBackend) SearchChats(ctx context.Context, q string, limit int, projects []string) ([]proto.ChatSearchHit, bool, error) {
+	return b.l.SearchIn(ctx, q, limit, projects)
 }
 
 func (b *localBackend) ReadChat(_ context.Context, chatID string, n int) (proto.ChatReadResponse, error) {
@@ -69,8 +69,8 @@ func (b *localBackend) ClosePane(_ context.Context, projectID, paneID string) er
 	return b.m.DeletePane(projectID, paneID)
 }
 
-func (b *localBackend) Send(_ context.Context, chatID, text string) (bool, error) {
-	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{})
+func (b *localBackend) Send(_ context.Context, chatID, text, orch string) (bool, error) {
+	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: pty.Sender{ID: orch, Machine: b.l.Machine}})
 }
 
 func (b *localBackend) UnarchiveProject(_ context.Context, projectID string) error {
@@ -85,11 +85,15 @@ func (b *localBackend) UnarchiveProject(_ context.Context, projectID string) err
 type peerBackend struct {
 	peers   *Peers
 	machine string
+	// home is this daemon's machine: where the orchestrators sending
+	// through this backend run.
+	home string
 }
 
-// NewPeerBackend is the Backend for a machine reachable through a satellite.
-func NewPeerBackend(p *Peers, machine string) Backend {
-	return &peerBackend{peers: p, machine: machine}
+// NewPeerBackend is the Backend for a machine reachable through a
+// satellite, used by the orchestrators of machine home.
+func NewPeerBackend(p *Peers, machine, home string) Backend {
+	return &peerBackend{peers: p, machine: machine, home: home}
 }
 
 func (b *peerBackend) Machine() string { return b.machine }
@@ -104,9 +108,12 @@ func (b *peerBackend) ListChats(ctx context.Context, f chats.Filter) ([]proto.Ch
 	return out.Chats, err
 }
 
-func (b *peerBackend) SearchChats(ctx context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
+func (b *peerBackend) SearchChats(ctx context.Context, q string, limit int, projects []string) ([]proto.ChatSearchHit, bool, error) {
+	if projects != nil && len(projects) == 0 {
+		return []proto.ChatSearchHit{}, false, nil
+	}
 	var out proto.ChatSearchResponse
-	err := b.call(ctx, proto.OrchOpChatsSearch, proto.OrchChatsSearchArgs{Q: q, Limit: limit}, &out)
+	err := b.call(ctx, proto.OrchOpChatsSearch, proto.OrchChatsSearchArgs{Q: q, Limit: limit, Projects: projects}, &out)
 	return out.Hits, out.Truncated, err
 }
 
@@ -138,9 +145,11 @@ func (b *peerBackend) ClosePane(ctx context.Context, projectID, paneID string) e
 	return b.call(ctx, proto.OrchOpPaneClose, proto.OrchPaneCloseArgs{ProjectID: projectID, PaneID: paneID}, nil)
 }
 
-func (b *peerBackend) Send(ctx context.Context, chatID, text string) (bool, error) {
+func (b *peerBackend) Send(ctx context.Context, chatID, text, orch string) (bool, error) {
 	var out proto.ChatSendResponse
-	err := b.call(ctx, proto.OrchOpPaneInput, proto.ChatSendRequest{ChatID: chatID, Text: text}, &out)
+	b.peers.noteSender(chatID, orch)
+	req := proto.ChatSendRequest{ChatID: chatID, Text: text, Orchestrator: orch, OrchestratorMachine: b.home}
+	err := b.call(ctx, proto.OrchOpPaneInput, req, &out)
 	return out.Queued, err
 }
 

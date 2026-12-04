@@ -61,9 +61,30 @@ describe("handleBridge", () => {
     for (const fn of Object.values(api)) expect(fn).not.toHaveBeenCalled();
   });
 
+  it("passes on which orchestrator sends, so the turn is reported back to it", async () => {
+    const api = fakeApi();
+    await handleBridge(req("pane.input", { chat_id: CHAT, text: "go", orchestrator: "o-0123abcd" }), api as unknown as BridgeApi);
+    expect(api.sendChat).toHaveBeenCalledWith(CHAT, "go", { ...SLOW, orchestrator: "o-0123abcd" });
+  });
+
+  it("passes on the machine that orchestrator runs on, so only that daemon gets the report", async () => {
+    const api = fakeApi();
+    await handleBridge(
+      req("pane.input", { chat_id: CHAT, text: "go", orchestrator: "main", orchestrator_machine: "station" }),
+      api as unknown as BridgeApi,
+    );
+    expect(api.sendChat).toHaveBeenCalledWith(CHAT, "go", { ...SLOW, orchestrator: "main", orchestratorMachine: "station" });
+  });
+
   it("refuses when the other daemon is not enabled", async () => {
     const res = await handleBridge(req("chats.list", {}), null);
     expect(res).toEqual({ type: "bridge_response", id: "1", ok: false, error: "machine not connected" });
+  });
+
+  it("passes on the projects a search is narrowed to", async () => {
+    const api = fakeApi();
+    await handleBridge(req("chats.search", { q: "x", limit: 20, projects: ["web", "notes"] }), api as unknown as BridgeApi);
+    expect(api.searchChats).toHaveBeenCalledWith("x", { limit: 20, projects: ["web", "notes"], ...SLOW });
   });
 
   it("refuses arguments of the wrong shape without calling the daemon", async () => {
@@ -71,9 +92,14 @@ describe("handleBridge", () => {
     const bad: [string, unknown][] = [
       ["pane.input", { chat_id: CHAT }],
       ["pane.input", { chat_id: 7, text: "x" }],
+      ["pane.input", { chat_id: CHAT, text: "x", orchestrator: "../evil" }],
+      ["pane.input", { chat_id: CHAT, text: "x", orchestrator: "main", orchestrator_machine: "station|x" }],
       ["pane.close", { project_id: "notes" }],
       ["chats.read", { chat_id: CHAT, messages: "many" }],
       ["chats.list", { states: "closed" }],
+      ["chats.search", { q: "x", limit: 20, projects: "web" }],
+      ["chats.search", { q: "x", limit: 20, projects: [7] }],
+      ["chats.search", { q: "x", limit: 20, projects: [""] }],
       ["pane.create", null],
       ["pane.create", { project_id: "notes", name: 7 }],
       ["project.unarchive", "notes"],

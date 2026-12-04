@@ -200,9 +200,7 @@ Hidden-project guards, every one in the code at 3e715d8, and what happens to eac
 | Guard | Where | Kept or relaxed |
 | --- | --- | --- |
 | Chat lister skips hidden projects | `chats/chats.go:159` | **Relaxed**: lists the orchestrator's chats; `Find` resolves them |
-| `findChat` refuses hidden chat ids | `orchestrator/tools.go:89` | **Relaxed** for `read_chat`, `send_message` and the inbox tools; `close_chat` and `resume_chat` still refuse (only the orchestrator's controller opens and closes its chats) |
-| `list_chats` drops hidden chats | `orchestrator/tools.go:316` | **Relaxed**: its chats are listed ("Orchestrator / <chat>"); the project list does not change |
-| `search_chats` drops hidden hits | `orchestrator/tools.go:358` | **Relaxed** |
+| `findChat` refuses hidden chat ids; `list_chats` and `search_chats` drop them | `orchestrator/tools.go` | Kept. #225 (several orchestrators) made it a rule that no orchestrator's tools reach any orchestrator, so two cannot drive each other. The inbox reaches them through the daemon instead. Inbox tools may still name an orchestrator's chat id, e.g. to subscribe it |
 | `GET /chats` (via the lister) | `http/chats.go` | **Relaxed**; the satellite's Orchestrate view leaves them out of its tab list, because the orchestrator already has its pinned tab |
 | Reserved ids for new projects | `pty/manager.go:456` | Kept |
 | Not written to `projects.toml`, not replaced by a satellite push | `pty/manager.go:906` | Kept |
@@ -220,8 +218,8 @@ Tests first:
 - A message addressed to the orchestrator's chat id arrives: `POST /chats/send` with
   `station|__reck_orchestrator__|s:<session>` types it into the orchestrator's pane and returns 200
   (stand-in agent, as in the other send tests).
-- The lister lists the orchestrator's chat and `Find` resolves it; `list_chats`, `search_chats`
-  and `read_chat` show it; `send_message` to it works; `close_chat` and `resume_chat` on it refuse.
+- The lister and `GET /chats` list the orchestrator's chat and `Find` resolves it; every
+  orchestrator tool (#225) still refuses it.
 - The kept guards keep holding: `TestHiddenProject_CannotBeRemovedOrArchived` and
   `TestHiddenProject_NotListedNotPersisted` pass unchanged; `list_projects` still leaves it out.
 - The satellite's Orchestrate view shows the orchestrator once (its pinned tab), not twice.

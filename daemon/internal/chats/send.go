@@ -41,6 +41,10 @@ const (
 type SendOptions struct {
 	ReadyTimeout time.Duration
 	SubmitBudget time.Duration
+	// Orchestrator is the orchestrator sending (id and machine), so the
+	// turn's report goes back to it. Set by the daemon from the orchestrator's
+	// credential (or by the bridge), never from what a model wrote.
+	Orchestrator pty.Sender
 }
 
 // sanitize makes text safe to paste: no escape sequences (which could end
@@ -130,7 +134,7 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 		if err != nil {
 			return false, err
 		}
-		pane.MarkOrchestratorTurn(time.Now())
+		pane.MarkOrchestratorTurn(time.Now(), opts.Orchestrator)
 		return working, nil
 	}
 }

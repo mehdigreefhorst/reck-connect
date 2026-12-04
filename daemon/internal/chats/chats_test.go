@@ -219,3 +219,20 @@ func TestList_CarriesKeepAwake(t *testing.T) {
 		t.Fatalf("keep-awake must follow the pane: %+v", cs)
 	}
 }
+
+func TestList_CarriesLastSleep(t *testing.T) {
+	src := baseSource()
+	src.projects = append(src.projects, proto.Project{ID: "p2", Name: "Two"})
+	rec := &proto.SleepRecord{SleptAt: t0, Reason: proto.SleepReasonMemoryFloor, AvailableMB: 2900, TotalMB: 16000, FloorPercent: 25}
+	src.panes["p2"] = []PaneView{
+		{ID: "pa", SessionID: "s-a", Name: "asleep", Kind: proto.PaneKindClaude, State: proto.PaneStateHibernated, LastActivity: t0, LastSleep: rec},
+		{ID: "pn", SessionID: "s-n", Name: "never", Kind: proto.PaneKindClaude, State: proto.PaneStateRunning, LastActivity: t0},
+	}
+	cs, _ := listerWith(src, true).List(Filter{ProjectID: "p2"})
+	if got := find(t, cs, "asleep").LastSleep; got == nil || got.Reason != proto.SleepReasonMemoryFloor || got.FloorPercent != 25 {
+		t.Fatalf("asleep chat last_sleep = %+v", got)
+	}
+	if find(t, cs, "never").LastSleep != nil {
+		t.Fatal("a chat that never slept has no record")
+	}
+}

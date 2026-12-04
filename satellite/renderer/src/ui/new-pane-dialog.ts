@@ -365,10 +365,14 @@ function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/** Yes/No confirmation with a danger-tinted primary button. Returns true if the user confirmed. */
+/**
+ * Yes/No confirmation with a danger-tinted primary button. Returns true if
+ * the user confirmed. With `defaultCancel`, Enter cancels too and the
+ * cancel button has focus: only a click on the confirm button confirms.
+ */
 export function confirmDialog(
   parent: HTMLElement,
-  opts: { title: string; body: string; confirmLabel: string; cancelLabel?: string },
+  opts: { title: string; body: string; confirmLabel: string; cancelLabel?: string; defaultCancel?: boolean },
 ): Promise<boolean> {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
@@ -392,13 +396,14 @@ export function confirmDialog(
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(false); }
-      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); close(true); }
+      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); close(!opts.defaultCancel); }
     };
     window.addEventListener("keydown", onKey, true);
     overlay.addEventListener("click", (e) => { if (e.target === overlay) close(false); });
     overlay.querySelectorAll<HTMLButtonElement>("button").forEach((btn) => {
       btn.addEventListener("click", () => close(btn.getAttribute("data-action") === "confirm"));
     });
-    (overlay.querySelector("button.danger") as HTMLElement)?.focus();
+    const focus = opts.defaultCancel ? 'button[data-action="cancel"]' : "button.danger";
+    (overlay.querySelector(focus) as HTMLElement)?.focus();
   });
 }

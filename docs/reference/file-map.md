@@ -37,13 +37,17 @@
 |---|---|
 | `internal/http/router.go` | Chi router, all HTTP/WS routes, `authMiddleware`, `corsMiddleware`, CSWSH origin check, all handlers |
 | `internal/http/hookauth.go` | Per-pane signature check for hook callbacks |
-| `internal/http/chats.go`, `orchestrator.go` | Chat list/search/read/send routes, reports, the orchestrator's routes and channel |
+| `internal/http/chats.go`, `orchestrator.go`, `orchestrator_list.go` | Chat list/search/read/send routes, reports, the orchestrator's routes and channel, the list of orchestrators |
 
 ### `internal/orchestrator`
 
 | Path | Description |
 |---|---|
-| `internal/orchestrator/controller.go` | Owns the orchestrator pane, its folder and token; wires tools, view and reporter |
+| `internal/orchestrator/controller.go` | Owns the orchestrators' shared folder and settings; routes reports and MCP calls to the right orchestrator |
+| `internal/orchestrator/registry.go`, `registry_load.go`, `multi.go` | The list of orchestrators (`orchestrators.json`): add, rename, remove; which pane and conversation is whose; a damaged list contained |
+| `internal/orchestrator/state.go` | The state folder `.orchestrator-state/` (tokens, list, views) beside the panes' folder, and moving older files into it |
+| `internal/orchestrator/instance.go` | One orchestrator at run time: its token, view, tools and reporter |
+| `internal/orchestrator/lifecycle.go`, `start_guard.go` | Starting (and autostarting), restarting and resetting each orchestrator |
 | `internal/orchestrator/tools.go`, `backend.go` | The thirteen tools, over a local backend and (through the bridge) a remote one |
 | `internal/orchestrator/mcp.go` | Serves the tools as an MCP endpoint |
 | `internal/orchestrator/peer.go` | Bridge requests to a connected satellite |
@@ -165,7 +169,7 @@
 | Path | Description |
 |---|---|
 | `renderer/src/orchestrate/view-model.ts`, `tree.ts` | Which chats are tabs, and the two layouts |
-| `renderer/src/orchestrate/controller.ts` | Opens, refreshes and closes the view; acts on "show" |
+| `renderer/src/orchestrate/controller.ts`, `orchestrators.ts` | Opens, refreshes and closes the view; switches between orchestrators; acts on "show" |
 | `renderer/src/orchestrate/channel.ts` | The reconnecting `/ws/orchestrator` connection |
 | `renderer/src/orchestrate/bridge.ts` | Runs bridge operations against the other daemon; relays its reports |
 | `e2e/mock-daemons.ts` | Two stand-in daemons for browser e2e |

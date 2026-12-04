@@ -65,7 +65,7 @@ func TestLocalBackend_CreateSendResumeClose(t *testing.T) {
 
 	pane.RecordEvent(events.Event{Kind: events.KindSessionStart, At: time.Now()})
 	agentTakesSubmits(t, pane)
-	if queued, err := b.Send(ctx, chatID, "hello chat"); err != nil || queued {
+	if queued, err := b.Send(ctx, chatID, "hello chat", ""); err != nil || queued {
 		t.Fatalf("send: %v %v", queued, err)
 	}
 	waitOutput(t, pane, "hello chat")
@@ -131,7 +131,7 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 			_ = c.Write(context.Background(), websocket.MessageText, resp)
 		}
 	}()
-	b := NewPeerBackend(e.peers, "local:mbp")
+	b := NewPeerBackend(e.peers, "local:mbp", "station")
 	expect := func(op, args string) {
 		t.Helper()
 		select {
@@ -147,10 +147,14 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 		t.Fatalf("%v %v", list, err)
 	}
 	expect("chats.list", `{"project_id":"n","states":["closed"]}`)
-	if hits, truncated, err := b.SearchChats(ctx, "q", 20); err != nil || len(hits) != 1 || !truncated {
+	if hits, truncated, err := b.SearchChats(ctx, "q", 20, nil); err != nil || len(hits) != 1 || !truncated {
 		t.Fatalf("%v %v %v", hits, truncated, err)
 	}
 	expect("chats.search", `{"q":"q","limit":20}`)
+	if _, _, err := b.SearchChats(ctx, "q", 20, []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	expect("chats.search", `{"q":"q","limit":20,"projects":["a","b"]}`)
 	if r, err := b.ReadChat(ctx, "x", 5); err != nil || len(r.Messages) != 1 {
 		t.Fatalf("%v %v", r, err)
 	}
@@ -171,10 +175,16 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("pane.close", `{"project_id":"n","pane_id":"pp"}`)
-	if queued, err := b.Send(ctx, "local:mbp|n|s:1", "hi"); err != nil || !queued {
+	if queued, err := b.Send(ctx, "local:mbp|n|s:1", "hi", ""); err != nil || !queued {
 		t.Fatalf("%v %v", queued, err)
 	}
-	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi"}`)
+	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi","orchestrator_machine":"station"}`)
+	// The orchestrator that sends is named, so the other machine reports
+	// the turn back to it.
+	if _, err := b.Send(ctx, "local:mbp|n|s:1", "hi", "o-12345678"); err != nil {
+		t.Fatal(err)
+	}
+	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi","orchestrator":"o-12345678","orchestrator_machine":"station"}`)
 	if err := b.UnarchiveProject(ctx, "n"); err != nil {
 		t.Fatal(err)
 	}

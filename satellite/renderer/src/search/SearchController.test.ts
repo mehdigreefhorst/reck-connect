@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { SearchController } from "./SearchController";
 import type { SearchBar, SearchBarCallbacks, SearchToggles, MatchInfo } from "./SearchBar";
 import type { SearchSurfaceAdapter } from "./SearchSurfaceAdapter";
@@ -194,6 +194,73 @@ describe("SearchController — match-tick fractions", () => {
     c.open();
     bars.cb().onQueryChange("foo"); // matches at 0 and 8
     expect(fractionCalls.at(-1)).toEqual([0, 0.08]);
+  });
+});
+
+describe("SearchController — cancellable tick computation", () => {
+  // Scrollbar ticks are the expensive tail of a search (one layout read
+  // per match), so they're computed in slices that yield to the event
+  // loop — a keystroke can land between slices and cancel the stale job.
+  const manyMatches = "a ".repeat(1000); // 1000 matches for "a"
+
+  function tickController(fractionForOffset: (o: number) => number) {
+    const surfaceObj = fakeSurface(manyMatches);
+    const withFraction = { ...surfaceObj, fractionForOffset: vi.fn(fractionForOffset) };
+    const calls: number[][] = [];
+    const c = new SearchController({
+      barFactory: bars.factory,
+      getActiveSurface: () => withFraction as unknown as SearchSurfaceAdapter,
+      debounceMs: 0,
+      onMatchesChanged: (f) => calls.push(f),
+    });
+    c.open();
+    return { c, calls, fractionForOffset: withFraction.fractionForOffset };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("computes ticks for many matches across slices, publishing once at the end", () => {
+    const { calls } = tickController((o) => o / manyMatches.length);
+    calls.length = 0;
+    bars.cb().onQueryChange("a");
+    expect(calls).toHaveLength(0); // not done in one blocking pass
+    vi.runAllTimers();
+    expect(calls).toHaveLength(1);
+    expect(calls[0].length).toBeGreaterThan(0);
+  });
+
+  it("a new query cancels the previous search's unfinished tick job", () => {
+    const { calls, fractionForOffset } = tickController(() => 0.5);
+    calls.length = 0;
+    bars.cb().onQueryChange("a");
+    const callsAfterFirstSlice = fractionForOffset.mock.calls.length;
+    bars.cb().onQueryChange("zzz"); // no matches -> publishes [] immediately
+    vi.runAllTimers();
+    expect(calls).toEqual([[]]);
+    // The stale job did no more work after being superseded.
+    expect(fractionForOffset.mock.calls.length).toBe(callsAfterFirstSlice);
+  });
+
+  it("close() cancels an unfinished tick job", () => {
+    const { c, calls } = tickController(() => 0.5);
+    calls.length = 0;
+    bars.cb().onQueryChange("a");
+    c.close();
+    vi.runAllTimers();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("collapses ticks that land on the same spot", () => {
+    const { calls } = tickController(() => 0.5);
+    calls.length = 0;
+    bars.cb().onQueryChange("a");
+    vi.runAllTimers();
+    expect(calls.at(-1)).toEqual([0.5]);
   });
 });
 

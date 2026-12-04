@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -111,7 +113,8 @@ func (s *Server) handleChatRead(w nethttp.ResponseWriter, r *nethttp.Request) {
 	writeJSON(w, out)
 }
 
-// handleChatSearch serves GET /chats/search?q=<text>&limit=<n>.
+// handleChatSearch serves GET /chats/search?q=<text>&limit=<n>[&project=<id>...].
+// Given projects, only their chats are searched.
 func (s *Server) handleChatSearch(w nethttp.ResponseWriter, r *nethttp.Request) {
 	q := r.URL.Query()
 	limit := 0
@@ -127,7 +130,21 @@ func (s *Server) handleChatSearch(w nethttp.ResponseWriter, r *nethttp.Request) 
 		nethttp.Error(w, "q is required", nethttp.StatusBadRequest)
 		return
 	}
-	hits, truncated, err := s.chatLister().Search(r.Context(), q.Get("q"), limit)
+	var projects []string
+	if ids, ok := q["project"]; ok {
+		if len(ids) > orchestrator.MaxPermissionProjects {
+			nethttp.Error(w, "too many projects", nethttp.StatusBadRequest)
+			return
+		}
+		for _, id := range ids {
+			if config.ValidateProjectID(id) != nil {
+				nethttp.Error(w, "invalid project id", nethttp.StatusBadRequest)
+				return
+			}
+		}
+		projects = ids
+	}
+	hits, truncated, err := s.chatLister().SearchIn(r.Context(), q.Get("q"), limit, projects)
 	if err != nil {
 		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
 		return
@@ -163,7 +180,16 @@ func (s *Server) handleChatSend(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "text is required", nethttp.StatusBadRequest)
 		return
 	}
-	queued, err := chats.Send(s.Manager, s.chatLister(), req.ChatID, req.Text, chats.SendOptions{})
+	if !orchestrator.ValidID(req.Orchestrator) {
+		nethttp.Error(w, "orchestrator is not an orchestrator id", nethttp.StatusBadRequest)
+		return
+	}
+	if !orchestrator.ValidMachine(req.OrchestratorMachine) {
+		nethttp.Error(w, "orchestrator_machine is not a machine id", nethttp.StatusBadRequest)
+		return
+	}
+	sender := pty.Sender{ID: req.Orchestrator, Machine: req.OrchestratorMachine}
+	queued, err := chats.Send(s.Manager, s.chatLister(), req.ChatID, req.Text, chats.SendOptions{Orchestrator: sender})
 	if err != nil {
 		writeChatError(w, err)
 		return

@@ -94,10 +94,25 @@ interface Pane {
   session_name?: string;
   display_name?: string; // user-set override
   keep_awake?: boolean;  // Claude-only: user opted this pane out of idle hibernation
+  last_sleep?: SleepRecord; // Claude-only: last time the pane was put to sleep and why; kept after a wake (woke_at set)
   auto_name?: string;    // Claude-only daemon-derived fallback — latest custom-title from the session's JSONL transcript; empty when display_name is set or no title exists yet
   slot_id?: string;      // Shell-only stable identity (Scope B)
   capabilities?: PaneCapabilities; // newer daemons always emit; older daemons omit (treat undefined as all-caps-off)
   usage?: PaneUsage;     // Claude-only minimal token/quota glance for a rail badge; absent until the statusline reports, and for non-Claude panes; additive on the wire
+}
+// Why a Claude pane was last put to sleep (also on Chat.last_sleep).
+// Memory figures are MiB; absent = not known or not relevant. Persisted
+// with the session row as `last_sleep`; see docs/concepts/panes.md.
+interface SleepRecord {
+  slept_at: string;      // RFC3339
+  reason: "memory_floor" | "memory_budget" | "restart_legacy" | "restart_low_memory" | "user" | "other";
+  available_mb?: number; total_mb?: number; floor_percent?: number;
+  budget_mb?: number; chats_mb?: number; pane_rss_mb?: number;
+  need_mb?: number; idle_seconds?: number;
+  making_room?: boolean; // limit crossed only once need_mb was counted
+  reclaiming?: boolean;  // above the floor, still freeing up to target_percent
+  target_percent?: number; // free-memory goal (memory_floor only)
+  woke_at?: string;      // RFC3339; set once woken after this sleep
 }
 // Minimal live usage glance for a Claude pane (rail badge). context_pct
 // is per-session; the 5h/weekly quota is account-level (Max only, after
@@ -328,7 +343,10 @@ panes are not chats, and the hidden orchestrator project is never listed.
 chat, plus recent terminal output when the chat is running. 404 for an
 unknown chat, 400 for a chat id that names another machine.
 
-`GET /chats/search?q=<text>&limit=<n>` → `ChatSearchResponse`.
+`GET /chats/search?q=<text>&limit=<n>[&project=<id>...]` → `ChatSearchResponse`.
+Given one or more `project` ids (at most 500), only those projects' chats are
+searched, before the limit applies; an invalid id is 400. The bridge's
+`chats.search` takes them as `projects`.
 Case-insensitive search over chat names and over user and assistant
 message text, across every project including archived ones. One hit per
 chat, name matches first, then newest activity first. `limit` defaults to
@@ -367,21 +385,74 @@ when the fork limit is reached.
 
 `GET /chats/reports?after=<seq>` → `ChatReportsResponse`: reports with a
 sequence number above `after`, oldest first, from a ring of the last 256.
-Only turns the orchestrator started are reported (see the chat summaries
-section). The per-chat report-back toggle is gone.
+Only turns an orchestrator started are reported (see the chat summaries
+section). Each `ChatReport` carries `orchestrator`, the id of the one that
+started the turn, and `orchestrator_machine`, the machine whose daemon
+runs it. Only that daemon delivers it, to that orchestrator alone (an
+absent `orchestrator` means its first). A report with no machine comes
+from an older daemon: it goes to the first orchestrator only when the
+first was the last to send into that chat over the bridge, else it is
+dropped. The per-chat report-back toggle is gone.
 
 ## Orchestrator
 
-Every daemon can host the orchestrator chat: one Claude pane in the hidden
-project `__reck_orchestrator__`, which is never listed, persisted, archived
-or removed. The satellite chooses which daemon hosts it.
+Every daemon can host the orchestrators: Claude panes in the hidden project
+`__reck_orchestrator__`, which is never listed, persisted, archived or
+removed. The satellite chooses which daemon hosts them. There is always a
+first orchestrator, id `main`; others have ids `o-` and 8 hex. Wherever a
+body takes `orchestrator`, leaving it out means the first.
 
-`POST /orchestrator/open` with optional `{"cols", "rows"}` →
-`OrchestratorOpenResponse`. Starts the pane if needed (resuming its stored
-conversation) and returns it; repeated calls return the same pane.
+`GET /orchestrator/list` → `OrchestratorList`: every `OrchestratorInfo`
+(`id`, `name`, `first`, `pane_id`, `stoplight`, `last_start_error`), the
+first one first.
 
-`POST /orchestrator/reset` → `{}`. Closes the pane and forgets its
-conversation; the next open starts a fresh one. Transcripts are kept.
+`POST /orchestrator/create` with `{"name"}` → `OrchestratorInfo`. Adds an
+orchestrator (name: 1 to 40 characters, none of them control, format
+(bidi, zero-width) or line/paragraph separator characters; else 400).
+The daemon starts it within a second. `PATCH /orchestrator/{id}` with
+`{"name"}` renames one and `DELETE /orchestrator/{id}` removes one (its
+pane closes, its token stops working, its conversation stays on disk);
+both answer `OrchestratorList`. Removing the first is 400; an unknown id
+is 404.
+
+`POST /orchestrator/{id}/close` → `OrchestratorList`. Stops that
+orchestrator's pane and keeps it listed with `closed: true`: its
+conversation, token, view and permissions stay, and neither the daemon nor
+`POST /orchestrator/open` (409) starts it until `POST
+/orchestrator/{id}/reopen` (→ `OrchestratorList`). The first cannot be
+closed (400). Closed orchestrators carry `closed` in the channel's view
+entries too.
+
+`GET /orchestrator/{id}/permissions` → `OrchestratorPermissions`; `PUT`
+with one stores it and answers what was stored. Fields:
+`projects` (`mode` `all` or `list`; `list` of `{machine: "station"|"mac",
+project_id}`, at most 500), `actions` (`read`, `send`, `open`, `close`,
+`place`: booleans), `reports` (boolean), `launch` (`model`, `effort`
+empty or `low|medium|high|xhigh|max`, `remote_control`
+`inherit|on|off`), `extra_instructions` (at most 4000 characters, no
+control characters but newline and tab) and `inbox` (reserved). A field
+left out keeps its default; the defaults allow everything. Unknown
+fields, wrong types and invalid values are 400, and so are
+`extra_instructions` that, with the baseline and the shared role prompt,
+would make the system prompt longer than the 16 KiB a pane launches
+with (`PUT /orchestrator/settings` refuses a role prompt that would do
+that for any orchestrator, likewise); an unknown id is 404.
+Tool rules apply to the next tool call; `launch` and
+`extra_instructions` at the orchestrator's next start.
+
+`POST /orchestrator/open` with optional `{"cols", "rows", "extra_args",
+"orchestrator"}` → `OrchestratorOpenResponse` (`project_id`, `pane_id`,
+`orchestrator`). Starts that orchestrator's pane if needed (resuming its
+conversation) and returns it; repeated calls return the same pane. 404 for
+an unknown orchestrator.
+
+`POST /orchestrator/reset` with optional `{"orchestrator"}` → `{}`. Closes
+that orchestrator's pane and forgets its conversation; its next start is
+fresh. Transcripts and the other orchestrators are left alone.
+
+`POST /orchestrator/restart` with optional `{"orchestrator"}` → `{}`.
+Closes that orchestrator's pane (every one's when none is named) and keeps
+the conversation.
 
 `GET /health` carries `machine`: `station`, or `local:<id>`.
 
@@ -392,24 +463,29 @@ as pane sockets). JSON messages discriminated by `type`:
 
 | Type | Direction | Meaning |
 |---|---|---|
-| `view` | daemon → satellite | Whole view state: `machine`, `pane_id`, `stoplight`, `placed`, `show`. Sent on connect and on every change |
+| `view` | daemon → satellite | Whole view state: `machine`, and `orchestrators`, each an `OrchViewEntry` (`id`, `name`, `first`, `pane_id`, `stoplight`, `placed`, `show`). The top-level `pane_id`, `stoplight`, `placed`, `show` repeat the first orchestrator's. Sent on connect and on every change |
 | `hello` | satellite → daemon | `machine`: the satellite's local daemon id, `""` if none |
 | `bridge_request` | daemon → satellite | `id`, `op`, `args`: run one operation on the local daemon |
 | `bridge_response` | satellite → daemon | `id`, `ok`, `result` or `error` |
 | `reports` | satellite → daemon | `reports`: chat reports from the local daemon |
 
-A `show` is acted on only when its `seq` exceeds the last one seen on the
-same connection; the first `view` of a connection sets the baseline, so a
+A `show` is acted on only when its `seq` exceeds the last one seen for the
+same orchestrator on the same connection (each orchestrator counts its
+own); the first `view` of a connection sets the baseline, so a
 reconnect never replays an old show. The daemon pings every 10 s and drops
 a satellite that does not answer. Unknown message types are ignored.
 
-`POST /orchestrator/view/remove` with `{"chat_id"}` → `{}` takes a chat
-out of the placed set (the user closed its tab in the Orchestrate view).
+`POST /orchestrator/view/remove` with `{"chat_id", "orchestrator"}` → `{}`
+takes a chat out of that orchestrator's placed set (the user closed its tab
+in the Orchestrate view).
 
 ### Acting on chats
 
-`POST /chats/send` with `{"chat_id", "text"}` → `{"queued": bool}`. Types
-the text into the chat and submits it. A sleeping chat is woken and gets
+`POST /chats/send` with `{"chat_id", "text", "orchestrator",
+"orchestrator_machine"}` →
+`{"queued": bool}`. Types the text into the chat and submits it, as a turn
+of that orchestrator (set by the bridge's `pane.input`, so the turn is
+reported back to the orchestrator that sent it; 400 when either is not an id). A sleeping chat is woken and gets
 the text once its agent is up; a starting chat is waited for (12 s). 409
 when the chat is closed, is showing a question or permission prompt, is a
 Codex chat mid-turn, or did not become ready. `queued` is true when a
@@ -442,6 +518,11 @@ operations against its local daemon:
 ### Orchestrator tools
 
 `POST /orchestrator/mcp` is an MCP endpoint (streamable HTTP, stateless,
-JSON responses) serving the orchestrator pane's tools. It is exempt from
-the daemon bearer and accepts only `Authorization: Bearer <orchestrator
-token>`, the credential placed in that pane's `RECK_ORCH_TOKEN`.
+JSON responses) serving the orchestrators' tools. It is exempt from the
+daemon bearer and accepts only `Authorization: Bearer <orchestrator
+token>`, the credential placed in each orchestrator pane's
+`RECK_ORCH_TOKEN`. Each orchestrator has its own token, and the token alone
+decides which orchestrator the call acts as, and so which permissions
+apply: `tools/list` lists only the tools whose action is on, a call to
+any other is refused, and chats and projects outside the allowed ones
+(on either machine) are left out of lists and refused by the chat tools.
