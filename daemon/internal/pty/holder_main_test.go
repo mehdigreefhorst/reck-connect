@@ -78,6 +78,15 @@ func stopLeftoverHolders(dir string) {
 	}
 }
 
+// skipOnHolderSuite skips a test about the daemon-held pty itself when the
+// suite runs on holders.
+func skipOnHolderSuite(t *testing.T, why string) {
+	t.Helper()
+	if os.Getenv(holderSuiteEnv) != "" {
+		t.Skip("holder suite: " + why)
+	}
+}
+
 // restoreHolderHost puts back, after the test, whatever host the package
 // had before it (none, or the suite-wide one).
 func restoreHolderHost(t *testing.T) {

@@ -283,6 +283,7 @@ func TestWrite_UpdatesLastInputAt(t *testing.T) {
 // running and usable, not half-stopped: the stop is refused before the
 // terminal is closed or the pane is marked as going to sleep.
 func TestHibernate_RefusesBeforeTouchingPaneWhenGroupCannotBeKilled(t *testing.T) {
+	skipOnHolderSuite(t, "the getpgid safety check belongs to the daemon-held pty; a holder stops its own session")
 	p := spawnShForTest(t, "cat")
 	s := subscribeForTest(p)
 	orig := getpgid

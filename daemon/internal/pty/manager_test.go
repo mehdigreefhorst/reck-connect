@@ -1006,6 +1006,7 @@ func TestRunLivenessTicker_nilSessionsStore(t *testing.T) {
 // touch Tty, so it succeeds. Without the guard: Setsize on a closed fd
 // returns an errno. Either branch would be a regression indicator.
 func TestPane_Resize_NoOpsWhenUnchanged(t *testing.T) {
+	skipOnHolderSuite(t, "closes the daemon-held pty master, which a holder-backed pane does not have")
 	m := newManager(t)
 	pane, err := m.CreatePane("p1", proto.PaneKindShell, 80, 24)
 	if err != nil {
