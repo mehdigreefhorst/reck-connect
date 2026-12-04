@@ -40,6 +40,26 @@ var actionPhrase = map[Action]string{
 	ActionPlace: "place or show chats on the user's screen",
 }
 
+// searchScope is the projects a search on machine is narrowed to: nil for
+// every project, and none when no project there is allowed. Hits are
+// still checked one by one afterwards (an older peer ignores the scope).
+func (t *Tools) searchScope(machine string) (projects []string, none bool) {
+	p := t.perms()
+	if p.Projects.Mode == ScopeAll {
+		return nil, false
+	}
+	projects = []string{}
+	if p.Projects.Mode == ScopeList {
+		kind := machineKind(machine)
+		for _, ref := range p.Projects.List {
+			if ref.Machine == kind {
+				projects = append(projects, ref.ProjectID)
+			}
+		}
+	}
+	return projects, len(projects) == 0
+}
+
 // allowedProject reports whether projectID on machine may be used.
 func (t *Tools) allowedProject(machine, projectID string) bool {
 	return t.perms().AllowsProject(machine, projectID)

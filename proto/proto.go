@@ -1007,6 +1007,8 @@ type OrchChatsListArgs struct {
 type OrchChatsSearchArgs struct {
 	Q     string `json:"q"`
 	Limit int    `json:"limit"`
+	// Projects narrows the search to these projects; absent is every one.
+	Projects []string `json:"projects,omitempty"`
 }
 
 type OrchChatsReadArgs struct {

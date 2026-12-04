@@ -798,8 +798,10 @@ describe("ApiClient", () => {
       const calls = capture({ hits: [], truncated: false });
       await client().searchChats("escape key");
       await client().searchChats("x", { limit: 5 });
+      await client().searchChats("x", { projects: ["web", "my api"] });
       expect(calls[0].url).toBe("http://x:7315/chats/search?q=escape+key");
       expect(calls[1].url).toBe("http://x:7315/chats/search?q=x&limit=5");
+      expect(calls[2].url).toBe("http://x:7315/chats/search?q=x&project=web&project=my+api");
     });
 
     it("reads a chat", async () => {

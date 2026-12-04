@@ -24,8 +24,8 @@ func (b *localBackend) ListChats(_ context.Context, f chats.Filter) ([]proto.Cha
 	return b.l.List(f)
 }
 
-func (b *localBackend) SearchChats(ctx context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
-	return b.l.Search(ctx, q, limit)
+func (b *localBackend) SearchChats(ctx context.Context, q string, limit int, projects []string) ([]proto.ChatSearchHit, bool, error) {
+	return b.l.SearchIn(ctx, q, limit, projects)
 }
 
 func (b *localBackend) ReadChat(_ context.Context, chatID string, n int) (proto.ChatReadResponse, error) {
@@ -108,9 +108,12 @@ func (b *peerBackend) ListChats(ctx context.Context, f chats.Filter) ([]proto.Ch
 	return out.Chats, err
 }
 
-func (b *peerBackend) SearchChats(ctx context.Context, q string, limit int) ([]proto.ChatSearchHit, bool, error) {
+func (b *peerBackend) SearchChats(ctx context.Context, q string, limit int, projects []string) ([]proto.ChatSearchHit, bool, error) {
+	if projects != nil && len(projects) == 0 {
+		return []proto.ChatSearchHit{}, false, nil
+	}
 	var out proto.ChatSearchResponse
-	err := b.call(ctx, proto.OrchOpChatsSearch, proto.OrchChatsSearchArgs{Q: q, Limit: limit}, &out)
+	err := b.call(ctx, proto.OrchOpChatsSearch, proto.OrchChatsSearchArgs{Q: q, Limit: limit, Projects: projects}, &out)
 	return out.Hits, out.Truncated, err
 }
 

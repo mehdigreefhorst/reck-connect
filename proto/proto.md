@@ -328,7 +328,10 @@ panes are not chats, and the hidden orchestrator project is never listed.
 chat, plus recent terminal output when the chat is running. 404 for an
 unknown chat, 400 for a chat id that names another machine.
 
-`GET /chats/search?q=<text>&limit=<n>` → `ChatSearchResponse`.
+`GET /chats/search?q=<text>&limit=<n>[&project=<id>...]` → `ChatSearchResponse`.
+Given one or more `project` ids (at most 500), only those projects' chats are
+searched, before the limit applies; an invalid id is 400. The bridge's
+`chats.search` takes them as `projects`.
 Case-insensitive search over chat names and over user and assistant
 message text, across every project including archived ones. One hit per
 chat, name matches first, then newest activity first. `limit` defaults to

@@ -949,9 +949,11 @@ export class ApiClient {
     return this.fetch<ChatsListResponse>(qs ? `/chats?${qs}` : "/chats");
   }
 
-  searchChats(query: string, opts: { limit?: number; timeoutMs?: number } = {}) {
+  /** Searches chats; `projects` narrows it to those projects. */
+  searchChats(query: string, opts: { limit?: number; projects?: string[]; timeoutMs?: number } = {}) {
     const q = new URLSearchParams({ q: query });
     if (opts.limit) q.set("limit", String(opts.limit));
+    for (const p of opts.projects ?? []) q.append("project", p);
     return this.fetch<ChatSearchResponse>(`/chats/search?${q}`, this.within(opts));
   }
 

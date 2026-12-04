@@ -164,7 +164,16 @@ func TestChatsSearch(t *testing.T) {
 	if got.Hits == nil || len(got.Hits) != 0 {
 		t.Errorf("no match must be an empty, non-null list: %#v", got.Hits)
 	}
-	for _, q := range []string{"", "q=", "q=x&limit=abc"} {
+	// Narrowed to projects: only theirs are searched.
+	getJSON(t, srv.URL+"/chats/search?q=dialog+component&project=p1", &got)
+	if len(got.Hits) != 1 {
+		t.Fatalf("project p1: %+v", got)
+	}
+	getJSON(t, srv.URL+"/chats/search?q=dialog+component&project=other&project=more", &got)
+	if len(got.Hits) != 0 {
+		t.Fatalf("other projects: %+v", got)
+	}
+	for _, q := range []string{"", "q=", "q=x&limit=abc", "q=x&project=", "q=x&project=" + url.QueryEscape("../etc")} {
 		resp := mustGet(t, srv.URL+"/chats/search?"+q)
 		if resp.StatusCode != nethttp.StatusBadRequest {
 			t.Errorf("search?%s: want 400, got %d", q, resp.StatusCode)

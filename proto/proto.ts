@@ -916,6 +916,8 @@ export interface OrchChatsListArgs {
 export interface OrchChatsSearchArgs {
   q: string;
   limit: number;
+  /** Narrows the search to these projects; absent is every one. */
+  projects?: string[];
 }
 
 export interface OrchChatsReadArgs {

@@ -19,7 +19,8 @@ import (
 type Backend interface {
 	Machine() string
 	ListChats(ctx context.Context, f chats.Filter) ([]proto.Chat, error)
-	SearchChats(ctx context.Context, q string, limit int) (hits []proto.ChatSearchHit, truncated bool, err error)
+	// SearchChats searches the chats of projects only; nil is every project.
+	SearchChats(ctx context.Context, q string, limit int, projects []string) (hits []proto.ChatSearchHit, truncated bool, err error)
 	ReadChat(ctx context.Context, chatID string, messages int) (proto.ChatReadResponse, error)
 	ListProjects(ctx context.Context) ([]proto.Project, error)
 	// CreatePane opens a new Claude chat in the project.
@@ -366,7 +367,11 @@ func (t *Tools) SearchChats(ctx context.Context, query string) (string, error) {
 	var hits []proto.ChatSearchHit
 	more := false
 	for _, b := range append([]Backend{t.Local}, live...) {
-		got, truncated, err := b.SearchChats(ctx, query, maxSearchLines)
+		projects, none := t.searchScope(b.Machine())
+		if none {
+			continue
+		}
+		got, truncated, err := b.SearchChats(ctx, query, maxSearchLines, projects)
 		if err != nil {
 			if b == t.Local {
 				return "", err

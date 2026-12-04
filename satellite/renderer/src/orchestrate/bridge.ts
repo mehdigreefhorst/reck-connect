@@ -72,6 +72,14 @@ function states(a: Args): ChatState[] | undefined {
   return v as ChatState[];
 }
 
+/** The projects a search is narrowed to: absent, or a list of ids. */
+function projectList(a: Args): string[] | undefined {
+  const v = a.projects;
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || !v.every((s) => typeof s === "string" && s.length > 0)) throw new InvalidArgs("projects");
+  return v as string[];
+}
+
 /** A daemon's machine id: "station" or "local:" and 8 hex. */
 const MACHINE_ID = /^(station|local:[0-9a-f]{8})$/;
 /** An orchestrator id as the daemon makes them ("main" or "o-" and 8 hex). */
@@ -82,7 +90,10 @@ const ORCH_ID = /^(main|o-[0-9a-f]{8})$/;
 const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> } = {
   "chats.list": (api, a) =>
     api.listChats({ projectId: optStr(a, "project_id"), states: states(a), awake: a.awake_only === true }),
-  "chats.search": (api, a) => api.searchChats(str(a, "q"), { limit: num(a, "limit"), ...SLOW }),
+  "chats.search": (api, a) => {
+    const projects = projectList(a);
+    return api.searchChats(str(a, "q"), { limit: num(a, "limit"), ...(projects ? { projects } : {}), ...SLOW });
+  },
   "chats.read": (api, a) => api.readChat(str(a, "chat_id"), num(a, "messages"), SLOW),
   "projects.list": (api) => api.listProjects(),
   "pane.create": (api, a) => {
