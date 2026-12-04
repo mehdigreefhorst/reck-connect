@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
@@ -473,5 +474,31 @@ func TestReset_AnnouncesNewConversationAsSwitch(t *testing.T) {
 	}
 	if len(got) != 1 {
 		t.Fatalf("restart announced a switch: %+v", got)
+	}
+}
+
+// With the inbox, a report becomes a message in the personal inbox of
+// the orchestrator that started the turn, naming the chat and its status.
+func TestReport_GoesToTheOrchestratorsInbox(t *testing.T) {
+	e := newEnv(t)
+	p, err := e.ctl.Ensure(80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, _ := p.CurrentSession()
+	type posted struct {
+		chat string
+		rep  proto.ChatReport
+	}
+	var got []posted
+	e.ctl.cfg.ReportInbox = func(chat string, rep proto.ChatReport) error {
+		got = append(got, posted{chat, rep})
+		return nil
+	}
+	rep := proto.ChatReport{ChatID: "station|p1|s:x", Project: "P1", ChatName: "fix", Outcome: "finished", Summary: "tests pass", OrchestratorMachine: "station"}
+	e.ctl.Report(rep)
+	want := chats.MakeID("station", ProjectID, "", sid)
+	if len(got) != 1 || got[0].chat != want || got[0].rep.ChatID != rep.ChatID {
+		t.Fatalf("posted %+v, want one to %s", got, want)
 	}
 }
