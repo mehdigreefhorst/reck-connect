@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -20,6 +22,9 @@ type child struct {
 	cmd    *exec.Cmd
 	pid    int
 	master *os.File
+
+	reapOnce    sync.Once
+	sessionGone atomic.Bool // pid may be reused: never signal its group/session
 }
 
 func startChild(cfg Config) (*child, error) {
@@ -34,23 +39,45 @@ func startChild(cfg Config) (*child, error) {
 	return &child{cmd: cmd, pid: cmd.Process.Pid, master: master}, nil
 }
 
-// wait reaps the child and returns its real wait status.
-func (c *child) wait() proto.ExitStatus {
-	err := c.cmd.Wait()
+// exitStatus blocks until the child exits and returns its real status
+// WITHOUT reaping it: the zombie keeps pid = pgid = sid reserved, so signals
+// sent later (stop, the linger timeout) can't reach an unrelated process that
+// was given the recycled pid. reap() releases it once stop is done.
+//
+// If the no-reap wait fails, it falls back to reaping now; the session is
+// then marked gone (never signalled again) if nothing is left in it.
+func (c *child) exitStatus() proto.ExitStatus {
+	st, err := waitExitNoReap(c.pid)
+	if err == nil {
+		return st
+	}
+	c.reap()
 	ps := c.cmd.ProcessState
 	if ps == nil {
-		return proto.ExitStatus{Code: -1}
+		st = proto.ExitStatus{Code: -1}
+	} else {
+		st = statusOf(ps.Sys().(syscall.WaitStatus))
 	}
-	if ws, ok := ps.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+	if !c.sessionAlive() {
+		c.sessionGone.Store(true)
+	}
+	return st
+}
+
+// reap collects the zombie. Call only after the session has been terminated.
+func (c *child) reap() { c.reapOnce.Do(func() { _ = c.cmd.Wait() }) }
+
+func statusOf(ws syscall.WaitStatus) proto.ExitStatus {
+	if ws.Signaled() {
 		return proto.ExitStatus{Code: -1, Signal: int(ws.Signal())}
 	}
-	if err != nil && ps.ExitCode() < 0 {
-		return proto.ExitStatus{Code: -1}
-	}
-	return proto.ExitStatus{Code: ps.ExitCode()}
+	return proto.ExitStatus{Code: ws.ExitStatus()}
 }
 
 func (c *child) signalGroup(sig syscall.Signal) error {
+	if c.sessionGone.Load() {
+		return nil
+	}
 	err := syscall.Kill(-c.pid, sig)
 	if errors.Is(err, syscall.ESRCH) {
 		return nil
@@ -62,17 +89,27 @@ func (c *child) signalGroup(sig syscall.Signal) error {
 // in the leader's session. Interactive shells put background jobs in their
 // own process groups, so the group alone would miss them.
 func (c *child) signalSession(sig syscall.Signal) {
+	if c.sessionGone.Load() {
+		return
+	}
 	_ = c.signalGroup(sig)
 	self := os.Getpid()
 	for _, pid := range sessionMembers(c.pid) {
-		if pid != self {
+		if pid != self && pid != c.pid {
 			_ = syscall.Kill(pid, sig)
 		}
 	}
 }
 
+// sessionAlive reports whether anything besides the leader (which may be a
+// zombie we keep on purpose) is left in the child's session.
 func (c *child) sessionAlive() bool {
-	return syscall.Kill(-c.pid, 0) == nil || len(sessionMembers(c.pid)) > 0
+	for _, pid := range sessionMembers(c.pid) {
+		if pid != c.pid {
+			return true
+		}
+	}
+	return false
 }
 
 // terminate sends SIGTERM to the session, waits up to grace for the leader to

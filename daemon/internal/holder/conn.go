@@ -1,6 +1,7 @@
 package holder
 
 import (
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -14,24 +15,42 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/proto"
 )
 
-// outQueue bounds the frames queued for one client. A client that falls this
-// far behind is dropped; it can reattach and gets the ring as replay.
-const outQueue = 1024
+// finalWriteTimeout bounds the last write (the detached frame) to a client
+// that may have stopped reading.
+const finalWriteTimeout = 5 * time.Second
 
-// conn is one client connection with its own writer goroutine, so the holder
-// never blocks on a client's socket.
+// conn is one client connection. Frames are encoded into a pending buffer
+// bounded in bytes; a writer goroutine sends everything pending in one write,
+// so the holder never blocks on a client and many tiny pty reads don't count
+// against the client. closeWith sets a final control frame that is always
+// sent last, even when the pending buffer is full.
 type conn struct {
-	c        *net.UnixConn
-	out      chan []byte // encoded frames; nil entry = close after flushing
+	c     *net.UnixConn
+	limit int
+
+	mu      sync.Mutex
+	pending []byte
+	final   []byte
+	closing bool
+
+	wake     chan struct{}
 	quit     chan struct{}
 	flushed  chan struct{}
 	quitOnce sync.Once
 }
 
-func newConn(c *net.UnixConn) *conn {
-	cn := &conn{c: c, out: make(chan []byte, outQueue), quit: make(chan struct{}), flushed: make(chan struct{})}
+func newConn(c *net.UnixConn, limit int) *conn {
+	cn := &conn{c: c, limit: limit, wake: make(chan struct{}, 1),
+		quit: make(chan struct{}), flushed: make(chan struct{})}
 	go cn.writeLoop()
 	return cn
+}
+
+func (cn *conn) poke() {
+	select {
+	case cn.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (cn *conn) writeLoop() {
@@ -39,34 +58,49 @@ func (cn *conn) writeLoop() {
 	defer cn.c.Close()
 	for {
 		select {
-		case b := <-cn.out:
-			if b == nil {
-				return
-			}
-			if _, err := cn.c.Write(b); err != nil {
-				cn.kill()
-				return
-			}
+		case <-cn.wake:
 		case <-cn.quit:
+			return
+		}
+		cn.mu.Lock()
+		buf, final, closing := cn.pending, cn.final, cn.closing
+		cn.pending = nil
+		cn.mu.Unlock()
+		if len(buf) > 0 {
+			if _, err := cn.c.Write(buf); err != nil {
+				return
+			}
+		}
+		if closing {
+			_ = cn.c.SetWriteDeadline(time.Now().Add(finalWriteTimeout))
+			_, _ = cn.c.Write(final)
 			return
 		}
 	}
 }
 
-func (cn *conn) kill() { cn.quitOnce.Do(func() { close(cn.quit) }) }
+// kill drops the connection at once, unblocking any read or write on it.
+func (cn *conn) kill() {
+	cn.quitOnce.Do(func() {
+		close(cn.quit)
+		_ = cn.c.Close()
+	})
+}
 
-// send queues a frame without blocking; false means the queue is full.
+// send queues a frame; false means the client is closing or too far behind.
 func (cn *conn) send(kind proto.Kind, payload []byte) bool {
-	var b frameBuf
-	if err := proto.WriteFrame(&b, kind, payload); err != nil {
+	if len(payload) > proto.MaxPayload {
 		return false
 	}
-	select {
-	case cn.out <- b:
-		return true
-	default:
+	cn.mu.Lock()
+	if cn.closing || len(cn.pending)+proto.HeaderLen+len(payload) > cn.limit {
+		cn.mu.Unlock()
 		return false
 	}
+	cn.pending = appendFrame(cn.pending, kind, payload)
+	cn.mu.Unlock()
+	cn.poke()
+	return true
 }
 
 func (cn *conn) sendJSON(kind proto.Kind, v any) bool {
@@ -77,18 +111,24 @@ func (cn *conn) sendJSON(kind proto.Kind, v any) bool {
 	return cn.send(kind, p)
 }
 
-// closeWith queues a detached frame and closes after flushing; if the queue
-// is full it closes at once.
-func (cn *conn) closeWith(reason string) {
-	if !cn.sendJSON(proto.KindDetached, proto.Detached{Reason: reason}) {
-		cn.kill()
+// closeWith ends the connection with detached{reason}, sent after the pending
+// frames when flush is true, or instead of them when false (a slow client).
+func (cn *conn) closeWith(reason string, flush bool) {
+	p, _ := proto.EncodeJSON(proto.Detached{Reason: reason})
+	cn.mu.Lock()
+	if cn.closing {
+		cn.mu.Unlock()
 		return
 	}
-	select {
-	case cn.out <- nil:
-	default:
-		cn.kill()
+	cn.closing = true
+	cn.final = appendFrame(nil, proto.KindDetached, p)
+	if !flush {
+		cn.pending = nil
 	}
+	cn.mu.Unlock()
+	// A writer stuck on a client that stopped reading gives up after this.
+	_ = cn.c.SetWriteDeadline(time.Now().Add(finalWriteTimeout))
+	cn.poke()
 }
 
 func (cn *conn) waitFlushed(d time.Duration) {
@@ -99,10 +139,13 @@ func (cn *conn) waitFlushed(d time.Duration) {
 	}
 }
 
-// frameBuf collects one encoded frame (WriteFrame does a single Write).
-type frameBuf []byte
-
-func (b *frameBuf) Write(p []byte) (int, error) { *b = append((*b)[:0], p...); return len(p), nil }
+func appendFrame(dst []byte, kind proto.Kind, payload []byte) []byte {
+	var hdr [proto.HeaderLen]byte
+	hdr[0] = byte(kind)
+	binary.BigEndian.PutUint32(hdr[1:], uint32(len(payload)))
+	dst = append(dst, hdr[:]...)
+	return append(dst, payload...)
+}
 
 // serve runs one client connection until it ends.
 func (h *Holder) serve(c *net.UnixConn) {
@@ -112,7 +155,7 @@ func (h *Holder) serve(c *net.UnixConn) {
 		c.Close()
 		return
 	}
-	cn := newConn(c)
+	cn := newConn(c, h.cfg.pendingLimit)
 	h.mu.Lock()
 	h.conns[cn] = struct{}{}
 	cn.sendJSON(proto.KindHello, h.helloLocked())
@@ -176,24 +219,27 @@ func (h *Holder) handle(cn *conn, f proto.Frame) bool {
 
 func (h *Holder) attach(cn *conn) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	old := h.attached
 	h.attached = cn
-	cn.send(proto.KindReplay, h.ring.Snapshot())
-	if h.exit != nil {
-		cn.sendJSON(proto.KindExit, *h.exit)
-	}
 	if old != nil && old != cn {
-		old.closeWith(proto.DetachReplaced)
+		old.closeWith(proto.DetachReplaced, false)
 	}
-	h.mu.Unlock()
+	ok := cn.send(proto.KindReplay, h.ring.Snapshot())
+	if ok && h.exit != nil {
+		ok = cn.sendJSON(proto.KindExit, *h.exit)
+	}
+	if !ok {
+		h.dropSlowLocked(cn)
+	}
 }
 
 // control applies input, resize, signal or set-meta from the attached client.
 func (h *Holder) control(f proto.Frame) *proto.Error {
 	switch f.Kind {
 	case proto.KindInput:
-		if _, err := h.child.master.Write(f.Payload); err != nil {
-			e := errorf(f.Kind, "write pty: %v", err)
+		if err := h.queueInput(f.Payload); err != nil {
+			e := errorf(f.Kind, "%v", err)
 			return &e
 		}
 	case proto.KindResize:

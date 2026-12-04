@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/proto"
@@ -21,6 +22,7 @@ const (
 	MaxStopGrace      = 30 * time.Second
 	DefaultExitLinger = 24 * time.Hour
 	maxMetaLen        = 64 << 10
+	maxQueuedInput    = 1 << 20 // input bytes waiting for the pty
 )
 
 // Capabilities announced in hello.
@@ -39,7 +41,8 @@ type Config struct {
 	Version    string        // holder build version, reported in hello
 	Logger     *log.Logger   // default: discard
 
-	allowedUID int // peer uid to accept; 0 means os.Getuid() (tests override)
+	allowedUID   int // peer uid to accept; 0 means os.Getuid() (tests override)
+	pendingLimit int // output bytes a client may lag; 0 means RingSize + 1 MiB
 }
 
 // Holder is a running holder. Create it with Start.
@@ -47,7 +50,10 @@ type Holder struct {
 	cfg     Config
 	log     *log.Logger
 	ln      *net.UnixListener
+	sockFI  os.FileInfo // the socket we bound, to unlink only our own
 	child   *child
+	input   chan []byte // input frames waiting for the pty writer
+	inputN  atomic.Int64
 	started time.Time
 
 	mu       sync.Mutex
@@ -75,14 +81,22 @@ func Start(cfg Config) (*Holder, error) {
 	if err != nil {
 		return nil, err
 	}
-	ch, err := startChild(cfg)
+	ln.SetUnlinkOnClose(false)
+	sockFI, err := os.Lstat(cfg.SocketPath)
 	if err != nil {
 		ln.Close()
 		return nil, err
 	}
+	ch, err := startChild(cfg)
+	if err != nil {
+		ln.Close()
+		_ = os.Remove(cfg.SocketPath)
+		return nil, err
+	}
 	h := &Holder{
-		cfg: cfg, log: cfg.Logger, ln: ln, child: ch, started: time.Now(),
-		ring: newRing(cfg.RingSize), conns: map[*conn]struct{}{},
+		cfg: cfg, log: cfg.Logger, ln: ln, sockFI: sockFI, child: ch, started: time.Now(),
+		input: make(chan []byte, 256),
+		ring:  newRing(cfg.RingSize), conns: map[*conn]struct{}{},
 		cols: cfg.Cols, rows: cfg.Rows,
 		exited: make(chan struct{}), done: make(chan struct{}),
 	}
@@ -90,6 +104,7 @@ func Start(cfg Config) (*Holder, error) {
 	go h.readLoop(readDone)
 	go h.waitLoop(readDone)
 	go h.acceptLoop()
+	go h.inputLoop()
 	h.log.Printf("started pid=%d child=%d socket=%s", os.Getpid(), ch.pid, cfg.SocketPath)
 	return h, nil
 }
@@ -117,6 +132,9 @@ func withDefaults(cfg Config) Config {
 	if cfg.allowedUID == 0 {
 		cfg.allowedUID = os.Getuid()
 	}
+	if cfg.pendingLimit <= 0 {
+		cfg.pendingLimit = cfg.RingSize + 1<<20
+	}
 	return cfg
 }
 
@@ -137,8 +155,7 @@ func (h *Holder) readLoop(done chan<- struct{}) {
 			h.mu.Lock()
 			h.ring.Write(buf[:n])
 			if a := h.attached; a != nil && !a.send(proto.KindOutput, buf[:n]) {
-				h.attached = nil
-				a.closeWith(proto.DetachSlow)
+				h.dropSlowLocked(a)
 			}
 			h.mu.Unlock()
 		}
@@ -148,10 +165,20 @@ func (h *Holder) readLoop(done chan<- struct{}) {
 	}
 }
 
-// waitLoop reaps the child, records its real exit status and tells the
-// attached client. The holder then lingers until stopped or ExitLinger.
+// dropSlowLocked detaches a client that can't take more frames; it gets
+// detached{"slow"} and can reattach for replay (and exit). h.mu must be held.
+func (h *Holder) dropSlowLocked(a *conn) {
+	if h.attached == a {
+		h.attached = nil
+	}
+	a.closeWith(proto.DetachSlow, false)
+}
+
+// waitLoop waits for the child to exit (without reaping it, see
+// child.exitStatus), records the status and tells the attached client. The
+// holder then lingers until stopped or ExitLinger.
 func (h *Holder) waitLoop(readDone <-chan struct{}) {
-	st := h.child.wait()
+	st := h.child.exitStatus()
 	// Let the last output reach the ring before the exit frame. Background
 	// jobs may keep the pty open, so don't wait for EOF forever.
 	select {
@@ -160,8 +187,8 @@ func (h *Holder) waitLoop(readDone <-chan struct{}) {
 	}
 	h.mu.Lock()
 	h.exit = &st
-	if a := h.attached; a != nil {
-		a.sendJSON(proto.KindExit, st)
+	if a := h.attached; a != nil && !a.sendJSON(proto.KindExit, st) {
+		h.dropSlowLocked(a)
 	}
 	h.mu.Unlock()
 	close(h.exited)
@@ -224,7 +251,7 @@ func (h *Holder) helloLocked() proto.Hello {
 }
 
 // Stop ends the child's session: its process group plus any job-control
-// groups (SIGTERM, then SIGKILL after grace),
+// groups (SIGTERM, then SIGKILL after grace), reaps the child,
 // tells clients, removes the socket and closes Done. Safe to call many times.
 func (h *Holder) Stop(grace time.Duration) {
 	h.stopOnce.Do(func() { go h.stop(grace) })
@@ -240,15 +267,17 @@ func (h *Holder) stop(grace time.Duration) {
 	select {
 	case <-h.exited:
 	case <-time.After(5 * time.Second):
-		h.log.Printf("child %d not reaped after SIGKILL", h.child.pid)
+		h.log.Printf("child %d did not exit after SIGKILL", h.child.pid)
 	}
-	_ = h.ln.Close() // also unlinks the socket
+	h.child.reap()
+	_ = h.ln.Close()
+	h.removeOwnSocket()
 	h.mu.Lock()
 	h.attached = nil
 	conns := make([]*conn, 0, len(h.conns))
 	for c := range h.conns {
 		conns = append(conns, c)
-		c.closeWith(proto.DetachStopping)
+		c.closeWith(proto.DetachStopping, true)
 	}
 	h.mu.Unlock()
 	for _, c := range conns {
@@ -257,6 +286,46 @@ func (h *Holder) stop(grace time.Duration) {
 	_ = h.child.master.Close()
 	h.log.Printf("stopped")
 	close(h.done)
+}
+
+// removeOwnSocket unlinks the socket path only if it is still the socket
+// this holder bound (another holder may have replaced a path we lost).
+func (h *Holder) removeOwnSocket() {
+	fi, err := os.Lstat(h.cfg.SocketPath)
+	if err == nil && os.SameFile(fi, h.sockFI) {
+		_ = os.Remove(h.cfg.SocketPath)
+	}
+}
+
+// inputLoop writes queued input to the pty, so a child that doesn't read its
+// input blocks only this goroutine, never a connection's control frames.
+func (h *Holder) inputLoop() {
+	for {
+		select {
+		case b := <-h.input:
+			h.inputN.Add(-int64(len(b)))
+			if _, err := h.child.master.Write(b); err != nil {
+				h.log.Printf("write pty: %v", err)
+			}
+		case <-h.done:
+			return
+		}
+	}
+}
+
+// queueInput hands input to inputLoop, or fails when too much is queued.
+func (h *Holder) queueInput(b []byte) error {
+	if h.inputN.Add(int64(len(b))) > maxQueuedInput {
+		h.inputN.Add(-int64(len(b)))
+		return errors.New("input queue full")
+	}
+	select {
+	case h.input <- b:
+		return nil
+	default:
+		h.inputN.Add(-int64(len(b)))
+		return errors.New("input queue full")
+	}
 }
 
 // errorf formats a protocol error for a client.
