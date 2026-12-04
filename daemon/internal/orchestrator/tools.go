@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -59,6 +60,11 @@ type Tools struct {
 	// Perms returns the permissions these tools act under, read on every
 	// call; nil allows everything.
 	Perms func() Permissions
+	// Inbox is this daemon's inbox store; nil where there is none.
+	Inbox *inbox.Store
+	// Self returns this orchestrator's own chat id, "" before its first
+	// start.
+	Self func() string
 }
 
 func (t *Tools) remotes() ([]Backend, []string) {
