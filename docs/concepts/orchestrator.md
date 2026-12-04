@@ -101,7 +101,7 @@ A chat an orchestrator opens starts on **Opus with remote control**, unless the 
 
 **Why explicit flags.** Without them a new chat takes Claude Code's saved default model, and `/model` in *any* session saves that default, the orchestrator's own pane included. So one `/model fable` in the orchestrator made every chat it opened start on Fable (#243). The configuration is passed as `--model`, `--effort` and `--remote-control` at launch, replacing those flags in the project's last launch. A model chosen this way is not pinned: if the user runs `/model` inside the chat, a later resume keeps their choice.
 
-The configuration lives in the orchestrator's `settings.json` (`chat_start`) and is shared by every orchestrator. `GET /orchestrator/settings` always returns it, filled with the built-in default when the user has set none. A `PUT` without `chat_start`, as an older app sends, keeps the stored one. On the Mac the bridge passes the start through `pane.create`, so chats opened there start the same way.
+The configuration lives in the orchestrator's `settings.json` (`chat_start`) and is shared by every orchestrator. `GET /orchestrator/settings` always returns it, filled with the built-in default when the user has set none. A `PUT` without `chat_start`, as an older app sends, keeps the stored one. On the Mac the bridge passes the start through `pane.create`, so chats opened there start the same way. A Mac daemon older than this ignores the start, so its chats keep Claude Code's saved default model until it is updated. A `settings.json` whose `chat_start` is invalid loses only that, and is logged; the prompt and flags load as before.
 
 ## Tools
 
