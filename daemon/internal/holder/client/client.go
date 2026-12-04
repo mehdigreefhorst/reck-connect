@@ -33,6 +33,10 @@ type Conn struct {
 // stop a holder whose major it doesn't speak; check Hello.Compatible()
 // before using anything beyond Stop.
 func Dial(path string, timeout time.Duration) (*Conn, error) {
+	return dial(path, timeout, os.Getuid())
+}
+
+func dial(path string, timeout time.Duration, wantUID int) (*Conn, error) {
 	d := net.Dialer{Timeout: timeout}
 	nc, err := d.Dial("unix", path)
 	if err != nil {
@@ -44,7 +48,7 @@ func Dial(path string, timeout time.Duration) (*Conn, error) {
 		uc.Close()
 		return nil, err
 	}
-	if cred.UID != os.Getuid() {
+	if cred.UID != wantUID {
 		uc.Close()
 		return nil, fmt.Errorf("%w: uid %d", ErrNotOwner, cred.UID)
 	}
