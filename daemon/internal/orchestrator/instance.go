@@ -48,6 +48,8 @@ func (c *Controller) newInstance(id string) (*instance, error) {
 		Perms: func() Permissions { return c.permsFor(id) }}
 	inst.handler = newToolsHandler(inst.tools)
 	inst.reporter = NewReporter(ReporterConfig{
+		// Its permissions may change while a report waits.
+		Keep: func(rep proto.ChatReport) bool { return c.keepReport(id, rep) },
 		Target: func() (ReportTarget, bool) {
 			p, ok := c.PaneFor(id)
 			if !ok {

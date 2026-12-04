@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/proto"
 )
 
 // ErrOrchestratorClosed: the orchestrator was closed; Reopen it first.
@@ -99,6 +102,21 @@ func (c *Controller) Reopen(id string) error {
 	}
 	c.peers.Broadcast()
 	return nil
+}
+
+// keepReport reports whether orchestrator id may be given rep now: it
+// wants reports and may use the chat's project. Asked when a report
+// arrives and again just before it is typed.
+func (c *Controller) keepReport(id string, rep proto.ChatReport) bool {
+	p := c.permsFor(id)
+	if !p.Reports {
+		return false
+	}
+	if p.Projects.Mode == ScopeAll {
+		return true
+	}
+	machine, projectID, _, _, err := chats.ParseID(rep.ChatID)
+	return err == nil && p.AllowsProject(machine, projectID)
 }
 
 // closed reports whether orchestrator id is closed.

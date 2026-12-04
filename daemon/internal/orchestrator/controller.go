@@ -137,18 +137,26 @@ func New(cfg Config) (*Controller, error) {
 }
 
 // toolsForBearer is the tools of the orchestrator whose token the
-// Authorization header carries, nil when it is none of theirs. Every
-// token is compared, in constant time.
+// Authorization header carries, nil when it is none of theirs or that
+// orchestrator is closed. Every token is compared, in constant time.
 func (c *Controller) toolsForBearer(authorization string) http.Handler {
 	c.regMu.RLock()
 	defer c.regMu.RUnlock()
-	var found http.Handler
+	var found *instance
 	for _, inst := range c.insts {
 		if inst.token != "" && subtle.ConstantTimeCompare([]byte(authorization), []byte("Bearer "+inst.token)) == 1 {
-			found = inst.handler
+			found = inst
 		}
 	}
-	return found
+	if found == nil {
+		return nil
+	}
+	for _, e := range c.entries {
+		if e.ID == found.id && e.Closed {
+			return nil
+		}
+	}
+	return found.handler
 }
 
 // Report hands a chat's report to the orchestrator that started the
@@ -167,8 +175,8 @@ func (c *Controller) Report(rep proto.ChatReport) {
 		slog.Debug("orchestrator: report for an unknown orchestrator dropped", "orchestrator", id)
 		return
 	}
-	if !c.permsFor(id).Reports {
-		slog.Debug("orchestrator: reports are off for this orchestrator, dropped", "orchestrator", id)
+	if !c.keepReport(id, rep) {
+		slog.Debug("orchestrator: report not allowed for this orchestrator, dropped", "orchestrator", id)
 		return
 	}
 	inst.reporter.Add(rep)
