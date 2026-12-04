@@ -24,7 +24,9 @@ export interface SearchControllerOptions {
   }) => SearchBar;
   /** Resolves the currently-focused searchable surface, or null. */
   getActiveSurface: () => SearchSurfaceAdapter | null;
-  /** Debounce for live search on input. <=0 runs synchronously (tests). */
+  /** Extra debounce for live search on input. <=0 runs synchronously.
+   *  Defaults to 0: typing pacing is owned by `SearchBar` (short queries
+   *  wait for a pause, 4+ chars search on every keystroke). */
   debounceMs?: number;
   /** Optional hook fired whenever the match set changes, with each match's
    *  fractional vertical position (0..1) for the overlay scrollbar ticks.
@@ -32,7 +34,7 @@ export interface SearchControllerOptions {
   onMatchesChanged?: (fractions: number[]) => void;
 }
 
-const DEFAULT_DEBOUNCE_MS = 120;
+const DEFAULT_DEBOUNCE_MS = 0;
 
 export class SearchController {
   private opts: SearchControllerOptions;
