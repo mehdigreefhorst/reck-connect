@@ -116,17 +116,63 @@ func Open(dir string, now func() time.Time) (*Store, error) {
 
 func (s *Store) statePath() string { return filepath.Join(s.dir, "state.json") }
 
-// saveLocked writes state.json atomically. Caller holds s.mu.
+// saveLocked writes state.json atomically and durably. If it fails, the
+// in-memory state is reloaded from disk, so a change that was not saved is
+// not in effect either. Caller holds s.mu.
 func (s *Store) saveLocked() error {
+	if err := s.writeStateLocked(); err != nil {
+		s.reloadLocked()
+		return fmt.Errorf("inbox: save: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) writeStateLocked() error {
 	raw, err := json.MarshalIndent(s.st, "", "  ")
 	if err != nil {
 		return err
 	}
 	tmp := s.statePath() + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return fmt.Errorf("inbox: %w", err)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
 	}
-	return os.Rename(tmp, s.statePath())
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.statePath()); err != nil {
+		return err
+	}
+	// The rename is durable only once the directory is synced.
+	d, err := os.Open(s.dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// reloadLocked puts the state back to what is on disk.
+func (s *Store) reloadLocked() {
+	st := state{Inboxes: map[string]*Inbox{}, Permissions: map[string]Permission{}}
+	if raw, err := os.ReadFile(s.statePath()); err == nil {
+		_ = json.Unmarshal(raw, &st)
+	}
+	if st.Inboxes == nil {
+		st.Inboxes = map[string]*Inbox{}
+	}
+	if st.Permissions == nil {
+		st.Permissions = map[string]Permission{}
+	}
+	s.st = st
 }
 
 // CreateInbox adds a named inbox. Names are lower case letters, digits

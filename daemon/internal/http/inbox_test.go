@@ -82,6 +82,7 @@ func TestInboxPost_Refusals(t *testing.T) {
 		{"unknown inbox", "/inbox/nope", key, issueBody, 401},
 		{"wrong key", "/inbox/issues", "rk_wrong", issueBody, 401},
 		{"no key", "/inbox/issues", "", issueBody, 401},
+		{"no key, bad body: the key is checked first", "/inbox/issues", "", `{"from":`, 401},
 		{"the daemon bearer is not a sender key", "/inbox/issues", os.Getenv("DAEMON_TOKEN"), issueBody, 401},
 		{"bad json", "/inbox/issues", key, `{"from":`, 400},
 		{"unknown field", "/inbox/issues", key, `{"from":"hub","title":"t","sender":"x"}`, 400},

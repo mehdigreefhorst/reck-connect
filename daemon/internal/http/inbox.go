@@ -39,6 +39,11 @@ func (s *Server) handleInboxPost(w nethttp.ResponseWriter, r *nethttp.Request) {
 		nethttp.Error(w, "inboxes are not available on this daemon", nethttp.StatusServiceUnavailable)
 		return
 	}
+	key, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if key == "" {
+		nethttp.Error(w, inbox.ErrUnauthorized.Error(), nethttp.StatusUnauthorized)
+		return
+	}
 	var req proto.InboxPostRequest
 	r.Body = nethttp.MaxBytesReader(w, r.Body, maxInboxPost)
 	dec := json.NewDecoder(r.Body)
@@ -48,7 +53,6 @@ func (s *Server) handleInboxPost(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 	target := s.inboxTarget(chi.URLParam(r, "name"))
-	key, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	res, err := s.Inbox.Post(target, key, req)
 	var fe *inbox.FieldError
 	var rl *inbox.RateLimitError

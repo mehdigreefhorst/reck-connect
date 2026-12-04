@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -53,14 +54,15 @@ func (e *RateLimitError) Error() string {
 
 // Message is one accepted message, as kept in the log.
 type Message struct {
-	ID    string    `json:"id"`
-	Inbox string    `json:"inbox"` // a name, or Personal(chatID)
-	From  string    `json:"from"`
-	Title string    `json:"title"`
-	Body  string    `json:"body,omitempty"`
-	URL   string    `json:"url,omitempty"`
-	Ref   string    `json:"ref,omitempty"`
-	At    time.Time `json:"at"`
+	ID     string    `json:"id"`
+	Inbox  string    `json:"inbox"`  // a name, or Personal(chatID)
+	Sender string    `json:"sender"` // the sender id whose key posted it
+	From   string    `json:"from"`
+	Title  string    `json:"title"`
+	Body   string    `json:"body,omitempty"`
+	URL    string    `json:"url,omitempty"`
+	Ref    string    `json:"ref,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // PostResult is a post's outcome.
@@ -77,7 +79,8 @@ type PostResult struct {
 func (s *Store) Post(inbox, key string, req proto.InboxPostRequest) (PostResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.mayPostLocked(inbox, key) {
+	sender, ok := s.senderForLocked(inbox, key)
+	if !ok {
 		return PostResult{}, ErrUnauthorized
 	}
 	if err := validate(req); err != nil {
@@ -88,7 +91,7 @@ func (s *Store) Post(inbox, key string, req proto.InboxPostRequest) (PostResult,
 	}
 	now := s.now().UTC()
 	if req.Ref != "" {
-		if first, ok := s.findRefLocked(inbox, req.Ref, now); ok {
+		if first, ok := s.findRefLocked(inbox, sender, req.Ref, now); ok {
 			return PostResult{ID: first, Duplicate: true}, nil
 		}
 	}
@@ -96,7 +99,7 @@ func (s *Store) Post(inbox, key string, req proto.InboxPostRequest) (PostResult,
 		return PostResult{}, &RateLimitError{RetryAfter: wait}
 	}
 	s.next++
-	m := Message{ID: "inb-" + strconv.Itoa(s.next), Inbox: inbox, From: req.From, Title: req.Title,
+	m := Message{ID: "inb-" + strconv.Itoa(s.next), Inbox: inbox, Sender: sender, From: req.From, Title: req.Title,
 		Body: req.Body, URL: req.URL, Ref: req.Ref, At: now}
 	if err := s.appendLocked(m); err != nil {
 		s.next--
@@ -118,11 +121,11 @@ func (s *Store) Messages(inbox string, n int) []Message {
 	return out
 }
 
-// mayPostLocked checks the key against every sender in constant time per
-// sender, then the matching sender's scopes.
-func (s *Store) mayPostLocked(inbox, key string) bool {
+// senderForLocked returns the id of the sender whose key this is, if it may
+// post to inbox. The key is compared with every sender in constant time.
+func (s *Store) senderForLocked(inbox, key string) (string, bool) {
 	if key == "" {
-		return false
+		return "", false
 	}
 	h := []byte(hashKey(key))
 	for _, snd := range s.st.Senders {
@@ -130,23 +133,25 @@ func (s *Store) mayPostLocked(inbox, key string) bool {
 			continue
 		}
 		if IsPersonal(inbox) {
-			return slices.Contains(snd.Scopes, PersonalAny) || slices.Contains(snd.Scopes, inbox)
+			return snd.ID, slices.Contains(snd.Scopes, PersonalAny) || slices.Contains(snd.Scopes, inbox)
 		}
 		_, exists := s.st.Inboxes[inbox]
-		return exists && slices.Contains(snd.Scopes, inbox)
+		return snd.ID, exists && slices.Contains(snd.Scopes, inbox)
 	}
-	return false
+	return "", false
 }
 
 // ponytail: linear scans over the in-memory log; an index when inboxes
 // carry thousands of messages a day.
-func (s *Store) findRefLocked(inbox, ref string, now time.Time) (string, bool) {
+// A ref is the sender's own id for an event, so it is a duplicate only of
+// the same sender's message.
+func (s *Store) findRefLocked(inbox, sender, ref string, now time.Time) (string, bool) {
 	for i := len(s.msgs) - 1; i >= 0; i-- {
 		m := s.msgs[i]
 		if now.Sub(m.At) > DedupeWindow {
 			break
 		}
-		if m.Inbox == inbox && m.Ref == ref {
+		if m.Inbox == inbox && m.Sender == sender && m.Ref == ref {
 			return m.ID, true
 		}
 	}
@@ -181,14 +186,14 @@ func (s *Store) limitLocked(inbox string, now time.Time) time.Duration {
 
 func validate(r proto.InboxPostRequest) error {
 	switch {
-	case strings.TrimSpace(r.From) == "" || len(r.From) > maxFrom:
-		return &FieldError{"from", fmt.Sprintf("required, at most %d bytes", maxFrom)}
-	case strings.TrimSpace(r.Title) == "" || len(r.Title) > maxTitle || strings.ContainsAny(r.Title, "\r\n"):
+	case strings.TrimSpace(r.From) == "" || len(r.From) > maxFrom || hasControl(r.From):
+		return &FieldError{"from", fmt.Sprintf("required, one line, at most %d bytes", maxFrom)}
+	case strings.TrimSpace(r.Title) == "" || len(r.Title) > maxTitle || hasControl(r.Title):
 		return &FieldError{"title", fmt.Sprintf("required, one line, at most %d bytes", maxTitle)}
 	case len(r.Body) > MaxBody:
 		return &FieldError{"body", fmt.Sprintf("at most %d bytes", MaxBody)}
-	case len(r.Ref) > maxRef:
-		return &FieldError{"ref", fmt.Sprintf("at most %d bytes", maxRef)}
+	case len(r.Ref) > maxRef || hasControl(r.Ref):
+		return &FieldError{"ref", fmt.Sprintf("one line, at most %d bytes", maxRef)}
 	}
 	if r.URL != "" {
 		u, err := url.Parse(r.URL)
@@ -197,6 +202,14 @@ func validate(r proto.InboxPostRequest) error {
 		}
 	}
 	return nil
+}
+
+// hasControl reports control characters, line and paragraph separators
+// included: these fields are one line in a chat's prompt.
+func hasControl(v string) bool {
+	return strings.ContainsFunc(v, func(r rune) bool {
+		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
+	})
 }
 
 func (s *Store) logPath() string { return filepath.Join(s.dir, "log.jsonl") }
@@ -247,11 +260,21 @@ func (s *Store) appendLocked(m Message) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.log.Write(append(line, '\n')); err != nil {
+	st, err := s.log.Stat()
+	if err != nil {
 		return fmt.Errorf("inbox: write log: %w", err)
 	}
+	// On any failure cut the file back, so a half-written line cannot glue
+	// itself to the next message and lose both on the next start.
+	undo := func(err error) error {
+		_ = s.log.Truncate(st.Size())
+		return fmt.Errorf("inbox: write log: %w", err)
+	}
+	if _, err := s.log.Write(append(line, '\n')); err != nil {
+		return undo(err)
+	}
 	if err := s.log.Sync(); err != nil {
-		return fmt.Errorf("inbox: sync log: %w", err)
+		return undo(err)
 	}
 	s.msgs = append(s.msgs, m)
 	return nil
