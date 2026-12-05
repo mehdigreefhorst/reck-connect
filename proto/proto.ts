@@ -96,6 +96,8 @@ export interface PaneHolderIssue {
 
 export interface PaneHolderStatus {
   enabled: boolean;
+  degraded?: boolean;
+  degraded_reason?: string;
   scoped: boolean;
   scope_note?: string;
   count: number;

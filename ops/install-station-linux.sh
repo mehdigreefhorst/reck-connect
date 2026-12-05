@@ -142,6 +142,14 @@ else
   echo "==> RECK_STATION_ROOT already set: ${STATION_ROOT} (kept)"
 fi
 
+# Pane holders (chats that survive a daemon restart) are on by default on
+# a Linux station. RECK_PANE_HOLDER=off in .env turns them off and survives
+# this install (the unit is re-rendered, .env is kept).
+if grep -q '^RECK_PANE_HOLDER=off' "${CFG_DIR}/.env" 2>/dev/null; then
+  echo "NOTICE: RECK_PANE_HOLDER=off is set in ${CFG_DIR}/.env: pane holders stay OFF,"
+  echo "        so every daemon restart ends all chats. Remove that line to turn them on."
+fi
+
 echo "==> rendering systemd units"
 sed \
   -e "s|__ADDR__|${ADDR}|g" \

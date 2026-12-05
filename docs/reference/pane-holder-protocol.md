@@ -63,8 +63,12 @@ What still ends a chat:
 - A reboot, a logout without linger, or the user's systemd manager stopping.
 - `systemctl --user stop 'reck-pane-*.scope'`, or killing the processes.
 - The holder itself crashing or being OOM-killed.
-- A daemon started with `--pane-holder=off`: at boot it stops every holder
-  an earlier run left and resumes their chats once (`claude --resume`).
+- A daemon with holders turned off (`RECK_PANE_HOLDER=off` in
+  `~/.config/reck/.env`, or `--pane-holder=off`): at boot it stops every
+  holder an earlier run left and resumes their chats once
+  (`claude --resume`). A boot where holders could not be enabled (holder
+  binary gone, ...) is different: the running holders are still taken back
+  (`/health`: `degraded`), only new chats lose the holder.
 - Holders that could not get a scope at enable time (no `systemd-run`, no
   user bus): `/health` says `"scoped": false` with the reason, and such chats
   end with the daemon.
@@ -84,8 +88,9 @@ journalctl --user -u reck-stationd | grep -E 'pane.holder|reattach|restore-orpha
 | Field | Meaning |
 |---|---|
 | `enabled` | New chats start under a holder |
+| `degraded`, `degraded_reason` | Holders were asked for but could not be enabled this boot: running ones were taken back, new chats get none |
 | `scoped`, `scope_note` | New holders get their own systemd scope (and so survive a restart); if not, why |
-| `count`, `versions` | Holders panes run on now, by holder build (`reck-pane-holder-<hash>`'s `--version`) |
+| `count`, `versions` | Holders panes run on now, by holder build (`reck-pane-holder-<hash>`'s `--version`). A holder keeps its build until its chat next sleeps or is closed, so after an install that ships a new holder, older builds show here until then |
 | `reattached` | Chats taken back at the last boot |
 | `incompatible` | Holders speaking a protocol this daemon doesn't; left running, their chats not resumed |
 | `unreachable` | Holders that could not be dialled or taken back at boot; left alone the same way |
@@ -99,7 +104,7 @@ curl -s -X POST -H "Authorization: Bearer $(cat ~/.config/reck/token)" \
   http://127.0.0.1:7315/pane-holders/<pane id>/stop
 ```
 
-The route takes only the daemon token (an orchestrator's token is refused)
+The route answers 409 while a stop for that pane runs. It takes only the daemon token (an orchestrator's token is refused)
 and answers 404 for a pane with no holder left alone. Closing or removing the
 chat's project stops it too.
 

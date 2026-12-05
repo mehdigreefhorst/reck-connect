@@ -631,13 +631,19 @@ switch exists from phase 2 but stays off on macOS.
   on Linux, off on macOS and for a local daemon; `on` is still refused on
   macOS. Phase 9 changes `resolvePaneHolderMode` (`daemon/cmd/reck-stationd/
   pane_holder.go`) for darwin. Enabling also checks that the holder binary
-  is an executable file; a failed enable keeps daemon-held ptys and stops
-  leftover holders at boot, as with the switch off.
+  is an executable file; a failed enable gives new chats daemon-held ptys
+  but still reattaches the running holders (see "Env and degraded mode").
 - **`/health`** always has `pane_holders` now: `enabled`, `scoped` and
   `scope_note`, `count` and `versions` (from each holder's hello),
   `reattached`, `incompatible`, `unreachable`, and `spool` (`applied`,
   `stale`, `invalid`, `usage_dropped` since start). A satellite control for
   phase 7 can read it.
+- **Env and degraded mode** (pre-deploy review): `RECK_PANE_HOLDER=off|on|auto`
+  in `~/.config/reck/.env` sets the switch when no flag is given (survives a
+  reinstall). A failed enable is not "off": the running holders are still
+  reattached (`pty.AdoptPaneHolders`, adopt only), `/health` says
+  `degraded`; only an explicit off stops leftovers. Holder logs are capped
+  at 5 MiB.
 - **Stopping a holder left alone**: `POST /pane-holders/{pane_id}/stop`
   (daemon bearer; orchestrator tokens get 401; 404 for a pane with none).
 - **Uninstall** stops holders through their sockets (`reck-stationd
