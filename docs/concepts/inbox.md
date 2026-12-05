@@ -9,7 +9,7 @@ is how it works inside, and why.
 flowchart LR
   S["Sender (git hub)"] -- "POST /inbox/name + key" --> D["Daemon: inbox store"]
   O["Orchestrator chat"] -- "its report" --> D
-  D -- "after 45 s, one notice" --> C1["Claude chat: channel event"]
+  D -- "after 10 s, one notice" --> C1["Claude chat: channel event"]
   D -- "typed in" --> C2["Codex chat, or no channel"]
   C1 -- "read_inbox" --> D
 ```
@@ -27,7 +27,7 @@ flowchart LR
 
 ## Delivery
 
-After the first unread message for a chat, Reck waits **45 seconds**, then sends **one notice**
+After the first unread message for a chat, Reck waits **10 seconds**, then sends **one notice**
 for all of them ("3 new: 2 in git-hub, 1 report"). Why wait: a burst of messages (three issues
 filed at once) should cost the chat one turn, not three.
 

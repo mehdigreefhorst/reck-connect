@@ -135,8 +135,10 @@ outbox:
 
 ## What the chats see
 
-Reck waits **45 seconds** after the first message for a chat, so that what arrives close together
-reaches it as one notice ("3 new: 2 in git-hub, 1 report"). The chat then reads all of them at once.
+Reck waits **10 seconds** after the first message for a chat, so that what arrives close together
+reaches it as one notice ("3 new: 2 in git-hub, 1 report"). Why 10 and not longer: a burst from the
+forge arrives within a fraction of a second, and a hand-over by dragging an issue on the hub board
+should show up while the user still watches (45 s looked like a missed notice, #273). The chat then reads all of them at once.
 A Claude chat gets the notice as a channel event and reads the messages with its `read_inbox`
 tool. A chat without the channel, such as Codex, has the messages typed into it, each as one line
 (`[reck inbox] git-hub from git-hub: Issue #42 assigned — http://127.0.0.1:3000/… (inb-17)`) with its body below, the

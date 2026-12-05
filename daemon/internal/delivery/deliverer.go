@@ -17,8 +17,10 @@ import (
 
 const (
 	// GatherWindow: after the first message for a chat, wait this long so
-	// what arrives close together reaches it as one notice.
-	GatherWindow = 45 * time.Second
+	// what arrives close together reaches it as one notice. Short, because
+	// a drag hand-over must show up while the user watches (#273); a forge
+	// burst arrives within ~0.1 s.
+	GatherWindow = 10 * time.Second
 	// Recheck: how soon a held delivery is tried again.
 	Recheck = 2 * time.Second
 	// RetryClosed: how soon a chat that could not be resumed is tried
