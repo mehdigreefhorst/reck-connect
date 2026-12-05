@@ -176,9 +176,11 @@ func TestHolderScopeIntegration_staleScopeIsCleared(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start over a leftover scope: %v (leftover stderr %q)", err, stderr.String())
 	}
+	out := drain(b) // the backend hands output on only as it is read
 	if !strings.Contains(cgroupOf(t, b.holderPid), "/"+unit) {
 		t.Fatalf("holder not in %s", unit)
 	}
+	out.waitFor(t, "up")
 	stop, _ := b.prepareStop(false)
 	stop()
 	_ = waitCode(t, b)
