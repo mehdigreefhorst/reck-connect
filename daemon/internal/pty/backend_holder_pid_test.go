@@ -3,7 +3,10 @@ package pty
 import (
 	"errors"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -214,4 +217,161 @@ func TestKillHolderProcess_notOurChild(t *testing.T) {
 	c, done := sessionLeader(t)
 	killHolderProcess(holderProcess{Pid: c.Process.Pid})
 	waitKilled(t, "holder", done)
+}
+
+// retryHost: the first start's process exits early; retryStart hands out
+// a working one.
+type retryHost struct {
+	*launchedHost
+	mu      sync.Mutex
+	retries []string // "<attempt>: <cause>"
+	refuse  bool     // retryStart gives up
+}
+
+func (h *retryHost) retryStart(req holderStartRequest, failed holderProcess, attempt int, cause error) (holderProcess, error) {
+	h.mu.Lock()
+	h.retries = append(h.retries, strconv.Itoa(attempt)+": "+cause.Error())
+	h.mu.Unlock()
+	if h.refuse {
+		return holderProcess{}, errNoHolderRetry
+	}
+	h.launchedHost.noDial = false
+	h.launchedHost.early = make(chan struct{})
+	return h.launchedHost.Start(req)
+}
+
+// A start whose scope could not be created is retried through the host
+// (which clears a stale unit, or falls back to a plain child): the chat
+// starts, just without surviving a restart.
+func TestHolderBackend_earlyExitIsRetried(t *testing.T) {
+	early := make(chan struct{})
+	close(early)
+	lh := &launchedHost{fakeHolderHost: newFakeHolderHost(t), early: early, noDial: true,
+		why: "exit code 1: Failed to start transient scope unit: Access denied"}
+	host := &retryHost{launchedHost: lh}
+	b, err := startHolderBackend(host, holderStartRequest{PaneID: "p_rt", Argv: []string{"sh"}}, nil)
+	if err != nil {
+		t.Fatalf("start with a retry: %v", err)
+	}
+	t.Cleanup(func() {
+		if stop, err := b.prepareStop(false); err == nil {
+			stop()
+		}
+	})
+	if len(host.retries) != 1 || !strings.HasPrefix(host.retries[0], "1: ") || !strings.Contains(host.retries[0], "Access denied") {
+		t.Fatalf("retries = %q", host.retries)
+	}
+	if n := lh.released.Load(); n != 2 {
+		t.Fatalf("released %d times, want once per start", n)
+	}
+}
+
+func TestHolderBackend_earlyExitRetryRefused(t *testing.T) {
+	early := make(chan struct{})
+	close(early)
+	lh := &launchedHost{fakeHolderHost: newFakeHolderHost(t), early: early, noDial: true, why: "exit code 1: nope"}
+	host := &retryHost{launchedHost: lh, refuse: true}
+	if _, err := startHolderBackend(host, holderStartRequest{PaneID: "p_rr", Argv: []string{"sh"}}, nil); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// endedHost records holderEnded calls.
+type endedHost struct {
+	*fakeHolderHost
+	mu    sync.Mutex
+	ended []string // "<pane> final=<bool>"
+	block chan struct{}
+}
+
+func (h *endedHost) holderEnded(proc holderProcess, paneID string, final bool) {
+	if h.block != nil {
+		<-h.block
+	}
+	h.mu.Lock()
+	h.ended = append(h.ended, paneID+" final="+strconv.FormatBool(final))
+	h.mu.Unlock()
+}
+
+func (h *endedHost) calls() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.ended...)
+}
+
+// A stop we asked for (close, delete, sleep) or a collected exit tells the
+// host the holder is over, before Wait returns, so a wake can't race the
+// cleanup of the old scope. A close is final; a sleep is not.
+func TestHolderBackend_endedAfterStop(t *testing.T) {
+	for _, tc := range []struct {
+		strict bool
+		want   string
+	}{{false, "p_e final=true"}, {true, "p_e final=false"}} {
+		host := &endedHost{fakeHolderHost: newFakeHolderHost(t), block: make(chan struct{})}
+		b, err := startHolderBackend(host, holderStartRequest{PaneID: "p_e", Argv: []string{"sh"}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = drain(b)
+		stop, _ := b.prepareStop(tc.strict)
+		stop()
+		waited := make(chan int, 1)
+		go func() { waited <- b.Wait() }()
+		select {
+		case <-waited:
+			t.Fatal("Wait returned before the host cleaned up")
+		case <-time.After(100 * time.Millisecond):
+		}
+		close(host.block)
+		<-waited
+		if got := host.calls(); len(got) != 1 || got[0] != tc.want {
+			t.Fatalf("strict=%v: ended = %q, want %q", tc.strict, got, tc.want)
+		}
+	}
+}
+
+func TestHolderBackend_endedAfterOwnExit(t *testing.T) {
+	host := &endedHost{fakeHolderHost: newFakeHolderHost(t)}
+	b, err := startHolderBackend(host, holderStartRequest{PaneID: "p_x2", Argv: []string{"sh"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = drain(b)
+	host.holder(t, "p_x2").exitWith(0)
+	waitCode(t, b)
+	if got := host.calls(); len(got) != 1 || got[0] != "p_x2 final=false" {
+		t.Fatalf("ended = %q", got)
+	}
+}
+
+// Another client took the holder over: it is not ours to clean up.
+func TestHolderBackend_notEndedWhenReplaced(t *testing.T) {
+	host := &endedHost{fakeHolderHost: newFakeHolderHost(t)}
+	b, err := startHolderBackend(host, holderStartRequest{PaneID: "p_rp", Argv: []string{"sh"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = drain(b)
+	host.holder(t, "p_rp").replace()
+	waitCode(t, b)
+	if got := host.calls(); len(got) != 0 {
+		t.Fatalf("ended = %q", got)
+	}
+}
+
+// A pid in some other cgroup than the pane's scope is not our holder,
+// even if it leads its own group (Linux; elsewhere only the group check).
+func TestHolderProcAlive_scopeCheck(t *testing.T) {
+	c, _ := sessionLeader(t)
+	pid := c.Process.Pid
+	if !holderProcAlive(pid, "") {
+		t.Fatal("a session leader with no scope to check is not alive")
+	}
+	inScope := holderProcAlive(pid, "reck-test-pane-p_nowhere.scope")
+	if runtime.GOOS == "linux" && inScope {
+		t.Fatal("a process outside the pane's scope passed as its holder")
+	}
+	if runtime.GOOS != "linux" && !inScope {
+		t.Fatal("scope check applied where there is no /proc")
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,24 +49,42 @@ func TestProbeSystemdScope(t *testing.T) {
 			return "/usr/bin/" + name, nil
 		}
 	}
-	busOK := func(string) error { return nil }
-	busDown := func(string) error { return errors.New("Failed to connect to bus: No medium found") }
+	var tried []string
+	scopeOK := func(run, unit string) error { tried = append(tried, run+" "+unit); return nil }
+	scopeDenied := func(string, string) error { return errors.New("Failed to start transient scope unit: Access denied") }
 
-	if _, err := probeSystemdScope("reck-pane-", found("systemd-run"), busOK); err == nil || !strings.Contains(err.Error(), "systemd-run") {
+	if _, err := probeSystemdScope("reck-pane-", found("systemd-run"), scopeOK); err == nil || !strings.Contains(err.Error(), "systemd-run") {
 		t.Fatalf("no systemd-run: err = %v", err)
 	}
-	if _, err := probeSystemdScope("reck-pane-", found("systemctl"), busOK); err == nil || !strings.Contains(err.Error(), "systemctl") {
+	if _, err := probeSystemdScope("reck-pane-", found("systemctl"), scopeOK); err == nil || !strings.Contains(err.Error(), "systemctl") {
 		t.Fatalf("no systemctl: err = %v", err)
 	}
-	if _, err := probeSystemdScope("reck-pane-", found(""), busDown); err == nil || !strings.Contains(err.Error(), "user bus") {
-		t.Fatalf("bus down: err = %v", err)
+	if len(tried) != 0 {
+		t.Fatalf("tried a scope without the tools: %q", tried)
 	}
-	s, err := probeSystemdScope("reck-test-pane-", found(""), busOK)
+	// The probe creates a real (throw-away) scope: a reachable bus is not
+	// enough if scopes themselves can't be made.
+	if _, err := probeSystemdScope("reck-pane-", found(""), scopeDenied); err == nil || !strings.Contains(err.Error(), "Access denied") {
+		t.Fatalf("scope denied: err = %v", err)
+	}
+	s, err := probeSystemdScope("reck-test-pane-", found(""), scopeOK)
 	if err != nil {
 		t.Fatalf("probe: %v", err)
 	}
 	if s.run != "/usr/bin/systemd-run" || s.ctl != "/usr/bin/systemctl" || s.prefix != "reck-test-pane-" {
 		t.Fatalf("scope = %+v", s)
+	}
+	if len(tried) != 1 || !regexp.MustCompile(`^/usr/bin/systemd-run reck-test-pane-probe-[0-9a-f]{8}\.scope$`).MatchString(tried[0]) {
+		t.Fatalf("probe scope = %q", tried)
+	}
+}
+
+func TestSystemdScopeProbeArgv(t *testing.T) {
+	got := scopeProbeArgv("/usr/bin/systemd-run", "reck-test-pane-probe-0a1b2c3d.scope")
+	want := []string{"/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect",
+		"--unit=reck-test-pane-probe-0a1b2c3d.scope", "--", "true"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("probe argv = %q", got)
 	}
 }
 

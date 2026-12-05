@@ -2,12 +2,15 @@ package pty
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os/exec"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -60,10 +63,10 @@ func (s *systemdScope) wrap(paneID string, argv []string) []string {
 }
 
 // clearStale stops a scope left under the pane's unit name, so the new
-// holder's systemd-run doesn't fail with "unit already exists". A scope
-// outlives its holder only while something that left the chat's session
-// (a daemonised job) still runs in it; sleep and close end a chat's jobs
-// by design. Nothing is touched while a holder still listens on the
+// holder's systemd-run doesn't fail with "unit already exists". The
+// backend stops a scope when its holder ends (holderEnded); one is left
+// only if the daemon died before that, while something that left the
+// chat's session (a daemonised job) still ran in it. Nothing is touched while a holder still listens on the
 // pane's socket: that one is not ours to end, and the start fails on its
 // own.
 func (s *systemdScope) clearStale(paneID, sock string) {
@@ -73,19 +76,44 @@ func (s *systemdScope) clearStale(paneID, sock string) {
 	} else if !holderAbsent(err) {
 		return
 	}
+	// Exit code 5 ("not loaded") is the usual answer: nothing was left.
+	s.stop(s.unit(paneID))
+}
+
+// stop stops a unit and waits for it (bounded). Errors are ignored: the
+// usual one is "not loaded", nothing left.
+func (s *systemdScope) stop(unit string) {
+	s.systemctl("stop", unit)
+}
+
+// reset stops a unit and clears a failed state, so its name can be used
+// for a new scope.
+func (s *systemdScope) reset(unit string) {
+	s.systemctl("stop", unit)
+	s.systemctl("reset-failed", unit)
+}
+
+func (s *systemdScope) systemctl(verb, unit string) {
 	ctx, cancel := context.WithTimeout(context.Background(), holderScopeCtlTimeout)
 	defer cancel()
-	// Exit code 5 ("not loaded") is the usual answer: nothing was left.
-	_ = exec.CommandContext(ctx, s.ctl, "--user", "stop", s.unit(paneID)).Run()
+	_ = exec.CommandContext(ctx, s.ctl, "--user", verb, unit).Run()
 }
 
-// probeScope finds systemd-run and checks that the user manager answers,
-// with the environment a holder start would have. Replaceable in tests.
+// unitAlreadyThere reports a systemd-run failure caused by a unit of the
+// same name that is still loaded.
+func unitAlreadyThere(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "already exists") || strings.Contains(m, "already loaded")
+}
+
+// probeScope finds systemd-run and creates a throw-away scope with the
+// environment a holder start has: a reachable user bus is not enough if
+// scopes themselves can't be made. Replaceable in tests.
 var probeScope = func(prefix string) (*systemdScope, error) {
-	return probeSystemdScope(prefix, exec.LookPath, userManagerReachable)
+	return probeSystemdScope(prefix, exec.LookPath, tryScope)
 }
 
-func probeSystemdScope(prefix string, lookPath func(string) (string, error), reachable func(ctl string) error) (*systemdScope, error) {
+func probeSystemdScope(prefix string, lookPath func(string) (string, error), try func(run, unit string) error) (*systemdScope, error) {
 	run, err := lookPath("systemd-run")
 	if err != nil {
 		return nil, fmt.Errorf("systemd-run not found: %w", err)
@@ -94,20 +122,29 @@ func probeSystemdScope(prefix string, lookPath func(string) (string, error), rea
 	if err != nil {
 		return nil, fmt.Errorf("systemctl not found: %w", err)
 	}
-	if err := reachable(ctl); err != nil {
-		return nil, fmt.Errorf("systemd user bus not reachable: %w", err)
+	var nonce [4]byte
+	_, _ = rand.Read(nonce[:])
+	unit := prefix + "probe-" + hex.EncodeToString(nonce[:]) + ".scope"
+	if err := try(run, unit); err != nil {
+		return nil, fmt.Errorf("cannot create a systemd user scope: %w", err)
 	}
 	return &systemdScope{run: run, ctl: ctl, prefix: prefix}, nil
 }
 
-// userManagerReachable asks the user manager for its version, with the
-// pane environment (systemd-run finds the bus through XDG_RUNTIME_DIR,
-// which that environment carries).
-func userManagerReachable(ctl string) error {
+// scopeProbeArgv runs `true` in a scope named unit.
+func scopeProbeArgv(run, unit string) []string {
+	return []string{run, "--user", "--scope", "--quiet", "--collect", "--unit=" + unit, "--", "true"}
+}
+
+// tryScope runs `true` in a new scope, with the pane environment
+// (systemd-run finds the bus through XDG_RUNTIME_DIR, which it carries).
+func tryScope(run, unit string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), holderScopeCtlTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, ctl, "--user", "show", "--property=Version", "--value")
+	argv := scopeProbeArgv(run, unit)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = paneBaseEnv()
+	cmd.Dir = "/"
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, trimOutput(out))

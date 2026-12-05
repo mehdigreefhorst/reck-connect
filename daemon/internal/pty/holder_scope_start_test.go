@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"strings"
+	"strconv"
 	"sync"
 	"syscall"
 	"testing"
@@ -78,23 +78,30 @@ func (f *fakeHolderLauncher) snapshot() ([]launcher.SpawnRequest, int, []int) {
 
 // fakeSystemdRun writes a systemd-run stand-in that logs its argv and then
 // execs what follows "--" in place, as `systemd-run --scope` does. With
-// fail set it prints an error and exits 1 instead.
-func fakeSystemdRun(t *testing.T, fail string) (bin, logPath string) {
+// fail set, its first failTimes runs (every run if failTimes < 0) print
+// fail and exit 1 instead.
+func fakeSystemdRun(t *testing.T, fail string, failTimes int) (bin, logPath string) {
 	t.Helper()
 	dir := t.TempDir()
 	logPath = filepath.Join(dir, "systemd-run.log")
 	bin = filepath.Join(dir, "systemd-run")
+	count := filepath.Join(dir, "runs")
 	script := `#!/bin/sh
 printf '%s\n' "$@" > '` + logPath + `'
+echo x >> '` + count + `'
 `
 	if fail != "" {
-		script += "echo '" + fail + "' >&2\nexit 1\n"
-	} else {
-		script += `while [ "$1" != "--" ]; do shift; done
+		script += `n=$(wc -l < '` + count + `')
+if [ ` + strconv.Itoa(failTimes) + ` -lt 0 ] || [ "$n" -le ` + strconv.Itoa(failTimes) + ` ]; then
+  echo '` + fail + `' >&2
+  exit 1
+fi
+`
+	}
+	script += `while [ "$1" != "--" ]; do shift; done
 shift
 exec "$@"
 `
-	}
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -108,13 +115,13 @@ type scopeStartFixture struct {
 	host           *execHolderHost
 }
 
-func newScopeStartFixture(t *testing.T, withScope bool, fail string) *scopeStartFixture {
+func newScopeStartFixture(t *testing.T, withScope bool, fail string, failTimes int) *scopeStartFixture {
 	t.Helper()
 	skipUnlessLinuxHolders(t)
 	f := &scopeStartFixture{bin: buildHolderBinary(t), dir: filepath.Join(shortTempDir(t), "h"), launch: &fakeHolderLauncher{}}
 	f.host = &execHolderHost{goos: runtime.GOOS, bin: f.bin, dir: f.dir, launch: f.launch}
 	if withScope {
-		run, runLog := fakeSystemdRun(t, fail)
+		run, runLog := fakeSystemdRun(t, fail, failTimes)
 		ctl, ctlLog := fakeSystemctl(t, 5)
 		f.runLog, f.ctlLog = runLog, ctlLog
 		f.host.scope = &systemdScope{run: run, ctl: ctl, prefix: "reck-test-pane-"}
@@ -134,7 +141,7 @@ func (f *scopeStartFixture) spawn(t *testing.T, script string) (*Pane, *holderBa
 // launcher's control connection is closed once the holder is up; the
 // holder logs to <dir>/<id>.log, 0600.
 func TestHolderStart_launcherWithScope(t *testing.T) {
-	f := newScopeStartFixture(t, true, "")
+	f := newScopeStartFixture(t, true, "", 0)
 	cwd := t.TempDir()
 	p, err := Spawn("proj", proto.PaneKindShell, []string{"sh", "-c", `echo ready; read x; echo "got:$x"`}, cwd, 100, 30, nil)
 	if err != nil {
@@ -183,6 +190,9 @@ func TestHolderStart_launcherWithScope(t *testing.T) {
 	if hb.proc.Gone != nil {
 		t.Fatal("a holder started by the launcher has a Gone channel")
 	}
+	if hb.proc.unit != "reck-test-pane-"+p.ID+".scope" || hb.proc.startTimeout != holderScopedStartTimeout {
+		t.Fatalf("proc unit %q, start timeout %v", hb.proc.unit, hb.proc.startTimeout)
+	}
 	st, err := os.Stat(logPath)
 	if err != nil {
 		t.Fatalf("holder log: %v", err)
@@ -201,6 +211,37 @@ func TestHolderStart_launcherWithScope(t *testing.T) {
 		t.Fatal("pane did not end")
 	}
 	waitFor(t, 5*time.Second, "holder gone", func() bool { return syscall.Kill(pids[0], 0) != nil })
+
+	// A close is final: the scope is stopped (jobs that left the chat's
+	// session would keep it alive) and the holder's log removed.
+	unitStop := "--user stop reck-test-pane-" + p.ID + ".scope"
+	if got := readLines(t, f.ctlLog); len(got) != 2 || got[1] != unitStop {
+		t.Fatalf("systemctl calls after close = %q", got)
+	}
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("holder log still there after a close: %v", err)
+	}
+}
+
+// A sleep stops the scope too, but keeps the log.
+func TestHolderStart_sleepStopsScopeKeepsLog(t *testing.T) {
+	f := newScopeStartFixture(t, true, "", 0)
+	b, err := startHolderBackend(f.host, holderStartRequest{PaneID: "p_sleep1", Argv: []string{"sh", "-c", "echo up; sleep 30"},
+		Env: paneBaseEnv(), Dir: t.TempDir(), Cols: 80, Rows: 24}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := drain(b)
+	out.waitFor(t, "up")
+	stop, _ := b.prepareStop(true)
+	stop()
+	waitCode(t, b)
+	if got := readLines(t, f.ctlLog); len(got) != 2 || got[1] != "--user stop reck-test-pane-p_sleep1.scope" {
+		t.Fatalf("systemctl calls after sleep = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "p_sleep1.log")); err != nil {
+		t.Fatalf("holder log gone after a sleep: %v", err)
+	}
 }
 
 func envHas(env []string, kv string) bool {
@@ -212,27 +253,44 @@ func envHas(env []string, kv string) bool {
 	return false
 }
 
-// A scope that can't be created fails the start at once, with systemd's
-// message.
-func TestHolderStart_scopeFailureIsStartFailure(t *testing.T) {
-	newScopeStartFixture(t, true, "Failed to start transient scope unit: Unit reck-test-pane-x.scope already exists.")
-	begin := time.Now()
-	_, err := Spawn("proj", proto.PaneKindShell, []string{"sh", "-c", "sleep 5"}, t.TempDir(), 80, 24, nil)
-	if err == nil {
-		t.Fatal("spawn succeeded although systemd-run failed")
+// A scope that can't be created (policy, no delegation, a bus that went
+// away) doesn't stop the chat: it starts as a plain child instead, which
+// won't survive a daemon restart.
+func TestHolderStart_scopeFailureFallsBackToChild(t *testing.T) {
+	f := newScopeStartFixture(t, true, "Failed to start transient scope unit: Access denied", -1)
+	p, hb := f.spawn(t, "echo ready; sleep 30")
+	waitReplay(t, p, "ready")
+	if reqs, _, _ := f.launch.snapshot(); len(reqs) != 1 {
+		t.Fatalf("launcher requests = %d, want the one scoped attempt", len(reqs))
 	}
-	if d := time.Since(begin); d > 3*time.Second {
-		t.Fatalf("failure noticed after %v", d)
+	if hb.proc.Gone == nil || hb.proc.unit != "" || hb.proc.Pid != hb.holderPid {
+		t.Fatalf("fallback is not a plain child: %+v, hello pid %d", hb.proc, hb.holderPid)
 	}
-	if !strings.Contains(err.Error(), "already exists") {
-		t.Fatalf("err = %v, want systemd-run's message", err)
+}
+
+// "Unit already exists" (the old scope of this pane is still loaded): the
+// unit is stopped and reset, and the scoped start is tried once more.
+func TestHolderStart_unitExistsIsClearedAndRetried(t *testing.T) {
+	f := newScopeStartFixture(t, true, "Failed to start transient scope unit: Unit reck-test-pane-x.scope was already loaded or has a fragment file.", 1)
+	p, hb := f.spawn(t, "echo ready; sleep 30")
+	waitReplay(t, p, "ready")
+	unit := "reck-test-pane-" + p.ID + ".scope"
+	if reqs, _, _ := f.launch.snapshot(); len(reqs) != 2 {
+		t.Fatalf("launcher requests = %d, want 2", len(reqs))
+	}
+	if hb.proc.unit != unit || hb.proc.Gone != nil {
+		t.Fatalf("retry not scoped: %+v", hb.proc)
+	}
+	want := []string{"--user stop " + unit, "--user stop " + unit, "--user reset-failed " + unit}
+	if got := readLines(t, f.ctlLog); !reflect.DeepEqual(got, want) {
+		t.Fatalf("systemctl calls = %q, want %q", got, want)
 	}
 }
 
 // Without systemd: the phase 2 start, a direct child of the daemon, not
 // through the launcher.
 func TestHolderStart_noScopeIsDirectChild(t *testing.T) {
-	f := newScopeStartFixture(t, false, "")
+	f := newScopeStartFixture(t, false, "", 0)
 	p, hb := f.spawn(t, "echo ready; sleep 30")
 	waitReplay(t, p, "ready")
 	if reqs, _, _ := f.launch.snapshot(); len(reqs) != 0 {
@@ -246,7 +304,7 @@ func TestHolderStart_noScopeIsDirectChild(t *testing.T) {
 // With systemd but no launcher (--pane-launcher=""): systemd-run runs as
 // the daemon's child and moves itself into the scope.
 func TestHolderStart_scopeWithoutLauncher(t *testing.T) {
-	f := newScopeStartFixture(t, true, "")
+	f := newScopeStartFixture(t, true, "", 0)
 	f.host.launch = nil // the package's launcher: none in tests
 	p, hb := f.spawn(t, "echo ready; sleep 30")
 	waitReplay(t, p, "ready")

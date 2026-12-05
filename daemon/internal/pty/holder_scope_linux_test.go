@@ -186,3 +186,34 @@ func TestHolderScopeIntegration_staleScopeIsCleared(t *testing.T) {
 	_ = waitCode(t, b)
 	waitFor(t, 10*time.Second, "scope removed", func() bool { return !unitActive(t, scope, unit) })
 }
+
+// A wake right after a sleep reuses the pane id, and with it the unit
+// name. The old scope must be gone by then, or systemd-run fails with
+// "unit already exists".
+func TestHolderScopeIntegration_wakeRightAfterSleep(t *testing.T) {
+	scope := realScope(t)
+	l := startRealLauncher(t)
+	dir := filepath.Join(shortTempDir(t), "h")
+	host := &execHolderHost{goos: runtime.GOOS, bin: buildHolderBinary(t), dir: dir, scope: scope,
+		launch: paneLauncherHolders{l}}
+	id := fmt.Sprintf("p_wake%d", os.Getpid())
+	unit := testUnitPrefix + id + ".scope"
+	t.Cleanup(func() { _ = exec.Command(scope.ctl, "--user", "stop", unit).Run() })
+	req := holderStartRequest{PaneID: id, Argv: []string{"sh", "-c", "echo up; sleep 300 & wait"},
+		Env: paneBaseEnv(), Dir: t.TempDir(), Cols: 80, Rows: 24}
+	for i := 0; i < 5; i++ {
+		b, err := startHolderBackend(host, req, nil)
+		if err != nil {
+			t.Fatalf("start %d: %v", i, err)
+		}
+		if b.proc.unit != unit || !strings.Contains(cgroupOf(t, b.holderPid), "/"+unit) {
+			t.Fatalf("start %d: holder not in %s (fell back?)", i, unit)
+		}
+		out := drain(b)
+		out.waitFor(t, "up")
+		stop, _ := b.prepareStop(true)
+		stop()
+		_ = waitCode(t, b)
+	}
+	waitFor(t, 10*time.Second, "scope removed", func() bool { return !unitActive(t, scope, unit) })
+}

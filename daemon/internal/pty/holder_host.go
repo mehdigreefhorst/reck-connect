@@ -1,7 +1,10 @@
 package pty
 
 import (
+	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -60,6 +63,11 @@ type holderProcess struct {
 	// a later daemon). The holder's hello pid stands in for it then.
 	Gone <-chan struct{}
 
+	// unit is the systemd scope the holder runs in; "" when none.
+	unit string
+	// startTimeout bounds the wait for the socket; 0: holderStartTimeout.
+	startTimeout time.Duration
+
 	// The start window of a holder started through the launcher (see
 	// holder_launch.go); all nil otherwise.
 	//
@@ -114,6 +122,11 @@ type execHolderHost struct {
 // holderDialTimeout bounds one dial (connect plus hello).
 var holderDialTimeout = 2 * time.Second
 
+// holderScopedStartTimeout bounds the wait for a holder started in a scope:
+// systemd-run makes a round trip to the user manager first, which can be
+// slow on a busy machine.
+var holderScopedStartTimeout = 10 * time.Second
+
 func (h *execHolderHost) Start(req holderStartRequest) (holderProcess, error) {
 	// Defence in depth: EnablePaneHolders already refuses darwin. On the Mac
 	// the daemon must never become the responsible process of a holder.
@@ -122,15 +135,7 @@ func (h *execHolderHost) Start(req holderStartRequest) (holderProcess, error) {
 	if h.goos == "darwin" || runtime.GOOS == "darwin" {
 		return holderProcess{}, ErrPaneHolderRefusedOnDarwin
 	}
-	dir := h.dir
-	if dir == "" {
-		d, err := holder.DefaultDir()
-		if err != nil {
-			return holderProcess{}, err
-		}
-		dir = d
-	}
-	sock, err := holder.SocketPath(dir, req.PaneID)
+	dir, sock, err := h.paths(req.PaneID)
 	if err != nil {
 		return holderProcess{}, err
 	}
@@ -143,25 +148,101 @@ func (h *execHolderHost) Start(req holderStartRequest) (holderProcess, error) {
 		return startHolderChild(argv, req, sock)
 	}
 	h.scope.clearStale(req.PaneID, sock)
+	return h.startScoped(argv, req, sock)
+}
+
+// startScoped starts argv in the pane's scope, through the launcher if
+// there is one.
+func (h *execHolderHost) startScoped(argv []string, req holderStartRequest, sock string) (holderProcess, error) {
+	unit := h.scope.unit(req.PaneID)
 	argv = h.scope.wrap(req.PaneID, argv)
 	l := h.launch
 	if l == nil && paneLauncher != nil {
 		l = paneLauncherHolders{paneLauncher}
 	}
+	var (
+		proc holderProcess
+		err  error
+	)
 	if l == nil {
-		return startHolderChild(argv, req, sock)
+		proc, err = startHolderChild(argv, req, sock)
+	} else {
+		var lh *launchedHolder
+		lh, err = l.launchHolder(launcher.SpawnRequest{
+			Argv: argv,
+			Env:  req.Env,
+			Dir:  "/", // the child gets --cwd; the holder keeps no project dir busy
+			Cols: req.Cols,
+			Rows: req.Rows,
+		})
+		if err != nil {
+			return holderProcess{}, fmt.Errorf("start pane holder through the launcher: %w", err)
+		}
+		proc = watchLaunch(sock, lh)
 	}
-	lh, err := l.launchHolder(launcher.SpawnRequest{
-		Argv: argv,
-		Env:  req.Env,
-		Dir:  "/", // the child gets --cwd; the holder keeps no project dir busy
-		Cols: req.Cols,
-		Rows: req.Rows,
-	})
 	if err != nil {
-		return holderProcess{}, fmt.Errorf("start pane holder through the launcher: %w", err)
+		return holderProcess{}, err
 	}
-	return watchLaunch(sock, lh), nil
+	proc.unit, proc.startTimeout = unit, holderScopedStartTimeout
+	return proc, nil
+}
+
+// errNoHolderRetry: the host has nothing else to try.
+var errNoHolderRetry = errors.New("no other way to start the pane holder")
+
+// retryStart starts the holder again after the process it started exited
+// before listening (attempt counts from 1). Only a scoped start is
+// retried: a unit that still exists under the pane's name is stopped and
+// reset and the scoped start tried once more; anything else (scopes
+// refused by policy, no delegation, a bus that went away) falls back to a
+// plain child, so the chat starts, only without surviving a restart.
+func (h *execHolderHost) retryStart(req holderStartRequest, failed holderProcess, attempt int, cause error) (holderProcess, error) {
+	if h.scope == nil || failed.unit == "" {
+		return holderProcess{}, errNoHolderRetry
+	}
+	dir, sock, err := h.paths(req.PaneID)
+	if err != nil {
+		return holderProcess{}, err
+	}
+	argv := holderArgv(h.bin, dir, req)
+	if attempt == 1 && unitAlreadyThere(cause) {
+		slog.Warn("pane-holder: scope unit still there; stopping it and trying again",
+			"pane_id", req.PaneID, "unit", failed.unit)
+		h.scope.reset(failed.unit)
+		return h.startScoped(argv, req, sock)
+	}
+	slog.Warn("pane-holder: could not start the chat in its own systemd scope; starting it as a daemon child, it will NOT survive a daemon restart",
+		"pane_id", req.PaneID, "unit", failed.unit, "err", cause)
+	return startHolderChild(argv, req, sock)
+}
+
+// paths returns the socket dir and socket of a pane.
+func (h *execHolderHost) paths(paneID string) (dir, sock string, err error) {
+	dir = h.dir
+	if dir == "" {
+		if dir, err = holder.DefaultDir(); err != nil {
+			return "", "", err
+		}
+	}
+	sock, err = holder.SocketPath(dir, paneID)
+	return dir, sock, err
+}
+
+// holderEnded cleans up after a holder that is gone after a stop we asked
+// for (close, delete, sleep) or after its chat exited and was collected.
+// It runs before the backend's Wait returns, so a wake that reuses the
+// pane id never races it. The scope is stopped: a job that left the
+// chat's session would otherwise keep it, and its unit name, alive. A
+// final end (close or delete, not sleep) also removes the holder's log.
+func (h *execHolderHost) holderEnded(proc holderProcess, paneID string, final bool) {
+	if proc.unit != "" && h.scope != nil {
+		h.scope.stop(proc.unit)
+	}
+	if final {
+		if dir, _, err := h.paths(paneID); err == nil {
+			_ = os.Remove(holderLogPath(dir, paneID))
+		}
+	}
 }
 
 // startHolderChild runs argv as the daemon's child.
