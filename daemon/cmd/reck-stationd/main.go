@@ -358,9 +358,10 @@ func main() {
 		logger.Info("pane-launcher disabled by flag; using in-process spawn")
 	}
 
-	// --pane-holder (phase 2 of docs/plans/chats-survive-daemon-restart.md).
+	// --pane-holder (phases 2-3 of docs/plans/chats-survive-daemon-restart.md).
 	// Off by default. "on" is refused on macOS; any failure keeps today's
-	// daemon-held ptys rather than stopping the daemon.
+	// daemon-held ptys rather than stopping the daemon. On Linux each holder
+	// starts through the pane launcher inside its own systemd user scope.
 	if on, err := setupPaneHolders(*paneHolderMode, *paneHolderBin); err != nil {
 		if _, perr := pty.ParsePaneHolderMode(*paneHolderMode); perr != nil {
 			fmt.Fprintf(os.Stderr, "reck-stationd: %v\n", err)
