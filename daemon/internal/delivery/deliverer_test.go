@@ -436,3 +436,11 @@ func TestTypedFallback_HeaderFieldsCannotForgeMarkers(t *testing.T) {
 		t.Errorf("forged markers in from/title:\n%s", got)
 	}
 }
+
+// A hand-over by drag must show up fast (#273): forge bursts arrive within
+// about 0.1 s, so 10 s still gathers them into one notice.
+func TestGatherWindow_TenSeconds(t *testing.T) {
+	if GatherWindow != 10*time.Second {
+		t.Fatalf("GatherWindow = %s, want 10s", GatherWindow)
+	}
+}

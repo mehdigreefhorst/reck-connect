@@ -18,7 +18,7 @@ import (
 const (
 	// GatherWindow: after the first message for a chat, wait this long so
 	// what arrives close together reaches it as one notice.
-	GatherWindow = 45 * time.Second
+	GatherWindow = 10 * time.Second
 	// Recheck: how soon a held delivery is tried again.
 	Recheck = 2 * time.Second
 	// RetryClosed: how soon a chat that could not be resumed is tried
