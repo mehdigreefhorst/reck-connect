@@ -64,7 +64,16 @@ const TEXT_SELECTORS = [
   ".inbox-section", ".inbox-sub-name", ".inbox-sub-read", ".inbox-permission", ".inbox-remove",
   ".inbox-picker-select", ".inbox-msg-title", ".inbox-msg-meta", ".inbox-msg-url",
   ".inbox-msg-body", ".inbox-msg-reads", ".inbox-row.active .inbox-row-name", ".inbox-row.active .inbox-row-facts",
+  ".inbox-group",
 ];
+
+/** Every role measured, and every one at or above its AA ratio. */
+function expectAA(samples: ContrastSample[], selectors: string[]) {
+  expect(samples.filter((s) => s.missing).map((s) => s.selector), "roles not on the page").toEqual([]);
+  expect(samples.map((s) => s.selector)).toEqual(selectors);
+  const failing = samples.filter((s) => !(s.ratio >= s.required)).map((s) => `${s.selector} ${s.ratio.toFixed(3)} < ${s.required}`);
+  expect(failing).toEqual([]);
+}
 
 function report(theme: string, samples: ContrastSample[]) {
   fs.mkdirSync(SHOTS, { recursive: true });
@@ -76,8 +85,15 @@ for (const theme of ["light", "dark"] as const) {
     await openInbox(page, { theme });
     const samples = await measureContrast(page, ".inbox-card", TEXT_SELECTORS);
     report(theme, samples);
-    const failing = samples.filter((s) => s.ratio < s.required).map((s) => `${s.selector} ${s.ratio.toFixed(2)} < ${s.required}`);
-    expect(failing).toEqual([]);
+    expectAA(samples, TEXT_SELECTORS);
+  });
+
+  test(`an empty, paused inbox's text meets WCAG AA in ${theme}`, async ({ page }) => {
+    await openInbox(page, { theme });
+    await page.locator(".inbox-row", { hasText: "nightly-builds" }).click();
+    await expect(page.locator(".inbox-empty").first()).toBeVisible();
+    const empty = [".inbox-facts", ".inbox-empty"];
+    expectAA(await measureContrast(page, ".inbox-card", empty), empty);
   });
 }
 
@@ -92,17 +108,7 @@ test("tour: lists scroll, inboxes and messages respond, every control works", as
     expect(box.y + box.height, `${col} ends inside the card`).toBeLessThanOrEqual(cardBox.y + cardBox.height + 0.5);
   }
 
-  // The inbox column scrolls on its own when it is taller than the card.
-  const list = page.locator(".inbox-list");
-  if (await list.evaluate((n) => n.scrollHeight > n.clientHeight)) {
-    await list.hover();
-    await page.mouse.wheel(0, 600);
-    await expect.poll(() => list.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
-    await shot(page, "02-light-inbox-list-scrolled");
-  }
-
   // Pick another inbox: the title and its messages follow.
-  await list.evaluate((n) => (n.scrollTop = 0));
   await page.locator(".inbox-row", { hasText: "decision-pages" }).click();
   await expect(page.locator(".inbox-title")).toHaveText("decision-pages");
   await expect(page.locator(".inbox-msg")).toHaveCount(9);
@@ -124,8 +130,13 @@ test("tour: lists scroll, inboxes and messages respond, every control works", as
   await main.evaluate((n) => (n.scrollTop = 0));
 
   // Permission, add and remove.
+  // The first chat is on "act" in the fixture; switching it sends "ask".
+  await expect(page.locator(".inbox-permission").first()).toHaveValue("act");
   await page.locator(".inbox-permission").first().selectOption("ask");
-  await expect.poll(() => station.requests.some((r) => r.path === "/inboxes/permission")).toBe(true);
+  await expect
+    .poll(() => station.requests.find((r) => r.path === "/inboxes/permission")?.body)
+    .toEqual({ chat_id: inboxChats[0].id, mode: "ask" });
+  await expect(page.locator(".inbox-permission").first()).toHaveValue("ask");
   await page.locator(".inbox-picker-select").selectOption({ label: "MySkills / skill audit" });
   await expect(page.locator(".inbox-sub-row")).toHaveCount(3);
   await shot(page, "06-light-chat-added");
@@ -166,3 +177,23 @@ for (const [label, width, height] of [["narrow", 720, 760], ["wide", 1680, 1000]
     expect(overflow).toBeLessThanOrEqual(0);
   });
 }
+
+test("a short window keeps the whole card on screen, its columns scrolling", async ({ page }) => {
+  await openInbox(page, { width: 1024, height: 480 });
+  await shot(page, "12-short");
+  const card = (await page.locator(".inbox-card").boundingBox())!;
+  expect(card.y).toBeGreaterThanOrEqual(0);
+  expect(card.y + card.height).toBeLessThanOrEqual(480);
+  // Both columns end inside the card and scroll; at this height the eight
+  // inboxes are taller than their column, so the list must scroll too.
+  for (const col of [".inbox-list", ".inbox-main"]) {
+    const column = page.locator(col);
+    const box = (await column.boundingBox())!;
+    expect(box.y + box.height, `${col} ends inside the card`).toBeLessThanOrEqual(card.y + card.height + 0.5);
+    expect(await column.evaluate((n) => n.scrollHeight > n.clientHeight), `${col} overflows`).toBe(true);
+    await column.hover();
+    await page.mouse.wheel(0, 600);
+    await expect.poll(() => column.evaluate((n) => n.scrollTop)).toBeGreaterThan(0);
+  }
+  await shot(page, "13-short-scrolled");
+});
