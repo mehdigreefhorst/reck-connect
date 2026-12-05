@@ -55,7 +55,7 @@ func main() {
 		noInstallCodexHooks = flag.Bool("no-install-codex-hooks", false, "skip auto-installing Codex CLI hooks at startup")
 		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
-		paneHolderMode      = flag.String("pane-holder", defaultPaneHolderMode, "off|on: run each new chat under its own reck-pane-holder (Linux only; refused on macOS). Off by default")
+		paneHolderMode      = flag.String("pane-holder", defaultPaneHolderMode, "off|on: run each new chat under its own reck-pane-holder (Linux only; refused on macOS). Off by default. Do not turn on before phase 4 (reattach on boot) is installed: a chat whose holder survives a restart is otherwise orphaned and resumed twice")
 		paneHolderBin       = flag.String("pane-holder-bin", defaultPaneHolderPath(), "absolute path to the reck-pane-holder binary, used with --pane-holder=on")
 
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
@@ -362,7 +362,7 @@ func main() {
 	// Off by default. "on" is refused on macOS; any failure keeps today's
 	// daemon-held ptys rather than stopping the daemon. On Linux each holder
 	// starts through the pane launcher inside its own systemd user scope.
-	if on, err := setupPaneHolders(*paneHolderMode, *paneHolderBin); err != nil {
+	if on, err := setupPaneHolders(*paneHolderMode, *paneHolderBin, pty.DefaultHolderUnitPrefix); err != nil {
 		if _, perr := pty.ParsePaneHolderMode(*paneHolderMode); perr != nil {
 			fmt.Fprintf(os.Stderr, "reck-stationd: %v\n", err)
 			os.Exit(2)

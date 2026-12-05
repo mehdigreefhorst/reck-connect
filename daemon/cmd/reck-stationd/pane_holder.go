@@ -18,8 +18,13 @@ const defaultPaneHolderMode = "off"
 // enable; the daemon then keeps today's daemon-held ptys. With "on", each
 // holder starts in its own systemd user scope when systemd is there
 // (phase 3), else as a direct child that won't survive a restart; that is
-// logged. It reports whether holders are on.
-func setupPaneHolders(mode, bin string) (bool, error) {
+// logged. unitPrefix names the scopes (tests use their own). It reports
+// whether holders are on.
+//
+// Not before phase 4 is installed: until the daemon reattaches holders at
+// boot, a chat whose holder survived a restart is orphaned and resumed a
+// second time from its session.
+func setupPaneHolders(mode, bin, unitPrefix string) (bool, error) {
 	on, err := pty.ParsePaneHolderMode(mode)
 	if err != nil || !on {
 		return false, err
@@ -29,12 +34,12 @@ func setupPaneHolders(mode, bin string) (bool, error) {
 	if resolved, err := filepath.EvalSymlinks(bin); err == nil && filepath.IsAbs(resolved) {
 		bin = resolved
 	}
-	if err := pty.EnablePaneHolders(pty.PaneHolderConfig{Bin: bin, Scopes: true}); err != nil {
+	if err := pty.EnablePaneHolders(pty.PaneHolderConfig{Bin: bin, Scopes: true, UnitPrefix: unitPrefix}); err != nil {
 		return false, err
 	}
 	if scoped, why := pty.PaneHolderScopes(); scoped {
 		slog.Info("pane-holder: each chat runs in its own systemd scope and survives a daemon restart",
-			"bin", bin, "unit", pty.DefaultHolderUnitPrefix+"<pane id>.scope")
+			"bin", bin, "unit", unitPrefix+"<pane id>.scope")
 	} else {
 		slog.Warn("pane-holder: chats run under holders but will NOT survive a daemon restart",
 			"bin", bin, "reason", why)

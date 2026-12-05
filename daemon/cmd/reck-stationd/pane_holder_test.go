@@ -10,10 +10,14 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 )
 
+// testUnitPrefix keeps any scope a test makes (the enable-time probe)
+// apart from the production reck-pane-* units.
+const testUnitPrefix = "reck-test-pane-"
+
 // The default flag value keeps holders off on every OS.
 func TestSetupPaneHolders_defaultOff(t *testing.T) {
 	t.Cleanup(pty.DisablePaneHolders)
-	on, err := setupPaneHolders(defaultPaneHolderMode, "/usr/local/bin/reck-pane-holder")
+	on, err := setupPaneHolders(defaultPaneHolderMode, "/usr/local/bin/reck-pane-holder", testUnitPrefix)
 	if err != nil || on || pty.PaneHoldersEnabled() {
 		t.Fatalf("default: on=%v err=%v enabled=%v; want off", on, err, pty.PaneHoldersEnabled())
 	}
@@ -21,7 +25,7 @@ func TestSetupPaneHolders_defaultOff(t *testing.T) {
 
 func TestSetupPaneHolders_badValue(t *testing.T) {
 	t.Cleanup(pty.DisablePaneHolders)
-	if _, err := setupPaneHolders("yes", "/x"); err == nil {
+	if _, err := setupPaneHolders("yes", "/x", testUnitPrefix); err == nil {
 		t.Fatal("accepted --pane-holder=yes")
 	}
 	if pty.PaneHoldersEnabled() {
@@ -36,7 +40,7 @@ func TestSetupPaneHolders_onRefusedOnDarwin(t *testing.T) {
 		t.Skip("darwin only")
 	}
 	t.Cleanup(pty.DisablePaneHolders)
-	on, err := setupPaneHolders("on", "/usr/local/bin/reck-pane-holder")
+	on, err := setupPaneHolders("on", "/usr/local/bin/reck-pane-holder", testUnitPrefix)
 	if err == nil || on || pty.PaneHoldersEnabled() {
 		t.Fatalf("on=%v err=%v enabled=%v; want refused", on, err, pty.PaneHoldersEnabled())
 	}
@@ -47,7 +51,7 @@ func TestSetupPaneHolders_onLinux(t *testing.T) {
 		t.Skip("linux only")
 	}
 	t.Cleanup(pty.DisablePaneHolders)
-	on, err := setupPaneHolders("on", "/usr/local/bin/reck-pane-holder")
+	on, err := setupPaneHolders("on", "/usr/local/bin/reck-pane-holder", testUnitPrefix)
 	if err != nil || !on || !pty.PaneHoldersEnabled() {
 		t.Fatalf("on=%v err=%v enabled=%v; want on", on, err, pty.PaneHoldersEnabled())
 	}
