@@ -19,6 +19,11 @@ import (
 // that may have stopped reading.
 const finalWriteTimeout = 5 * time.Second
 
+// drainTimeout bounds how long the holder keeps reading from a client after
+// a write to it failed: long enough to take in frames it already sent (its
+// last input), short enough that a hung peer that never closes is let go.
+const drainTimeout = 5 * time.Second
+
 // conn is one client connection. Frames are encoded into a pending buffer
 // bounded in bytes; a writer goroutine sends everything pending in one write,
 // so the holder never blocks on a client and many tiny pty reads don't count
@@ -67,10 +72,13 @@ func (cn *conn) writeLoop() {
 		cn.mu.Unlock()
 		if len(buf) > 0 {
 			if _, err := cn.c.Write(buf); err != nil {
-				// The client went away (EPIPE). Stop writing, but leave the
-				// socket open: frames it sent before leaving (its last input)
-				// are still waiting to be read by serve, which closes it.
+				// The client went away (EPIPE) or stopped reading (write
+				// deadline). Stop writing, but leave the socket open for a
+				// short drain: frames it sent before leaving (its last input)
+				// are still waiting to be read by serve, which closes it. The
+				// read deadline ends serve even if the peer never closes.
 				_ = cn.c.CloseWrite()
+				_ = cn.c.SetReadDeadline(time.Now().Add(drainTimeout))
 				return
 			}
 		}
