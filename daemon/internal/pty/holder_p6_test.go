@@ -241,3 +241,66 @@ func TestStopHeldElsewhere_unreachableStoppedThroughItsScope(t *testing.T) {
 		t.Fatal("a second stop must find nothing")
 	}
 }
+
+// Review M1: when enabling holders fails on a later boot (a dangling holder
+// link, a failed probe), the daemon still takes back the chats running in
+// holders ("adopt only"); only new chats fall back to daemon-held ptys.
+func TestAdoptOnly_reattachesButStartsNoNewHolder(t *testing.T) {
+	host, env, p1 := fakeReattach(t)
+	setAdoptOnlyHolderHost(host, "no pane holder binary")
+	if PaneHoldersEnabled() {
+		t.Fatal("adopt-only counts as enabled")
+	}
+	m2 := env.manager()
+	if res := m2.ReattachHolders(); res.Reattached != 1 {
+		t.Fatalf("ReattachHolders = %+v, want the chat back", res)
+	}
+	p2, ok := m2.PaneByID(p1.ID)
+	if !ok || !p2.onHolder() {
+		t.Fatal("chat not taken back on its holder")
+	}
+	defer killAndSettle(t, p2)
+	p3, err := m2.CreatePane("p1", rproto.PaneKindShell, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer killAndSettle(t, p3)
+	if p3.onHolder() {
+		t.Fatal("a new chat started on a holder in adopt-only mode")
+	}
+	st := m2.HolderStatus()
+	if st.Enabled || !st.Degraded || st.DegradedReason != "no pane holder binary" || st.Count != 1 || st.Reattached != 1 {
+		t.Fatalf("status = %+v, want degraded, 1 holder, 1 reattached", st)
+	}
+	if st.Scoped {
+		t.Fatal("adopt-only reports new chats as scoped")
+	}
+}
+
+// Review L1: while a held holder is being stopped, its chat still may not be
+// resumed, and a second stop is refused, until the cleanup is done.
+func TestStopHeldElsewhere_markedStoppingUntilDone(t *testing.T) {
+	host, env, p1 := fakeReattach(t)
+	h := host.holder(t, p1.ID)
+	makeIncompatible(h)
+	m2 := env.manager()
+	m2.ReattachHolders()
+	h.mu.Lock()
+	h.dialDelay = 400 * time.Millisecond
+	h.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- m2.StopHeldElsewhere(p1.ID) }()
+	time.Sleep(100 * time.Millisecond)
+	if m2.heldElsewhereErr(p1.ID) == nil {
+		t.Fatal("chat resumable while its holder is still being stopped")
+	}
+	if err := m2.StopHeldElsewhere(p1.ID); !errors.Is(err, ErrHolderStopInProgress) {
+		t.Fatalf("second stop = %v, want ErrHolderStopInProgress", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := m2.heldElsewhereErr(p1.ID); err != nil {
+		t.Fatalf("still held after the stop: %v", err)
+	}
+}

@@ -113,6 +113,10 @@ type ReattachResult struct {
 // holders left alone, and the spool replay counters. Never nil.
 func (m *Manager) HolderStatus() *proto.PaneHolderStatus {
 	st := &proto.PaneHolderStatus{Enabled: PaneHoldersEnabled()}
+	st.Degraded, st.DegradedReason = PaneHoldersDegraded()
+	if !st.Degraded {
+		st.DegradedReason = ""
+	}
 	st.Scoped, st.ScopeNote = PaneHolderScopes()
 	for _, p := range m.AllPanes() {
 		v, ok := p.holderVersion()
@@ -416,7 +420,13 @@ type heldHolder struct {
 	// host is the host that found it, so it can be stopped with the
 	// switch off too (a leftover found by StopLeftoverHolders).
 	host holderHost
+	// stopping: a StopHeldElsewhere runs; the entry stays (the chat may
+	// still run) until it is done.
+	stopping bool
 }
+
+// ErrHolderStopInProgress: another StopHeldElsewhere for the pane runs.
+var ErrHolderStopInProgress = errors.New("this pane holder is being stopped already")
 
 // ErrNoHeldHolder: StopHeldElsewhere was given a pane with no holder left
 // alone.
@@ -475,22 +485,34 @@ func (m *Manager) heldElsewhereErr(paneID string) error {
 // frozen frame every holder version understands; a holder that does not
 // answer is stopped through its systemd scope, where it has one.
 func (m *Manager) StopHeldElsewhere(id string) error {
-	// Taken out of the map first, so two concurrent stops do the work once.
+	// Marked first, so two concurrent stops do the work once; the entry
+	// stays until the stop is done, so the chat is not resumed meanwhile.
 	m.holderStatusMu.Lock()
 	h, ok := m.heldElsewhere[id]
-	delete(m.heldElsewhere, id)
+	if ok && h.stopping {
+		m.holderStatusMu.Unlock()
+		return fmt.Errorf("%w: %s", ErrHolderStopInProgress, id)
+	}
+	if ok {
+		h.stopping = true
+		m.heldElsewhere[id] = h
+	}
 	m.holderStatusMu.Unlock()
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrNoHeldHolder, id)
 	}
 	if err := stopHeldHolder(h, id); err != nil {
 		m.holderStatusMu.Lock()
-		if _, again := m.heldElsewhere[id]; !again {
-			m.heldElsewhere[id] = h
+		if cur, still := m.heldElsewhere[id]; still {
+			cur.stopping = false
+			m.heldElsewhere[id] = cur
 		}
 		m.holderStatusMu.Unlock()
 		return err
 	}
+	m.holderStatusMu.Lock()
+	delete(m.heldElsewhere, id)
+	m.holderStatusMu.Unlock()
 	m.holderStatusMu.Lock()
 	if st := m.holderStatus; st != nil {
 		kept := st.Incompatible[:0:0]

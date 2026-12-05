@@ -141,6 +141,12 @@ type PaneHolderStatus struct {
 	// Enabled: new chats start under a reck-pane-holder (--pane-holder;
 	// on by default on a Linux station, never on macOS).
 	Enabled bool `json:"enabled"`
+	// Degraded: holders were asked for but could not be enabled this boot
+	// (DegradedReason says why: no holder binary, ...). The chats already
+	// running in holders were still taken back; new chats use daemon-held
+	// ptys and end on the next restart. Fix the cause and restart.
+	Degraded       bool   `json:"degraded,omitempty"`
+	DegradedReason string `json:"degraded_reason,omitempty"`
 	// Scoped: new holders start in their own systemd user scope
 	// (reck-pane-<pane id>.scope), out of the daemon's cgroup, so their
 	// chats survive a daemon restart. ScopeNote says why not, when not.

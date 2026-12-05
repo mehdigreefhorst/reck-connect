@@ -467,7 +467,7 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 		launcherHandle *launcher.PaneHandle
 		backend        paneBackend
 	)
-	if host := currentHolderHost(); host != nil {
+	if host := holderHostForStart(); host != nil {
 		c, hb, err := p.startHolder(host, spawnCmd, env, cwd, cols, rows, extraEnv)
 		if err != nil {
 			p.uploadsCancel()

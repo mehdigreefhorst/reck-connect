@@ -35,6 +35,10 @@ func (s *Server) handleStopPaneHolder(w nethttp.ResponseWriter, r *nethttp.Reque
 			nethttp.Error(w, "no pane holder left alone for this pane", nethttp.StatusNotFound)
 			return
 		}
+		if errors.Is(err, pty.ErrHolderStopInProgress) {
+			nethttp.Error(w, "this pane holder is being stopped already", nethttp.StatusConflict)
+			return
+		}
 		slog.Warn("pane holder: stop requested over HTTP failed", "pane_id", id, "err", err)
 		nethttp.Error(w, "could not stop the pane holder", nethttp.StatusBadGateway)
 		return

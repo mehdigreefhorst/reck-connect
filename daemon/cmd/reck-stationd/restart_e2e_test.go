@@ -164,6 +164,59 @@ func testChatSurvivesRestarts(t *testing.T, scoped bool, mode string) {
 	}
 }
 
+// Review M1: a later boot whose enable fails (here the holder link is
+// dangling: the build it pointed at is gone) must not end the chats still
+// running in holders. They are taken back, unchanged; /health says
+// degraded; a new chat starts on a daemon-held pty.
+func TestRestartE2E_failedEnableKeepsRunningChats(t *testing.T) {
+	st := newE2EStation(t)
+	st.mode = "" // the default, as the unit runs it
+	versioned := st.holder + "-0123456789ab"
+	if err := os.Rename(st.holder, versioned); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(versioned), st.holder); err != nil {
+		t.Fatal(err)
+	}
+	st.start()
+	paneID := st.createPane()
+	bg := mustBG(t, st.waitWS(paneID, "TICK3"))
+	st.stop(syscall.SIGTERM)
+
+	if err := os.Remove(versioned); err != nil { // the link now dangles
+		t.Fatal(err)
+	}
+	st.start()
+	if !strings.Contains(st.log(), "pane-holder DEGRADED") {
+		t.Fatalf("no degraded log line; log:\n%s", st.log())
+	}
+	if strings.Contains(st.log(), "stopped a holder left by an earlier run") {
+		t.Fatal("a failed enable stopped the running holder")
+	}
+	if !alive(bg) {
+		t.Fatal("the chat's job ended")
+	}
+	panes := st.panes()
+	if len(panes) != 1 || panes[0].ID != paneID {
+		t.Fatalf("panes = %+v, want only %s", panes, paneID)
+	}
+	st.waitWS(paneID, fmt.Sprintf("BG=%d", bg))
+	var h proto.HealthResponse
+	st.getJSON("/health", &h)
+	ph := h.PaneHolders
+	if ph == nil || ph.Enabled || !ph.Degraded || ph.DegradedReason == "" || ph.Count != 1 || ph.Reattached != 1 {
+		t.Fatalf("/health pane_holders = %+v, want degraded, 1 holder reattached", ph)
+	}
+	// A new chat runs on a daemon-held pty: still one holder.
+	second := st.createPane()
+	st.waitWS(second, "TICK3")
+	st.getJSON("/health", &h)
+	if h.PaneHolders.Count != 1 {
+		t.Fatalf("holders = %d after a new chat, want 1", h.PaneHolders.Count)
+	}
+	st.deletePane(second)
+}
+
 // Turned off after being on, the daemon stops the holder an earlier run
 // left (chat and jobs end) and resumes the chat once, on a daemon-held pty.
 func TestRestartE2E_switchOffStopsLeftoverHolders(t *testing.T) {

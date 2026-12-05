@@ -41,6 +41,61 @@ func resolvePaneHolderMode(flagValue, goos string, mode agent.DaemonMode) string
 	return "off"
 }
 
+// paneHolderEnv names the env variable that sets the switch when no
+// --pane-holder flag is given (the Linux unit reads ~/.config/reck/.env,
+// which the installer keeps, so a choice there survives a reinstall).
+const paneHolderEnv = "RECK_PANE_HOLDER"
+
+// paneHolderSetting picks the switch's value: an explicit flag, else
+// RECK_PANE_HOLDER, else the flag's default (auto). A bad env value is
+// ignored (auto) and returned as an error to log: a typo in .env must not
+// keep the daemon from starting.
+func paneHolderSetting(flagSet bool, flagVal, env string) (string, error) {
+	if flagSet || env == "" {
+		return flagVal, nil
+	}
+	switch env {
+	case "auto", "on", "off":
+		return env, nil
+	}
+	return flagVal, fmt.Errorf("%s=%q is not auto, on or off; ignored", paneHolderEnv, env)
+}
+
+// holderPlan is what the daemon does with pane holders this run.
+type holderPlan struct {
+	// reattach: take back the holders an earlier run left (boot scan).
+	reattach bool
+	// startsNew: new chats start under a holder.
+	startsNew bool
+	// stopLeftovers: the switch is off; stop the holders an earlier run left.
+	stopLeftovers bool
+	// degraded: holders were asked for but could not be enabled (why).
+	degraded string
+}
+
+// configurePaneHolders applies the resolved switch value (on|off). With
+// "on" and a failed enable it does NOT behave like "off" (which would stop
+// every chat still running in a holder): on Linux the running holders are
+// still taken back, and only new chats start on daemon-held ptys. A bad
+// value is an error (an argv problem).
+func configurePaneHolders(mode, bin, unitPrefix string) (holderPlan, error) {
+	on, err := pty.ParsePaneHolderMode(mode)
+	if err != nil {
+		return holderPlan{}, err
+	}
+	if !on {
+		return holderPlan{stopLeftovers: true}, nil
+	}
+	if _, err := setupPaneHolders(mode, bin, unitPrefix); err != nil {
+		if aerr := pty.AdoptPaneHolders(pty.PaneHolderConfig{Bin: bin, UnitPrefix: unitPrefix}, err.Error()); aerr != nil {
+			// macOS: holders never run there; nothing to take back.
+			return holderPlan{degraded: err.Error()}, nil
+		}
+		return holderPlan{reattach: true, degraded: err.Error()}, nil
+	}
+	return holderPlan{reattach: true, startsNew: true}, nil
+}
+
 // setupPaneHolders applies --pane-holder. A bad value is an error (an argv
 // problem). "on" is refused on macOS (decision 4: the Mac never starts a
 // holder until the no-prompt check passes) and on any other failure to
@@ -142,15 +197,18 @@ func resolvePaneHolderPath(candidates []string) string {
 // RestoreOrphans).
 var paneHolderBoot sync.Once
 
-// bootPaneHolders, with the switch on, takes back the chats that kept
-// running in their holders through the restart. With it off, holders an
-// earlier run left (the switch turned off again, or an enable that failed
-// this time) are stopped, scopes and logs included, so RestoreOrphans
-// resumes their chats exactly once. Before RestoreOrphans either way.
-func bootPaneHolders(mgr *pty.Manager, on bool, unitPrefix string) {
+// bootPaneHolders takes back the chats that kept running in their holders
+// through the restart (switch on, or an enable that failed: adopt only).
+// With the switch off, holders an earlier run left are stopped, scopes and
+// logs included, so RestoreOrphans resumes their chats exactly once.
+// Before RestoreOrphans either way.
+func bootPaneHolders(mgr *pty.Manager, plan holderPlan, unitPrefix string) {
 	paneHolderBoot.Do(func() {
-		if on {
+		if plan.reattach {
 			mgr.ReattachHolders()
+			return
+		}
+		if !plan.stopLeftovers {
 			return
 		}
 		if r := mgr.StopLeftoverHolders("", unitPrefix); r.Stopped+r.Stale+r.Failed > 0 {

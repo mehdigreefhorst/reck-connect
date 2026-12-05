@@ -174,3 +174,77 @@ func TestPaneHolderCandidates(t *testing.T) {
 		t.Fatalf("candidates = %q, want %q", got, want)
 	}
 }
+
+// Review M3: the switch can also come from RECK_PANE_HOLDER (the unit's
+// ~/.config/reck/.env, which the installer keeps); an explicit flag wins.
+// A bad env value is reported and ignored (auto), so a typo in .env can't
+// keep the daemon from starting.
+func TestPaneHolderSetting(t *testing.T) {
+	for _, tc := range []struct {
+		flagSet       bool
+		flagVal, env  string
+		want          string
+		wantEnvIgnore bool
+	}{
+		{false, "auto", "", "auto", false},
+		{false, "auto", "off", "off", false},
+		{false, "auto", "on", "on", false},
+		{false, "auto", "auto", "auto", false},
+		{true, "on", "off", "on", false},
+		{true, "off", "", "off", false},
+		{false, "auto", "nope", "auto", true},
+	} {
+		got, ignored := paneHolderSetting(tc.flagSet, tc.flagVal, tc.env)
+		if got != tc.want || (ignored != nil) != tc.wantEnvIgnore {
+			t.Errorf("paneHolderSetting(%v, %q, %q) = %q, %v; want %q, ignored=%v", tc.flagSet, tc.flagVal, tc.env, got, ignored, tc.want, tc.wantEnvIgnore)
+		}
+	}
+}
+
+// Review M1: a failed enable (here: no holder binary) is not the switch
+// off. On Linux the daemon still takes back the running holders (adopt
+// only) and does NOT stop them; only an explicit off stops leftovers.
+func TestConfigurePaneHolders_failedEnableAdoptsOnLinux(t *testing.T) {
+	t.Cleanup(pty.DisablePaneHolders)
+	missing := filepath.Join(t.TempDir(), "reck-pane-holder")
+	plan, err := configurePaneHolders("on", missing, testUnitPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.stopLeftovers {
+		t.Fatal("a failed enable stops the running holders")
+	}
+	switch runtime.GOOS {
+	case "linux":
+		degraded, why := pty.PaneHoldersDegraded()
+		if !plan.reattach || plan.startsNew || plan.degraded == "" || !degraded || why == "" || pty.PaneHoldersEnabled() {
+			t.Fatalf("plan = %+v, degraded=%v (%q), enabled=%v; want adopt only", plan, degraded, why, pty.PaneHoldersEnabled())
+		}
+	default: // the Mac never has holders: nothing to take back
+		if plan.reattach || plan.startsNew {
+			t.Fatalf("plan = %+v on %s", plan, runtime.GOOS)
+		}
+	}
+}
+
+func TestConfigurePaneHolders_explicitOffStopsLeftovers(t *testing.T) {
+	t.Cleanup(pty.DisablePaneHolders)
+	plan, err := configurePaneHolders("off", fakeHolderBin(t), testUnitPrefix)
+	if err != nil || !plan.stopLeftovers || plan.reattach || plan.startsNew {
+		t.Fatalf("plan = %+v, err %v; want stop leftovers", plan, err)
+	}
+	if _, err := configurePaneHolders("yes", fakeHolderBin(t), testUnitPrefix); err == nil {
+		t.Fatal("bad value accepted")
+	}
+}
+
+func TestConfigurePaneHolders_onLinuxStartsNew(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	t.Cleanup(pty.DisablePaneHolders)
+	plan, err := configurePaneHolders("on", fakeHolderBin(t), testUnitPrefix)
+	if err != nil || !plan.reattach || !plan.startsNew || plan.degraded != "" || plan.stopLeftovers {
+		t.Fatalf("plan = %+v, err %v", plan, err)
+	}
+}
