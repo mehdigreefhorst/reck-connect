@@ -316,13 +316,13 @@ cd ~/src/reck-connect
 
 The script:
 
-1. Builds `reck-stationd` and `reck-pane-launcher` into `~/.local/bin/`.
+1. Builds `reck-stationd` and `reck-pane-launcher` into `~/.local/bin/`, and `reck-pane-holder` at a versioned path there (see [Pane holders](#pane-holders-linux)).
 2. Generates a 0600 bearer token at `~/.config/reck/token` if absent.
 3. Writes a starter `~/.config/reck/projects.toml` if absent.
 4. Writes `RECK_STATION_ROOT` (default `~/projects`) to `~/.config/reck/.env` — the daemon runs in `--mode=station`, which requires it.
 5. Renders `~/.config/systemd/user/reck-stationd.service` from the template and installs the `reck-xvfb.service` companion (skip with `RECK_SKIP_CLIPBOARD=1`).
 6. `systemctl --user daemon-reload && enable --now`.
-7. `sudo loginctl enable-linger $USER` so the service runs at boot without an interactive login.
+7. `sudo loginctl enable-linger $USER` so the service runs at boot without an interactive login (pane holders' scopes need it too).
 
 Re-running upgrades the binaries and reloads the unit; token and config are preserved. To build for the Pi from a Mac, run `make cross`.
 
@@ -375,6 +375,23 @@ Common causes:
 - Pane spawns then dies → `claude` not on the daemon's PATH or not logged in. SSH in, run `claude`, then `systemctl --user restart reck-stationd`.
 - Service stops after logout → linger not enabled (`sudo loginctl enable-linger $USER`).
 - "image paste unsupported" / chip never appears → the daemon's `xclip` probe failed at startup. Ensure `xclip` is on `$PATH` and `reck-xvfb.service` is active before `reck-stationd` (`systemctl --user status reck-xvfb`). Capability is probed once per daemon lifetime, so a fix needs `systemctl --user restart reck-stationd`; the renderer's `/uploads` fallback keeps paste working meanwhile. See [`docs/concepts/linux-station.md`](../docs/concepts/linux-station.md).
+
+### Pane holders (Linux)
+
+With `--pane-holder=on` (off by default until phase 6 of [`docs/plans/chats-survive-daemon-restart.md`](../docs/plans/chats-survive-daemon-restart.md)) every chat runs under its own `reck-pane-holder`, which keeps the chat, and every job it started, running while `reck-stationd` restarts or crashes. Protocol: [`docs/reference/pane-holder-protocol.md`](../docs/reference/pane-holder-protocol.md).
+
+- **Out of the kill path.** The daemon starts each holder through the unchanged `reck-pane-launcher` as `systemd-run --user --scope --unit=reck-pane-<pane id>.scope -- reck-pane-holder …`, so it lives in its own scope, not in `reck-stationd.service`'s cgroup (whose `KillMode` stays `control-group`). If `systemd-run` is missing or a test scope can't be created at startup, holders start as the daemon's children instead, and the log says chats won't survive a restart. The same fallback applies to one chat whose scope fails at start (after one retry when the unit name is still taken).
+- **Versioned binary.** `ops/install-pane-holder.sh` (run by the install script) installs each build as `~/.local/bin/reck-pane-holder-<hash>`, by rename, and switches the link `~/.local/bin/reck-pane-holder` to it. A running holder's binary is never overwritten. The daemon resolves the link when it starts; the current and the previous build are kept.
+- **Files.** Sockets and logs are in `~/.reck/holders/` (0700): `<pane id>.sock` (0600) and `<pane id>.log` (0600). The log is removed when the chat is closed, not when it sleeps.
+- **Cleanup.** When a chat is closed, deleted or put to sleep, the daemon stops its scope once the holder is gone, which also ends jobs that left the chat's session.
+- **Restart delay.** The unit restarts the daemon after 2 s (`RestartSec=2`), with no start limit (`StartLimitIntervalSec=0`), so a crash loop keeps retrying instead of leaving the daemon down; `journalctl --user -u reck-stationd` shows why.
+- **Not yet.** Don't turn `--pane-holder=on` on before phase 4 (reattach on boot) is installed: until then a chat whose holder survives a restart is orphaned (nothing reattaches it) and its session is resumed a second time in a new pane.
+
+```bash
+systemctl --user list-units 'reck-pane-*'      # one scope per chat
+pgrep -af reck-pane-holder
+journalctl --user -u reck-stationd | grep pane-holder
+```
 
 ### Linux uninstall
 

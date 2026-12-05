@@ -396,10 +396,9 @@ when the POST fails, the hook script writes the event to a file, and the daemon
 replays it on reattach. Without that, a chat that finished its turn during the
 gap could stay "working" until its next event.
 
-With `RestartSec=2`, a crash loop reaches the start limit (3 starts in 120 s)
-within seconds, and the unit stops. Chats keep running in their holders; run
-`systemctl --user reset-failed reck-stationd && systemctl --user start reck-stationd`
-once the cause is fixed.
+With `RestartSec=2` the unit has no start limit (`StartLimitIntervalSec=0`,
+phase 3): a limit of 3 starts in 120 s would leave the daemon, and every chat
+not yet on a holder, down for good after a few seconds of failed starts.
 
 ### Mac app quit (decision 1, phase 9)
 
@@ -517,6 +516,40 @@ switch exists from phase 2 but stays off on macOS.
   from the holder's hello can stand in.
 - **`Wait` returns only once the holder is gone.** That is what lets a wake
   reuse the pane id and socket path; keep it.
+
+### Notes for phases 4-6 (from phase 3, #259)
+
+- **A holder is no longer the daemon's child** on a station with systemd:
+  `holderProcess.Gone` is nil and `Pid`/`holderPid` (from `hello`) stand in,
+  guarded by `holderProcAlive` (pid still leads its own group). A backend
+  built from a dial (phase 4 reattach) has the same shape, so `forceKill`
+  and `killHolderProcess` already work for it.
+- **Launcher stop no longer touches holders**: the daemon closes the
+  launcher's control connection and the small pty right after `hello`, so
+  `PaneHandle`'s orphan reap never fires for a holder. Shutdown still calls
+  `p.Kill()` on every pane until phase 4 replaces it with detach.
+- **Ending a holder cleans up through the host** (`holderEnder`): after a
+  stop we asked for (close, delete, sleep) or a collected exit, and before
+  `Wait` returns, the scope is stopped (ending jobs that left the chat's
+  session) and, on a close or delete, the log is removed. Phase 4's
+  **detach must not set `stopping`**, or it would stop the scope. A
+  dial-built backend should set `proc.unit` so cleanup and the cgroup check
+  in `holderProcAlive` work. A scope left by a daemon that died first is
+  stopped at the pane's next start (`clearStale`); phase 4's boot scan may
+  stop scopes whose holder socket is gone, and phase 6's uninstall should
+  `systemctl --user stop 'reck-pane-*.scope'`.
+- **Start fallbacks**: at enable, a throw-away `<prefix>probe-<rand>.scope`
+  must start, else holders are plain children. Per start, a systemd-run that
+  exits early is retried once in a scope after `stop` + `reset-failed` when
+  the unit name is taken, otherwise the chat starts as a plain child.
+- **Do not turn the switch on before phase 4**: a holder that survives a
+  restart is orphaned and its session resumed a second time (stated in the
+  flag help and `ops/README.md`).
+- **`/health` (phase 6)** can report `pty.PaneHolderScopes()`: whether new
+  holders get scopes, and why not.
+- **No start limit**: `StartLimitIntervalSec` sat in `[Service]`, where
+  systemd ignores it (10 s applied). It is now `StartLimitIntervalSec=0` in
+  `[Unit]`, which takes effect on the next install.
 
 ### Manual check on the station (after phase 6)
 
