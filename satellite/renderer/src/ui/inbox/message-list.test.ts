@@ -170,6 +170,18 @@ describe("long bodies", () => {
     expect(list.querySelector(".inbox-msg.collapsed")).toBeNull();
   });
 
+  it("keeps focus on the button when it re-fits", async () => {
+    const { fitLongBodies } = await import("./message-list");
+    const expanded = new Set<string>();
+    const list = renderMessages([entry({ body: "long" })], {}, { md: md(), expanded });
+    document.body.replaceChildren(list);
+    tall(list, 900, 300);
+    showMessages(list, { md: md(), expanded });
+    (list.querySelector("button.inbox-msg-more") as HTMLButtonElement).focus();
+    fitLongBodies(list, expanded);
+    expect(document.activeElement).toBe(list.querySelector("button.inbox-msg-more"));
+  });
+
   it("gives a short body no toggle", () => {
     const list = renderMessages([entry({ body: "short" })], {}, { md: md() });
     document.body.replaceChildren(list);

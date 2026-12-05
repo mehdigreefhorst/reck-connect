@@ -119,8 +119,11 @@ export function fitLongBodies(list: HTMLElement, expanded: Set<string>): void {
   for (const item of list.querySelectorAll<HTMLElement>(".inbox-msg")) {
     const body = item.querySelector<HTMLElement>(".inbox-msg-body");
     if (!body) continue;
-    // Re-fitting (after a resize) starts over rather than adding a second button.
-    item.querySelector(".inbox-msg-more")?.remove();
+    // Re-fitting (after a resize) starts over rather than adding a second
+    // button, and a focused button hands its focus to the new one.
+    const old = item.querySelector<HTMLElement>(".inbox-msg-more");
+    const hadFocus = !!old && old === document.activeElement;
+    old?.remove();
     item.classList.add("collapsed");
     const long = body.scrollHeight > body.clientHeight + 1;
     const id = item.dataset.id ?? "";
@@ -143,5 +146,34 @@ export function fitLongBodies(list: HTMLElement, expanded: Set<string>): void {
       show(next);
     });
     body.after(more);
+    if (hadFocus) more.focus();
   }
+}
+
+/** Where focus sits in a message: its id and which control. */
+export interface FocusKey {
+  id: string;
+  selector: string;
+  href: string;
+}
+
+/** The focused control in a message list, to put back after a re-render. */
+export function focusKey(list: HTMLElement): FocusKey | null {
+  const focus = document.activeElement;
+  if (!(focus instanceof HTMLElement) || !list.contains(focus)) return null;
+  const id = focus.closest<HTMLElement>(".inbox-msg")?.dataset.id;
+  if (!id) return null;
+  if (focus.matches("button.inbox-msg-more")) return { id, selector: "button.inbox-msg-more", href: "" };
+  if (focus.matches("a.inbox-msg-url")) return { id, selector: "a.inbox-msg-url", href: "" };
+  if (focus.matches(".inbox-msg-body a")) return { id, selector: ".inbox-msg-body a", href: focus.getAttribute("href") ?? "" };
+  return null;
+}
+
+export function restoreFocus(list: HTMLElement, key: FocusKey | null): void {
+  if (!key) return;
+  const item = [...list.querySelectorAll<HTMLElement>(".inbox-msg")].find((m) => m.dataset.id === key.id);
+  const target = [...(item?.querySelectorAll<HTMLElement>(key.selector) ?? [])].find(
+    (n) => !key.href || n.getAttribute("href") === key.href,
+  );
+  target?.focus();
 }

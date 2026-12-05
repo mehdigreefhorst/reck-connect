@@ -16,7 +16,7 @@ import { el } from "./dom";
 import { defaultInbox, inboxTitle } from "./inbox-format";
 import { renderInboxList } from "./inbox-list";
 import { createMarkdownRenderer } from "../../viewer/MarkdownRenderer";
-import { fitLongBodies, renderMessages, showMessages } from "./message-list";
+import { fitLongBodies, focusKey, renderMessages, restoreFocus, showMessages } from "./message-list";
 import { renderSubscribers } from "./subscriber-table";
 
 const REFRESH_MS = 10_000;
@@ -80,6 +80,8 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   };
 
   function render(): void {
+    const before = body.querySelector<HTMLElement>(".inbox-messages");
+    const focused = before ? focusKey(before) : null;
     const current = state.inboxes.find((i) => i.name === state.selected);
     const side = renderInboxList(state.inboxes, state.selected, (name) => {
       state.selected = name;
@@ -101,7 +103,10 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     }
     body.replaceChildren(side, main);
     const messages = main.querySelector<HTMLElement>(".inbox-messages");
-    if (messages) showMessages(messages, { md, expanded });
+    if (messages) {
+      showMessages(messages, { md, expanded });
+      restoreFocus(messages, focused);
+    }
     status.textContent = state.status;
   }
 
@@ -131,12 +136,11 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     render();
   }
 
-  // A poll waits while a dropdown has focus (re-rendering would close it)
-  // or while focus is in a message (it would be lost to the page).
+  // A poll waits while a dropdown has focus: re-rendering would close it.
+  // Focus in a message is put back by render() instead.
   const poll = () => {
     const focus = document.activeElement;
     if (focus instanceof HTMLSelectElement && card.contains(focus)) return;
-    if (focus instanceof HTMLElement && focus.closest(".inbox-messages") && card.contains(focus)) return;
     void refresh();
   };
 
@@ -144,6 +148,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     try {
       await what;
     } catch (err) {
+      if (overlay !== openOverlay) return; // closed while the request ran
       state.status = `${failure}: ${errorText(err)}`;
       shown = ""; // the next refresh clears the message
       render();
