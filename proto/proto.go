@@ -982,6 +982,29 @@ type ChatSendResponse struct {
 	Queued bool `json:"queued"`
 }
 
+// InboxSenderRequest is the body of POST /inboxes/senders: a sender key
+// made by the user (no orchestrator owns it). Inboxes are named inboxes;
+// AnyChat lets the key post to every chat's personal inbox.
+type InboxSenderRequest struct {
+	Label   string   `json:"label"`
+	Inboxes []string `json:"inboxes,omitempty"`
+	AnyChat bool     `json:"any_chat,omitempty"`
+}
+
+// InboxSenderCreated answers POST /inboxes/senders. Key is shown this
+// once; the daemon keeps only its hash.
+type InboxSenderCreated struct {
+	ID     string   `json:"id"`
+	Label  string   `json:"label"`
+	Scopes []string `json:"scopes"`
+	Key    string   `json:"key"`
+}
+
+// InboxSenderRevokeRequest is the body of POST /inboxes/senders/revoke.
+type InboxSenderRevokeRequest struct {
+	ID string `json:"id"`
+}
+
 // ChatOpenRequest is the body of POST /chats/open ("pane.create"): start a
 // new Claude chat in a project, launched like the project's last one.
 type ChatOpenRequest struct {
