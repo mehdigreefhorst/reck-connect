@@ -135,6 +135,9 @@ func New(cfg Config) (*Controller, error) {
 		c.entries = append(c.entries, e)
 	}
 	c.mcp = newBearerMCPHandler(c.toolsForBearer)
+	// Chats reattached after a restart get their token back (holder meta
+	// names it by digest only).
+	cfg.Manager.SetHolderEnvResolver(c.resolveHolderEnv)
 	// Reports from the other machine arrive through its satellite.
 	c.peers.OnReports(func(_ string, reports []proto.ChatReport) {
 		for _, r := range reports {

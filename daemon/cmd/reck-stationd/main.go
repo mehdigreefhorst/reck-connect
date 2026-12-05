@@ -637,6 +637,15 @@ func main() {
 	//
 	// CreatePaneWith is goroutine-safe; the call is fast (no per-pane
 	// wait beyond the spawn syscall).
+	//
+	// First, with --pane-holder=on, take back the chats that kept running
+	// in their pane holders through the restart (phase 4 of
+	// docs/plans/chats-survive-daemon-restart.md): same pane ids, no
+	// resume. Their session rows point at those live panes, so
+	// RestoreOrphans below skips them. After orchestrator.New, so the
+	// orchestrator's hidden project is known and its tokens resolve. A
+	// no-op with the switch off.
+	mgr.ReattachHolders()
 	if r := mgr.RestoreOrphans(0, 0); r.Restored+r.Dormant+r.Failed+r.ReadOnly > 0 {
 		logger.Info("restore-orphans complete",
 			"restored", r.Restored,
@@ -657,10 +666,15 @@ func main() {
 	httpsrv.ApplyTimeouts(httpServer)
 
 	// Sweep image-paste upload tmpdirs left over from a previous daemon
-	// run (phase 1). The daemon has just started — no panes
-	// registered yet — so every `$TMPDIR/reck-pane-*` we find is
-	// orphaned and safe to remove. Best-effort; failures are logged.
-	httpsrv.SweepStalePaneUploadDirs(map[string]bool{})
+	// run (phase 1). Every `$TMPDIR/reck-pane-*` not belonging to a pane
+	// registered now is orphaned and safe to remove; a chat reattached
+	// from its pane holder keeps its pane id, and with it its uploads.
+	// Best-effort; failures are logged.
+	livePaneIDs := map[string]bool{}
+	for _, p := range mgr.AllPanes() {
+		livePaneIDs[p.ID] = true
+	}
+	httpsrv.SweepStalePaneUploadDirs(livePaneIDs)
 
 	// phase 2: the reck-clipboard sidecar has been retired.
 	// The daemon writes images to NSPasteboard directly via cgo
@@ -756,9 +770,10 @@ func main() {
 	if usageStore != nil {
 		_ = usageStore.Close()
 	}
-	for _, p := range mgr.AllPanes() {
-		p.Kill()
-	}
+	// Kill every pane, except that a chat in a pane holder is detached
+	// instead: it keeps running, with the jobs it started, for the next
+	// daemon to reattach (--pane-holder=on only).
+	mgr.ShutdownPanes()
 	// Stop the reck-pane-launcher helper after panes are killed so any
 	// final ExitNotice / fd close races resolve cleanly. Helper exit also
 	// removes its socket file; nothing else needs to happen here. Order

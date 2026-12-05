@@ -141,6 +141,28 @@ func TestHealth_reportsCodexAvailable(t *testing.T) {
 	}
 }
 
+// With the pane-holder switch off the boot scan never runs, and /health
+// is exactly what it was before holders (no pane_holders key).
+func TestHealth_noPaneHoldersKeyWithSwitchOff(t *testing.T) {
+	s := newServer(t)
+	s.Manager.ReattachHolders() // switch off: a no-op
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+
+	r, err := nethttp.Get(srv.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["pane_holders"]; ok {
+		t.Fatalf("/health carries pane_holders with the switch off: %s", raw["pane_holders"])
+	}
+}
+
 func TestProjectsList(t *testing.T) {
 	s := newServer(t)
 	srv := httptest.NewServer(newTestHandler(t, s))

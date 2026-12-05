@@ -497,13 +497,18 @@ func isLoopbackAddr(remoteAddr string) bool {
 }
 
 func (s *Server) handleHealth(w nethttp.ResponseWriter, r *nethttp.Request) {
-	writeJSON(w, proto.HealthResponse{
+	resp := proto.HealthResponse{
 		Status:         "ok",
 		Version:        s.Version,
 		UptimeSec:      int64(time.Since(s.StartedAt).Seconds()),
 		CodexAvailable: s.CodexAvailable,
 		Machine:        s.machineID(),
-	})
+	}
+	if s.Manager != nil {
+		// Holders the boot scan found (nil with the pane-holder switch off).
+		resp.PaneHolders = s.Manager.HolderStatus()
+	}
+	writeJSON(w, resp)
 }
 
 func (s *Server) handleProjects(w nethttp.ResponseWriter, r *nethttp.Request) {

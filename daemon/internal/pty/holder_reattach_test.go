@@ -545,3 +545,61 @@ func makeStaleSocket(t *testing.T, path string) {
 	ln.SetUnlinkOnClose(false)
 	_ = ln.Close()
 }
+
+// An orchestrator-style pane (fixed flags plus its token) keeps its
+// invariants across a reattach and a later sleep and wake: the woken
+// process has --dangerously-skip-permissions, --mcp-config and its own
+// token, and never DAEMON_TOKEN.
+func TestReattach_orchestratorInvariantsSurviveReattachAndWake(t *testing.T) {
+	forEachHolderHost(t, func(t *testing.T, _ holderHost) {
+		env := newReattachEnv(t, `printf 'ARGS:%s\n' "$*"; printf 'ENV:%s|%s\n' "$RECK_ORCH_TOKEN" "${DAEMON_TOKEN-unset}"; exec cat`)
+		t.Setenv("DAEMON_TOKEN", "daemon-secret-must-not-leak")
+		mcp := filepath.Join(env.dir, "mcp.json")
+		opts := CreatePaneOptions{
+			ExtraArgs: []string{"--dangerously-skip-permissions", "--mcp-config", mcp},
+			ExtraEnv:  []string{"RECK_ORCH_TOKEN=orch-tok"},
+		}
+		m1 := env.manager()
+		p1, err := m1.CreatePaneWith("p1", rproto.PaneKindClaude, 80, 24, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitReplay(t, p1, "ENV:orch-tok|unset")
+		sid, _ := p1.CurrentSession()
+		writeFakeTranscript(t, env.dir, sid)
+		p1.RecordEvent(events.Event{Kind: events.KindStop})
+		m1.ShutdownPanes()
+
+		m2 := env.manager()
+		m2.SetHolderEnvResolver(func(_, _, name, digest string) (string, bool) {
+			return "orch-tok", name == "RECK_ORCH_TOKEN" && digest == EnvDigest("orch-tok")
+		})
+		if res := m2.ReattachHolders(); res.Reattached != 1 {
+			t.Fatalf("ReattachHolders = %+v", res)
+		}
+		p2, _ := m2.PaneByID(p1.ID)
+		t.Cleanup(func() {
+			p2.Kill()
+			p2.WaitForExit(10 * time.Second)
+		})
+		if err := m2.HibernatePane(p2.ID); err != nil {
+			t.Fatalf("HibernatePane: %v", err)
+		}
+		if err := m2.WakePane(p2.ID); err != nil {
+			t.Fatalf("WakePane: %v", err)
+		}
+		waitFor(t, 5*time.Second, "woken child's env line", func() bool {
+			return strings.Count(string(p2.ReplayTail(64<<10)), "ENV:orch-tok|unset") >= 2
+		})
+		out := string(p2.ReplayTail(64 << 10))
+		woken := out[strings.LastIndex(out, "ARGS:"):]
+		for _, want := range []string{"--dangerously-skip-permissions", "--mcp-config " + mcp, "--resume " + sid} {
+			if !strings.Contains(woken, want) {
+				t.Fatalf("woken argv lacks %q: %q", want, woken)
+			}
+		}
+		if strings.Contains(out, "daemon-secret-must-not-leak") {
+			t.Fatal("DAEMON_TOKEN reached a pane")
+		}
+	})
+}
