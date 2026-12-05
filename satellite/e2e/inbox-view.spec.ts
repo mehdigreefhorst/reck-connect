@@ -105,7 +105,8 @@ test("tour: lists scroll, inboxes and messages respond, every control works", as
   await list.evaluate((n) => (n.scrollTop = 0));
   await page.locator(".inbox-row", { hasText: "decision-pages" }).click();
   await expect(page.locator(".inbox-title")).toHaveText("decision-pages");
-  await expect(page.locator(".inbox-msg").first()).toContainText("Decision needed");
+  await expect(page.locator(".inbox-msg")).toHaveCount(9);
+  await expect(page.locator(".inbox-msg-meta").first()).toContainText("decision-pages-9");
   await shot(page, "03-light-decision-pages");
 
   // The main column scrolls through the messages.
@@ -132,7 +133,7 @@ test("tour: lists scroll, inboxes and messages respond, every control works", as
   await expect(page.locator(".inbox-sub-row")).toHaveCount(2);
 
   // A personal inbox has no picker and no remove.
-  await page.locator(".inbox-row", { hasText: "Personal: MySkills" }).click();
+  await page.locator(".inbox-row", { hasText: "MySkills / skill audit" }).click();
   await expect(page.locator(".inbox-picker-select")).toHaveCount(0);
   await shot(page, "07-light-personal");
 
