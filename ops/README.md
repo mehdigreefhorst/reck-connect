@@ -385,7 +385,8 @@ With `--pane-holder=on` (off by default until phase 6 of [`docs/plans/chats-surv
 - **Files.** Sockets and logs are in `~/.reck/holders/` (0700): `<pane id>.sock` (0600) and `<pane id>.log` (0600). The log is removed when the chat is closed, not when it sleeps.
 - **Cleanup.** When a chat is closed, deleted or put to sleep, the daemon stops its scope once the holder is gone, which also ends jobs that left the chat's session.
 - **Restart delay.** The unit restarts the daemon after 2 s (`RestartSec=2`), with no start limit (`StartLimitIntervalSec=0`), so a crash loop keeps retrying instead of leaving the daemon down; `journalctl --user -u reck-stationd` shows why.
-- **Not yet.** Don't turn `--pane-holder=on` on before phase 4 (reattach on boot) is installed: until then a chat whose holder survives a restart is orphaned (nothing reattaches it) and its session is resumed a second time in a new pane.
+- **Restart (phase 4).** On SIGTERM the daemon detaches from every holder instead of stopping it; at boot it takes each one back under the same pane id, before any chat is resumed, so a chat that kept running is never resumed a second time. `/health` reports `pane_holders` (reattached, and holders it could not take back). A holder speaking a newer protocol is left running and its chat is not resumed until it is stopped: closing or removing its project stops it. Logs of chats that ended on their own are removed at the next boot.
+- **Turning it off again.** With `--pane-holder=off` (or when the enable fails), the next boot stops every holder left in `~/.reck/holders/` (scope and log included, one log line each) before resuming chats, so each chat comes back once, on a daemon-held pty.
 
 ```bash
 systemctl --user list-units 'reck-pane-*'      # one scope per chat
