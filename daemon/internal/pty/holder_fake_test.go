@@ -44,6 +44,9 @@ type fakeHolder struct {
 	slowOnAttach bool  // drop every client as slow right after its replay
 	childPid     int   // hello/state child_pid; 0 means pid+1
 	stopErr      error // Stop fails (a broken connection)
+	// stopBeforeState: a stop from another client lands between attach and
+	// the state reply, so detached{stopping} arrives instead of the state.
+	stopBeforeState bool
 }
 
 func newFakeHolder(t *testing.T) *fakeHolder {
@@ -274,6 +277,13 @@ func (c *fakeHolderConn) RequestState() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.record("state?")
+	if h.stopBeforeState {
+		h.stopped = true
+		h.attached = nil
+		c.pushJSON(proto.KindDetached, proto.Detached{Reason: proto.DetachStopping})
+		c.hangUp()
+		return nil
+	}
 	if h.badState {
 		c.push(proto.KindState, []byte("{not json"))
 		return nil

@@ -100,8 +100,10 @@ the chat never blocks on a slow daemon. It reattaches and gets replay + exit.
 Input and signals share one queue (at most 1 MiB of input) and a separate
 pty writer, so "input, then signal" keeps its order and a child that doesn't
 read its input never blocks `resize`, `state`, `detach` or `stop` on the same
-connection. A signal queued behind input such a child never reads waits with
-it; use `stop` to end it. Input beyond the queue gets an `error` frame.
+connection. A signal still queued 500 ms after it arrived (the pty writer is
+stuck on input such a child never reads) is delivered directly, ahead of that
+input. `SIGTERM` and `SIGKILL` are never queued: they go to the child's group
+at once. Input beyond the queue gets an `error` frame.
 
 ## Frames (protocol 1.0)
 
@@ -113,7 +115,7 @@ it; use `stop` to end it. Input beyond the queue gets an `error` frame.
 | `0x11` | `detach` | C→H | empty |
 | `0x12` | `input` | C→H | raw bytes for the pty |
 | `0x13` | `resize` | C→H | `{"cols","rows"}` (1-10000) |
-| `0x14` | `signal` | C→H | `{"signal"}` (1-64), sent to the child's process group, in order after earlier `input` |
+| `0x14` | `signal` | C→H | `{"signal"}` (1-64), sent to the child's process group, in order after earlier `input` (`SIGTERM`/`SIGKILL` at once; others at most 500 ms behind input the pty writer is stuck on) |
 | `0x15` | `set-meta` | C→H | opaque bytes (≤ 64 KiB), returned as `state.meta` |
 | `0x16` | `state?` | C→H | empty; answered with `state` |
 | `0x20` | `replay` | H→C | raw ring bytes, once, right after `attach` |

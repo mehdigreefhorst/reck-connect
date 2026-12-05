@@ -46,6 +46,13 @@ var (
 
 var errHolderDetached = errors.New("pane holder not attached")
 
+// Reasons finish is given for a holder that stopped or went away; after a
+// stop of ours either is a clean end.
+const (
+	finishHolderStopped = "holder stopped"
+	finishHolderGone    = "holder gone"
+)
+
 // holderBackend runs a pane's child under a reck-pane-holder: the holder
 // owns the pty and the child, and this backend is its attached client.
 //
@@ -214,7 +221,7 @@ func (b *holderBackend) run(c holderConn) {
 		b.dropConn(c)
 		switch reason {
 		case proto.DetachStopping:
-			b.finish("holder stopped")
+			b.finish(finishHolderStopped)
 			return
 		case proto.DetachReplaced:
 			// Another client owns the holder now; it is not ours to stop.
@@ -242,7 +249,7 @@ func (b *holderBackend) run(c holderConn) {
 		next, rerr := b.reattach()
 		if rerr != nil {
 			slog.Warn("pane holder: gone", "pane_id", b.paneID, "err", rerr)
-			b.finish("holder gone")
+			b.finish(finishHolderGone)
 			return
 		}
 		c = next
@@ -316,7 +323,9 @@ func holderAbsent(err error) bool {
 // and answers the state request in order with them. Every output frame after
 // the replay is new; the replay's end sits at the state's total_bytes minus
 // the output bytes that arrived before the state. Output and an exit that
-// arrive before the state are held until the replay has been trimmed.
+// arrive before the state are held until the replay has been trimmed. An
+// exit still held when the connection ends (detached{stopping} came before
+// the state) is recorded, so the child's status is not lost.
 func (b *holderBackend) serve(c holderConn) (string, error) {
 	var (
 		replay      []byte
@@ -326,6 +335,11 @@ func (b *holderBackend) serve(c holderConn) (string, error) {
 		heldN       uint64
 		pendingExit *proto.ExitStatus
 	)
+	defer func() {
+		if pendingExit != nil {
+			b.recordExit(*pendingExit)
+		}
+	}()
 	for {
 		f, err := c.Next()
 		if err != nil {
@@ -356,6 +370,7 @@ func (b *holderBackend) serve(c holderConn) (string, error) {
 			held, replay, live = nil, nil, true
 			if pendingExit != nil {
 				b.exited(c, *pendingExit)
+				pendingExit = nil
 			}
 		case proto.KindExit:
 			var st proto.ExitStatus
@@ -421,7 +436,14 @@ func (b *holderBackend) write(p []byte) {
 // told to stop, which ends what is left of the child's session and makes
 // the holder go away.
 func (b *holderBackend) exited(c holderConn, st proto.ExitStatus) {
+	b.recordExit(st)
+	b.stop(c)
+}
+
+// recordExit keeps the first exit status the holder reports.
+func (b *holderBackend) recordExit(st proto.ExitStatus) {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.exit == nil {
 		b.exit = &st
 		b.code = st.Code
@@ -429,8 +451,6 @@ func (b *holderBackend) exited(c holderConn, st proto.ExitStatus) {
 			b.code = -1
 		}
 	}
-	b.mu.Unlock()
-	b.stop(c)
 }
 
 // stop sends the holder its stop frame once, on c or on a fresh connection.
@@ -474,17 +494,19 @@ func (b *holderBackend) stopSafety() {
 
 // finish ends the backend. Without an exit status from the holder the
 // child's fate is unknown: the output stream then ends with an error (shown
-// to viewers) instead of a clean EOF.
+// to viewers) instead of a clean EOF, unless we had asked the holder to stop
+// and it then stopped or went away, which is the end we asked for.
 func (b *holderBackend) finish(why string) {
 	b.finishOnce.Do(func() {
 		b.mu.Lock()
-		lost := b.exit == nil
-		if lost {
+		unknown := b.exit == nil
+		if unknown {
 			b.code = -1
 		}
+		asked := b.stopping && (why == finishHolderStopped || why == finishHolderGone)
 		b.mu.Unlock()
 		slog.Debug("pane holder: done", "pane_id", b.paneID, "why", why)
-		if lost {
+		if unknown && !asked {
 			_ = b.pw.CloseWithError(fmt.Errorf("pane holder: %s", why))
 		} else {
 			_ = b.pw.Close()
@@ -560,7 +582,7 @@ func (b *holderBackend) Resize(cols, rows int) error {
 }
 
 // Signal sends sig to the child's process group, in order after earlier
-// input.
+// input (SIGTERM and SIGKILL at once; see the holder protocol doc).
 func (b *holderBackend) Signal(sig syscall.Signal) error {
 	c := b.waitConn()
 	if c == nil {

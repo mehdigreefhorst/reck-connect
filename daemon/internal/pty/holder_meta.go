@@ -62,7 +62,7 @@ func (p *Pane) holderMeta(argv []string, cwd string, extraEnv []string) []byte {
 
 // metaEnvDenied are launch env variables never written to the meta. The
 // orchestrator token's name is orchestrator.TokenEnv (that package imports
-// this one).
+// this one); TestHolderMeta_deniesOrchestratorTokenEnv keeps them in step.
 var metaEnvDenied = []string{"RECK_ORCH_TOKEN="}
 
 // metaEnv is env without the variables in metaEnvDenied.
