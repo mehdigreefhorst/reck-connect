@@ -61,11 +61,32 @@ type e2eStation struct {
 	daemon  *exec.Cmd
 	exited  chan struct{}
 	logFile *os.File
+
+	// mode is --pane-holder ("on" unless a test turns it off).
+	mode string
+	// scoped: the daemon reaches the user's systemd, so holders run in
+	// their own scopes (named e2eUnitPrefix<pane id>.scope).
+	scoped bool
+	paneIDs map[string]bool
 }
 
+// e2eUnitPrefix keeps the scopes this test makes apart from real ones.
+const e2eUnitPrefix = "reck-test-pane-"
+
 func TestRestartE2E_chatSurvivesSIGTERMAndSIGKILL(t *testing.T) {
+	t.Run("child", func(t *testing.T) { testChatSurvivesRestarts(t, false) })
+	t.Run("scoped", func(t *testing.T) { testChatSurvivesRestarts(t, true) })
+}
+
+func testChatSurvivesRestarts(t *testing.T, scoped bool) {
 	st := newE2EStation(t)
+	if scoped {
+		st.useUserSystemd()
+	}
 	st.start()
+	if scoped && !strings.Contains(st.log(), "survives a daemon restart") {
+		t.Fatalf("scoped run: holders do not run in scopes; log:\n%s", st.log())
+	}
 
 	paneID := st.createPane()
 	replay := st.waitWS(paneID, "TICK3")
@@ -116,6 +137,59 @@ func TestRestartE2E_chatSurvivesSIGTERMAndSIGKILL(t *testing.T) {
 		socks, _ := filepath.Glob(filepath.Join(st.home, ".reck", "holders", "*.sock"))
 		return len(socks) == 0
 	})
+	if scoped {
+		waitUntil(t, 10*time.Second, "scope gone after close", func() bool { return !unitActive(e2eUnitPrefix + paneID + ".scope") })
+	}
+}
+
+// Turned off after being on, the daemon stops the holder an earlier run
+// left (chat and jobs end) and resumes the chat once, on a daemon-held pty.
+func TestRestartE2E_switchOffStopsLeftoverHolders(t *testing.T) {
+	st := newE2EStation(t)
+	st.start()
+	paneID := st.createPane()
+	bg := mustBG(t, st.waitWS(paneID, "TICK3"))
+	st.stop(syscall.SIGKILL)
+	if !alive(bg) {
+		t.Fatal("SIGKILL ended the chat's job")
+	}
+
+	st.mode = "off"
+	st.start()
+	waitUntil(t, 10*time.Second, "leftover holder's job gone", func() bool { return !alive(bg) })
+	socks, _ := filepath.Glob(filepath.Join(st.home, ".reck", "holders", "*.sock"))
+	if len(socks) != 0 {
+		t.Fatalf("holder sockets left: %v", socks)
+	}
+	panes := st.panes()
+	if len(panes) != 1 {
+		t.Fatalf("panes = %+v, want the chat resumed once", panes)
+	}
+	st.paneIDs[panes[0].ID] = true
+	if !strings.Contains(st.log(), "stopped a holder left by an earlier run") {
+		t.Fatalf("no log line for the stopped holder; log:\n%s", st.log())
+	}
+	st.waitWS(panes[0].ID, "BG=")
+}
+
+// useUserSystemd passes the test's own user bus to the daemon, so holders
+// start in systemd scopes; skips the test where there is none.
+func (st *e2eStation) useUserSystemd() {
+	st.t.Helper()
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		st.t.Skip("no XDG_RUNTIME_DIR: no user systemd")
+	}
+	if err := exec.Command("systemctl", "--user", "is-system-running").Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) { // degraded is a non-zero exit, still usable
+			st.t.Skipf("no user systemd: %v", err)
+		}
+	}
+	st.scoped = true
+}
+
+func unitActive(unit string) bool {
+	return exec.Command("systemctl", "--user", "is-active", "--quiet", unit).Run() == nil
 }
 
 func newE2EStation(t *testing.T) *e2eStation {
@@ -128,7 +202,7 @@ func newE2EStation(t *testing.T) *e2eStation {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := &e2eStation{t: t, home: home}
+	st := &e2eStation{t: t, home: home, mode: "on", paneIDs: map[string]bool{}}
 	t.Cleanup(st.cleanup)
 
 	binDir := filepath.Join(home, "bin")
@@ -186,8 +260,9 @@ func (st *e2eStation) start() {
 		"--addr", st.addr,
 		"--claude", st.claude,
 		"--pane-launcher=",
-		"--pane-holder=on",
+		"--pane-holder="+st.mode,
 		"--pane-holder-bin", st.holder,
+		"--pane-holder-unit-prefix", e2eUnitPrefix,
 		"--no-install-hooks",
 		"--no-install-codex-hooks",
 		"--usage-poll-interval=0",
@@ -199,8 +274,15 @@ func (st *e2eStation) start() {
 		"SHELL=/bin/sh",
 		"RECK_STATION_ROOT=" + filepath.Join(st.home, "projects"),
 		"XDG_CONFIG_HOME=" + filepath.Join(st.home, ".config"),
-		"XDG_RUNTIME_DIR=" + filepath.Join(st.home, "run"),
 		"TMPDIR=" + filepath.Join(st.home, "tmp"),
+	}
+	if st.scoped {
+		cmd.Env = append(cmd.Env, "XDG_RUNTIME_DIR="+os.Getenv("XDG_RUNTIME_DIR"))
+		if bus := os.Getenv("DBUS_SESSION_BUS_ADDRESS"); bus != "" {
+			cmd.Env = append(cmd.Env, "DBUS_SESSION_BUS_ADDRESS="+bus)
+		}
+	} else {
+		cmd.Env = append(cmd.Env, "XDG_RUNTIME_DIR="+filepath.Join(st.home, "run"))
 	}
 	_ = os.MkdirAll(filepath.Join(st.home, "projects"), 0o755)
 	_ = os.MkdirAll(filepath.Join(st.home, "tmp"), 0o700)
@@ -263,6 +345,10 @@ func (st *e2eStation) cleanup() {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	// Scopes of this test's panes, should any outlive their holder.
+	for id := range st.paneIDs {
+		_ = exec.Command("systemctl", "--user", "stop", e2eUnitPrefix+id+".scope").Run()
 	}
 	if st.logFile != nil {
 		st.logFile.Close()
@@ -330,6 +416,7 @@ func (st *e2eStation) createPane() string {
 	if err := json.Unmarshal(b, &p); err != nil || p.PaneID == "" {
 		t.Fatalf("create pane: %s (%v)", b, err)
 	}
+	st.paneIDs[p.PaneID] = true
 	return p.PaneID
 }
 

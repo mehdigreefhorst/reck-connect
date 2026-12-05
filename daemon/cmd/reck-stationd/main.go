@@ -55,7 +55,8 @@ func main() {
 		noInstallCodexHooks = flag.Bool("no-install-codex-hooks", false, "skip auto-installing Codex CLI hooks at startup")
 		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
-		paneHolderMode      = flag.String("pane-holder", defaultPaneHolderMode, "off|on: run each new chat under its own reck-pane-holder (Linux only; refused on macOS). Off by default. Do not turn on before phase 4 (reattach on boot) is installed: a chat whose holder survives a restart is otherwise orphaned and resumed twice")
+		paneHolderMode      = flag.String("pane-holder", defaultPaneHolderMode, "off|on: run each new chat under its own reck-pane-holder (Linux only; refused on macOS), so it survives a daemon restart and is reattached at boot. Off by default. Turned off again, the next boot stops the holders an earlier run left and resumes their chats normally")
+		paneHolderUnitPrefix = flag.String("pane-holder-unit-prefix", pty.DefaultHolderUnitPrefix, "name prefix of the systemd scopes pane holders run in (<prefix><pane id>.scope); tests use their own")
 		paneHolderBin       = flag.String("pane-holder-bin", defaultPaneHolderPath(), "absolute path to the reck-pane-holder binary, used with --pane-holder=on")
 
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
@@ -358,17 +359,19 @@ func main() {
 		logger.Info("pane-launcher disabled by flag; using in-process spawn")
 	}
 
-	// --pane-holder (phases 2-3 of docs/plans/chats-survive-daemon-restart.md).
+	// --pane-holder (phases 2-4 of docs/plans/chats-survive-daemon-restart.md).
 	// Off by default. "on" is refused on macOS; any failure keeps today's
 	// daemon-held ptys rather than stopping the daemon. On Linux each holder
 	// starts through the pane launcher inside its own systemd user scope.
-	if on, err := setupPaneHolders(*paneHolderMode, *paneHolderBin, pty.DefaultHolderUnitPrefix); err != nil {
+	paneHoldersOn := false
+	if on, err := setupPaneHolders(*paneHolderMode, *paneHolderBin, *paneHolderUnitPrefix); err != nil {
 		if _, perr := pty.ParsePaneHolderMode(*paneHolderMode); perr != nil {
 			fmt.Fprintf(os.Stderr, "reck-stationd: %v\n", err)
 			os.Exit(2)
 		}
 		logger.Error("pane-holder not enabled; chats use daemon-held ptys", "err", err, "bin", *paneHolderBin)
 	} else if on {
+		paneHoldersOn = true
 		logger.Info("pane-holder on: new chats start under reck-pane-holder", "bin", *paneHolderBin)
 	}
 
@@ -618,6 +621,10 @@ func main() {
 	} else {
 		srv.Orchestrator = ctl
 		srv.Reports.Subscribe(ctl.Report)
+		// Before ctl.Run's first autostart: an orchestrator whose holder
+		// survived the restart is taken back, not started a second time.
+		// (Run also calls it first; the scan runs once.)
+		bootPaneHolders(mgr, paneHoldersOn, *paneHolderUnitPrefix)
 		startBackground(ctl.Run)
 	}
 
@@ -644,9 +651,12 @@ func main() {
 	// docs/plans/chats-survive-daemon-restart.md): same pane ids, no
 	// resume. Their session rows point at those live panes, so
 	// RestoreOrphans below skips them. After orchestrator.New, so the
-	// orchestrator's hidden project is known and its tokens resolve. A
-	// no-op with the switch off.
-	mgr.ReattachHolders()
+	// orchestrator's hidden project is known and its tokens resolve (and
+	// already done above, before the orchestrator's first round, when it
+	// started; the scan runs once). With the switch off, holders an
+	// earlier run left are stopped instead, so their chats are resumed
+	// once, here.
+	bootPaneHolders(mgr, paneHoldersOn, *paneHolderUnitPrefix)
 	if r := mgr.RestoreOrphans(0, 0); r.Restored+r.Dormant+r.Failed+r.ReadOnly > 0 {
 		logger.Info("restore-orphans complete",
 			"restored", r.Restored,
@@ -657,6 +667,8 @@ func main() {
 			"slept_for_memory", r.MemorySlept,
 		)
 	}
+	// Logs of holder chats that ended on their own (no close removes them).
+	mgr.SweepHolderLogs()
 
 	// HTTP server hardening: timeouts + header cap. Justification for
 	// each value lives on httpsrv.ApplyTimeouts so it's documented once
