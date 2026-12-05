@@ -2,6 +2,7 @@ package pty
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"sync"
@@ -49,6 +50,13 @@ type fakeHolder struct {
 	stopBeforeState bool
 	// helloMajor, when set, is the protocol major the hello claims.
 	helloMajor int
+	// metaGate, when set, holds every set-meta until it is closed (a
+	// holder that stopped reading).
+	metaGate chan struct{}
+	// dialDelay is how long each dial takes; dialBlocked makes dials fail
+	// as a holder that doesn't answer would (not as an absent one).
+	dialDelay   time.Duration
+	dialBlocked bool
 }
 
 // fakeHolderPid is above every OS's pid limit, so a backend that signals a
@@ -158,7 +166,14 @@ func (h *fakeHolder) snapshot() (calls []string, inputs string, meta []byte, sto
 // dial opens a new connection, as client.Dial does, hello included.
 func (h *fakeHolder) dial() (holderConn, error) {
 	h.mu.Lock()
+	delay := h.dialDelay
+	h.mu.Unlock()
+	time.Sleep(delay)
+	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.dialBlocked {
+		return nil, errors.New("fake holder: dial timed out")
+	}
 	if h.stopped {
 		return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ECONNREFUSED}
 	}
@@ -275,6 +290,16 @@ func (c *fakeHolderConn) Signal(sig syscall.Signal) error {
 func (c *fakeHolderConn) SetMeta(meta []byte) error {
 	h := c.h
 	h.mu.Lock()
+	gate := h.metaGate
+	h.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-c.closed:
+			return net.ErrClosed
+		}
+	}
+	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.record("set-meta")
 	if c.attachedLocked() {
@@ -377,6 +402,23 @@ type fakeHolderHost struct {
 	onStart  func(h *fakeHolder) // e.g. emit startup output
 	t        *testing.T
 	removed  []string // sockets removed as stale
+	ended    []string // holderEnded calls: "<pane id> <unit> final=<bool>"
+}
+
+// unitFor names the scope a holder for paneID would run in.
+func (f *fakeHolderHost) unitFor(paneID string) string { return "fake-" + paneID + ".scope" }
+
+// holderEnded records the cleanup execHolderHost would do.
+func (f *fakeHolderHost) holderEnded(proc holderProcess, paneID string, final bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, fmt.Sprintf("%s %s final=%v", paneID, proc.unit, final))
+}
+
+func (f *fakeHolderHost) endedCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.ended...)
 }
 
 func newFakeHolderHost(t *testing.T) *fakeHolderHost {

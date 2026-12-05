@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -214,6 +215,9 @@ type Pane struct {
 	inputMu sync.Mutex
 	// metaMu serialises holder meta pushes (pushHolderMeta).
 	metaMu sync.Mutex
+	// metaTooLargeWarned: the meta-too-large warning was logged (once per
+	// pane).
+	metaTooLargeWarned atomic.Bool
 }
 
 // Subscriber is a single WS connection listening to this pane.

@@ -77,7 +77,9 @@ func (p *Pane) holderMeta(argv []string, cwd string, extraEnv []string) []byte {
 	}
 	b, err := json.Marshal(m)
 	if err == nil && len(b) > holderMetaLimit {
-		slog.Warn("pane holder: launch argv too large for the holder meta, leaving it out", "pane_id", p.ID, "bytes", len(b))
+		if p.metaTooLargeWarned.CompareAndSwap(false, true) {
+			slog.Warn("pane holder: launch argv too large for the holder meta, leaving it out", "pane_id", p.ID, "bytes", len(b))
+		}
 		m.Argv = nil
 		b, err = json.Marshal(m)
 	}
@@ -158,14 +160,15 @@ func (p *Pane) pushHolderMeta() {
 func (p *Pane) currentHolderMeta() (*holderBackend, []byte) {
 	p.mu.Lock()
 	hb, ok := p.backend.(*holderBackend)
+	if !ok {
+		p.mu.Unlock()
+		return nil, nil
+	}
 	var argv []string
 	if p.Cmd != nil {
 		argv = append([]string(nil), p.Cmd.Args...)
 	}
 	cwd, env := p.Cwd, append([]string(nil), p.launchEnv...)
 	p.mu.Unlock()
-	if !ok {
-		return nil, nil
-	}
 	return hb, p.holderMeta(argv, cwd, env)
 }

@@ -507,7 +507,7 @@ func TestReattach_withheldEnvResolvedAndDaemonTokenDropped(t *testing.T) {
 		t.Fatalf("resolver asked %v", asked)
 	}
 	got := p2.launchEnvCopy()
-	if !containsString(got, "RECK_ORCH_TOKEN=tok-secret") || !containsString(got, "KEEP=1") {
+	if !containsString(got, "RECK_ORCH_TOKEN=tok-secret") || containsString(got, "KEEP=1") {
 		t.Fatalf("launch env = %v", got)
 	}
 	for _, kv := range got {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -99,6 +100,10 @@ type holderBackend struct {
 	final      bool // the stop is a close or delete, not a sleep
 	meta       []byte
 	metaDirty  bool // meta changed while no connection was up
+	// metaPending is the meta waiting for the background sender (latest
+	// wins); metaIdle is closed when that sender, if one runs, is done.
+	metaPending []byte
+	metaIdle    chan struct{}
 	// detaching is set when the daemon lets the holder go on without it
 	// (shutdown): a closed connection is then not reattached.
 	detaching bool
@@ -194,8 +199,12 @@ func adoptHolderBackend(host holderHost, sock string, c holderConn, paneID strin
 		}
 		return nil, fmt.Errorf("pane holder %s reported no usable child (pid %d)", sock, pid)
 	}
+	proc := holderProcess{Socket: sock, Pid: hello.Pid}
+	if n, ok := host.(holderUnitNamer); ok {
+		proc.unit = n.unitFor(paneID) // so a close or sleep stops its scope
+	}
 	b := &holderBackend{
-		paneID: paneID, host: host, proc: holderProcess{Socket: sock, Pid: hello.Pid},
+		paneID: paneID, host: host, proc: proc,
 		holderPid: hello.Pid, childPid: hello.State.ChildPid,
 		finished: make(chan struct{}), connUp: make(chan struct{}),
 		cols: cols, rows: rows, adopted: true, ref: openHolderRef(hello.Pid),
@@ -216,6 +225,11 @@ func adoptHolderBackend(host holderHost, sock string, c holderConn, paneID strin
 // that could not be created).
 type holderRetrier interface {
 	retryStart(req holderStartRequest, failed holderProcess, attempt int, cause error) (holderProcess, error)
+}
+
+// holderUnitNamer is a host that knows the scope a pane's holder runs in.
+type holderUnitNamer interface {
+	unitFor(paneID string) string
 }
 
 // holderEnder is a host that cleans up after a holder that ended (its
@@ -381,28 +395,139 @@ func (b *holderBackend) isDetaching() bool {
 	return b.detaching
 }
 
+// holderMetaWriteTimeout bounds a set-meta or detach write to a holder.
+// A holder that stopped reading is then let go (its connection closed), so
+// it can block neither a hook nor shutdown. Nanoseconds; atomic for tests.
+var holderMetaWriteTimeoutNs atomic.Int64
+
+func init() { holderMetaWriteTimeoutNs.Store(int64(2 * time.Second)) }
+
+func holderMetaWriteTimeout() time.Duration { return time.Duration(holderMetaWriteTimeoutNs.Load()) }
+
+// boundedSend runs send on c and closes c if it does not return within
+// holderMetaWriteTimeout, which ends a write stuck on a full socket.
+func boundedSend(c holderConn, send func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- send() }()
+	timer := time.NewTimer(holderMetaWriteTimeout())
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		_ = c.Close()
+		return errors.New("pane holder: write timed out")
+	}
+}
+
 // detach lets the holder, the child and its jobs go on without this daemon
 // (shutdown; phase 4 of docs/plans/chats-survive-daemon-restart.md). meta,
 // the pane's final snapshot, goes out first, then a detach frame; nothing
-// is stopped, and the connection is not reattached. Wait does not return
-// afterwards: the pane stays as it is until the daemon exits. The output
-// side ends with EOF, so the pane's read loop stops quietly.
+// is stopped (stopping stays unset, so the scope is left alone), and the
+// connection is not reattached. Wait does not return afterwards: the pane
+// stays as it is until the daemon exits. The output side ends with EOF, so
+// the pane's read loop stops quietly.
 func (b *holderBackend) detach(meta []byte) {
+	if b.markDetaching(meta) {
+		b.finishDetach()
+	}
+}
+
+// markDetaching records the final meta and stops every other meta write;
+// false if the backend was already detaching.
+func (b *holderBackend) markDetaching(meta []byte) bool {
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.detaching {
-		b.mu.Unlock()
-		return
+		return false
 	}
 	b.detaching = true
-	c := b.conn
+	b.metaPending = nil
+	if meta != nil {
+		b.meta = append([]byte(nil), meta...)
+		b.metaDirty = true
+	}
+	return true
+}
+
+// finishDetach sends the final meta and the detach frame, each write
+// bounded. With no connection up (a reconnect in progress) the meta stays
+// stored: the reconnect sends it first, then detaches, and so does a dial
+// made here.
+func (b *holderBackend) finishDetach() {
+	b.mu.Lock()
+	c, idle := b.conn, b.metaIdle
 	b.mu.Unlock()
-	if c != nil {
-		if meta != nil {
-			_ = c.SetMeta(meta)
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-time.After(holderMetaWriteTimeout()):
 		}
-		sayGoodbye(c)
+	}
+	sent := false
+	if c != nil {
+		b.mu.Lock()
+		meta, dirty := b.meta, b.metaDirty
+		b.metaDirty = false
+		b.mu.Unlock()
+		err := boundedSend(c, func() error {
+			if dirty && meta != nil {
+				if err := c.SetMeta(meta); err != nil {
+					return err
+				}
+			}
+			if d, ok := c.(holderDetacher); ok {
+				return d.Detach()
+			}
+			return c.Close()
+		})
+		sent = err == nil
+		if !sent && dirty {
+			b.mu.Lock()
+			b.metaDirty = true
+			b.mu.Unlock()
+		}
+	}
+	if !sent {
+		b.flushDetached()
 	}
 	_ = b.pw.Close()
+}
+
+// flushDetached dials the holder once more to hand it the stored final
+// meta (attach sends it, then says goodbye because we are detaching).
+func (b *holderBackend) flushDetached() {
+	b.mu.Lock()
+	dirty := b.metaDirty
+	b.mu.Unlock()
+	if !dirty {
+		return
+	}
+	deadline := time.Now().Add(holderMetaWriteTimeout())
+	for {
+		c, err := b.host.Dial(b.proc.Socket)
+		if err == nil {
+			if c.Hello().Pid != b.holderPid {
+				_ = c.Close()
+				return
+			}
+			b.mu.Lock()
+			meta, dirty := b.meta, b.metaDirty
+			b.metaDirty = false
+			b.mu.Unlock()
+			if !dirty {
+				_ = c.Close()
+				return // a reconnect delivered it meanwhile
+			}
+			_ = boundedSend(c, func() error { return b.attach(c, meta) })
+			return
+		}
+		if holderAbsent(err) || time.Now().After(deadline) {
+			slog.Warn("pane holder: final meta not delivered at shutdown", "pane_id", b.paneID, "err", err)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func (b *holderBackend) dropConn(c holderConn) {
@@ -817,17 +942,55 @@ func (b *holderBackend) Signal(sig syscall.Signal) error {
 }
 
 // SetMeta replaces the opaque pane metadata the holder keeps for a later
-// reattach (phase 4 pushes it on every session or agent-state change).
+// reattach (phase 4 pushes it on every session or agent-state change). It
+// never blocks: a background sender writes it, the latest meta winning over
+// one not yet sent. A meta set while no connection is up is sent first on
+// the next attach.
 func (b *holderBackend) SetMeta(meta []byte) error {
 	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.detaching {
+		return nil // the detach sends the final meta
+	}
 	b.meta = append([]byte(nil), meta...)
-	c := b.conn
-	b.metaDirty = c == nil
-	b.mu.Unlock()
-	if c == nil {
+	if b.conn == nil {
+		b.metaDirty = true
 		return nil
 	}
-	return c.SetMeta(meta)
+	b.metaPending = b.meta
+	if b.metaIdle == nil {
+		idle := make(chan struct{})
+		b.metaIdle = idle
+		go b.sendMetaLoop(idle)
+	}
+	return nil
+}
+
+// sendMetaLoop writes pending metas until there is none.
+func (b *holderBackend) sendMetaLoop(idle chan struct{}) {
+	for {
+		b.mu.Lock()
+		meta, c := b.metaPending, b.conn
+		b.metaPending = nil
+		if meta == nil || c == nil || b.detaching {
+			if meta != nil && c == nil {
+				b.metaDirty = true
+			}
+			b.metaIdle = nil
+			b.mu.Unlock()
+			close(idle)
+			return
+		}
+		b.mu.Unlock()
+		if err := boundedSend(c, func() error { return c.SetMeta(meta) }); err != nil {
+			slog.Debug("pane holder: set-meta", "pane_id", b.paneID, "err", err)
+			b.mu.Lock()
+			if b.metaPending == nil {
+				b.metaDirty = true // sent again on the next attach
+			}
+			b.mu.Unlock()
+		}
+	}
 }
 
 // prepareStop never refuses: the holder stops the child's whole session

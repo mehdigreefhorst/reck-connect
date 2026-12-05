@@ -24,6 +24,8 @@ type env struct {
 	cfg    string
 	starts string
 	ctl    *Controller
+
+	makeMgr func() *pty.Manager
 }
 
 // newEnv builds a manager whose "claude" prints its argv and the two
@@ -58,21 +60,32 @@ func newEnv(t *testing.T) *env {
 	// A start whose argv holds BADMODEL exits at once, like Claude given a
 	// flag value it refuses.
 	script := `case "$*" in *BADMODEL*) echo x >> '` + starts + `'; exit 1;; esac; printf 'ARGS:%s\n' "$*"; printf 'ENV:%s|%s\n' "$RECK_ORCH_TOKEN" "${DAEMON_TOKEN-unset}"; echo x >> '` + starts + `'; exec cat`
-	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
-		Projects:   []config.Project{{ID: "p1", Name: "P1", Cwd: proj, Shell: []string{"/bin/sh"}}},
-		ClaudeCmd:  []string{"/bin/sh", "-c", script, "--"},
-		ConfigPath: cfg,
-		Sessions:   store,
-	})
+	e := &env{store: store, root: root, home: home, cfg: cfg, starts: starts,
+		makeMgr: func() *pty.Manager {
+			return pty.NewManagerFromConfig(pty.ManagerConfig{
+				Projects:   []config.Project{{ID: "p1", Name: "P1", Cwd: proj, Shell: []string{"/bin/sh"}}},
+				ClaudeCmd:  []string{"/bin/sh", "-c", script, "--"},
+				ConfigPath: cfg,
+				Sessions:   store,
+			})
+		}}
+	e.mgr = e.newManager(t)
+	e.ctl = e.newController(t)
+	return e
+}
+
+// newManager is a daemon run's manager on the env's state; its panes are
+// killed when the test ends.
+func (e *env) newManager(t *testing.T) *pty.Manager {
+	t.Helper()
+	mgr := e.makeMgr()
 	t.Cleanup(func() {
 		for _, p := range mgr.AllPanes() {
 			p.Kill()
 			p.WaitForExit(2 * time.Second)
 		}
 	})
-	e := &env{mgr: mgr, store: store, root: root, home: home, cfg: cfg, starts: starts}
-	e.ctl = e.newController(t)
-	return e
+	return mgr
 }
 
 func (e *env) newController(t *testing.T) *Controller {

@@ -313,6 +313,11 @@ const stoplightRefresh = time.Second
 // until ctx ends: it starts them at once and again whenever a process is
 // gone (see Autostart; each one's start guard limits how often).
 func (c *Controller) Run(ctx context.Context) {
+	// Take back the chats that kept running in pane holders through a
+	// restart before the first autostart, so an orchestrator whose holder
+	// survived is not started a second time (resumed) next to it. A no-op
+	// with the switch off, and once per daemon run (main calls it too).
+	c.cfg.Manager.ReattachHolders()
 	tick := time.NewTicker(stoplightRefresh)
 	defer tick.Stop()
 	lastErr := map[string]string{}

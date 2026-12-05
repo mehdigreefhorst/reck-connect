@@ -137,9 +137,11 @@ type HealthResponse struct {
 type PaneHolderStatus struct {
 	// Reattached chats kept running through the restart.
 	Reattached int `json:"reattached"`
-	// Incompatible holders speak a protocol this daemon doesn't. They are
-	// left running (their chats keep going, without a pane here) and are
-	// replaced the next time their chat sleeps and wakes.
+	// Incompatible holders speak a protocol (or keep a meta version) this
+	// daemon doesn't. They are left running: their chats keep going without
+	// a pane here, and are not resumed (that would run the conversation
+	// twice) until the holder is stopped. Closing or removing the project
+	// stops them; otherwise end the holder process by hand.
 	Incompatible []PaneHolderIssue `json:"incompatible,omitempty"`
 }
 
