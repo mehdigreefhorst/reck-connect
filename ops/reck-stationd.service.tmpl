@@ -6,6 +6,10 @@ Wants=network-online.target reck-xvfb.service
 # probe (internal/macclipboard) sees a reachable $DISPLAY and reports
 # ClipboardImage=true on Claude panes. Without it the satellite would
 # permanently fall back to the /uploads path-typing route.
+# Start limit: at most 3 starts in 120 s. These belong in [Unit]; in
+# [Service] systemd ignores StartLimitIntervalSec and falls back to 10 s.
+StartLimitBurst=3
+StartLimitIntervalSec=120
 
 [Service]
 Type=simple
@@ -20,9 +24,17 @@ EnvironmentFile=-%h/.config/reck/.env
 # agrees with the daemon's xclip-based writer on which X server.
 Environment=DISPLAY=:99
 Restart=on-failure
-RestartSec=30
-StartLimitBurst=3
-StartLimitIntervalSec=120
+# 2 s: with pane holders (--pane-holder=on) chats keep running while the
+# daemon is down, and come back as soon as it is up again. A crash loop
+# reaches the start limit (3 starts in 120 s, set in [Unit]) within
+# seconds and the unit stops; the chats keep running in their holders.
+# Once the cause is fixed:
+#   systemctl --user reset-failed reck-stationd && systemctl --user start reck-stationd
+RestartSec=2
+# KillMode stays systemd's default, control-group: a stop or restart ends
+# everything left in this service's cgroup. Pane holders are not in it:
+# each runs in its own reck-pane-<pane id>.scope.
+#
 # The daemon logs JSON lines to stderr. Send both streams to the journal,
 # so `journalctl --user -u reck-stationd` shows them (including the
 # "sleep:" lines that say why chats were put to sleep).
