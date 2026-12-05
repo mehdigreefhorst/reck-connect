@@ -455,8 +455,8 @@ func TestReattach_switchOffShutdownKillsAndScanIsInert(t *testing.T) {
 	if res := m2.ReattachHolders(); res.Reattached+res.Stale+res.Stopped+res.Failed+len(res.Incompatible) != 0 {
 		t.Fatalf("switch off: ReattachHolders = %+v, want nothing", res)
 	}
-	if st := m2.HolderStatus(); st != nil {
-		t.Fatalf("switch off: HolderStatus = %+v, want nil", st)
+	if st := m2.HolderStatus(); st == nil || st.Enabled || st.Count != 0 || st.Reattached != 0 {
+		t.Fatalf("switch off: HolderStatus = %+v, want off and empty", st)
 	}
 }
 

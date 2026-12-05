@@ -188,6 +188,9 @@ func trimOutput(b []byte) string {
 }
 
 // checkUnitPrefix validates a configured unit prefix.
+// CheckHolderUnitPrefix reports whether p can name pane holder scopes.
+func CheckHolderUnitPrefix(p string) error { return checkUnitPrefix(p) }
+
 func checkUnitPrefix(p string) error {
 	if !unitPrefixRe.MatchString(p) {
 		return errors.New("pane holder unit prefix must match " + unitPrefixRe.String() + ", got " + fmt.Sprintf("%q", p))

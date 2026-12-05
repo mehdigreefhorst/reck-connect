@@ -120,6 +120,9 @@ type Pane struct {
 	// agent-hook-driven state (for PaneKindClaude and future hooked agents).
 	// Updated via RecordEvent when a lifecycle hook forwards an event.
 	agentState proto.AgentState
+	// stateAtMs is when the newest event that set agentState happened
+	// (unix ms; 0 none). A replayed event older than it is stale.
+	stateAtMs int64
 	// agentReady: the current process has reported session_start. See
 	// ReadyForInput.
 	agentReady bool
@@ -1245,9 +1248,6 @@ func (p *Pane) RecordEvent(e events.Event) {
 	if p.eventLog != nil {
 		p.eventLog.Append(e)
 	}
-	// A replayed event older than the newest one the pane saw is applied
-	// for its side effects but must not move the agent state back.
-	stale := e.Replayed && !e.At.IsZero() && e.At.UnixMilli() < p.lastEventMs.Load()
 	p.noteEventTime(e.At)
 	if e.Kind == events.KindSessionStart {
 		p.mu.Lock()
@@ -1256,38 +1256,63 @@ func (p *Pane) RecordEvent(e events.Event) {
 		// A pane being woken holds queued input until the agent is up.
 		p.signalWakeReady()
 	}
-	if stale {
+	next, ok := agentStateFor(e)
+	if !ok {
 		return
 	}
-	var next proto.AgentState
-	switch e.Kind {
-	case events.KindUserPrompt, events.KindPreTool, events.KindPostTool,
-		events.KindPreCompact, events.KindPostCompact:
-		next = proto.AgentStateWorking
-	case events.KindPostToolFailure:
-		if isInterruptPayload(e.Data) {
-			next = proto.AgentStateUnknown
-		} else {
-			next = proto.AgentStateWorking
-		}
-	case events.KindUserInterrupt:
-		next = proto.AgentStateUnknown
-	case events.KindPermissionRequest, events.KindPermissionDenied, events.KindElicitation:
-		next = proto.AgentStateAttention
-	case events.KindStop, events.KindStopFailure:
-		next = proto.AgentStateIdle
-	default:
-		return
+	// The stale check and the change are one step under p.mu: a replayed
+	// event older than the newest event that set the state is applied for
+	// its side effects (logged above) but must not move the state back.
+	var atMs int64
+	if !e.At.IsZero() {
+		atMs = e.At.UnixMilli()
 	}
 	p.mu.Lock()
+	if e.Replayed && atMs != 0 && atMs < p.stateAtMs {
+		p.mu.Unlock()
+		return
+	}
 	changed := p.agentState != next
 	p.agentState = next
+	if atMs > p.stateAtMs {
+		p.stateAtMs = atMs
+	}
 	p.mu.Unlock()
 	if changed {
 		// A holder keeps the state for a daemon that reattaches after a
 		// crash (no-op for a pane not on a holder).
 		p.pushHolderMeta()
 	}
+}
+
+// agentStateFor is the agent state event e moves a pane to; ok is false
+// for an event that leaves the state alone.
+func agentStateFor(e events.Event) (proto.AgentState, bool) {
+	switch e.Kind {
+	case events.KindUserPrompt, events.KindPreTool, events.KindPostTool,
+		events.KindPreCompact, events.KindPostCompact:
+		return proto.AgentStateWorking, true
+	case events.KindPostToolFailure:
+		if isInterruptPayload(e.Data) {
+			return proto.AgentStateUnknown, true
+		}
+		return proto.AgentStateWorking, true
+	case events.KindUserInterrupt:
+		return proto.AgentStateUnknown, true
+	case events.KindPermissionRequest, events.KindPermissionDenied, events.KindElicitation:
+		return proto.AgentStateAttention, true
+	case events.KindStop, events.KindStopFailure:
+		return proto.AgentStateIdle, true
+	}
+	return "", false
+}
+
+// stateChangedAtMs is when the newest event that set the agent state
+// happened (unix ms; 0 none).
+func (p *Pane) stateChangedAtMs() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.stateAtMs
 }
 
 // isInterruptPayload reports whether a PostToolUseFailure payload carries

@@ -49,6 +49,11 @@ type holderPaneMeta struct {
 	// happened (unix ms; 0 none). Spooled lines older than it are stale
 	// leftovers and are not replayed (phase 5).
 	LastEventMs int64 `json:"last_event_ms,omitempty"`
+	// StateAtMs is when the newest event that set AgentState happened
+	// (unix ms; 0 none). A spooled event older than it is applied for its
+	// side effects without moving the state (phase 6; a meta without it
+	// falls back to LastEventMs).
+	StateAtMs int64 `json:"state_at_ms,omitempty"`
 }
 
 // holderEnvRef names a launch env variable withheld from the meta by the
@@ -71,13 +76,13 @@ func EnvDigest(value string) string {
 func (p *Pane) holderMeta(argv []string, cwd string, extraEnv []string) []byte {
 	sessID, sessName := p.CurrentSession()
 	p.mu.Lock()
-	agentState := p.agentState
+	agentState, stateAt := p.agentState, p.stateAtMs
 	p.mu.Unlock()
 	m := holderPaneMeta{
 		V: holderMetaVersion, PaneID: p.ID, ProjectID: p.ProjectID, Kind: string(p.Kind),
 		SlotID: p.SlotID, SessionID: sessID, SessionName: sessName, HookSecret: p.HookSecret,
 		Cwd: cwd, Argv: argv, LaunchEnv: metaEnv(extraEnv), EnvRefs: metaEnvRefs(extraEnv),
-		AgentState: string(agentState), LastEventMs: p.lastEventMs.Load(),
+		AgentState: string(agentState), LastEventMs: p.lastEventMs.Load(), StateAtMs: stateAt,
 	}
 	b, err := json.Marshal(m)
 	if err == nil && len(b) > holderMetaLimit {

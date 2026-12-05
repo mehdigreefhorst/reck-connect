@@ -82,6 +82,8 @@ type holderBackend struct {
 	proc      holderProcess
 	holderPid int // from the first hello; a reattach must find the same one
 	childPid  int
+	// version is the holder build from its hello (for /health).
+	version string
 
 	pr *io.PipeReader
 	pw *io.PipeWriter
@@ -170,7 +172,7 @@ func startHolderBackend(host holderHost, req holderStartRequest, meta []byte) (*
 	}
 	b := &holderBackend{
 		paneID: req.PaneID, host: host, proc: proc,
-		holderPid: hello.Pid, childPid: hello.State.ChildPid,
+		holderPid: hello.Pid, childPid: hello.State.ChildPid, version: hello.HolderVersion,
 		finished: make(chan struct{}), connUp: make(chan struct{}),
 		cols: req.Cols, rows: req.Rows, meta: meta,
 	}
@@ -205,7 +207,7 @@ func adoptHolderBackend(host holderHost, sock string, c holderConn, paneID strin
 	}
 	b := &holderBackend{
 		paneID: paneID, host: host, proc: proc,
-		holderPid: hello.Pid, childPid: hello.State.ChildPid,
+		holderPid: hello.Pid, childPid: hello.State.ChildPid, version: hello.HolderVersion,
 		finished: make(chan struct{}), connUp: make(chan struct{}),
 		cols: cols, rows: rows, adopted: true, ref: openHolderRef(hello.Pid),
 	}

@@ -127,22 +127,57 @@ type HealthResponse struct {
 	// Machine names this daemon in chat ids: "station", or "local:<id>"
 	// for a satellite's local daemon.
 	Machine string `json:"machine,omitempty"`
-	// PaneHolders is what the daemon found of the pane holders a previous
-	// run left (docs/plans/chats-survive-daemon-restart.md, phase 4).
-	// Omitted when pane holders are off and none were found.
+	// PaneHolders reports the pane holders (docs/plans/chats-survive-daemon-
+	// restart.md, phases 4-6): whether chats run in them, whether they get
+	// their own systemd scopes (and so survive a daemon restart), how many
+	// run and on which holder versions, what the boot scan found, and the
+	// replay of hook events spooled while no daemon was up. Always present
+	// on a daemon that has panes; enabled=false with the switch off.
 	PaneHolders *PaneHolderStatus `json:"pane_holders,omitempty"`
 }
 
-// PaneHolderStatus reports the boot scan of the pane-holder dir.
+// PaneHolderStatus is /health's view of the pane holders.
 type PaneHolderStatus struct {
-	// Reattached chats kept running through the restart.
+	// Enabled: new chats start under a reck-pane-holder (--pane-holder;
+	// on by default on a Linux station, never on macOS).
+	Enabled bool `json:"enabled"`
+	// Scoped: new holders start in their own systemd user scope
+	// (reck-pane-<pane id>.scope), out of the daemon's cgroup, so their
+	// chats survive a daemon restart. ScopeNote says why not, when not.
+	Scoped    bool   `json:"scoped"`
+	ScopeNote string `json:"scope_note,omitempty"`
+	// Count is the panes running on a holder now; Versions counts them by
+	// holder build (the version in each holder's hello).
+	Count    int            `json:"count"`
+	Versions map[string]int `json:"versions,omitempty"`
+	// Reattached chats kept running through the last restart.
 	Reattached int `json:"reattached"`
 	// Incompatible holders speak a protocol (or keep a meta version) this
 	// daemon doesn't. They are left running: their chats keep going without
 	// a pane here, and are not resumed (that would run the conversation
-	// twice) until the holder is stopped. Closing or removing the project
-	// stops them; otherwise end the holder process by hand.
+	// twice) until the holder is stopped: POST /pane-holders/{pane_id}/stop,
+	// or close or remove the project.
 	Incompatible []PaneHolderIssue `json:"incompatible,omitempty"`
+	// Unreachable holders could not be dialled or taken back at boot (but
+	// may still run their chat); stopped the same way.
+	Unreachable []PaneHolderIssue `json:"unreachable,omitempty"`
+	// Spool counts the hook events replayed from the spool since this
+	// daemon started.
+	Spool PaneHolderSpoolStats `json:"spool"`
+}
+
+// PaneHolderSpoolStats counts replayed spool lines (phase 5).
+type PaneHolderSpoolStats struct {
+	// Applied lines went through the live hook handlers.
+	Applied int `json:"applied"`
+	// Stale lines were older than the newest event that set the pane's
+	// agent state: applied for their side effects, the state kept.
+	Stale int `json:"stale"`
+	// Invalid lines could not be read as an entry for their pane.
+	Invalid int `json:"invalid"`
+	// UsageDropped are usage samples left out because a newer one was in
+	// the same drain.
+	UsageDropped int `json:"usage_dropped"`
 }
 
 // PaneHolderIssue is one holder the daemon could not take back.

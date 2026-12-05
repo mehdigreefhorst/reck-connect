@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hookspool"
+	"github.com/rudie-verweij/reck-connect/proto"
 )
 
 // Missed events: phase 5 of docs/plans/chats-survive-daemon-restart.md.
@@ -131,19 +132,29 @@ func (m *Manager) replaySpool(host holderHost, p *Pane) int {
 	}
 	m.spoolMu.Lock()
 	defer m.spoolMu.Unlock()
+	// A drain that raced the pane's close: the spool is not this pane's to
+	// apply any more (the boot sweep or the holder's end removes it).
+	if !m.isRegistered(p) {
+		return 0
+	}
 	res, err := hookspool.Take(dir, p.ID)
 	if err != nil {
 		slog.Warn("pane holder: reading the event spool", "pane_id", p.ID, "err", err)
 	}
+	m.countSpool(proto.PaneHolderSpoolStats{Invalid: res.Skipped})
+	if !m.isRegistered(p) { // closed while the spool was read
+		return 0
+	}
 	// Every event is replayed, stale ones too (older than the newest event
-	// the pane saw): their side effects (a codex thread, a session switch,
-	// the event log) still apply; RecordEvent keeps them from moving the
-	// agent state back. Of the usage samples only the newest matters.
+	// that set the pane's agent state): their side effects (a codex thread,
+	// a session switch, the event log) still apply; RecordEvent keeps them
+	// from moving the agent state back. Of the usage samples only the
+	// newest matters.
 	entries := hookspool.NewestUsageOnly(res.Entries)
-	notBefore := p.lastEventMs.Load()
+	notBefore := p.stateChangedAtMs()
 	stale := 0
 	for _, e := range entries {
-		if e.AtMs < notBefore {
+		if e.Route == hookspool.RouteAgentEvent && e.AtMs < notBefore {
 			stale++
 		}
 	}
@@ -151,12 +162,37 @@ func (m *Manager) replaySpool(host holderHost, p *Pane) int {
 	if len(entries) > 0 {
 		applied = (*fn)(p, entries)
 	}
+	dropped := len(res.Entries) - len(entries)
+	m.countSpool(proto.PaneHolderSpoolStats{Applied: applied, Stale: stale, UsageDropped: dropped})
 	if len(res.Entries)+res.Skipped > 0 {
 		slog.Info("pane holder: replayed events missed while no daemon was up", "pane_id", p.ID,
-			"applied", applied, "stale", stale, "usage_dropped", len(res.Entries)-len(entries),
+			"applied", applied, "stale", stale, "usage_dropped", dropped,
 			"invalid", res.Skipped, "state", p.AgentState())
 	}
 	return applied
+}
+
+// isRegistered reports whether p is still the pane registered under its id.
+func (m *Manager) isRegistered(p *Pane) bool {
+	cur, ok := m.PaneByID(p.ID)
+	return ok && cur == p
+}
+
+// countSpool adds d to the replay counters.
+func (m *Manager) countSpool(d proto.PaneHolderSpoolStats) {
+	m.spoolStatsMu.Lock()
+	defer m.spoolStatsMu.Unlock()
+	m.spoolStats.Applied += d.Applied
+	m.spoolStats.Stale += d.Stale
+	m.spoolStats.Invalid += d.Invalid
+	m.spoolStats.UsageDropped += d.UsageDropped
+}
+
+// spoolStatsSnapshot is a copy of the replay counters.
+func (m *Manager) spoolStatsSnapshot() proto.PaneHolderSpoolStats {
+	m.spoolStatsMu.Lock()
+	defer m.spoolStatsMu.Unlock()
+	return m.spoolStats
 }
 
 // DrainSpoolAfterLiveEvent drains pane p's spool in the background when it

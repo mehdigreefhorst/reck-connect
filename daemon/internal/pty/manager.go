@@ -161,6 +161,10 @@ type Manager struct {
 	// spoolMu serialises drains (holder_spool.go).
 	spoolReplayer atomic.Pointer[SpoolReplayer]
 	spoolMu       sync.Mutex
+	// spoolStats counts replayed spool lines since start, for /health.
+	// Its own lock: spoolMu is held through a whole drain.
+	spoolStatsMu sync.Mutex
+	spoolStats   proto.PaneHolderSpoolStats
 	// reattachOnce runs the boot scan once per daemon run.
 	reattachOnce   sync.Once
 	reattachResult ReattachResult

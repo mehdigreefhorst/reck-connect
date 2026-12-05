@@ -107,17 +107,54 @@ type ReattachResult struct {
 	Incompatible []proto.PaneHolderIssue
 }
 
-// HolderStatus is what the last boot scan found, for /health; nil when the
-// scan did not run (the switch is off).
+// HolderStatus is /health's view of the pane holders: the switch, whether
+// new holders get scopes (and why not), the holders panes run on now and
+// their versions, what the boot scan found (zero when it did not run), the
+// holders left alone, and the spool replay counters. Never nil.
 func (m *Manager) HolderStatus() *proto.PaneHolderStatus {
-	m.holderStatusMu.Lock()
-	defer m.holderStatusMu.Unlock()
-	if m.holderStatus == nil {
-		return nil
+	st := &proto.PaneHolderStatus{Enabled: PaneHoldersEnabled()}
+	st.Scoped, st.ScopeNote = PaneHolderScopes()
+	for _, p := range m.AllPanes() {
+		v, ok := p.holderVersion()
+		if !ok {
+			continue
+		}
+		if st.Versions == nil {
+			st.Versions = map[string]int{}
+		}
+		st.Count++
+		st.Versions[v]++
 	}
-	st := *m.holderStatus
-	st.Incompatible = append([]proto.PaneHolderIssue(nil), st.Incompatible...)
-	return &st
+	m.holderStatusMu.Lock()
+	incompatible := map[string]bool{}
+	if m.holderStatus != nil {
+		st.Reattached = m.holderStatus.Reattached
+		st.Incompatible = append([]proto.PaneHolderIssue(nil), m.holderStatus.Incompatible...)
+		for _, i := range st.Incompatible {
+			incompatible[i.PaneID] = true
+		}
+	}
+	for id, h := range m.heldElsewhere {
+		if !incompatible[id] {
+			st.Unreachable = append(st.Unreachable, proto.PaneHolderIssue{PaneID: id, Reason: h.reason})
+		}
+	}
+	m.holderStatusMu.Unlock()
+	sort.Slice(st.Unreachable, func(i, j int) bool { return st.Unreachable[i].PaneID < st.Unreachable[j].PaneID })
+	st.Spool = m.spoolStatsSnapshot()
+	return st
+}
+
+// holderVersion is the version of the holder the pane runs on; ok is false
+// for a pane not on a holder, or whose chat has exited.
+func (p *Pane) holderVersion() (string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	hb, ok := p.backend.(*holderBackend)
+	if !ok || hb == nil || p.exitCode != nil {
+		return "", false
+	}
+	return hb.version, true
 }
 
 // ReattachHolders takes back the chats a previous daemon run left running
@@ -381,6 +418,10 @@ type heldHolder struct {
 	host holderHost
 }
 
+// ErrNoHeldHolder: StopHeldElsewhere was given a pane with no holder left
+// alone.
+var ErrNoHeldHolder = errors.New("no pane holder left alone for this pane")
+
 // ErrHeldElsewhere: the chat still runs in a pane holder this daemon could
 // not take back (an incompatible or unreachable one).
 var ErrHeldElsewhere = errors.New("chat still runs in a pane holder this daemon did not take back")
@@ -437,7 +478,7 @@ func (m *Manager) StopHeldElsewhere(id string) error {
 	h, ok := m.heldElsewhere[id]
 	m.holderStatusMu.Unlock()
 	if !ok {
-		return fmt.Errorf("no holder left alone for pane %s", id)
+		return fmt.Errorf("%w: %s", ErrNoHeldHolder, id)
 	}
 	host := h.host
 	if host == nil {
@@ -591,6 +632,7 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 		startedAt = time.UnixMilli(st.StartedUnixMs)
 	}
 	p.lastEventMs.Store(meta.LastEventMs)
+	p.seedStateTime(meta)
 	p.adoptHolder(adoptedCmd(meta.Argv, meta.Cwd, hb.Pid()), hb, meta.Cwd, cols, rows,
 		m.reattachLaunchEnv(p, meta), startedAt, adoptedAgentState(meta.AgentState))
 
@@ -708,6 +750,20 @@ func adoptedAgentState(s string) proto.AgentState {
 		return st
 	}
 	return proto.AgentStateUnknown
+}
+
+// seedStateTime takes the meta's state-change time (an older meta has
+// only the last event's time, the closest it knows). Never moves it back.
+func (p *Pane) seedStateTime(meta holderPaneMeta) {
+	at := meta.StateAtMs
+	if at == 0 {
+		at = meta.LastEventMs
+	}
+	p.mu.Lock()
+	if at > p.stateAtMs {
+		p.stateAtMs = at
+	}
+	p.mu.Unlock()
 }
 
 // adoptHolder makes b, a reattached holder, the pane's running child.
