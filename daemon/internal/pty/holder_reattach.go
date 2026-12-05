@@ -16,6 +16,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	hproto "github.com/rudie-verweij/reck-connect/daemon/internal/holder/proto"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -225,25 +226,29 @@ func (m *Manager) reattachHolder(host holderHost, sc holderScanner, sock string,
 		// answer may still run its chat, so that chat is not resumed.
 		slog.Warn("pane holder: cannot reach holder, leaving it", "socket", sock, "err", err)
 		if !errors.Is(err, client.ErrNotOwner) {
-			m.markHeldElsewhere(id, sock, "", "unreachable: "+err.Error())
+			m.markHeldElsewhere(host, id, sock, "", "unreachable: "+err.Error())
 		}
 		tally.add(func(r *ReattachResult) { r.Failed++ })
 		return
 	}
 	hello := c.Hello()
 	if err := hello.Compatible(); err != nil {
-		m.reportIncompatible(tally, id, sock, hello, err)
+		m.reportIncompatible(tally, host, id, sock, hello, err)
 		_ = c.Close()
 		return
 	}
 	meta, err := decodeHolderMeta(hello.State, id)
 	if errors.Is(err, errHolderMetaNewer) {
-		m.reportIncompatible(tally, id, sock, hello, err)
+		m.reportIncompatible(tally, host, id, sock, hello, err)
 		_ = c.Close()
 		return
 	}
 	if err == nil {
-		err = m.checkReattachable(meta)
+		var started int64
+		if hello.State != nil {
+			started = hello.State.StartedUnixMs
+		}
+		meta, err = m.checkReattachable(meta, started)
 	}
 	if err != nil {
 		slog.Warn("pane holder: unclaimed holder stopped", "pane_id", id, "reason", err)
@@ -262,7 +267,7 @@ func (m *Manager) reattachHolder(host holderHost, sc holderScanner, sock string,
 		}
 		slog.Warn("pane holder: reattach failed, leaving the holder", "pane_id", id, "err", err)
 		_ = c.Close()
-		m.markHeldElsewhere(id, sock, meta.ProjectID, "reattach failed: "+err.Error())
+		m.markHeldElsewhere(host, id, sock, meta.ProjectID, "reattach failed: "+err.Error())
 		tally.add(func(r *ReattachResult) { r.Failed++ })
 		return
 	}
@@ -286,41 +291,84 @@ func holderCleanup(host holderHost, id, sock string) {
 
 // checkReattachable: the meta's project is registered and not archived,
 // its cwd lies in that project, and the user did not close the chat or put
-// it to sleep (a holder whose stop failed then is not revived).
-func (m *Manager) checkReattachable(meta holderPaneMeta) error {
+// it to sleep (a holder whose stop failed then is not revived). It returns
+// the meta to adopt under, which may name a newer session than the
+// holder's (see switchedSession). startedMs is when the holder started (0
+// unknown).
+func (m *Manager) checkReattachable(meta holderPaneMeta, startedMs int64) (holderPaneMeta, error) {
 	m.mu.RLock()
 	proj, ok := m.projects[meta.ProjectID]
 	m.mu.RUnlock()
 	switch {
 	case !ok || proj.Archived:
-		return fmt.Errorf("unknown project %q", meta.ProjectID)
+		return meta, fmt.Errorf("unknown project %q", meta.ProjectID)
 	case !isWithinProject(meta.Cwd, proj.Cwd):
-		return fmt.Errorf("%w: cwd %q is outside project %q", errHolderUnusable, meta.Cwd, meta.ProjectID)
+		return meta, fmt.Errorf("%w: cwd %q is outside project %q", errHolderUnusable, meta.Cwd, meta.ProjectID)
 	}
 	identity := meta.SessionID
-	if proto.PaneKind(meta.Kind) != proto.PaneKindClaude {
+	claude := proto.PaneKind(meta.Kind) == proto.PaneKindClaude
+	if !claude {
 		identity = meta.SlotID
 	}
 	if m.sessions == nil || identity == "" {
-		return nil
+		return meta, nil
 	}
 	e, ok, err := m.sessions.Get(meta.ProjectID, identity)
 	if err != nil || !ok || e.LastPaneID != meta.PaneID {
-		return nil
+		return meta, nil
 	}
 	if !e.WasLive {
-		return errors.New("the user closed this chat")
+		// A crash between a session switch's index writes and the
+		// asynchronous set-meta leaves the meta naming the switched-from
+		// session (no longer live); the switched-to row points at this
+		// pane and is live. Only without such a row did the user close it.
+		next, found := m.switchedSession(meta)
+		if !claude || !found {
+			return meta, errors.New("the user closed this chat")
+		}
+		slog.Info("pane holder: meta names a switched-from session; taking the chat back under the new one",
+			"pane_id", meta.PaneID, "from", shortSessionID(meta.SessionID), "to", shortSessionID(next.SessionID))
+		meta.SessionID, meta.SessionName = next.SessionID, next.Name
+		e = next
 	}
-	if e.Awake != nil && !*e.Awake && e.LastSleep != nil && e.LastSleep.Reason == proto.SleepReasonUser {
-		return errors.New("the user put this chat to sleep")
+	if userSleptBeforeStart(e, startedMs) {
+		return meta, errors.New("the user put this chat to sleep")
 	}
-	return nil
+	return meta, nil
+}
+
+// switchedSession finds the live Claude row of the meta's project whose
+// last pane is the meta's pane, other than the meta's own session.
+func (m *Manager) switchedSession(meta holderPaneMeta) (sessions.Entry, bool) {
+	rows, err := m.sessions.LiveByPane(meta.ProjectID, meta.PaneID)
+	if err != nil {
+		return sessions.Entry{}, false
+	}
+	for _, r := range rows {
+		if r.Kind == proto.PaneKindClaude && r.SessionID != "" && r.SessionID != meta.SessionID {
+			return r, true
+		}
+	}
+	return sessions.Entry{}, false
+}
+
+// userSleptBeforeStart: the row says the user put the chat to sleep, and
+// that sleep is not older than the holder. A holder started after the
+// sleep is the woken chat (a crash before the wake wrote Awake=true).
+func userSleptBeforeStart(e sessions.Entry, startedMs int64) bool {
+	if e.Awake == nil || *e.Awake || e.LastSleep == nil || e.LastSleep.Reason != proto.SleepReasonUser {
+		return false
+	}
+	return startedMs <= 0 || !e.LastSleep.SleptAt.Before(time.UnixMilli(startedMs))
 }
 
 // heldHolder is a holder this daemon left running without a pane: its
 // chat must not be resumed next to it.
 type heldHolder struct {
 	sock, projectID, reason string
+	// host is the host that found it, so it can be stopped with the
+	// switch off too (a leftover found by StopLeftoverHolders).
+	host holderHost
 }
 
 // ErrHeldElsewhere: the chat still runs in a pane holder this daemon could
@@ -330,13 +378,13 @@ var ErrHeldElsewhere = errors.New("chat still runs in a pane holder this daemon 
 // markHeldElsewhere records that pane id's chat may still run in a holder
 // this daemon left alone, so neither RestoreOrphans nor a resume starts a
 // second process on its conversation.
-func (m *Manager) markHeldElsewhere(id, sock, projectID, reason string) {
+func (m *Manager) markHeldElsewhere(host holderHost, id, sock, projectID, reason string) {
 	m.holderStatusMu.Lock()
 	defer m.holderStatusMu.Unlock()
 	if m.heldElsewhere == nil {
 		m.heldElsewhere = map[string]heldHolder{}
 	}
-	m.heldElsewhere[id] = heldHolder{sock: sock, projectID: projectID, reason: reason}
+	m.heldElsewhere[id] = heldHolder{sock: sock, projectID: projectID, reason: reason, host: host}
 }
 
 // heldElsewhereIDs are the pane ids markHeldElsewhere recorded.
@@ -362,8 +410,13 @@ func (m *Manager) heldElsewhereErr(paneID string) error {
 	if !ok {
 		return nil
 	}
-	return fmt.Errorf("%w: pane %s, holder socket %s (%s); stop that holder (close the project, or end the process) before resuming",
-		ErrHeldElsewhere, paneID, h.sock, h.reason)
+	how := "close the project, or end the holder process"
+	if h.projectID == "" {
+		// Its meta was never read: closing a project would not find it.
+		how = "end the holder process"
+	}
+	return fmt.Errorf("%w: pane %s, holder socket %s (%s); stop that holder (%s) before resuming",
+		ErrHeldElsewhere, paneID, h.sock, h.reason, how)
 }
 
 // StopHeldElsewhere stops the holder of pane id that the boot scan left
@@ -376,7 +429,10 @@ func (m *Manager) StopHeldElsewhere(id string) error {
 	if !ok {
 		return fmt.Errorf("no holder left alone for pane %s", id)
 	}
-	host := currentHolderHost()
+	host := h.host
+	if host == nil {
+		host = currentHolderHost()
+	}
 	if host == nil {
 		return errors.New("pane holders are off")
 	}
@@ -422,8 +478,8 @@ func (m *Manager) stopHeldElsewhereInProject(projectID string) {
 	}
 }
 
-func (m *Manager) reportIncompatible(tally *scanTally, id, sock string, hello hproto.Hello, why error) {
-	m.markHeldElsewhere(id, sock, metaProjectID(hello.State), "incompatible: "+why.Error())
+func (m *Manager) reportIncompatible(tally *scanTally, host holderHost, id, sock string, hello hproto.Hello, why error) {
+	m.markHeldElsewhere(host, id, sock, metaProjectID(hello.State), "incompatible: "+why.Error())
 	issue := proto.PaneHolderIssue{PaneID: id, HolderVersion: hello.HolderVersion,
 		ProtoMajor: hello.ProtoMajor, ProtoMinor: hello.ProtoMinor, Reason: why.Error()}
 	tally.add(func(r *ReattachResult) { r.Incompatible = append(r.Incompatible, issue) })
@@ -750,47 +806,69 @@ func (m *Manager) StopLeftoverHolders(dir, unitPrefix string) LeftoverResult {
 }
 
 func (m *Manager) stopLeftoverHolders(host holderHost) LeftoverResult {
-	var res LeftoverResult
 	sc, ok := host.(holderScanner)
 	if !ok {
-		return res
+		return LeftoverResult{}
 	}
 	socks, err := sc.holderSockets()
 	if err != nil {
 		slog.Warn("pane holder (off): cannot scan the holder dir", "err", err)
-		return res
+		return LeftoverResult{}
 	}
+	var (
+		mu    sync.Mutex
+		res   LeftoverResult
+		wg    sync.WaitGroup
+		slots = make(chan struct{}, holderScanParallel)
+	)
 	for _, sock := range socks {
 		id := strings.TrimSuffix(filepath.Base(sock), ".sock")
 		if holder.ValidID(id) != nil {
 			continue
 		}
-		c, err := host.Dial(sock)
-		switch {
-		case err == nil:
-			stopHolderConn(c)
-			holderCleanup(host, id, sock)
-			slog.Warn("pane holder (off): stopped a holder left by an earlier run with --pane-holder=on; its chat is resumed in a new pane",
-				"pane_id", id)
-			res.Stopped++
-		case holderAbsent(err):
-			if rerr := sc.removeStaleSocket(sock); rerr != nil {
-				slog.Warn("pane holder (off): stale socket not removed", "socket", sock, "err", rerr)
-				res.Failed++
-				continue
-			}
-			holderCleanup(host, id, sock)
-			slog.Info("pane holder (off): removed a stale holder socket", "pane_id", id)
-			res.Stale++
-		default:
-			slog.Warn("pane holder (off): cannot reach a leftover holder, leaving it", "socket", sock, "err", err)
-			if !errors.Is(err, client.ErrNotOwner) {
-				m.markHeldElsewhere(id, sock, "", "unreachable: "+err.Error())
-			}
-			res.Failed++
-		}
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			out := m.stopLeftoverHolder(host, sc, id, sock)
+			mu.Lock()
+			res.Stopped += out.Stopped
+			res.Stale += out.Stale
+			res.Failed += out.Failed
+			mu.Unlock()
+		}()
 	}
+	wg.Wait()
 	return res
+}
+
+// stopLeftoverHolder stops one holder left by an earlier run (switch off).
+func (m *Manager) stopLeftoverHolder(host holderHost, sc holderScanner, id, sock string) LeftoverResult {
+	c, err := host.Dial(sock)
+	switch {
+	case err == nil:
+		stopHolderConn(c)
+		holderCleanup(host, id, sock)
+		slog.Warn("pane holder (off): stopped a holder left by an earlier run with --pane-holder=on; its chat is resumed in a new pane",
+			"pane_id", id)
+		return LeftoverResult{Stopped: 1}
+	case holderAbsent(err):
+		if rerr := sc.removeStaleSocket(sock); rerr != nil {
+			slog.Warn("pane holder (off): stale socket not removed", "socket", sock, "err", rerr)
+			return LeftoverResult{Failed: 1}
+		}
+		holderCleanup(host, id, sock)
+		slog.Info("pane holder (off): removed a stale holder socket", "pane_id", id)
+		return LeftoverResult{Stale: 1}
+	default:
+		slog.Warn("pane holder (off): cannot reach a leftover holder, leaving it; its chat is not resumed while it may run",
+			"socket", sock, "err", err)
+		if !errors.Is(err, client.ErrNotOwner) {
+			// The host is kept, so StopHeldElsewhere works with the switch off.
+			m.markHeldElsewhere(host, id, sock, "", "unreachable: "+err.Error())
+		}
+		return LeftoverResult{Failed: 1}
+	}
 }
 
 // SweepHolderLogs removes holder logs (<dir>/<id>.log) that belong to no
