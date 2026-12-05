@@ -78,7 +78,7 @@ echo "==> building reck-pane-launcher"
 # must never be overwritten; ~/.local/bin/reck-pane-holder links to the
 # current build.
 echo "==> building reck-pane-holder"
-"${REPO_ROOT}/ops/install-pane-holder.sh" "${BIN_DIR}"
+bash "${REPO_ROOT}/ops/install-pane-holder.sh" "${BIN_DIR}"
 
 # The Reck channel (Claude Code plugin "reck" in the "reck" marketplace):
 # inbox notices and chat reports reach a Claude chat as channel events

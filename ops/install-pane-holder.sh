@@ -13,7 +13,8 @@
 # new chats run the new build after the daemon restarts, while chats already
 # running keep the file they were started from: it is never replaced, and
 # on Linux a file removed from under a running process stays readable to
-# it. The current build and the newest previous one are kept.
+# it. The current build and the one the link pointed to before are kept
+# (or, without one, the newest other build); older builds are removed.
 #
 # Called by install-station-linux.sh. See
 # docs/plans/chats-survive-daemon-restart.md, phase 3.
@@ -47,14 +48,26 @@ else
   echo "    installed ${target}"
 fi
 
+# What the link pointed to before this run: never pruned.
+prev=""
+if [[ -L "${BIN_DIR}/reck-pane-holder" ]]; then
+  prev="$(readlink "${BIN_DIR}/reck-pane-holder")"
+  [[ "${prev}" == /* ]] || prev="${BIN_DIR}/${prev}"
+fi
+
 # Switch the stable name by rename, so it never points at nothing.
 ln -sfn "$(basename "${target}")" "${tmp_link}"
 mv -fT "${tmp_link}" "${BIN_DIR}/reck-pane-holder"
 echo "    ${BIN_DIR}/reck-pane-holder -> $(basename "${target}")"
 
-# Keep the current build and the newest other one.
-mapfile -t old < <(ls -1t "${BIN_DIR}"/reck-pane-holder-* 2>/dev/null | grep -vxF "${target}" | tail -n +2)
-for f in "${old[@]}"; do
+# Keep the current build and the previous one; remove the rest.
+mapfile -t others < <(ls -1t "${BIN_DIR}"/reck-pane-holder-* 2>/dev/null | grep -vxF "${target}" || true)
+keep="${prev}"
+if [[ -z "${keep}" || "${keep}" == "${target}" || ! -e "${keep}" ]]; then
+  keep="${others[0]:-}" # no previous link: the newest other build
+fi
+for f in "${others[@]}"; do
+  [[ "${f}" == "${keep}" ]] && continue
   rm -f -- "${f}"
   echo "    removed old ${f}"
 done

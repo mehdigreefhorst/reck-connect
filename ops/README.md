@@ -380,10 +380,12 @@ Common causes:
 
 With `--pane-holder=on` (off by default until phase 6 of [`docs/plans/chats-survive-daemon-restart.md`](../docs/plans/chats-survive-daemon-restart.md)) every chat runs under its own `reck-pane-holder`, which keeps the chat, and every job it started, running while `reck-stationd` restarts or crashes. Protocol: [`docs/reference/pane-holder-protocol.md`](../docs/reference/pane-holder-protocol.md).
 
-- **Out of the kill path.** The daemon starts each holder through the unchanged `reck-pane-launcher` as `systemd-run --user --scope --unit=reck-pane-<pane id>.scope -- reck-pane-holder …`, so it lives in its own scope, not in `reck-stationd.service`'s cgroup (whose `KillMode` stays `control-group`). If `systemd-run` or the user bus is missing, holders start as the daemon's children instead, and the log says chats won't survive a restart.
+- **Out of the kill path.** The daemon starts each holder through the unchanged `reck-pane-launcher` as `systemd-run --user --scope --unit=reck-pane-<pane id>.scope -- reck-pane-holder …`, so it lives in its own scope, not in `reck-stationd.service`'s cgroup (whose `KillMode` stays `control-group`). If `systemd-run` is missing or a test scope can't be created at startup, holders start as the daemon's children instead, and the log says chats won't survive a restart. The same fallback applies to one chat whose scope fails at start (after one retry when the unit name is still taken).
 - **Versioned binary.** `ops/install-pane-holder.sh` (run by the install script) installs each build as `~/.local/bin/reck-pane-holder-<hash>`, by rename, and switches the link `~/.local/bin/reck-pane-holder` to it. A running holder's binary is never overwritten. The daemon resolves the link when it starts; the current and the previous build are kept.
-- **Files.** Sockets and logs are in `~/.reck/holders/` (0700): `<pane id>.sock` (0600) and `<pane id>.log` (0600).
-- **Restart delay.** The unit restarts the daemon after 2 s (`RestartSec=2`); 3 starts in 120 s stop it. Holders keep running; once fixed, `systemctl --user reset-failed reck-stationd && systemctl --user start reck-stationd`.
+- **Files.** Sockets and logs are in `~/.reck/holders/` (0700): `<pane id>.sock` (0600) and `<pane id>.log` (0600). The log is removed when the chat is closed, not when it sleeps.
+- **Cleanup.** When a chat is closed, deleted or put to sleep, the daemon stops its scope once the holder is gone, which also ends jobs that left the chat's session.
+- **Restart delay.** The unit restarts the daemon after 2 s (`RestartSec=2`), with no start limit (`StartLimitIntervalSec=0`), so a crash loop keeps retrying instead of leaving the daemon down; `journalctl --user -u reck-stationd` shows why.
+- **Not yet.** Don't turn `--pane-holder=on` on before phase 4 (reattach on boot) is installed: until then a chat whose holder survives a restart is orphaned (nothing reattaches it) and its session is resumed a second time in a new pane.
 
 ```bash
 systemctl --user list-units 'reck-pane-*'      # one scope per chat
