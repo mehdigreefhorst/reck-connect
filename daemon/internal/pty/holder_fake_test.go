@@ -47,6 +47,8 @@ type fakeHolder struct {
 	// stopBeforeState: a stop from another client lands between attach and
 	// the state reply, so detached{stopping} arrives instead of the state.
 	stopBeforeState bool
+	// helloMajor, when set, is the protocol major the hello claims.
+	helloMajor int
 }
 
 func newFakeHolder(t *testing.T) *fakeHolder {
@@ -156,8 +158,12 @@ func (h *fakeHolder) dial() (holderConn, error) {
 		return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ECONNREFUSED}
 	}
 	st := h.stateLocked()
+	major := proto.Major
+	if h.helloMajor != 0 {
+		major = h.helloMajor
+	}
 	c := &fakeHolderConn{h: h, frames: make(chan proto.Frame, 1024), closed: make(chan struct{}),
-		hello: proto.Hello{ProtoMajor: proto.Major, ProtoMinor: proto.Minor, HolderVersion: "fake", Pid: h.pid, State: &st}}
+		hello: proto.Hello{ProtoMajor: major, ProtoMinor: proto.Minor, HolderVersion: "fake", Pid: h.pid, State: &st}}
 	h.conns = append(h.conns, c)
 	return c, nil
 }
@@ -319,6 +325,19 @@ func (c *fakeHolderConn) Stop(time.Duration) error {
 	return nil
 }
 
+// Detach is the client leaving: the holder lets it go and keeps running.
+func (c *fakeHolderConn) Detach() error {
+	h := c.h
+	h.mu.Lock()
+	h.record("detach")
+	if h.attached == c {
+		h.attached = nil
+	}
+	h.mu.Unlock()
+	c.hangUp()
+	return c.Close()
+}
+
 func (c *fakeHolderConn) Next() (proto.Frame, error) {
 	select {
 	case f, ok := <-c.frames:
@@ -352,6 +371,7 @@ type fakeHolderHost struct {
 	startErr error
 	onStart  func(h *fakeHolder) // e.g. emit startup output
 	t        *testing.T
+	removed  []string // sockets removed as stale
 }
 
 func newFakeHolderHost(t *testing.T) *fakeHolderHost {

@@ -150,6 +150,11 @@ type Manager struct {
 	hibernateSettingsPath string
 	// memSleep is the memory rule's state (memory_sleep.go).
 	memSleep memSleeper
+	// holderEnv resolves launch env withheld from pane-holder meta, and
+	// holderStatus is what the boot scan found (holder_reattach.go).
+	holderEnv      atomic.Pointer[HolderEnvResolver]
+	holderStatusMu sync.Mutex
+	holderStatus   *proto.PaneHolderStatus
 }
 
 // defaultRemoveProjectChildWaitTimeout is the upper bound on how long

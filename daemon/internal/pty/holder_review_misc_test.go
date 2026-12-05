@@ -21,11 +21,13 @@ func TestExecHolderHost_refusesOnThisMacWhateverItsGoos(t *testing.T) {
 	}
 }
 
-// L5: the orchestrator token never goes into the holder's meta.
+// L5: the orchestrator token never goes into the holder's meta. Phase 4
+// names it there by the digest of its value only, so a reattaching daemon
+// can ask the orchestrator for it.
 func TestHolderMeta_leavesOutOrchestratorToken(t *testing.T) {
 	p := New("proj", proto.PaneKindClaude)
 	b := p.holderMeta([]string{"claude"}, "/w", []string{"A=1", "RECK_ORCH_TOKEN=s3cret", "B=2"})
-	if strings.Contains(string(b), "s3cret") || strings.Contains(string(b), "RECK_ORCH_TOKEN") {
+	if strings.Contains(string(b), "s3cret") || strings.Contains(string(b), "RECK_ORCH_TOKEN=") {
 		t.Fatalf("meta carries the orchestrator token: %s", b)
 	}
 	var m holderPaneMeta
@@ -34,5 +36,8 @@ func TestHolderMeta_leavesOutOrchestratorToken(t *testing.T) {
 	}
 	if strings.Join(m.LaunchEnv, ",") != "A=1,B=2" {
 		t.Fatalf("launch env = %q", m.LaunchEnv)
+	}
+	if len(m.EnvRefs) != 1 || m.EnvRefs[0].Name != "RECK_ORCH_TOKEN" || m.EnvRefs[0].Digest != EnvDigest("s3cret") {
+		t.Fatalf("env refs = %+v", m.EnvRefs)
 	}
 }

@@ -212,6 +212,8 @@ type Pane struct {
 	wake wakeState
 	// inputMu serialises writers that paste and submit (see InputLock).
 	inputMu sync.Mutex
+	// metaMu serialises holder meta pushes (pushHolderMeta).
+	metaMu sync.Mutex
 }
 
 // Subscriber is a single WS connection listening to this pane.
@@ -1260,8 +1262,14 @@ func (p *Pane) RecordEvent(e events.Event) {
 		return
 	}
 	p.mu.Lock()
+	changed := p.agentState != next
 	p.agentState = next
 	p.mu.Unlock()
+	if changed {
+		// A holder keeps the state for a daemon that reattaches after a
+		// crash (no-op for a pane not on a holder).
+		p.pushHolderMeta()
+	}
 }
 
 // isInterruptPayload reports whether a PostToolUseFailure payload carries

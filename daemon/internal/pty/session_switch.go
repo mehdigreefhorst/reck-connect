@@ -28,12 +28,15 @@ func (p *Pane) CurrentSession() (id, name string) {
 	return p.SessionID, p.SessionName
 }
 
-// setSession rebinds the pane to a Claude session.
+// setSession rebinds the pane to a Claude session, and tells the pane's
+// holder (if it runs on one) so a reattach after a crash finds the session
+// the pane is in now.
 func (p *Pane) setSession(id, name string) {
 	p.sessMu.Lock()
 	p.SessionID = id
 	p.SessionName = name
 	p.sessMu.Unlock()
+	p.pushHolderMeta()
 }
 
 // RecordClaudeSession rebinds a live Claude pane to sessionID after Claude

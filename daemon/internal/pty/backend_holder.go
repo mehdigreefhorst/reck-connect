@@ -46,6 +46,13 @@ var (
 
 var errHolderDetached = errors.New("pane holder not attached")
 
+// errHolderDetaching refuses a reattach after the daemon let the holder go.
+var errHolderDetaching = errors.New("pane holder: detaching")
+
+// holderDetacher is a connection that can say goodbye before closing
+// (*client.Conn can). Closing without it also only detaches.
+type holderDetacher interface{ Detach() error }
+
 // Reasons finish is given for a holder that stopped or went away; after a
 // stop of ours either is a clean end.
 const (
@@ -87,6 +94,15 @@ type holderBackend struct {
 	stopping   bool // a stop was sent (by Kill/hibernate, or to collect an exit)
 	meta       []byte
 	metaDirty  bool // meta changed while no connection was up
+	// detaching is set when the daemon lets the holder go on without it
+	// (shutdown): a closed connection is then not reattached.
+	detaching bool
+
+	// adopted: a holder this daemon did not start, taken back after a
+	// restart. Its process is known only by the pid in its hello, through
+	// ref (nil where no safe handle exists).
+	adopted bool
+	ref     *holderRef
 }
 
 // startHolderBackend starts a holder for req, attaches, and sends meta right
@@ -123,6 +139,39 @@ func startHolderBackend(host holderHost, req holderStartRequest, meta []byte) (*
 	b.pr, b.pw = io.Pipe()
 	if err := b.attach(c, meta); err != nil {
 		abandonHolder(c, proc)
+		return nil, fmt.Errorf("attach pane holder: %w", err)
+	}
+	go b.run(c)
+	return b, nil
+}
+
+// adoptHolderBackend takes over a running holder after a daemon restart:
+// c is a connection to it whose hello the caller has checked. Nothing has
+// been delivered yet, so the whole ring arrives as the replay. The holder's
+// process is the pid from its hello (it is not a child of this daemon).
+func adoptHolderBackend(host holderHost, sock string, c holderConn, paneID string, cols, rows int) (*holderBackend, error) {
+	hello := c.Hello()
+	if err := hello.Compatible(); err != nil {
+		return nil, err
+	}
+	if hello.State == nil || !holderChildGroupSafe(hello.State.ChildPid) {
+		var pid int
+		if hello.State != nil {
+			pid = hello.State.ChildPid
+		}
+		return nil, fmt.Errorf("pane holder %s reported no usable child (pid %d)", sock, pid)
+	}
+	b := &holderBackend{
+		paneID: paneID, host: host, proc: holderProcess{Socket: sock, Pid: hello.Pid},
+		holderPid: hello.Pid, childPid: hello.State.ChildPid,
+		finished: make(chan struct{}), connUp: make(chan struct{}),
+		cols: cols, rows: rows, adopted: true, ref: openHolderRef(hello.Pid),
+	}
+	b.pr, b.pw = io.Pipe()
+	if err := b.attach(c, nil); err != nil {
+		if b.ref != nil {
+			b.ref.close()
+		}
 		return nil, fmt.Errorf("attach pane holder: %w", err)
 	}
 	go b.run(c)
@@ -196,10 +245,54 @@ func (b *holderBackend) attach(c holderConn, meta []byte) error {
 		}
 	}
 	b.mu.Lock()
+	if b.detaching {
+		b.mu.Unlock()
+		sayGoodbye(c)
+		return errHolderDetaching
+	}
 	b.conn = c
 	close(b.connUp)
 	b.mu.Unlock()
 	return nil
+}
+
+// sayGoodbye detaches c and closes it.
+func sayGoodbye(c holderConn) {
+	if d, ok := c.(holderDetacher); ok {
+		_ = d.Detach()
+		return
+	}
+	_ = c.Close()
+}
+
+func (b *holderBackend) isDetaching() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.detaching
+}
+
+// detach lets the holder, the child and its jobs go on without this daemon
+// (shutdown; phase 4 of docs/plans/chats-survive-daemon-restart.md). meta,
+// the pane's final snapshot, goes out first, then a detach frame; nothing
+// is stopped, and the connection is not reattached. Wait does not return
+// afterwards: the pane stays as it is until the daemon exits. The output
+// side ends with EOF, so the pane's read loop stops quietly.
+func (b *holderBackend) detach(meta []byte) {
+	b.mu.Lock()
+	if b.detaching {
+		b.mu.Unlock()
+		return
+	}
+	b.detaching = true
+	c := b.conn
+	b.mu.Unlock()
+	if c != nil {
+		if meta != nil {
+			_ = c.SetMeta(meta)
+		}
+		sayGoodbye(c)
+	}
+	_ = b.pw.Close()
 }
 
 func (b *holderBackend) dropConn(c holderConn) {
@@ -229,6 +322,10 @@ func (b *holderBackend) run(c holderConn) {
 			b.finish("replaced")
 			return
 		}
+		if b.isDetaching() {
+			// We let it go on purpose (shutdown): no reattach.
+			return
+		}
 		if b.seenBytes() > before || time.Since(began) >= holderStableConn {
 			fruitless = 0
 		} else {
@@ -247,6 +344,9 @@ func (b *holderBackend) run(c holderConn) {
 			return
 		}
 		next, rerr := b.reattach()
+		if b.isDetaching() {
+			return
+		}
 		if rerr != nil {
 			slog.Warn("pane holder: gone", "pane_id", b.paneID, "err", rerr)
 			b.finish(finishHolderGone)
@@ -404,7 +504,11 @@ func (b *holderBackend) catchUp(c holderConn, replay []byte, st proto.State, hel
 	if end > seen {
 		n := end - seen
 		if n > uint64(len(replay)) {
-			slog.Warn("pane holder: output lost while detached", "pane_id", b.paneID, "bytes", n-uint64(len(replay)))
+			// An adopted holder's first replay starts wherever its ring
+			// does: older output was never ours to lose.
+			if seen > 0 || !b.adopted {
+				slog.Warn("pane holder: output lost while detached", "pane_id", b.paneID, "bytes", n-uint64(len(replay)))
+			}
 			n = uint64(len(replay))
 		}
 		b.write(replay[uint64(len(replay))-n:])
@@ -506,6 +610,9 @@ func (b *holderBackend) finish(why string) {
 		asked := b.stopping && (why == finishHolderStopped || why == finishHolderGone)
 		b.mu.Unlock()
 		slog.Debug("pane holder: done", "pane_id", b.paneID, "why", why)
+		if b.ref != nil {
+			b.ref.close()
+		}
 		if unknown && !asked {
 			_ = b.pw.CloseWithError(fmt.Errorf("pane holder: %s", why))
 		} else {
@@ -612,8 +719,19 @@ func (b *holderBackend) prepareStop(bool) (func(), error) {
 }
 
 // forceKill is the last resort: SIGKILL the child's group while the holder
-// still reserves its pid, then the holder process if this daemon started it.
+// still reserves its pid, then the holder process if this daemon started it
+// (or, for an adopted holder, through its pidfd while it is still there).
 func (b *holderBackend) forceKill() {
+	if b.adopted {
+		if b.ref == nil || b.ref.signal(0) != nil {
+			return // gone, or no handle that can't hit a recycled pid
+		}
+		if holderChildGroupSafe(b.childPid) {
+			_ = syscall.Kill(-b.childPid, syscall.SIGKILL)
+		}
+		_ = b.ref.signal(syscall.SIGKILL)
+		return
+	}
 	alive := b.proc.Gone != nil
 	if alive {
 		select {

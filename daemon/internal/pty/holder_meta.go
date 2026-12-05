@@ -1,6 +1,8 @@
 package pty
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"os/exec"
@@ -16,13 +18,18 @@ const holderMetaLimit = 60 << 10
 
 // holderPaneMeta is what a daemon needs to take a running pane back after a
 // restart: its identity, the hook secret its hooks sign with, and how it was
-// launched. Phase 4 adds fields as it needs them; readers ignore unknown ones.
+// launched. Readers ignore unknown fields; a field added later must be
+// optional, so a v=1 reader can still take the pane back.
 //
 // The meta is a same-uid secret: it carries the hook secret, and any
 // process of the user can read it from the holder (as it can read the
 // chat's environment). The orchestrator token is left out of LaunchEnv
-// (metaEnv); phase 4 gets a fresh one from the orchestrator if a
-// reattached pane needs it.
+// (metaEnv); EnvRefs names it by a digest instead, and a reattaching
+// daemon asks the orchestrator for the value (Manager.SetHolderEnvResolver).
+//
+// AgentState is the agent's state when the meta was last pushed (on every
+// session switch and agent-state change, and in the final snapshot at
+// shutdown), so a reattached pane shows it until the next hook event.
 type holderPaneMeta struct {
 	V           int      `json:"v"`
 	PaneID      string   `json:"pane_id"`
@@ -35,6 +42,23 @@ type holderPaneMeta struct {
 	Cwd         string   `json:"cwd"`
 	Argv        []string `json:"argv,omitempty"`
 	LaunchEnv   []string `json:"launch_env,omitempty"`
+	// EnvRefs are the launch env variables left out of LaunchEnv.
+	EnvRefs    []holderEnvRef `json:"env_refs,omitempty"`
+	AgentState string         `json:"agent_state,omitempty"`
+}
+
+// holderEnvRef names a launch env variable withheld from the meta by the
+// SHA-256 of its value, so the owner of the value can recognise it.
+type holderEnvRef struct {
+	Name   string `json:"name"`
+	Digest string `json:"digest"`
+}
+
+// EnvDigest is the digest a withheld launch env value is named by in the
+// holder meta (hex SHA-256).
+func EnvDigest(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }
 
 // holderMeta encodes the pane's metadata for a holder about to run argv.
@@ -42,10 +66,14 @@ type holderPaneMeta struct {
 // the start.
 func (p *Pane) holderMeta(argv []string, cwd string, extraEnv []string) []byte {
 	sessID, sessName := p.CurrentSession()
+	p.mu.Lock()
+	agentState := p.agentState
+	p.mu.Unlock()
 	m := holderPaneMeta{
 		V: holderMetaVersion, PaneID: p.ID, ProjectID: p.ProjectID, Kind: string(p.Kind),
 		SlotID: p.SlotID, SessionID: sessID, SessionName: sessName, HookSecret: p.HookSecret,
-		Cwd: cwd, Argv: argv, LaunchEnv: metaEnv(extraEnv),
+		Cwd: cwd, Argv: argv, LaunchEnv: metaEnv(extraEnv), EnvRefs: metaEnvRefs(extraEnv),
+		AgentState: string(agentState),
 	}
 	b, err := json.Marshal(m)
 	if err == nil && len(b) > holderMetaLimit {
@@ -64,6 +92,20 @@ func (p *Pane) holderMeta(argv []string, cwd string, extraEnv []string) []byte {
 // orchestrator token's name is orchestrator.TokenEnv (that package imports
 // this one); TestHolderMeta_deniesOrchestratorTokenEnv keeps them in step.
 var metaEnvDenied = []string{"RECK_ORCH_TOKEN="}
+
+// metaEnvRefs names the variables of env that metaEnv leaves out.
+func metaEnvRefs(env []string) []holderEnvRef {
+	var out []holderEnvRef
+	for _, kv := range env {
+		for _, p := range metaEnvDenied {
+			if strings.HasPrefix(kv, p) {
+				out = append(out, holderEnvRef{Name: strings.TrimSuffix(p, "="), Digest: EnvDigest(kv[len(p):])})
+				break
+			}
+		}
+	}
+	return out
+}
 
 // metaEnv is env without the variables in metaEnvDenied.
 func metaEnv(env []string) []string {
@@ -93,4 +135,37 @@ func (p *Pane) startHolder(host holderHost, spawnCmd, env []string, cwd string, 
 		return nil, nil, err
 	}
 	return stubCmd(spawnCmd, cwd, env, hb.Pid()), hb, nil
+}
+
+// pushHolderMeta sends the pane's current metadata to its holder, so a
+// daemon that crashes now finds it on reattach. A no-op for a pane not on
+// a holder. Pushes are serialised, so an older snapshot never lands after
+// a newer one.
+func (p *Pane) pushHolderMeta() {
+	p.metaMu.Lock()
+	defer p.metaMu.Unlock()
+	hb, meta := p.currentHolderMeta()
+	if hb == nil || meta == nil {
+		return
+	}
+	if err := hb.SetMeta(meta); err != nil {
+		slog.Debug("pane holder: set-meta", "pane_id", p.ID, "err", err)
+	}
+}
+
+// currentHolderMeta is the pane's holder backend and its metadata now; nil
+// when the pane is not running on a holder.
+func (p *Pane) currentHolderMeta() (*holderBackend, []byte) {
+	p.mu.Lock()
+	hb, ok := p.backend.(*holderBackend)
+	var argv []string
+	if p.Cmd != nil {
+		argv = append([]string(nil), p.Cmd.Args...)
+	}
+	cwd, env := p.Cwd, append([]string(nil), p.launchEnv...)
+	p.mu.Unlock()
+	if !ok {
+		return nil, nil
+	}
+	return hb, p.holderMeta(argv, cwd, env)
 }
