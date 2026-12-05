@@ -218,6 +218,9 @@ type Pane struct {
 	// metaTooLargeWarned: the meta-too-large warning was logged (once per
 	// pane).
 	metaTooLargeWarned atomic.Bool
+	// lastEventMs is when the newest hook event applied to the pane
+	// happened (unix ms), carried in the holder meta (holder_spool.go).
+	lastEventMs atomic.Int64
 }
 
 // Subscriber is a single WS connection listening to this pane.
@@ -1238,6 +1241,7 @@ func (p *Pane) RecordEvent(e events.Event) {
 	if p.eventLog != nil {
 		p.eventLog.Append(e)
 	}
+	p.noteEventTime(e.At)
 	if e.Kind == events.KindSessionStart {
 		p.mu.Lock()
 		p.agentReady = true

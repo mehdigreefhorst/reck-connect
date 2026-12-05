@@ -491,6 +491,10 @@ func main() {
 		// interval takes effect without a restart.
 		UsageQuotaPoller: usageQuotaPoller,
 	}
+	// Hook events a holder chat fired while no daemon was up are applied
+	// through the live endpoints' code when the chat is taken back (phase
+	// 5); installed before the boot scan below.
+	mgr.SetSpoolReplayer(srv.ReplaySpool)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -699,6 +703,20 @@ func main() {
 			logger.Error("http serve", "err", err)
 		}
 	}()
+	if paneHoldersOn {
+		// Hooks that fired while this daemon was booting (after the boot
+		// scan replayed each chat's spool, before it served) were spooled
+		// too: drain once more after the hooks' POST timeout has passed.
+		startBackground(func(ctx context.Context) {
+			select {
+			case <-time.After(spoolLateDrainDelay):
+				if n := mgr.DrainHolderSpools(); n > 0 {
+					logger.Info("pane holder: late spool drain", "applied", n)
+				}
+			case <-ctx.Done():
+			}
+		})
+	}
 
 	// Capture start time for uptime-on-shutdown attribution. Using ln's
 	// bind time (rather than process start) keeps the number meaningful

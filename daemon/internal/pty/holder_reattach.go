@@ -16,8 +16,8 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
-	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	hproto "github.com/rudie-verweij/reck-connect/daemon/internal/holder/proto"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -257,7 +257,8 @@ func (m *Manager) reattachHolder(host holderHost, sc holderScanner, sock string,
 		tally.add(func(r *ReattachResult) { r.Stopped++ })
 		return
 	}
-	if _, err := m.adoptHolderPane(host, sock, c, meta); err != nil {
+	p, err := m.adoptHolderPane(host, sock, c, meta)
+	if err != nil {
 		if errors.Is(err, ErrSessionAlreadyLive) || errors.Is(err, ErrSlotAlreadyLive) || errors.Is(err, errHolderUnusable) {
 			slog.Warn("pane holder: holder not taken back, stopped", "pane_id", id, "reason", err)
 			stopHolderConn(c)
@@ -271,6 +272,8 @@ func (m *Manager) reattachHolder(host holderHost, sc holderScanner, sock string,
 		tally.add(func(r *ReattachResult) { r.Failed++ })
 		return
 	}
+	// Hook events the chat fired while no daemon was up (phase 5).
+	m.replaySpool(host, p)
 	tally.add(func(r *ReattachResult) { r.Reattached++ })
 }
 
@@ -580,6 +583,7 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 	if st.StartedUnixMs > 0 {
 		startedAt = time.UnixMilli(st.StartedUnixMs)
 	}
+	p.lastEventMs.Store(meta.LastEventMs)
 	p.adoptHolder(adoptedCmd(meta.Argv, meta.Cwd, hb.Pid()), hb, meta.Cwd, cols, rows,
 		m.reattachLaunchEnv(p, meta), startedAt, adoptedAgentState(meta.AgentState))
 
@@ -802,7 +806,11 @@ func (m *Manager) StopLeftoverHolders(dir, unitPrefix string) LeftoverResult {
 	if ctl, err := exec.LookPath("systemctl"); err == nil && checkUnitPrefix(unitPrefix) == nil {
 		host.scope = &systemdScope{ctl: ctl, prefix: unitPrefix}
 	}
-	return m.stopLeftoverHolders(host)
+	res := m.stopLeftoverHolders(host)
+	// Nothing replays a spool with the switch off: keep only those of
+	// holders left alone (their chats may still run).
+	m.sweepHolderSpools(host)
+	return res
 }
 
 func (m *Manager) stopLeftoverHolders(host holderHost) LeftoverResult {
@@ -905,6 +913,7 @@ func (m *Manager) SweepHolderLogs() int {
 	if removed > 0 {
 		slog.Info("pane holder: removed logs of chats that ended", "count", removed)
 	}
+	m.sweepHolderSpools(h)
 	return removed
 }
 

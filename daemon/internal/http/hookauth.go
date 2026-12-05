@@ -203,6 +203,16 @@ func (s *NonceStore) CheckAndStore(paneID, nonce string) error {
 	return nil
 }
 
+// Seen reports whether (paneID, nonce) was accepted inside the window,
+// without recording anything.
+func (s *NonceStore) Seen(paneID, nonce string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneLocked(s.nowFn())
+	_, ok := s.byPane[paneID][nonce]
+	return ok
+}
+
 // pruneLocked drops entries older than now - 2*skew. We use 2× the
 // timestamp-acceptance skew so a nonce that was accepted at the very
 // edge of the window is still remembered long enough to block its
@@ -290,14 +300,7 @@ func VerifyHookSignature(
 		return &HookAuthError{Code: 401, Reason: hookAuthReasonStaleTimestamp}
 	}
 
-	// Recompute the canonical string and HMAC. Use the per-pane secret
-	// as the HMAC key; constant-time compare so a length-extension or
-	// timing probe is no help to an attacker.
-	canonical := method + "\n" + path + "\n" + string(body)
-	mac := hmac.New(sha256.New, []byte(paneSecret))
-	mac.Write([]byte(canonical))
-	expected := hex.EncodeToString(mac.Sum(nil))
-	if subtle.ConstantTimeCompare([]byte(sigHex), []byte(expected)) != 1 {
+	if !hookMACValid(paneSecret, method, path, body, sigHex) {
 		return &HookAuthError{Code: 401, Reason: hookAuthReasonBadSignature}
 	}
 
@@ -305,6 +308,17 @@ func VerifyHookSignature(
 	// Cap-hit returns 429 without inserting; the shim retries on the
 	// next event with a fresh nonce.
 	return store.CheckAndStore(paneID(path), nonce)
+}
+
+// hookMACValid recomputes the canonical string's HMAC with the per-pane
+// secret as the key, and compares in constant time so a length-extension
+// or timing probe is no help to an attacker.
+func hookMACValid(paneSecret, method, path string, body []byte, sigHex string) bool {
+	canonical := method + "\n" + path + "\n" + string(body)
+	mac := hmac.New(sha256.New, []byte(paneSecret))
+	mac.Write([]byte(canonical))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	return subtle.ConstantTimeCompare([]byte(sigHex), []byte(expected)) == 1
 }
 
 // paneID extracts the pane id from "/panes/<id>/<route>" (agent-event,

@@ -123,6 +123,10 @@ type Server struct {
 	HookNonceStore *NonceStore
 	// hookNonceStoreInit guards lazy initialisation of HookNonceStore.
 	hookNonceStoreInit sync.Once
+	// spoolSeen remembers the nonces the spool replay applied
+	// (spool_replay.go); kept apart from HookNonceStore so a replay never
+	// uses up the live per-pane nonce cap.
+	spoolSeen spoolNonces
 
 	// Usage ingests statusline usage/quota samples forwarded by the
 	// reck-statusline.sh shim. Nil when telemetry is disabled (e.g. the DB
@@ -1249,18 +1253,29 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 		return
 	}
 
+	ev, code, msg := s.applyAgentEvent(pane, agent, kind, raw, time.Now().UTC(), false)
+	if code != 0 {
+		nethttp.Error(w, msg, code)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "event_id": ev.ID})
+}
+
+// applyAgentEvent checks an authenticated agent-event body and applies it to
+// pane; the live endpoint and the spool replay (spool_replay.go) both run
+// it. at is when the event happened (the hook fired, for a replayed one).
+// On rejection it returns the HTTP status and message; code 0 on success.
+func (s *Server) applyAgentEvent(pane *pty.Pane, agent string, kind events.Kind, raw []byte, at time.Time, replayed bool) (events.Event, int, string) {
 	// Parse the body for the structural fields we care about
 	// (project_id is required; everything else is opaque payload
 	// the daemon stores in the event log). Empty body is rejected —
 	// project_id is mandatory after F4. Validation order: body
 	// presence → JSON validity → project_id required → match pane.
 	if len(raw) == 0 {
-		nethttp.Error(w, "agent event body required (project_id missing)", nethttp.StatusBadRequest)
-		return
+		return events.Event{}, nethttp.StatusBadRequest, "agent event body required (project_id missing)"
 	}
 	if !json.Valid(raw) {
-		nethttp.Error(w, "body must be valid JSON", nethttp.StatusBadRequest)
-		return
+		return events.Event{}, nethttp.StatusBadRequest, "body must be valid JSON"
 	}
 	var envelope struct {
 		ProjectID string `json:"project_id"`
@@ -1276,18 +1291,15 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		// json.Valid passed above so a structural decode failure
 		// here means the top-level isn't an object. Treat as 400.
-		nethttp.Error(w, "body must be a JSON object with project_id", nethttp.StatusBadRequest)
-		return
+		return events.Event{}, nethttp.StatusBadRequest, "body must be a JSON object with project_id"
 	}
 	if envelope.ProjectID == "" {
-		nethttp.Error(w, "project_id is required in body", nethttp.StatusBadRequest)
-		return
+		return events.Event{}, nethttp.StatusBadRequest, "project_id is required in body"
 	}
 	if envelope.ProjectID != pane.ProjectID {
 		slog.Info("agent-event: project mismatch",
 			"pane", pane.ID, "declared", envelope.ProjectID, "actual", pane.ProjectID)
-		nethttp.Error(w, "project mismatch", nethttp.StatusForbidden)
-		return
+		return events.Event{}, nethttp.StatusForbidden, "project mismatch"
 	}
 	// Preserve the validated raw payload as the opaque event data.
 	data := json.RawMessage(raw)
@@ -1297,8 +1309,9 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 		ProjectID: pane.ProjectID,
 		Agent:     agent,
 		Kind:      kind,
-		At:        time.Now().UTC(),
+		At:        at,
 		Data:      data,
+		Replayed:  replayed,
 	}
 	pane.RecordEvent(ev)
 	s.Manager.NotifyPaneEvent(pane, ev)
@@ -1326,8 +1339,9 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 		"agent", agent,
 		"state", pane.AgentState(),
 		"data_bytes", len(data),
+		"replayed", replayed,
 	)
-	writeJSON(w, map[string]any{"ok": true, "event_id": ev.ID})
+	return ev, 0, ""
 }
 
 // handleUsageSample ingests a Claude Code statusline payload forwarded by
@@ -1384,34 +1398,14 @@ func (s *Server) handleUsageSample(w nethttp.ResponseWriter, r *nethttp.Request)
 		return
 	}
 
-	if len(raw) == 0 || !json.Valid(raw) {
-		nethttp.Error(w, "body must be valid JSON", nethttp.StatusBadRequest)
+	res, code, msg := s.applyUsageSample(pane, agent, raw)
+	if code != 0 {
+		nethttp.Error(w, msg, code)
 		return
 	}
-	var envelope struct {
-		ProjectID string `json:"project_id"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		nethttp.Error(w, "body must be a JSON object with project_id", nethttp.StatusBadRequest)
-		return
-	}
-	if envelope.ProjectID != "" && envelope.ProjectID != pane.ProjectID {
-		nethttp.Error(w, "project mismatch", nethttp.StatusForbidden)
-		return
-	}
-
-	// Telemetry disabled (DB failed to open): authenticate but no-op.
-	if s.Usage == nil {
+	if res == nil {
+		// Telemetry disabled (DB failed to open): authenticate but no-op.
 		writeJSON(w, map[string]any{"ok": true, "ingested": false})
-		return
-	}
-	res, err := s.Usage.Ingest(usage.IngestMeta{
-		PaneID:    pane.ID,
-		ProjectID: pane.ProjectID,
-		Agent:     agent,
-	}, raw)
-	if err != nil {
-		nethttp.Error(w, "invalid usage payload", nethttp.StatusBadRequest)
 		return
 	}
 	writeJSON(w, map[string]any{
@@ -1419,6 +1413,38 @@ func (s *Server) handleUsageSample(w nethttp.ResponseWriter, r *nethttp.Request)
 		"context_written": res.ContextWritten,
 		"quota_written":   res.QuotaWritten,
 	})
+}
+
+// applyUsageSample checks an authenticated usage-sample body and ingests it;
+// the live endpoint and the spool replay both run it. A nil result with
+// code 0: telemetry is disabled. The store stamps samples when they are
+// ingested (its rate gate runs on that clock), so a replayed sample is
+// stored at replay time.
+func (s *Server) applyUsageSample(pane *pty.Pane, agent string, raw []byte) (*usage.IngestResult, int, string) {
+	if len(raw) == 0 || !json.Valid(raw) {
+		return nil, nethttp.StatusBadRequest, "body must be valid JSON"
+	}
+	var envelope struct {
+		ProjectID string `json:"project_id"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return nil, nethttp.StatusBadRequest, "body must be a JSON object with project_id"
+	}
+	if envelope.ProjectID != "" && envelope.ProjectID != pane.ProjectID {
+		return nil, nethttp.StatusForbidden, "project mismatch"
+	}
+	if s.Usage == nil {
+		return nil, 0, ""
+	}
+	res, err := s.Usage.Ingest(usage.IngestMeta{
+		PaneID:    pane.ID,
+		ProjectID: pane.ProjectID,
+		Agent:     agent,
+	}, raw)
+	if err != nil {
+		return nil, nethttp.StatusBadRequest, "invalid usage payload"
+	}
+	return &res, 0, ""
 }
 
 // handlePaneEvents returns the recent events recorded for a pane. Useful

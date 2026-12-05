@@ -15,6 +15,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/proto"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/hookspool"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/launcher"
 )
 
@@ -254,6 +255,7 @@ func (h *execHolderHost) holderEnded(proc holderProcess, paneID string, final bo
 	if final {
 		if dir, _, err := h.paths(paneID); err == nil {
 			_ = os.Remove(holderLogPath(dir, paneID))
+			hookspool.Remove(hookspool.Dir(dir), paneID)
 		}
 	}
 }

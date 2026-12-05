@@ -28,6 +28,10 @@ var hookShimContent []byte
 //go:embed reck-statusline.sh
 var statusLineShimContent []byte
 
+// ClaudeHookScript is the lifecycle hook script EnsureInstalled installs
+// (a copy), for tests that run it.
+func ClaudeHookScript() []byte { return append([]byte(nil), hookShimContent...) }
+
 // eventBinding pairs a Claude Code hook name with its canonical Reck
 // event kind (the `kind=` query param the shim POSTs to the daemon).
 type eventBinding struct {

@@ -90,6 +90,10 @@ type Event struct {
 	Kind      Kind            `json:"kind"`
 	At        time.Time       `json:"at"`
 	Data      json.RawMessage `json:"data,omitempty"`
+	// Replayed marks an event its hook spooled while no daemon was up,
+	// applied after the daemon took the chat back; At is then when the
+	// hook fired, not when the daemon received it.
+	Replayed bool `json:"replayed,omitempty"`
 }
 
 // NewID returns a short random ID for an Event.

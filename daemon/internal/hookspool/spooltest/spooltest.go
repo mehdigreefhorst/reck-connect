@@ -28,6 +28,8 @@ type Env struct {
 	// Spool is RECK_EVENT_SPOOL; empty leaves it unset (a pane not on a
 	// holder).
 	Spool string
+	// HookSecret is RECK_HOOK_SECRET; empty: Secret.
+	HookSecret string
 }
 
 // Require skips the test when the tools the scripts use are missing.
@@ -77,6 +79,10 @@ func HolderDir(t *testing.T) string {
 // it took. It fails the test on a non-zero exit: a hook never fails.
 func Run(t *testing.T, script string, env Env, stdin string, args ...string) time.Duration {
 	t.Helper()
+	secret := env.HookSecret
+	if secret == "" {
+		secret = Secret
+	}
 	cmd := exec.Command("bash", append([]string{script}, args...)...)
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
@@ -85,7 +91,7 @@ func Run(t *testing.T, script string, env Env, stdin string, args ...string) tim
 		"RECK_PANE_ID=" + env.PaneID,
 		"RECK_PROJECT_ID=" + env.ProjectID,
 		"RECK_DAEMON_URL=" + env.DaemonURL,
-		"RECK_HOOK_SECRET=" + Secret,
+		"RECK_HOOK_SECRET=" + secret,
 	}
 	if env.Spool != "" {
 		cmd.Env = append(cmd.Env, hookspool.EnvVar+"="+env.Spool)

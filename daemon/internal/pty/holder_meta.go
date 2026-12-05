@@ -45,6 +45,10 @@ type holderPaneMeta struct {
 	// EnvRefs are the launch env variables left out of LaunchEnv.
 	EnvRefs    []holderEnvRef `json:"env_refs,omitempty"`
 	AgentState string         `json:"agent_state,omitempty"`
+	// LastEventMs is when the newest hook event the daemon applied
+	// happened (unix ms; 0 none). Spooled lines older than it are stale
+	// leftovers and are not replayed (phase 5).
+	LastEventMs int64 `json:"last_event_ms,omitempty"`
 }
 
 // holderEnvRef names a launch env variable withheld from the meta by the
@@ -73,7 +77,7 @@ func (p *Pane) holderMeta(argv []string, cwd string, extraEnv []string) []byte {
 		V: holderMetaVersion, PaneID: p.ID, ProjectID: p.ProjectID, Kind: string(p.Kind),
 		SlotID: p.SlotID, SessionID: sessID, SessionName: sessName, HookSecret: p.HookSecret,
 		Cwd: cwd, Argv: argv, LaunchEnv: metaEnv(extraEnv), EnvRefs: metaEnvRefs(extraEnv),
-		AgentState: string(agentState),
+		AgentState: string(agentState), LastEventMs: p.lastEventMs.Load(),
 	}
 	b, err := json.Marshal(m)
 	if err == nil && len(b) > holderMetaLimit {
@@ -131,6 +135,7 @@ func metaEnv(env []string) []string {
 // stub carrying the child's argv, dir, env and pid, never started or waited,
 // so LaunchArgv, Pid and Info read as for any other pane.
 func (p *Pane) startHolder(host holderHost, spawnCmd, env []string, cwd string, cols, rows int, extraEnv []string) (*exec.Cmd, *holderBackend, error) {
+	env = withSpoolEnv(host, p.ID, env)
 	req := holderStartRequest{PaneID: p.ID, Argv: spawnCmd, Env: env, Dir: cwd, Cols: cols, Rows: rows}
 	hb, err := startHolderBackend(host, req, p.holderMeta(spawnCmd, cwd, extraEnv))
 	if err != nil {

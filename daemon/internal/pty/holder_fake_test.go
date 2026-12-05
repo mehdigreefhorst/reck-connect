@@ -405,6 +405,7 @@ type fakeHolderHost struct {
 	t        *testing.T
 	removed  []string // sockets removed as stale
 	ended    []string // holderEnded calls: "<pane id> <unit> final=<bool>"
+	spool    string   // spool dir; "" has none (see holder_spool_test.go)
 }
 
 // unitFor names the scope a holder for paneID would run in.
