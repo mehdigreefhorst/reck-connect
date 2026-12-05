@@ -10,6 +10,8 @@ import type { Page } from "@playwright/test";
 import type {
   Chat,
   ChatSummary,
+  InboxInfo,
+  InboxLogEntry,
   OrchestratorPermissions,
   OrchViewEntry,
   OrchViewMessage,
@@ -38,6 +40,10 @@ export interface MockDaemonOptions {
   extraOrchestrators?: { id: string; name: string; placed?: string[] }[];
   /** Raw bytes every pane is replayed on attach (scrollback, mode switches). */
   paneReplay?: string;
+  /** What GET /inboxes lists; subscribe, unsubscribe and permission change it. */
+  inboxes?: InboxInfo[];
+  /** GET /inboxes/messages entries by inbox name, newest first. */
+  inboxMessages?: Record<string, InboxLogEntry[]>;
 }
 
 export interface MockDaemon {
@@ -120,6 +126,37 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     };
   };
 
+  // Inboxes: a copy, so a test's fixture is not changed under it.
+  let inboxes: InboxInfo[] = structuredClone(opts.inboxes ?? []);
+  const inboxMessages = opts.inboxMessages ?? {};
+  const chatName = (id: string) => {
+    const c = chats.find((x) => x.id === id);
+    return c ? `${c.project_name} / ${c.name}` : "";
+  };
+  const inboxRoute = (method: string, p: string, q: URLSearchParams, body: unknown): unknown | undefined => {
+    if (method === "GET" && p === "/inboxes") return { inboxes };
+    if (method === "GET" && p === "/inboxes/messages") return { entries: inboxMessages[q.get("inbox") ?? ""] ?? [] };
+    const b = (body ?? {}) as { inbox?: string; chat_id?: string; mode?: "ask" | "act" };
+    if (method === "POST" && (p === "/inboxes/subscribe" || p === "/inboxes/unsubscribe")) {
+      inboxes = inboxes.map((i) => {
+        if (i.name !== b.inbox) return i;
+        const rest = i.subscribers.filter((s) => s.chat_id !== b.chat_id);
+        if (p === "/inboxes/unsubscribe") return { ...i, subscribers: rest };
+        const added = { chat_id: b.chat_id ?? "", name: chatName(b.chat_id ?? ""), read_up_to: "", unread: 0, permission: "ask" as const };
+        return { ...i, subscribers: [...rest, added] };
+      });
+      return {};
+    }
+    if (method === "POST" && p === "/inboxes/permission") {
+      inboxes = inboxes.map((i) => ({
+        ...i,
+        subscribers: i.subscribers.map((s) => (s.chat_id === b.chat_id ? { ...s, permission: b.mode ?? s.permission } : s)),
+      }));
+      return {};
+    }
+    return undefined;
+  };
+
   const route = (method: string, path: string, body: unknown): unknown | undefined => {
     const url = new URL(path, "http://x");
     const p = url.pathname;
@@ -130,6 +167,8 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     // The satellite pushes its saved local project list; the mock keeps its own.
     if (method === "PUT" && p === "/projects") return { projects: opts.projects };
     if (method === "GET" && p === "/chats/reports") return { epoch: "e2e", reports: [] };
+    const inbox = inboxRoute(method, p, url.searchParams, body);
+    if (inbox !== undefined) return inbox;
     // The app names the chat by chat id, session or pane.
     const summaryChat = (chat?: string | null, session?: string | null, pane?: string | null): string =>
       chat ||
