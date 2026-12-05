@@ -24,6 +24,9 @@ const (
 	DefaultExitLinger = 24 * time.Hour
 	maxMetaLen        = 64 << 10
 	maxQueuedInput    = 1 << 20 // input bytes waiting for the pty
+	// defaultStuckSignalDelay is how long a signal waits behind input the
+	// pty writer is stuck on before it is delivered directly.
+	defaultStuckSignalDelay = 500 * time.Millisecond
 )
 
 // Capabilities announced in hello.
@@ -46,6 +49,9 @@ type Config struct {
 	pendingLimit int           // output bytes a client may lag; 0 means RingSize + 1 MiB
 	killWait     time.Duration // how long stop waits for the child after SIGKILL
 	childHook    func(*child)  // tests: replace the child's wait/reap seams
+	// stuckSignalDelay: a signal still queued behind input after this long
+	// is delivered directly; 0 means defaultStuckSignalDelay (tests override).
+	stuckSignalDelay time.Duration
 }
 
 // Holder is a running holder. Create it with Start.
@@ -137,6 +143,9 @@ func withDefaults(cfg Config) Config {
 	}
 	if cfg.allowedUID == 0 {
 		cfg.allowedUID = os.Getuid()
+	}
+	if cfg.stuckSignalDelay <= 0 {
+		cfg.stuckSignalDelay = defaultStuckSignalDelay
 	}
 	if cfg.killWait <= 0 {
 		cfg.killWait = 5 * time.Second
@@ -310,11 +319,41 @@ func (h *Holder) removeOwnSocket() {
 }
 
 // inputItem is input for the pty or, when sig is set, a signal for the
-// child's process group. Both go through one queue so a signal never
-// overtakes input sent before it.
+// child's process group. Both go through one queue so a signal normally
+// never overtakes input sent before it. sent marks a signal as delivered,
+// by inputLoop or by the stuck-signal timer, whichever comes first.
 type inputItem struct {
 	data []byte
 	sig  syscall.Signal
+	sent *atomic.Bool
+}
+
+// signal delivers sig to the child's process group. SIGTERM and SIGKILL go
+// at once: they end the child, so input queued before them doesn't matter.
+// Other signals are queued behind earlier input, so "input then signal"
+// keeps its order; one still queued after stuckSignalDelay (the pty writer
+// is stuck on input the child doesn't read) is delivered directly.
+func (h *Holder) signal(sig syscall.Signal) error {
+	if sig == syscall.SIGTERM || sig == syscall.SIGKILL {
+		return h.child.signalGroup(sig)
+	}
+	it := inputItem{sig: sig, sent: new(atomic.Bool)}
+	if err := h.queueInput(it); err != nil {
+		return err
+	}
+	time.AfterFunc(h.cfg.stuckSignalDelay, func() {
+		if it.sent.CompareAndSwap(false, true) {
+			h.log.Printf("signal %v stuck behind input for %v, delivering it now", sig, h.cfg.stuckSignalDelay)
+			h.deliverSignal(sig)
+		}
+	})
+	return nil
+}
+
+func (h *Holder) deliverSignal(sig syscall.Signal) {
+	if err := h.child.signalGroup(sig); err != nil {
+		h.log.Printf("signal %v: %v", sig, err)
+	}
 }
 
 // inputLoop applies queued input and signals in order, so a child that
@@ -325,8 +364,8 @@ func (h *Holder) inputLoop() {
 		select {
 		case it := <-h.input:
 			if it.sig != 0 {
-				if err := h.child.signalGroup(it.sig); err != nil {
-					h.log.Printf("signal %v: %v", it.sig, err)
+				if it.sent.CompareAndSwap(false, true) {
+					h.deliverSignal(it.sig)
 				}
 				continue
 			}

@@ -1,10 +1,8 @@
 package holder
 
 import (
-	"bytes"
 	"errors"
 	"os"
-	"syscall"
 	"testing"
 	"time"
 
@@ -68,26 +66,5 @@ func TestChild_fallbackReapMarksSessionGone(t *testing.T) {
 	}
 	if !ch.sessionGone.Load() {
 		t.Fatal("sessionGone not set after fallback reap")
-	}
-}
-
-// A signal sent after input is applied after that input, not before it: it
-// goes through the same queue. With input stuck behind a child that doesn't
-// read, the signal waits too.
-func TestHolder_signalIsOrderedAfterQueuedInput(t *testing.T) {
-	_, path := startHolder(t, []string{"sh", "-c", "stty raw -echo; echo up; sleep 30"})
-	c := dial(t, path)
-	if snap := attach(t, c); !bytes.Contains(snap, []byte("up")) {
-		readOutputUntil(t, c, "up")
-	}
-	pid := c.Hello.State.ChildPid
-	chunk := bytes.Repeat([]byte("x"), 32<<10)
-	for i := 0; i < 8; i++ { // more than the pty takes
-		_ = c.Input(chunk)
-	}
-	_ = c.Signal(syscall.SIGTERM)
-	time.Sleep(500 * time.Millisecond)
-	if !alive(pid) {
-		t.Fatal("signal overtook input that was queued before it")
 	}
 }

@@ -274,8 +274,7 @@ func (h *Holder) control(f proto.Frame) *proto.Error {
 			e := errorf(f.Kind, "invalid signal %d (%v)", s.Signal, err)
 			return &e
 		}
-		// Queued behind earlier input, so "input then signal" keeps its order.
-		if err := h.queueInput(inputItem{sig: syscall.Signal(s.Signal)}); err != nil {
+		if err := h.signal(syscall.Signal(s.Signal)); err != nil {
 			e := errorf(f.Kind, "%v", err)
 			return &e
 		}

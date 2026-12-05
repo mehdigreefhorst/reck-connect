@@ -560,7 +560,7 @@ func (b *holderBackend) Resize(cols, rows int) error {
 }
 
 // Signal sends sig to the child's process group, in order after earlier
-// input.
+// input (SIGTERM and SIGKILL at once; see the holder protocol doc).
 func (b *holderBackend) Signal(sig syscall.Signal) error {
 	c := b.waitConn()
 	if c == nil {
