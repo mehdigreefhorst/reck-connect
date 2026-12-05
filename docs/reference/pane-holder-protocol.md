@@ -5,9 +5,10 @@ the chat's pty, is the chat's parent, and keeps reading the chat's output into
 a ring buffer whether or not a daemon is attached. The daemon talks to it over
 a private unix socket.
 
-Design and phases: [`../plans/chats-survive-daemon-restart.md`](../plans/chats-survive-daemon-restart.md)
-(phase 1 is this binary and protocol, phase 2 the daemon's backend, phase 3
-the start out of the daemon's cgroup; still off by default).
+Design and phases: [`../plans/chats-survive-daemon-restart.md`](../plans/chats-survive-daemon-restart.md).
+Pane holders are **on by default on a Linux station** (`--pane-holder=auto`)
+and never used on macOS. Operators: see
+[What survives a daemon restart](#what-survives-a-daemon-restart) below.
 Code: `daemon/internal/holder/proto` (the source of truth; its package doc
 mirrors this page), `daemon/internal/holder`, `daemon/cmd/reck-pane-holder`.
 
@@ -43,9 +44,68 @@ The holder exits only after `stop`, SIGTERM/SIGINT, or when the child has
 exited and nobody stopped the holder within `--exit-linger`. **A client
 disconnecting never ends it.**
 
-## How the daemon starts it (Linux, phase 3)
+## What survives a daemon restart
 
-With `--pane-holder=on`, `reck-stationd` sends the unchanged
+On a Linux station every chat runs in its own `reck-pane-holder`, in its own
+systemd user scope `reck-pane-<pane id>.scope`. Restarting, upgrading or
+crashing `reck-stationd` (`systemctl --user restart reck-stationd`, the
+install script, a panic, `kill -9`) does **not** end a chat or any job it
+started (`sleep 600 &`, a dev server, an import). The next daemon takes each
+chat back under the same pane id, with the output written in the meantime,
+and replays the hook events the chat fired while no daemon was up, so the
+stoplight is right. The satellite reconnects to the same tabs.
+
+What still ends a chat:
+
+- Putting it to sleep (idle or memory sleep, or by hand): that stops the chat
+  and its jobs, as before; waking starts it again on a new holder.
+- Closing the chat, archiving or removing its project, uninstalling.
+- A reboot, a logout without linger, or the user's systemd manager stopping.
+- `systemctl --user stop 'reck-pane-*.scope'`, or killing the processes.
+- The holder itself crashing or being OOM-killed.
+- A daemon started with `--pane-holder=off`: at boot it stops every holder
+  an earlier run left and resumes their chats once (`claude --resume`).
+- Holders that could not get a scope at enable time (no `systemd-run`, no
+  user bus): `/health` says `"scoped": false` with the reason, and such chats
+  end with the daemon.
+
+Check it:
+
+```sh
+systemctl --user list-units 'reck-pane-*'        # one scope per running chat
+pgrep -af reck-pane-holder
+curl -s -H "Authorization: Bearer $(cat ~/.config/reck/token)" \
+  http://127.0.0.1:7315/health | jq .pane_holders
+journalctl --user -u reck-stationd | grep -E 'pane.holder|reattach|restore-orphans'
+```
+
+`/health`'s `pane_holders`:
+
+| Field | Meaning |
+|---|---|
+| `enabled` | New chats start under a holder |
+| `scoped`, `scope_note` | New holders get their own systemd scope (and so survive a restart); if not, why |
+| `count`, `versions` | Holders panes run on now, by holder build (`reck-pane-holder-<hash>`'s `--version`) |
+| `reattached` | Chats taken back at the last boot |
+| `incompatible` | Holders speaking a protocol this daemon doesn't; left running, their chats not resumed |
+| `unreachable` | Holders that could not be dialled or taken back at boot; left alone the same way |
+| `spool` | Hook events replayed since start: `applied`, `stale` (older than the newest state change: applied without moving the state), `invalid`, `usage_dropped` |
+
+A holder listed under `incompatible` or `unreachable` keeps its chat running
+with no pane. To end it (its chat can then be resumed):
+
+```sh
+curl -s -X POST -H "Authorization: Bearer $(cat ~/.config/reck/token)" \
+  http://127.0.0.1:7315/pane-holders/<pane id>/stop
+```
+
+The route takes only the daemon token (an orchestrator's token is refused)
+and answers 404 for a pane with no holder left alone. Closing or removing the
+chat's project stops it too.
+
+## How the daemon starts it (Linux)
+
+With pane holders on, `reck-stationd` sends the unchanged
 `reck-pane-launcher` an ordinary `SpawnRequest` whose argv is
 
 ```
@@ -90,6 +150,34 @@ launcher reports is the holder's; the daemon checks it against `hello.pid`.
   `~/.local/bin/reck-pane-holder` at it; the daemon resolves the link at
   start. A running holder's file is never overwritten.
 - **macOS.** Never: the switch is refused there (decision 4 of the plan).
+
+## Restart: detach, reattach, replay
+
+- **Shutdown.** On SIGTERM the daemon sends each holder a final `set-meta`
+  (agent state, session, size, event times), then `detach`, and does not
+  stop it. On a crash the holder only sees its connection drop; the meta is
+  at most one event old (it is pushed on every agent-state or session
+  change, and within 1 s of any hook event).
+- **Boot.** Before the orchestrator's first round and before
+  `RestoreOrphans`, the daemon dials every `<dir>/*.sock`: it reattaches a
+  holder whose meta names a known project (same pane id, hook secret,
+  session; the ring becomes the replay), removes a stale socket, stops a
+  holder for an unknown project or a chat the user closed, and leaves an
+  incompatible or unreachable one running (listed in `/health`). With the
+  switch off it stops every holder in the dir instead.
+- **Missed hook events.** Holder panes get
+  `RECK_EVENT_SPOOL=<dir>/spool/<pane id>.jsonl`. A hook whose POST fails
+  appends the signed event there (0700 dir, 0600 file, 1 MiB cap). The daemon
+  replays it after each reattach, 5 s after it starts serving, every 30 s,
+  and after a live event from that pane: same HMAC and project checks as the
+  live route, no ±60 s window. A spooled event older than the newest event
+  that set the pane's agent state is applied for its side effects but does
+  not move the state. An event already applied this way and then arriving
+  live is answered `200 {"duplicate":true}`.
+- **Uninstall.** `ops/uninstall-station-linux.sh` stops the daemon, then
+  every holder (`reck-stationd stop-pane-holders`), then any
+  `reck-pane-*.scope` left, and removes the holder dir with its logs and
+  spool.
 
 ## Security
 

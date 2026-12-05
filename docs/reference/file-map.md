@@ -11,6 +11,8 @@
 | Path | Description |
 |---|---|
 | `daemon/cmd/reck-stationd/main.go` | Daemon entry point: flag parsing, token resolution, hook install, sessions setup, HTTP server start |
+| `daemon/cmd/reck-stationd/pane_holder.go` | `--pane-holder` (auto: on for a Linux station, off on macOS), holder binary lookup, the boot step (reattach, or stop leftovers with the switch off), spool drain timing |
+| `daemon/cmd/reck-stationd/stop_holders.go` | `reck-stationd stop-pane-holders`: stops every holder through its socket (run by the station uninstall) |
 
 ### `internal/config`
 
@@ -30,13 +32,20 @@
 | `internal/pty/pane.go` | `Pane`: PTY lifecycle, `Write`, `ReplayTail`, `RecordEvent`, `AgentState`, `EventLog` |
 | `internal/pty/claude_args.go` | Builds Claude pane argv (binary, `--resume`, `--append-system-prompt`, extra args) |
 | `internal/pty/argv_redact.go` | Redacts bearer tokens from logged argv for safety |
+| `internal/pty/backend.go`, `backend_holder.go` | The pane backend seam (direct, launcher, holder); the holder-backed pane |
+| `internal/pty/holder_switch.go`, `holder_scope.go`, `holder_launch.go`, `holder_host.go` | The pane-holder switch; starting holders through the launcher in `reck-pane-<id>.scope` systemd scopes, with fallbacks |
+| `internal/pty/holder_meta.go` | The pane meta a holder keeps for the next daemon (identity, hook secret, agent state, event times) |
+| `internal/pty/holder_reattach.go` | Detach at shutdown, reattach at boot, holders left alone (`StopHeldElsewhere`), leftovers with the switch off, `HolderStatus` for `/health` |
+| `internal/pty/holder_spool.go` | Replay of hook events spooled while no daemon was up |
 
 ### `internal/http`
 
 | Path | Description |
 |---|---|
 | `internal/http/router.go` | Chi router, all HTTP/WS routes, `authMiddleware`, `corsMiddleware`, CSWSH origin check, all handlers |
-| `internal/http/hookauth.go` | Per-pane signature check for hook callbacks |
+| `internal/http/hookauth.go` | Per-pane signature check for hook callbacks; `ErrHookDuplicate` for an event already applied from the spool |
+| `internal/http/spool_replay.go` | Applies spooled hook events through the live handlers (`Server.ReplaySpool`) |
+| `internal/http/pane_holders.go` | `POST /pane-holders/{pane_id}/stop`: stop a holder the daemon left alone (daemon bearer only) |
 | `internal/http/chats.go`, `orchestrator.go`, `orchestrator_list.go` | Chat list/search/read/send routes, reports, the orchestrator's routes and channel, the list of orchestrators |
 
 ### `internal/orchestrator`
@@ -128,7 +137,7 @@
 
 ---
 
-### `internal/holder` (pane holder, not wired into the daemon yet)
+### `internal/holder` (pane holder; on for a Linux station)
 
 | Path | Description |
 |---|---|
@@ -138,6 +147,7 @@
 | `internal/holder/sockdir.go` | 0700 holder dir and 0600 socket |
 | `internal/holder/peercred/` | Peer uid/pid per OS (`SO_PEERCRED`, `LOCAL_PEERCRED`) |
 | `internal/holder/client/` | Connecting side (daemon, tests) |
+| `internal/hookspool/` | Hook event spool (`<holder dir>/spool/<pane id>.jsonl`): format, take, sweep |
 
 ## Satellite internals (`satellite/`)
 
@@ -213,6 +223,10 @@
 |---|---|
 | `ops/install-station.sh` | Full station install: build, binary, launchd plist, token, bootstrap, verify |
 | `ops/uninstall-station.sh` | Reverse of install-station.sh |
+| `ops/install-station-linux.sh` | Linux station install: binaries (holder by versioned rename), token, systemd user unit, linger |
+| `ops/uninstall-station-linux.sh` | Reverse of the Linux install: stops the daemon, every pane holder and its scope, removes `~/.reck/holders`; `--dry-run`, `--purge` |
+| `ops/install-pane-holder.sh` | Builds `reck-pane-holder` and installs it at `~/.local/bin/reck-pane-holder-<hash>` by rename |
+| `ops/reck-stationd.service.tmpl` | systemd user unit template for the Linux daemon |
 | `ops/install-satellite.sh` | Laptop setup: FUSE-T + sshfs, SSH key, LaunchAgent for mount |
 | `ops/uninstall-satellite.sh` | Reverse of install-satellite.sh |
 | `ops/install-local.sh` | Build daemon for Local mode only (no launchd) |

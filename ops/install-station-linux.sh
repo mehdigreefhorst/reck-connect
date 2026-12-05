@@ -73,10 +73,11 @@ echo "==> building reck-pane-launcher"
 ( cd "${REPO_ROOT}" && go build -o "${BIN_DIR}/reck-pane-launcher" ./daemon/cmd/reck-pane-launcher )
 
 # reck-pane-holder keeps a chat running while reck-stationd restarts
-# (--pane-holder=on; see docs/plans/chats-survive-daemon-restart.md). It is
+# (on by default on a Linux station; see docs/reference/pane-holder-protocol.md). It is
 # installed by rename at a versioned path, because a running holder's binary
 # must never be overwritten; ~/.local/bin/reck-pane-holder links to the
 # current build.
+# Installed before the daemon restart below, so the new daemon finds it.
 echo "==> building reck-pane-holder"
 bash "${REPO_ROOT}/ops/install-pane-holder.sh" "${BIN_DIR}"
 

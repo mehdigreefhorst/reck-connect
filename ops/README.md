@@ -378,28 +378,35 @@ Common causes:
 
 ### Pane holders (Linux)
 
-With `--pane-holder=on` (off by default until phase 6 of [`docs/plans/chats-survive-daemon-restart.md`](../docs/plans/chats-survive-daemon-restart.md)) every chat runs under its own `reck-pane-holder`, which keeps the chat, and every job it started, running while `reck-stationd` restarts or crashes. Protocol: [`docs/reference/pane-holder-protocol.md`](../docs/reference/pane-holder-protocol.md).
+On a Linux station every chat runs under its own `reck-pane-holder`, which keeps the chat, and every job it started, running while `reck-stationd` restarts or crashes. This is the default (`--pane-holder=auto`: on for `--mode=station` on Linux, off on macOS and for a local daemon); the unit needs no flag for it. What survives a restart, what still ends a chat, and how to check: [`docs/reference/pane-holder-protocol.md`](../docs/reference/pane-holder-protocol.md#what-survives-a-daemon-restart). Design: [`docs/plans/chats-survive-daemon-restart.md`](../docs/plans/chats-survive-daemon-restart.md).
+
+- **Enable fallback.** If the holder binary is missing (or not executable) the daemon logs `pane-holder not enabled; chats use daemon-held ptys and end on every daemon restart` and runs as before holders. Run `ops/install-pane-holder.sh ~/.local/bin` (or the full install) and restart.
 
 - **Out of the kill path.** The daemon starts each holder through the unchanged `reck-pane-launcher` as `systemd-run --user --scope --unit=reck-pane-<pane id>.scope -- reck-pane-holder …`, so it lives in its own scope, not in `reck-stationd.service`'s cgroup (whose `KillMode` stays `control-group`). If `systemd-run` is missing or a test scope can't be created at startup, holders start as the daemon's children instead, and the log says chats won't survive a restart. The same fallback applies to one chat whose scope fails at start (after one retry when the unit name is still taken).
 - **Versioned binary.** `ops/install-pane-holder.sh` (run by the install script) installs each build as `~/.local/bin/reck-pane-holder-<hash>`, by rename, and switches the link `~/.local/bin/reck-pane-holder` to it. A running holder's binary is never overwritten. The daemon resolves the link when it starts; the current and the previous build are kept.
-- **Files.** Sockets and logs are in `~/.reck/holders/` (0700): `<pane id>.sock` (0600) and `<pane id>.log` (0600). The log is removed when the chat is closed, not when it sleeps.
+- **Files.** Sockets and logs are in `~/.reck/holders/` (0700): `<pane id>.sock` (0600) and `<pane id>.log` (0600), and hook events fired while no daemon was up in `~/.reck/holders/spool/<pane id>.jsonl` (0600), replayed after the restart. The log and spool are removed when the chat is closed, not when it sleeps.
 - **Cleanup.** When a chat is closed, deleted or put to sleep, the daemon stops its scope once the holder is gone, which also ends jobs that left the chat's session.
 - **Restart delay.** The unit restarts the daemon after 2 s (`RestartSec=2`), with no start limit (`StartLimitIntervalSec=0`), so a crash loop keeps retrying instead of leaving the daemon down; `journalctl --user -u reck-stationd` shows why.
-- **Restart (phase 4).** On SIGTERM the daemon detaches from every holder instead of stopping it; at boot it takes each one back under the same pane id, before any chat is resumed, so a chat that kept running is never resumed a second time. `/health` reports `pane_holders` (reattached, and holders it could not take back). A holder speaking a newer protocol is left running and its chat is not resumed until it is stopped: closing or removing its project stops it. Logs of chats that ended on their own are removed at the next boot.
-- **Turning it off again.** With `--pane-holder=off` (or when the enable fails), the next boot stops every holder left in `~/.reck/holders/` (scope and log included, one log line each) before resuming chats, so each chat comes back once, on a daemon-held pty.
+- **Restart.** On SIGTERM the daemon detaches from every holder instead of stopping it; at boot it takes each one back under the same pane id, before any chat is resumed, so a chat that kept running is never resumed a second time, and replays the spooled hook events. `/health` reports `pane_holders`: on/off, scoped (and why not), holder count and versions, reattached, incompatible and unreachable holders, spool counters. A holder it could not take back (a newer protocol, or unreachable) is left running and its chat is not resumed until it is stopped: `curl -X POST -H "Authorization: Bearer $(cat ~/.config/reck/token)" http://127.0.0.1:7315/pane-holders/<pane id>/stop` (daemon token only), or close or remove its project. Logs of chats that ended on their own are removed at the next boot.
+- **Turning it off.** Add `--pane-holder=off` to `ExecStart` in `~/.config/systemd/user/reck-stationd.service`, then `systemctl --user daemon-reload && systemctl --user restart reck-stationd`. That boot stops every holder left in `~/.reck/holders/` (scope, log and spool included, one log line each) before resuming chats, so each chat comes back once (`claude --resume`) on a daemon-held pty, and its jobs end. A failed enable does the same. Re-running the install script renders the unit without the flag again.
+- **First deploy.** The first install of a daemon with holders on ends the chats running at that moment once (the old daemon kills them on its way down); they are resumed. From then on, restarts keep chats.
 
 ```bash
 systemctl --user list-units 'reck-pane-*'      # one scope per chat
 pgrep -af reck-pane-holder
-journalctl --user -u reck-stationd | grep pane-holder
+curl -s -H "Authorization: Bearer $(cat ~/.config/reck/token)" http://127.0.0.1:7315/health | jq .pane_holders
+journalctl --user -u reck-stationd | grep -E 'pane.holder|reattach'
 ```
 
 ### Linux uninstall
 
 ```bash
+./ops/uninstall-station-linux.sh --dry-run   # what it would do
 ./ops/uninstall-station-linux.sh
 # or also wipe ~/.config/reck and ~/.local/state/reck-stationd:
 ./ops/uninstall-station-linux.sh --purge
 ```
+
+The uninstall stops every chat still running in a pane holder (through its socket, then any `reck-pane-*.scope` left) and removes `~/.reck/holders` (sockets, logs, event spool).
 
 Disable boot-survival: `sudo loginctl disable-linger $USER`.

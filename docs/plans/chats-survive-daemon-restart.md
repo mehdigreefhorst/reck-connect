@@ -1,7 +1,9 @@
 # Chats that survive a daemon restart
 
-Status: design only, nothing implemented yet
-Branch: `docs/chats-survive-restart` (written against `main` at 9c41131)
+Status: phases 1-6 implemented; pane holders are on by default on a Linux
+station (phase 6, #268). Phases 7-10 (softer resume, the Mac) are open.
+Written against `main` at 9c41131; the notes per phase below record what
+changed on the way.
 
 ## Decisions (2026-12-04)
 
@@ -229,11 +231,11 @@ a few MB adds around 1-2 %.
 
 ### Security, whichever option
 
-- Socket directory: on Linux, `$XDG_RUNTIME_DIR/reck/holders`, a per-user tmpfs
-  that is cleared on reboot, which is the right lifetime. On macOS,
-  `~/.reck/holders`, which is short enough for the 104-byte `sun_path` limit.
-  Not `/tmp` or `$TMPDIR`: macOS removes files there after a few days without
-  access.
+- Socket directory: `~/.reck/holders` on both OSes (as built; the first
+  draft had `$XDG_RUNTIME_DIR/reck/holders` on Linux, but logind removes that
+  dir when the user's last session ends without linger, orphaning every
+  holder). Short enough for the 104-byte `sun_path` limit. Not `/tmp` or
+  `$TMPDIR`: macOS removes files there after a few days without access.
 - The directory is `0700`, created with `Mkdir` plus an `Lstat` check that we
   own it and it isn't a symlink. The socket is bound under `umask 077`, then set
   to `chmod 0600`, as the launcher already does.
@@ -570,6 +572,8 @@ switch exists from phase 2 but stays off on macOS.
 - **Switch off after on**: the boot stops every holder left in the dir
   (scope and log too) before RestoreOrphans (`StopLeftoverHolders`).
 - **Phase 5 is in** (#266): see below.
+- **Phase 6 is in** (#268): holders on by default on a Linux station; see
+  "Notes for phases 7-10".
 
 ### Notes for phase 6 (from phase 5, #266)
 
@@ -621,6 +625,30 @@ switch exists from phase 2 but stays off on macOS.
   unreachable one keeps its host so `StopHeldElsewhere` works with the
   switch off).
 
+### Notes for phases 7-10 (from phase 6, #268)
+
+- **Default.** `--pane-holder` defaults to `auto`: on for `--mode=station`
+  on Linux, off on macOS and for a local daemon; `on` is still refused on
+  macOS. Phase 9 changes `resolvePaneHolderMode` (`daemon/cmd/reck-stationd/
+  pane_holder.go`) for darwin. Enabling also checks that the holder binary
+  is an executable file; a failed enable keeps daemon-held ptys and stops
+  leftover holders at boot, as with the switch off.
+- **`/health`** always has `pane_holders` now: `enabled`, `scoped` and
+  `scope_note`, `count` and `versions` (from each holder's hello),
+  `reattached`, `incompatible`, `unreachable`, and `spool` (`applied`,
+  `stale`, `invalid`, `usage_dropped` since start). A satellite control for
+  phase 7 can read it.
+- **Stopping a holder left alone**: `POST /pane-holders/{pane_id}/stop`
+  (daemon bearer; orchestrator tokens get 401; 404 for a pane with none).
+- **Uninstall** stops holders through their sockets (`reck-stationd
+  stop-pane-holders`), then `reck-pane-*.scope`, and removes
+  `~/.reck/holders`; `--dry-run` shows the steps.
+- **Phase 5 review lows fixed**: the stale-replay decision is taken with
+  the state change under `p.mu`, against the newest event time that set the
+  state (`state_at_ms` in the meta; older metas fall back to
+  `last_event_ms`); a drain that races a pane's close skips it;
+  `ErrHookDuplicate` is a sentinel, not a `HookAuthError` with code 200.
+
 ### Manual check on the station (after phase 6)
 
 ```sh
@@ -640,7 +668,7 @@ pgrep -af reck-pane-holder
 journalctl --user -u reck-stationd -n 100 | grep -E 'reattach|restore-orphans'
 
 # 5. Private sockets:
-stat -c '%a %U %n' "$XDG_RUNTIME_DIR/reck/holders" "$XDG_RUNTIME_DIR"/reck/holders/*.sock
+stat -c '%a %U %n' ~/.reck/holders ~/.reck/holders/*.sock
 #    expect 700 for the dir, 600 for each socket
 
 # 6. In the satellite: same tab, no "session ended", the reply continued
