@@ -55,11 +55,23 @@ const {
       constructor(_opts: unknown) {
         MockTerminal.instances.push(this);
       }
+      // Set by open(), like xterm's `Terminal.element`.
+      public element: HTMLElement | undefined;
       loadAddon(addon: unknown) {
         this.addons.push(addon);
+        // Real xterm activates an addon as it loads. A failing activate
+        // (WebGL2 unavailable) throws out of loadAddon.
+        (addon as { activate?: (t: unknown) => void }).activate?.(this);
       }
-      open(_el: HTMLElement) {
-        // No render work — just mark that open() was called.
+      open(el: HTMLElement) {
+        // Build the bit of xterm's DOM the WebGL renderer draws into.
+        const root = document.createElement("div");
+        root.className = "xterm";
+        const screen = document.createElement("div");
+        screen.className = "xterm-screen";
+        root.appendChild(screen);
+        el.appendChild(root);
+        this.element = root;
       }
       resize(cols: number, rows: number) {
         if (this.disposed) {
@@ -115,9 +127,11 @@ const {
     }
 
     class MockFitAddon {
+      static fitCalls = 0;
       public disposed = false;
       fit() {
         if (this.disposed) throw new Error("fit on disposed addon");
+        MockFitAddon.fitCalls++;
       }
       dispose() {
         this.disposed = true;
@@ -130,15 +144,48 @@ const {
 
     class MockWebglAddon {
       static instances: MockWebglAddon[] = [];
+      // How many of the next activate() calls throw, as they do when the
+      // GPU has no WebGL2 (or a transient driver failure).
+      static failActivations = 0;
       public disposed = false;
+      // The canvas this addon added to `.xterm-screen`, standing in for
+      // the real renderer's WebGL2 canvas. `getContext("webgl2")` hands
+      // back `gl`, whose WEBGL_lose_context extension records calls.
+      public canvas: HTMLCanvasElement | null = null;
+      public linkLayer: HTMLCanvasElement | null = null;
+      public loseContextCalls = 0;
       private contextLossCb: (() => void) | null = null;
       constructor() {
         MockWebglAddon.instances.push(this);
       }
       dispose() {
         this.disposed = true;
+        // Real xterm removes its canvases but does NOT lose the context.
+        this.canvas?.remove();
+        this.linkLayer?.remove();
       }
-      activate(_term: unknown) {}
+      activate(term: { element?: HTMLElement }) {
+        if (MockWebglAddon.failActivations > 0) {
+          MockWebglAddon.failActivations--;
+          throw new Error("WebGL2 not supported");
+        }
+        const screen = term.element?.querySelector(".xterm-screen");
+        if (!screen) return;
+        // Like the real renderer: a 2D link-layer canvas first, then the
+        // WebGL2 one. Only the latter answers getContext("webgl2").
+        const linkLayer = document.createElement("canvas");
+        (linkLayer as unknown as { getContext: (k: string) => unknown }).getContext =
+          (k: string) => (k === "2d" ? {} : null);
+        screen.appendChild(linkLayer);
+        this.linkLayer = linkLayer;
+        const canvas = document.createElement("canvas");
+        const loseExt = { loseContext: () => { this.loseContextCalls++; } };
+        const gl = { getExtension: (n: string) => (n === "WEBGL_lose_context" ? loseExt : null) };
+        (canvas as unknown as { getContext: (k: string) => unknown }).getContext =
+          (k: string) => (k === "webgl2" ? gl : null);
+        screen.appendChild(canvas);
+        this.canvas = canvas;
+      }
       // xterm's WebglAddon fires this when the GPU drops the WebGL
       // context. The production code must register a handler that
       // disposes the addon + forces a repaint (issue #30).
@@ -229,6 +276,7 @@ vi.mock("./osc-filter", () => ({
 // transitively imports `ws.ts`, which we leave alone — our tests don't
 // fire any WS callbacks here.
 import { TerminalPane, __resetScrollDebugCacheForTests, type TerminalPaneProps } from "./terminal-pane";
+import { WebglBudget } from "./webgl-budget";
 
 // Each test mounts a pane under a fresh wrapper so `.hidden` toggles
 // can be observed in isolation.
@@ -299,6 +347,7 @@ describe("TerminalPane teardown races", () => {
   beforeEach(() => {
     MockTerminal.instances = [];
     MockWebglAddon.instances = [];
+    MockWebglAddon.failActivations = 0;
     TrackedResizeObserver.instances = [];
     TrackedMutationObserver.instances = [];
     // Clear any debug-window state from a prior test.
@@ -1431,5 +1480,380 @@ describe("TerminalPane teardown races", () => {
     } finally {
       logSpy.mockRestore();
     }
+  });
+
+  // Issue #252 — Chromium allows 16 live WebGL contexts per renderer and
+  // drops the oldest past that. Every pane used to hold one for its whole
+  // life, hidden or not, so a view with ~20 tabs knocked out the first
+  // pane's context. Now only shown panes hold WebGL, within a budget.
+  describe("WebGL budget (issue #252)", () => {
+    function budgetPane(wrapper: HTMLElement, budget: WebglBudget, visible?: boolean): TerminalPane {
+      const pane = new TerminalPane({ wsUrl: "ws://x/ws/p/p", wsSubprotocols: [], webglBudget: budget });
+      wrapper.appendChild(pane.container);
+      if (visible !== undefined) pane.setVisible(visible);
+      pane.mount();
+      return pane;
+    }
+    const live = () => MockWebglAddon.instances.filter((a) => !a.disposed);
+
+    it("a pane shown at mount takes a WebGL slot and marks its renderer", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget);
+      expect(live()).toHaveLength(1);
+      expect(budget.holderCount()).toBe(1);
+      expect(pane.getRenderer()).toBe("webgl");
+      expect(pane.container.dataset.reckRenderer).toBe("webgl");
+    });
+
+    it("a pane mounted hidden loads no WebGL addon", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget, false);
+      expect(MockWebglAddon.instances).toHaveLength(0);
+      expect(budget.holderCount()).toBe(0);
+      expect(pane.getRenderer()).toBe("dom");
+    });
+
+    it("hiding a pane disposes its addon, loses the context and frees the slot", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget);
+      const addon = MockWebglAddon.instances[0];
+      const canvas = addon.canvas!;
+      expect(canvas.isConnected).toBe(true);
+      const term = MockTerminal.instances[0];
+      term.refreshCalls = [];
+      pane.setVisible(false);
+      expect(addon.disposed).toBe(true);
+      // xterm's dispose only detaches the canvas; the context lives on
+      // until GC and still counts toward Chromium's limit, so the pane
+      // must lose it explicitly.
+      expect(addon.loseContextCalls).toBe(1);
+      expect(canvas.isConnected).toBe(false);
+      expect(budget.holderCount()).toBe(0);
+      expect(pane.getRenderer()).toBe("dom");
+      expect(term.refreshCalls).toContainEqual([0, term.rows - 1]);
+    });
+
+    it("showing a pane again loads a fresh addon and repaints", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget);
+      pane.setVisible(false);
+      const term = MockTerminal.instances[0];
+      term.refreshCalls = [];
+      pane.setVisible(true);
+      expect(MockWebglAddon.instances).toHaveLength(2);
+      expect(MockWebglAddon.instances[1].disposed).toBe(false);
+      expect(budget.holderCount()).toBe(1);
+      expect(pane.getRenderer()).toBe("webgl");
+      expect(term.refreshCalls).toContainEqual([0, term.rows - 1]);
+    });
+
+    it("repeated setVisible(true) does not stack addons", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget);
+      pane.setVisible(true);
+      pane.setVisible(true);
+      expect(MockWebglAddon.instances).toHaveLength(1);
+      expect(budget.holderCount()).toBe(1);
+    });
+
+    it("past the budget, the least recently shown pane drops to the DOM renderer", () => {
+      const budget = new WebglBudget(2);
+      const wrapper = setupDom();
+      const a = budgetPane(wrapper, budget);
+      const b = budgetPane(wrapper, budget);
+      a.setVisible(false); // a hidden and shown again → b is now least recent
+      a.setVisible(true);
+      const c = budgetPane(wrapper, budget);
+      expect(budget.holderCount()).toBe(2);
+      expect(a.getRenderer()).toBe("webgl");
+      expect(b.getRenderer()).toBe("dom");
+      expect(c.getRenderer()).toBe("webgl");
+      expect(live()).toHaveLength(2);
+      expect(MockWebglAddon.instances[1].loseContextCalls).toBe(1);
+    });
+
+    it("an evicted pane that is still shown gets WebGL back when a slot frees", () => {
+      const budget = new WebglBudget(1);
+      const wrapper = setupDom();
+      const a = budgetPane(wrapper, budget);
+      const b = budgetPane(wrapper, budget);
+      expect(a.getRenderer()).toBe("dom");
+      b.setVisible(false);
+      expect(a.getRenderer()).toBe("webgl");
+      expect(budget.holderCount()).toBe(1);
+    });
+
+    it("context loss falls back to DOM, then reacquires WebGL on the next show", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget);
+      MockWebglAddon.instances[0]._fireContextLoss();
+      expect(MockWebglAddon.instances[0].disposed).toBe(true);
+      expect(pane.getRenderer()).toBe("dom");
+      expect(budget.holderCount()).toBe(0);
+      pane.setVisible(false);
+      pane.setVisible(true);
+      expect(MockWebglAddon.instances).toHaveLength(2);
+      expect(pane.getRenderer()).toBe("webgl");
+    });
+
+    it("context loss on a shown pane reacquires WebGL when another pane frees a slot", () => {
+      const budget = new WebglBudget(2);
+      const wrapper = setupDom();
+      const a = budgetPane(wrapper, budget);
+      const b = budgetPane(wrapper, budget);
+      MockWebglAddon.instances[0]._fireContextLoss();
+      expect(a.getRenderer()).toBe("dom");
+      // a's own freed slot is not handed straight back (that would loop
+      // on a GPU that keeps dropping contexts).
+      expect(MockWebglAddon.instances).toHaveLength(2);
+      b.setVisible(false);
+      expect(a.getRenderer()).toBe("webgl");
+    });
+
+    it("a stale context-loss event from an already released addon is ignored", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget);
+      const first = MockWebglAddon.instances[0];
+      pane.setVisible(false);
+      pane.setVisible(true);
+      first._fireContextLoss();
+      expect(pane.getRenderer()).toBe("webgl");
+      expect(MockWebglAddon.instances[1].disposed).toBe(false);
+    });
+
+    it("a failed WebGL load stays on DOM, frees its slot, and is retried on the next show (L2)", () => {
+      const budget = new WebglBudget(4);
+      MockWebglAddon.failActivations = 1;
+      const pane = budgetPane(setupDom(), budget);
+      expect(pane.getRenderer()).toBe("dom");
+      expect(budget.holderCount()).toBe(0);
+      pane.setVisible(false);
+      pane.setVisible(true);
+      expect(MockWebglAddon.instances).toHaveLength(2);
+      expect(pane.getRenderer()).toBe("webgl");
+    });
+
+    it("after 4 failed loads in a few minutes the pane stays on DOM (L2 + M2 cap)", () => {
+      const budget = new WebglBudget(4);
+      MockWebglAddon.failActivations = 4;
+      const pane = budgetPane(setupDom(), budget);
+      for (let i = 0; i < 3; i++) {
+        pane.setVisible(false);
+        pane.setVisible(true);
+      }
+      expect(MockWebglAddon.instances).toHaveLength(4);
+      pane.setVisible(false);
+      pane.setVisible(true);
+      expect(MockWebglAddon.instances).toHaveLength(4);
+      expect(pane.getRenderer()).toBe("dom");
+    });
+
+    it("dispose releases the addon, loses the context and frees the slot", () => {
+      const budget = new WebglBudget(1);
+      const wrapper = setupDom();
+      const a = budgetPane(wrapper, budget);
+      const addon = MockWebglAddon.instances[0];
+      a.dispose();
+      expect(addon.disposed).toBe(true);
+      expect(addon.loseContextCalls).toBe(1);
+      expect(budget.holderCount()).toBe(0);
+      // The freed slot is not given back to the closed pane.
+      const b = budgetPane(wrapper, budget);
+      expect(b.getRenderer()).toBe("webgl");
+      expect(budget.holds(a as unknown as Parameters<WebglBudget["holds"]>[0])).toBe(false);
+    });
+
+    it("a closed pane that was waiting for a slot never gets one", () => {
+      const budget = new WebglBudget(1);
+      const wrapper = setupDom();
+      const a = budgetPane(wrapper, budget);
+      const b = budgetPane(wrapper, budget); // evicts a, which waits
+      a.dispose();
+      b.dispose();
+      expect(budget.holderCount()).toBe(0);
+      expect(MockWebglAddon.instances).toHaveLength(2);
+    });
+
+    it("setVisible after dispose is a no-op", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget);
+      pane.dispose();
+      expect(() => pane.setVisible(true)).not.toThrow();
+      expect(MockWebglAddon.instances).toHaveLength(1);
+      expect(budget.holderCount()).toBe(0);
+    });
+
+    it("the scroll repaint workaround only runs while WebGL is active", () => {
+      const budget = new WebglBudget(4);
+      const pane = budgetPane(setupDom(), budget);
+      const term = MockTerminal.instances[0] as unknown as { scrollCb: (() => void) | null; refreshCalls: Array<[number, number]> };
+      pane.setVisible(false);
+      term.refreshCalls = [];
+      term.scrollCb?.();
+      expect(term.refreshCalls).toHaveLength(0);
+      pane.setVisible(true);
+      term.refreshCalls = [];
+      term.scrollCb?.();
+      expect(term.refreshCalls).toHaveLength(1);
+    });
+
+    it("with more shown panes than slots, re-asserting visibility churns nothing (M1)", () => {
+      const budget = new WebglBudget(10);
+      const wrapper = setupDom();
+      const panes = Array.from({ length: 11 }, () => budgetPane(wrapper, budget));
+      const before = panes.map((p) => p.getRenderer());
+      const created = MockWebglAddon.instances.length;
+      const dropped = MockWebglAddon.instances.filter((a) => a.disposed).length;
+      // Two layout refreshes: PaneLayout calls setVisible(true) on every
+      // shown pane each time.
+      for (let r = 0; r < 2; r++) for (const p of panes) p.setVisible(true);
+      expect(MockWebglAddon.instances.length).toBe(created);
+      expect(MockWebglAddon.instances.filter((a) => a.disposed).length).toBe(dropped);
+      expect(panes.map((p) => p.getRenderer())).toEqual(before);
+      expect(budget.holderCount()).toBe(10);
+    });
+
+    it("an evicted shown pane waits instead of evicting another shown pane (M1)", () => {
+      const budget = new WebglBudget(1);
+      const wrapper = setupDom();
+      const a = budgetPane(wrapper, budget);
+      const b = budgetPane(wrapper, budget); // a evicted
+      a.setVisible(true); // a refresh tick, not a real show
+      expect(a.getRenderer()).toBe("dom");
+      expect(b.getRenderer()).toBe("webgl");
+      expect(MockWebglAddon.instances).toHaveLength(2);
+    });
+
+    describe("context-loss recovery (M2)", () => {
+      beforeEach(() => vi.useFakeTimers());
+      afterEach(() => vi.useRealTimers());
+
+      it("a lone pane that loses its context gets WebGL back after a short delay", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        MockWebglAddon.instances[0]._fireContextLoss();
+        expect(pane.getRenderer()).toBe("dom");
+        vi.advanceTimersByTime(999);
+        expect(pane.getRenderer()).toBe("dom");
+        vi.advanceTimersByTime(1);
+        expect(pane.getRenderer()).toBe("webgl");
+        expect(MockWebglAddon.instances).toHaveLength(2);
+      });
+
+      it("retries back off 1 s, 5 s, 30 s, then the pane stays on DOM", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        MockWebglAddon.instances[0]._fireContextLoss();
+        vi.advanceTimersByTime(1000);
+        MockWebglAddon.instances[1]._fireContextLoss();
+        vi.advanceTimersByTime(4999);
+        expect(pane.getRenderer()).toBe("dom");
+        vi.advanceTimersByTime(1);
+        expect(pane.getRenderer()).toBe("webgl");
+        MockWebglAddon.instances[2]._fireContextLoss();
+        // third loss: the 30 s step runs
+        vi.advanceTimersByTime(29_999);
+        expect(pane.getRenderer()).toBe("dom");
+        vi.advanceTimersByTime(1);
+        expect(pane.getRenderer()).toBe("webgl");
+        MockWebglAddon.instances[3]._fireContextLoss();
+        // fourth failure within the window: degraded, no more retries
+        vi.advanceTimersByTime(120_000);
+        expect(MockWebglAddon.instances).toHaveLength(4);
+        expect(pane.getRenderer()).toBe("dom");
+      });
+
+      it("a retry whose load fails keeps a never-hidden pane retrying (L-a)", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        MockWebglAddon.instances[0]._fireContextLoss();
+        // The GPU process is still restarting: the 1 s retry fails.
+        MockWebglAddon.failActivations = 1;
+        vi.advanceTimersByTime(1000);
+        expect(pane.getRenderer()).toBe("dom");
+        expect(budget.holderCount()).toBe(0);
+        vi.advanceTimersByTime(5000);
+        expect(pane.getRenderer()).toBe("webgl");
+      });
+
+      it("a degraded pane gets WebGL again on a show once its failures are over 5 minutes old", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        for (let i = 0; i < 4; i++) {
+          MockWebglAddon.instances.at(-1)!._fireContextLoss();
+          pane.setVisible(false);
+          pane.setVisible(true);
+        }
+        expect(pane.getRenderer()).toBe("dom");
+        vi.advanceTimersByTime(5 * 60_000 + 1);
+        pane.setVisible(false);
+        pane.setVisible(true);
+        expect(pane.getRenderer()).toBe("webgl");
+      });
+
+      it("the delayed retry does not evict another shown pane", () => {
+        const budget = new WebglBudget(1);
+        const wrapper = setupDom();
+        const a = budgetPane(wrapper, budget);
+        MockWebglAddon.instances[0]._fireContextLoss();
+        const b = budgetPane(wrapper, budget); // takes the free slot
+        vi.advanceTimersByTime(1000);
+        expect(a.getRenderer()).toBe("dom");
+        expect(b.getRenderer()).toBe("webgl");
+        b.setVisible(false); // slot frees → a, still waiting, takes it
+        expect(a.getRenderer()).toBe("webgl");
+      });
+
+      it("after 4 losses within a few minutes the pane stays on DOM, even when shown again", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        for (let i = 0; i < 4; i++) {
+          MockWebglAddon.instances.at(-1)!._fireContextLoss();
+          pane.setVisible(false);
+          pane.setVisible(true);
+        }
+        const n = MockWebglAddon.instances.length;
+        expect(n).toBe(4);
+        expect(pane.getRenderer()).toBe("dom");
+        vi.advanceTimersByTime(120_000);
+        pane.setVisible(false);
+        pane.setVisible(true);
+        expect(MockWebglAddon.instances).toHaveLength(n);
+      });
+
+      it("losses spread over a long time never degrade the pane", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        for (let i = 0; i < 5; i++) {
+          MockWebglAddon.instances.at(-1)!._fireContextLoss();
+          vi.advanceTimersByTime(30 * 60_000);
+          expect(pane.getRenderer()).toBe("webgl");
+        }
+      });
+
+      it("dispose cancels a pending retry", () => {
+        const budget = new WebglBudget(4);
+        const pane = budgetPane(setupDom(), budget);
+        MockWebglAddon.instances[0]._fireContextLoss();
+        pane.dispose();
+        vi.advanceTimersByTime(60_000);
+        expect(MockWebglAddon.instances).toHaveLength(1);
+        expect(budget.holderCount()).toBe(0);
+      });
+    });
+
+    it("a renderer swap on a laid-out pane refits it (L1)", () => {
+      const budget = new WebglBudget(4);
+      const wrapper = setupDom();
+      const pane = budgetPane(wrapper, budget, false);
+      Object.defineProperty(pane.container, "clientWidth", { value: 800, configurable: true });
+      Object.defineProperty(pane.container, "clientHeight", { value: 600, configurable: true });
+      MockFitAddon.fitCalls = 0;
+      pane.setVisible(true);
+      expect(MockFitAddon.fitCalls).toBeGreaterThan(0);
+      MockFitAddon.fitCalls = 0;
+      MockWebglAddon.instances[0]._fireContextLoss();
+      expect(MockFitAddon.fitCalls).toBeGreaterThan(0);
+    });
   });
 });
