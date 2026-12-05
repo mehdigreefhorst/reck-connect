@@ -157,6 +157,10 @@ type Manager struct {
 	holderStatus   *proto.PaneHolderStatus
 	// heldElsewhere: pane ids whose chats run on in holders left alone.
 	heldElsewhere map[string]heldHolder
+	// spoolReplayer applies spooled hook events of reattached panes, and
+	// spoolMu serialises drains (holder_spool.go).
+	spoolReplayer atomic.Pointer[SpoolReplayer]
+	spoolMu       sync.Mutex
 	// reattachOnce runs the boot scan once per daemon run.
 	reattachOnce   sync.Once
 	reattachResult ReattachResult

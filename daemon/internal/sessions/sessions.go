@@ -572,6 +572,24 @@ func (s *Store) Get(projectID, identity string) (Entry, bool, error) {
 	return Entry{}, false, nil
 }
 
+// LiveByPane returns the project's entries still marked live whose last
+// pane is paneID, unfiltered by transcript presence.
+func (s *Store) LiveByPane(projectID, paneID string) ([]Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries, err := s.loadLocked(projectID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Entry
+	for _, e := range entries {
+		if e.WasLive && paneID != "" && e.LastPaneID == paneID {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 // ListOptions configure List behavior. claudeProjectsDir is the root
 // where Claude Code stores per-cwd JSONL transcripts — defaults to
 // ~/.claude/projects if empty. Exposed so tests can point somewhere

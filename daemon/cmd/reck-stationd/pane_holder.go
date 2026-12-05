@@ -5,9 +5,19 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 )
+
+// spoolLateDrainDelay is how long after it starts serving the daemon
+// drains the event spools again: past the hooks' 2 s POST timeout plus the
+// spool write's own bounded wait.
+const spoolLateDrainDelay = 5 * time.Second
+
+// spoolDrainInterval is how often the daemon drains the event spools of
+// holder panes that have one while it serves.
+const spoolDrainInterval = 30 * time.Second
 
 // defaultPaneHolderMode keeps pane holders off everywhere until phase 6 of
 // docs/plans/chats-survive-daemon-restart.md turns them on for the station.

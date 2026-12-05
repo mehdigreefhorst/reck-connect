@@ -57,6 +57,8 @@ type fakeHolder struct {
 	// as a holder that doesn't answer would (not as an absent one).
 	dialDelay   time.Duration
 	dialBlocked bool
+	// startedMs is the state's started_unix_ms (when the holder started).
+	startedMs int64
 }
 
 // fakeHolderPid is above every OS's pid limit, so a backend that signals a
@@ -65,7 +67,7 @@ type fakeHolder struct {
 const fakeHolderPid = 1<<30 + 4242
 
 func newFakeHolder(t *testing.T) *fakeHolder {
-	return &fakeHolder{t: t, pid: fakeHolderPid, ringMax: 1 << 20, cols: 80, rows: 24,
+	return &fakeHolder{t: t, pid: fakeHolderPid, ringMax: 1 << 20, cols: 80, rows: 24, startedMs: time.Now().UnixMilli(),
 		stopExit: proto.ExitStatus{Code: -1, Signal: int(syscall.SIGTERM)}}
 }
 
@@ -136,7 +138,7 @@ func (h *fakeHolder) stateLocked() proto.State {
 	}
 	st := proto.State{ChildPid: child, Running: h.exit == nil, Exit: h.exit,
 		Cols: h.cols, Rows: h.rows, Attached: h.attached != nil, Meta: h.meta,
-		BufferedBytes: len(h.ring), TotalBytes: h.total}
+		BufferedBytes: len(h.ring), TotalBytes: h.total, StartedUnixMs: h.startedMs}
 	return st
 }
 
@@ -403,6 +405,7 @@ type fakeHolderHost struct {
 	t        *testing.T
 	removed  []string // sockets removed as stale
 	ended    []string // holderEnded calls: "<pane id> <unit> final=<bool>"
+	spool    string   // spool dir; "" has none (see holder_spool_test.go)
 }
 
 // unitFor names the scope a holder for paneID would run in.

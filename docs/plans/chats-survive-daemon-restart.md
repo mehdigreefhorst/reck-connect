@@ -569,8 +569,57 @@ switch exists from phase 2 but stays off on macOS.
   write is bounded (2 s); a stalled holder is let go.
 - **Switch off after on**: the boot stops every holder left in the dir
   (scope and log too) before RestoreOrphans (`StopLeftoverHolders`).
-- **Phase 5** (hook spool): hooks arriving while no daemon is up are lost;
-  after a reattach the agent state is the one in the last meta.
+- **Phase 5 is in** (#266): see below.
+
+### Notes for phase 6 (from phase 5, #266)
+
+- **The spool**: holder panes get `RECK_EVENT_SPOOL=<holder dir>/spool/<pane>.jsonl`
+  (`daemon/internal/hookspool`). The claude, codex and statusline scripts
+  append a failed POST there (curl failed: refused or timed out; an HTTP
+  error is not spooled). 0700 dir, 0600 file, 1 MiB cap (usage samples
+  dropped first), 64 KiB per line (a larger event is dropped), flock wait
+  at most 1 s. Direct panes never get the variable, so with the switch off
+  nothing changes.
+- **Replay**: right after each reattach (boot scan), 5 s after the HTTP
+  server starts (hooks fired during boot), then every 30 s and after any
+  live event from a pane with a spool (`DrainHolderSpools`,
+  `DrainSpoolAfterLiveEvent`), so a POST that timed out but arrived is
+  deduplicated while its nonce is in the live window. Through
+  `Server.ReplaySpool`, i.e. the live handlers' code minus the ±60 s
+  window: HMAC with the pane's secret, nonce not seen live, project match.
+  Replayed nonces go into the live nonce store's own set (not its per-pane
+  cap); the same event arriving live afterwards (a request that sat in
+  the listen backlog during boot) is answered `200 {"duplicate":true}` and
+  not applied again. Events keep their fire time (`replayed: true` in
+  `/panes/{id}/events`). Every event is replayed for its side effects
+  (codex thread, session switch, event log); one older than the pane's
+  last applied event (`last_event_ms`, pushed to the meta within 1 s of
+  any event) does not move the agent state. Only the newest usage sample
+  of a drain is replayed, stamped at replay time (the ingester's rate gate
+  runs on its own clock). A drain waits at most 2 s for a writer's lock,
+  else leaves the lines for the next drain.
+- **Known limits**: (L1) a same-uid process can copy a spool line and put
+  it back after a restart, when the in-memory dedup is gone; it could
+  equally read the pane's hook secret, so this adds nothing a same-uid
+  attacker lacks. (L5) order and staleness use wall-clock ms: a backwards
+  clock step during a gap can order spooled lines wrongly or mark fresh
+  ones stale (they are still applied, minus the state change).
+- **The scripts are installed by the daemon at start** (`EnsureInstalled`
+  rewrites a changed shim), so the first deploy (phase 6) ships them; a
+  chat started before that deploy runs the old script until its hooks are
+  re-read (Claude reads the file on every hook, so at once).
+- **Cleanup**: spools go with the holder's log on a final end, in the boot
+  sweep (`SweepHolderLogs`) for panes that no longer exist, and with the
+  switch off (`StopLeftoverHolders`). Phase 6's uninstall should remove
+  `<holder dir>/spool`.
+- **`/health`** could report spooled lines applied/stale/invalid at the
+  last boot (logged now as "replayed events missed while no daemon was up").
+- **Phase 4 review lows fixed here**: the session-switch crash window
+  (a not-live row with a live sibling on the same pane is adopted under the
+  sibling), the wake crash window (a user sleep older than the holder's
+  start is ignored), and switch-off leftovers (stopped in parallel; an
+  unreachable one keeps its host so `StopHeldElsewhere` works with the
+  switch off).
 
 ### Manual check on the station (after phase 6)
 
@@ -684,7 +733,7 @@ knowingly. If the user would rather not run it at all, phase 9 is dropped.
 | `RestartSec=2` reaches the start limit fast in a crash loop. | Chats keep running in holders; restart the unit by hand once fixed (section 4). |
 | The raw replay ring can start in the middle of an escape sequence, so a reattached tab may show a few garbage characters. | Same as today's reconnect. Trim the snapshot to a safe boundary, and nudge a redraw with a resize, which makes Claude Code repaint. |
 | A holder bug ends a chat. | Small code, a fuzzed parser, real-pty tests, and holders change rarely. Phase 7 makes the resume softer. |
-| Hook events are lost during the gap. | Phase 5 spool; until then, the snapshot plus the next event fix the state. |
+| Hook events are lost during the gap. | Phase 5 spool (in, #266): spooled by the scripts, replayed on reattach. |
 
 ### Open questions
 

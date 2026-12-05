@@ -29,6 +29,93 @@ PRIOR="${1:-}"
 # a faithful carrier for both the forward and the chained render.
 PAYLOAD="$(cat)"
 
+# --- reck-spool v1 begin (identical in every Reck hook script) ---
+# Phase 5 of docs/plans/chats-survive-daemon-restart.md: a chat running in
+# a pane holder outlives the daemon, so its hooks can fire while no daemon
+# is up. Only such panes get RECK_EVENT_SPOOL (<holder dir>/spool/<pane>.jsonl);
+# when the POST fails, this appends one JSON line carrying exactly what the
+# POST would have, and the daemon replays it after it takes the chat back.
+# Writer protocol (see daemon/internal/hookspool): 0700 dir, 0600 file,
+# O_NOFOLLOW, flock with a short bounded wait, re-check the file is still
+# the spool under the lock, one write per line. At the size cap usage
+# samples go first, then the oldest lines. Never blocks long, never fails.
+RECK_SPOOL_PY='
+import fcntl, json, os, stat, sys, time
+MAX_LINE = 65536
+MAX_FILE = 1048576
+spool, pane, route, kind, agent, path, body_file, sig, ts, nonce, at_ms = sys.argv[1:12]
+deadline = time.time() + 1.0
+d = os.path.dirname(spool)
+try:
+    os.mkdir(d, 0o700)
+except FileExistsError:
+    pass
+st = os.lstat(d)
+if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+    sys.exit(0)
+with open(body_file, "r", encoding="utf-8") as f:
+    body = f.read()
+rec = {"v": 1, "at_ms": int(at_ms), "pane_id": pane, "route": route, "agent": agent,
+       "path": path, "body": body, "sig": sig, "ts": ts, "nonce": nonce}
+if kind:
+    rec["kind"] = kind
+line = (json.dumps(rec, separators=(",", ":")) + "\n").encode("utf-8")
+if len(line) > MAX_LINE:
+    sys.exit(0)
+USAGE = b"\"route\":\"usage-sample\""
+def compact(fd):
+    os.lseek(fd, 0, os.SEEK_SET)
+    data = b""
+    while len(data) <= 2 * MAX_FILE:
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        data += chunk
+    lines = [l + b"\n" for l in data.split(b"\n") if l]
+    usage = [i for i, l in enumerate(lines) if USAGE in l]
+    keep_usage = -1 if route == "usage-sample" or not usage else usage[-1]
+    lines = [l for i, l in enumerate(lines) if USAGE not in l or i == keep_usage]
+    kept, total = [], len(line)
+    for l in reversed(lines):
+        if total + len(l) > MAX_FILE // 2:
+            break
+        kept.append(l)
+        total += len(l)
+    kept.reverse()
+    os.ftruncate(fd, 0)
+    os.write(fd, b"".join(kept) + line)
+while time.time() < deadline:
+    fd = os.open(spool, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        locked = False
+        while time.time() < deadline:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except BlockingIOError:
+                time.sleep(0.01)
+        if not locked:
+            sys.exit(0)
+        fs = os.fstat(fd)
+        try:
+            cur = os.lstat(spool)
+        except FileNotFoundError:
+            cur = None
+        if cur is None or (cur.st_dev, cur.st_ino) != (fs.st_dev, fs.st_ino):
+            continue
+        if not stat.S_ISREG(fs.st_mode) or fs.st_uid != os.getuid():
+            sys.exit(0)
+        if fs.st_size + len(line) > MAX_FILE:
+            compact(fd)
+        else:
+            os.write(fd, line)
+        break
+    finally:
+        os.close(fd)
+'
+# --- reck-spool v1 end ---
+
 # --- forward to the daemon (background, best-effort) ---
 if [ -n "${RECK_PANE_ID:-}" ] && [ -n "${RECK_DAEMON_URL:-}" ] \
    && [ -n "${RECK_HOOK_SECRET:-}" ] && [ -n "${RECK_PROJECT_ID:-}" ]; then
@@ -44,8 +131,8 @@ if [ -n "${RECK_PANE_ID:-}" ] && [ -n "${RECK_DAEMON_URL:-}" ] \
     # Merge project_id into the payload root (required by the daemon) and
     # write the exact bytes we will sign + send. python3 ships with the
     # Xcode CLT the daemon already depends on; jq is not guaranteed.
-    printf '%s' "$PAYLOAD" | python3 -c '
-import json, sys
+    AT_MS="$(printf '%s' "$PAYLOAD" | python3 -c '
+import json, sys, time
 project_id = sys.argv[1]
 out_path = sys.argv[2]
 raw = sys.stdin.read().strip()
@@ -58,7 +145,8 @@ except Exception:
 obj["project_id"] = project_id
 with open(out_path, "w", encoding="utf-8") as f:
     f.write(json.dumps(obj, separators=(",", ":")))
-' "$RECK_PROJECT_ID" "$BODY_FILE" || exit 0
+print(int(time.time() * 1000))
+' "$RECK_PROJECT_ID" "$BODY_FILE")" || exit 0
 
     TS="$(date +%s)"
     NONCE="$(openssl rand -hex 16)"
@@ -69,14 +157,20 @@ with open(out_path, "w", encoding="utf-8") as f:
     } > "$CANON_FILE"
     SIG="$(openssl dgst -sha256 -hmac "$RECK_HOOK_SECRET" -hex < "$CANON_FILE" | awk '{print $NF}')"
 
-    curl -sS --max-time 2 \
+    if ! curl -sS --max-time 2 \
       -X POST "$URL" \
       -H "Content-Type: application/json" \
       -H "X-Reck-Hook-Sig: $SIG" \
       -H "X-Reck-Hook-Ts: $TS" \
       -H "X-Reck-Hook-Nonce: $NONCE" \
       --data-binary "@$BODY_FILE" \
-      >/dev/null 2>&1 || true
+      >/dev/null 2>&1; then
+      # No daemon answered: spool only on holder panes (see the block above).
+      if [ -n "${RECK_EVENT_SPOOL:-}" ]; then
+        python3 -c "$RECK_SPOOL_PY" "$RECK_EVENT_SPOOL" "$RECK_PANE_ID" usage-sample "" claude-code \
+          "$PATH_PART" "$BODY_FILE" "$SIG" "$TS" "$NONCE" "$AT_MS" >/dev/null 2>&1 || true
+      fi
+    fi
   ) &
 fi
 

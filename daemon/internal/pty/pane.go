@@ -218,6 +218,13 @@ type Pane struct {
 	// metaTooLargeWarned: the meta-too-large warning was logged (once per
 	// pane).
 	metaTooLargeWarned atomic.Bool
+	// lastEventMs is when the newest hook event applied to the pane
+	// happened (unix ms), carried in the holder meta (holder_spool.go).
+	lastEventMs atomic.Int64
+	// metaPushPending: a debounced meta push for a newer last-event time
+	// is scheduled; spoolDraining: a drain after a live event runs.
+	metaPushPending atomic.Bool
+	spoolDraining   atomic.Bool
 }
 
 // Subscriber is a single WS connection listening to this pane.
@@ -1238,12 +1245,19 @@ func (p *Pane) RecordEvent(e events.Event) {
 	if p.eventLog != nil {
 		p.eventLog.Append(e)
 	}
+	// A replayed event older than the newest one the pane saw is applied
+	// for its side effects but must not move the agent state back.
+	stale := e.Replayed && !e.At.IsZero() && e.At.UnixMilli() < p.lastEventMs.Load()
+	p.noteEventTime(e.At)
 	if e.Kind == events.KindSessionStart {
 		p.mu.Lock()
 		p.agentReady = true
 		p.mu.Unlock()
 		// A pane being woken holds queued input until the agent is up.
 		p.signalWakeReady()
+	}
+	if stale {
+		return
 	}
 	var next proto.AgentState
 	switch e.Kind {

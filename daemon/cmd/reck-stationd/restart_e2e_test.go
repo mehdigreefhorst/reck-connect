@@ -36,6 +36,7 @@ import (
 	"nhooyr.io/websocket"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -43,10 +44,30 @@ const e2eToken = "e2e-restart-token"
 
 // fakeClaude: a background job, a ticker writing while the daemon is away,
 // and cat for input. A print-mode run (summaries) exits at once.
+//
+// It also records its env ($HOME/env-<pane id>) and fires the real Claude
+// hook script when the test drops $HOME/fire-<kind> (phase 5: a hook that
+// fires while no daemon is up is spooled and replayed); dead_stop fires
+// stop at a URL nothing listens on.
 const fakeClaude = `#!/bin/sh
 case " $* " in *" -p "*|*" --print "*) exit 0;; esac
+env > "$HOME/env-$RECK_PANE_ID"
 sleep 600 & echo "BG=$!"
 ( i=0; while [ $i -lt 3000 ]; do echo "TICK$i"; i=$((i+1)); sleep 0.1; done ) &
+( while :; do
+    for k in user_prompt stop dead_stop; do
+      if [ -e "$HOME/fire-$k" ]; then
+        rm -f "$HOME/fire-$k"
+        if [ "$k" = dead_stop ]; then
+          echo '{"session_id":"e2e"}' | RECK_DAEMON_URL=http://127.0.0.1:1 bash "$HOME/.claude/hooks/reck-claude-hook.sh" stop
+        else
+          echo '{"session_id":"e2e"}' | bash "$HOME/.claude/hooks/reck-claude-hook.sh" "$k"
+        fi
+        touch "$HOME/fired-$k"
+      fi
+    done
+    sleep 0.1
+  done ) >/dev/null 2>&1 &
 exec cat
 `
 
@@ -170,6 +191,130 @@ func TestRestartE2E_switchOffStopsLeftoverHolders(t *testing.T) {
 		t.Fatalf("no log line for the stopped holder; log:\n%s", st.log())
 	}
 	st.waitWS(panes[0].ID, "BG=")
+}
+
+// Phase 5: a Stop hook that fires while no daemon is up (a SIGTERM restart
+// gap, then a crash) is spooled, and after the restart the chat's agent
+// state is idle (the stoplight goes green), not the "working" it had.
+func TestRestartE2E_hookDuringGapIsReplayed(t *testing.T) {
+	st := newE2EStation(t)
+	st.installHooks()
+	st.start()
+	paneID := st.createPane()
+	st.waitWS(paneID, "TICK3")
+	if env := st.paneEnv(paneID); !strings.Contains(env, "RECK_EVENT_SPOOL="+filepath.Join(st.home, ".reck", "holders", "spool", paneID+".jsonl")) {
+		t.Fatalf("holder pane env has no spool path:\n%s", env)
+	}
+	spool := filepath.Join(st.home, ".reck", "holders", "spool", paneID+".jsonl")
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		t.Run(sig.String(), func(t *testing.T) {
+			st.t = t
+			st.fire("user_prompt")
+			waitUntil(t, 10*time.Second, "agent working (live hook)", func() bool { return st.agentState(paneID) == proto.AgentStateWorking })
+
+			st.stop(sig)
+			st.fire("stop")
+			fi, err := os.Stat(spool)
+			if err != nil {
+				t.Fatalf("the hook fired with no daemon up was not spooled: %v", err)
+			}
+			if fi.Mode().Perm() != 0o600 {
+				t.Fatalf("spool mode %v", fi.Mode().Perm())
+			}
+
+			st.start()
+			if got := st.agentState(paneID); got != proto.AgentStateIdle {
+				t.Fatalf("agent state after the restart = %s, want idle (the spooled Stop)", got)
+			}
+			evs := st.events(paneID)
+			if len(evs) == 0 || evs[len(evs)-1].Kind != "stop" || !evs[len(evs)-1].Replayed {
+				t.Fatalf("events = %+v, want the replayed stop last", evs)
+			}
+			if _, err := os.Stat(spool); !os.IsNotExist(err) {
+				t.Fatalf("spool left after the replay: %v", err)
+			}
+			if !strings.Contains(st.log(), "replayed events missed while no daemon was up") {
+				t.Fatal("no replay log line")
+			}
+		})
+	}
+	st.t = t
+}
+
+// Switch off: a pane's env never names a spool, and no spool is written.
+func TestRestartE2E_switchOffNeverSpools(t *testing.T) {
+	st := newE2EStation(t)
+	st.mode = "off"
+	st.installHooks()
+	st.start()
+	paneID := st.createPane()
+	st.waitWS(paneID, "TICK3")
+	if env := st.paneEnv(paneID); strings.Contains(env, "RECK_EVENT_SPOOL=") {
+		t.Fatalf("pane env names a spool with the switch off:\n%s", env)
+	}
+	// A hook whose POST fails (sent where nothing listens: stopping this
+	// daemon would end its daemon-held chat) writes nothing either.
+	st.fire("dead_stop")
+	if _, err := os.Stat(filepath.Join(st.home, ".reck", "holders", "spool")); !os.IsNotExist(err) {
+		t.Fatalf("spool dir exists with the switch off: %v", err)
+	}
+	st.deletePane(paneID)
+}
+
+// installHooks installs the real hook script into the temp HOME (the
+// daemon runs with --no-install-hooks; the fake claude calls the script).
+func (st *e2eStation) installHooks() {
+	st.t.Helper()
+	if err := hooks.EnsureInstalled(st.home); err != nil {
+		st.t.Fatal(err)
+	}
+}
+
+// fire makes the fake claude run its hook for kind, and waits until it ran.
+func (st *e2eStation) fire(kind string) {
+	t := st.t
+	t.Helper()
+	done := filepath.Join(st.home, "fired-"+kind)
+	_ = os.Remove(done)
+	if err := os.WriteFile(filepath.Join(st.home, "fire-"+kind), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 15*time.Second, "hook "+kind+" ran", func() bool {
+		_, err := os.Stat(done)
+		return err == nil
+	})
+}
+
+func (st *e2eStation) paneEnv(id string) string {
+	st.t.Helper()
+	var b []byte
+	waitUntil(st.t, 10*time.Second, "pane env", func() bool {
+		var err error
+		b, err = os.ReadFile(filepath.Join(st.home, "env-"+id))
+		return err == nil && len(b) > 0
+	})
+	return string(b)
+}
+
+type e2eEvent struct {
+	Kind     string `json:"kind"`
+	Replayed bool   `json:"replayed"`
+}
+
+func (st *e2eStation) events(id string) []e2eEvent {
+	var r struct {
+		Events []e2eEvent `json:"events"`
+	}
+	st.getJSON("/panes/"+id+"/events", &r)
+	return r.Events
+}
+
+func (st *e2eStation) agentState(id string) proto.AgentState {
+	var r struct {
+		AgentState proto.AgentState `json:"agent_state"`
+	}
+	st.getJSON("/panes/"+id+"/events", &r)
+	return r.AgentState
 }
 
 // useUserSystemd passes the test's own user bus to the daemon, so holders
