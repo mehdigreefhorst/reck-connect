@@ -60,3 +60,85 @@ export const inboxMessages: Record<string, InboxLogEntry[]> = {
   "decision-pages": messages("decision-pages", 9, [pages], [pages]),
   [`@${ms.id}`]: messages("direct", 3, [ms], []),
 };
+
+// --- Shaped like the live station (5 Dec): the orchestrator and an unnamed
+// chat carry the daemon's "<project id>/<8 hex>" seed name, bodies are
+// Markdown (forge and decision-page senders), one message is long, and one
+// inbox is empty. Used by inbox-real-data.spec.ts.
+
+const orch = mockChat(M, "__reck_orchestrator__", "baccda15", {
+  project_name: "Orchestrator",
+  name: "__reck_orchestrator__/baccda15",
+});
+const unnamed = mockChat(M, "cyborgstudio", "5aa8dca4", { project_name: "CyborgStudio", name: "cyborgstudio/5aa8dca4" });
+export const realChats: Chat[] = [orch, unnamed, ...inboxChats];
+
+const forgeBody = (what: string) =>
+  `Actor: agent claude-code\n\n${what}\n\n---\n_via forge, agent: claude-code_`;
+const decisionBody =
+  "**\"I'm done\" was pressed** on the decision page. 0 questions are still open.\n\n" +
+  "- Option A: ship tonight, restart the station daemon\n- Option B: wait for the review\n\n" +
+  "Read the answers with `read_inbox` and act on them. Details: [the decision page](https://claude.ai/artifact/example).";
+const longBody = Array.from({ length: 6 }, (_, i) =>
+  `Paragraph ${i + 1}. The nightly build on the station finished with warnings in the satellite package; ` +
+  `the renderer bundle grew by 4 kB and two e2e specs were retried once before passing. Nothing needs doing ` +
+  `tonight, but the retries are worth a look when someone has time.`,
+).join("\n\n");
+
+const entry = (id: string, inbox: string, from: string, title: string, body: string, url: string | undefined, min: number, readers: Chat[]): InboxLogEntry => ({
+  message: { id, inbox, from, title, body, url, at: minutesAgo(min) },
+  read_by: readers.map((c) => c.id),
+  unread_by: [],
+});
+
+export const realInboxes: InboxInfo[] = [
+  {
+    name: "git-hub", personal: false, paused: false, owner: "main", messages: 3,
+    subscribers: [sub(orch, 0, "ask"), sub(unnamed, 1, "ask")],
+  },
+  {
+    name: "decision-pages", personal: false, paused: false, owner: "main", messages: 2,
+    subscribers: [sub(orch, 0, "ask")],
+  },
+  { name: "nightly-builds", personal: false, paused: false, owner: "", messages: 0, subscribers: [] },
+  { name: `@${orch.id}`, personal: true, paused: false, owner: "", messages: 1, subscribers: [sub(orch, 0)] },
+  { name: `@${unnamed.id}`, personal: true, paused: false, owner: "", messages: 0, subscribers: [sub(unnamed, 0)] },
+];
+export const realMessages: Record<string, InboxLogEntry[]> = {
+  "git-hub": [
+    entry("inb-99", "git-hub", "forge", "mehdi/hub-test#2 issue opened: Drag test 2: left in Orchestrator", forgeBody("Test issue, nothing to pick up."), "https://git.example.com/mehdi/hub-test/issues/2", 28, [orch]),
+    entry("inb-98", "git-hub", "forge", "mehdi/hub-test#2 moved to Orchestrator on the board", forgeBody("The issue is now in the Orchestrator lane: read it and pick it up."), "https://git.example.com/mehdi/hub-test/issues/2", 61, [orch]),
+    entry("inb-97", "git-hub", "nightly", "Nightly build: satellite passed with warnings", longBody, undefined, 300, [orch]),
+  ],
+  "decision-pages": [
+    entry("inb-63", "decision-pages", "decision-page", "Decision page done: ship the station update tonight?", decisionBody, "https://claude.ai/artifact/example", 120, [orch]),
+    entry("inb-44", "decision-pages", "decision-page", "Decision page done: no body", "", undefined, 240, [orch]),
+  ],
+};
+
+/** A chat's full report as the orchestrator gets it: Markdown, ~1500
+ *  characters (the daemon's cap), several paragraphs and a list. */
+export const longReport =
+  "**Done: the Inbox view fix is installed and running on the Mac.** The new build replaced the app at 23:34; " +
+  "the local daemon came back five seconds later and the station connection is up (24 open connections).\n\n" +
+  "What changed for the user:\n\n" +
+  "- secondary text is readable in both themes (at least 6:1 against the card)\n" +
+  "- both columns scroll inside the card instead of spilling past it\n" +
+  "- the dropdowns and the Remove button look like the rest of the app\n\n" +
+  "Still open: three things the live data shows that the mock did not. The orchestrator appears under its " +
+  "internal seed name, message bodies show their Markdown as plain text, and the links under each message " +
+  "cannot be clicked. None of them blocks the fix, but each makes a long report harder to read than it needs " +
+  "to be, and the reports are the longest messages anyone reads here.\n\n" +
+  "Next step is a follow-up PR on top of #270 (`feat/inbox-view-polish`) that renders the Markdown with the " +
+  "app's own renderer, opens links in the browser, and names the orchestrator as the rest of the app does. " +
+  "Nothing on the station changes; the app needs one more restart to pick it up, and that waits for a go.";
+
+realInboxes[3].messages = 2;
+realMessages[`@${orch.id}`] = [
+  {
+    message: { id: "inb-95", inbox: "report", from: "reck-connect / mac-app-update", title: "Report from reck-connect / mac-app-update", body: longReport, at: minutesAgo(9) },
+    read_by: [orch.id],
+    unread_by: [],
+  },
+  entry("inb-94", "direct", "orchestrator", "Short note", "Seen, thanks.", undefined, 40, [orch]),
+];
