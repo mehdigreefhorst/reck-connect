@@ -57,6 +57,21 @@ describe("inbox list", () => {
     (rows[0] as HTMLButtonElement).click();
     expect(onSelect).toHaveBeenCalledWith("git-hub");
   });
+
+  it("groups named inboxes before personal ones, each under a heading", () => {
+    const personal = named({ name: "@station|web|s:a", personal: true });
+    const el = renderInboxList([personal, named()], "git-hub", vi.fn());
+    const headings = [...el.querySelectorAll(".inbox-group")].map((h) => h.textContent);
+    expect(headings).toEqual(["Shared", "Personal"]);
+    const names = [...el.querySelectorAll(".inbox-row-name")].map((n) => n.textContent);
+    // Under the "Personal" heading a row needs only the chat's name.
+    expect(names).toEqual(["git-hub", "Website / fix-login"]);
+  });
+
+  it("leaves out a group's heading when it has no inboxes", () => {
+    const el = renderInboxList([named()], "git-hub", vi.fn());
+    expect([...el.querySelectorAll(".inbox-group")].map((h) => h.textContent)).toEqual(["Shared"]);
+  });
 });
 
 describe("subscriber table", () => {
@@ -72,6 +87,15 @@ describe("subscriber table", () => {
     toggle.value = "act";
     toggle.dispatchEvent(new Event("change"));
     expect(onPermission).toHaveBeenCalledWith("station|web|s:a", "act");
+  });
+
+  it("uses the app's own button and dropdown styles", () => {
+    const el = renderSubscribers(named(), { onRemove: vi.fn(), onPermission: vi.fn() });
+    const remove = el.querySelector("button.inbox-remove") as HTMLButtonElement;
+    // A text button, not the 28px icon square that clipped "Remove".
+    expect([...remove.classList]).toEqual(expect.arrayContaining(["btn", "btn-secondary"]));
+    expect(remove.classList.contains("icon-btn")).toBe(false);
+    expect(el.querySelector("select.inbox-permission")?.classList.contains("usage-project")).toBe(true);
   });
 
   it("has no remove button for a personal inbox's own chat", () => {

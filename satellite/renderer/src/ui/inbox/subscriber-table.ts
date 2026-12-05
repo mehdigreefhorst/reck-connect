@@ -23,7 +23,7 @@ export function renderSubscribers(info: InboxInfo, actions: SubscriberActions): 
     row.append(who, el("span", "inbox-sub-read", readState(sub)));
     row.append(permissionToggle(sub.chat_id, sub.permission, actions.onPermission));
     if (!info.personal) {
-      const remove = el("button", "icon-btn inbox-remove", "Remove");
+      const remove = el("button", "btn btn-secondary inbox-remove", "Remove");
       remove.type = "button";
       remove.title = "Stop this chat getting the inbox";
       remove.addEventListener("click", () => actions.onRemove(sub.chat_id));
@@ -39,7 +39,7 @@ function permissionToggle(
   mode: InboxPermission,
   onChange: (chatId: string, mode: InboxPermission) => void,
 ): HTMLSelectElement {
-  const select = el("select", "inbox-permission");
+  const select = el("select", "usage-project inbox-permission");
   select.title = "What this chat does with inbox messages";
   for (const [value, label] of [
     ["ask", "Ask me first"],
