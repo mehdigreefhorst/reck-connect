@@ -102,6 +102,7 @@ func TestHolderArgv(t *testing.T) {
 		"/opt/reck/reck-pane-holder",
 		"--id", "p_0123456789ab",
 		"--dir", "/home/u/.reck/holders",
+		"--log", "/home/u/.reck/holders/p_0123456789ab.log",
 		"--cwd", "/home/u/projects/a b",
 		"--cols", "132",
 		"--rows", "41",
