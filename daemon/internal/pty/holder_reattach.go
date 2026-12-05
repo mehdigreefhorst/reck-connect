@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
 	hproto "github.com/rudie-verweij/reck-connect/daemon/internal/holder/proto"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -169,20 +170,24 @@ func (m *Manager) reattachHolder(host holderHost, sc holderScanner, sock string,
 			return
 		}
 		// A squatted socket (another uid, a pid that isn't the hello's) or
-		// one that doesn't answer: not ours to touch.
+		// one that doesn't answer: not ours to touch. One that doesn't
+		// answer may still run its chat, so that chat is not resumed.
 		slog.Warn("pane holder: cannot reach holder, leaving it", "socket", sock, "err", err)
+		if !errors.Is(err, client.ErrNotOwner) {
+			m.markHeldElsewhere(id)
+		}
 		res.Failed++
 		return
 	}
 	hello := c.Hello()
 	if err := hello.Compatible(); err != nil {
-		reportIncompatible(res, id, hello, err)
+		m.reportIncompatible(res, id, hello, err)
 		_ = c.Close()
 		return
 	}
 	meta, err := decodeHolderMeta(hello.State, id)
 	if errors.Is(err, errHolderMetaNewer) {
-		reportIncompatible(res, id, hello, err)
+		m.reportIncompatible(res, id, hello, err)
 		_ = c.Close()
 		return
 	}
@@ -204,13 +209,38 @@ func (m *Manager) reattachHolder(host holderHost, sc holderScanner, sock string,
 		}
 		slog.Warn("pane holder: reattach failed, leaving the holder", "pane_id", id, "err", err)
 		_ = c.Close()
+		m.markHeldElsewhere(id)
 		res.Failed++
 		return
 	}
 	res.Reattached++
 }
 
-func reportIncompatible(res *ReattachResult, id string, hello hproto.Hello, why error) {
+// markHeldElsewhere records that pane id's chat may still run in a holder
+// this daemon left alone, so RestoreOrphans does not start a second
+// process on its conversation.
+func (m *Manager) markHeldElsewhere(id string) {
+	m.holderStatusMu.Lock()
+	defer m.holderStatusMu.Unlock()
+	if m.heldElsewhere == nil {
+		m.heldElsewhere = map[string]bool{}
+	}
+	m.heldElsewhere[id] = true
+}
+
+// heldElsewhereIDs are the pane ids markHeldElsewhere recorded.
+func (m *Manager) heldElsewhereIDs() map[string]bool {
+	m.holderStatusMu.Lock()
+	defer m.holderStatusMu.Unlock()
+	out := make(map[string]bool, len(m.heldElsewhere))
+	for id := range m.heldElsewhere {
+		out[id] = true
+	}
+	return out
+}
+
+func (m *Manager) reportIncompatible(res *ReattachResult, id string, hello hproto.Hello, why error) {
+	m.markHeldElsewhere(id)
 	issue := proto.PaneHolderIssue{PaneID: id, HolderVersion: hello.HolderVersion,
 		ProtoMajor: hello.ProtoMajor, ProtoMinor: hello.ProtoMinor, Reason: why.Error()}
 	res.Incompatible = append(res.Incompatible, issue)

@@ -341,6 +341,16 @@ func TestReattach_incompatibleHolderReportedAndLeftRunning(t *testing.T) {
 	if _, ok := m2.PaneByID(p1.ID); ok {
 		t.Fatal("incompatible holder got a pane")
 	}
+	// Its chat still runs in the old holder: RestoreOrphans must not start
+	// a second process on the same conversation.
+	sid, _ := p1.CurrentSession()
+	writeFakeTranscript(t, env.dir, sid)
+	if r := m2.RestoreOrphans(80, 24); r.Restored+r.Dormant+r.Failed != 0 {
+		t.Fatalf("RestoreOrphans resumed a chat an incompatible holder runs: %+v", r)
+	}
+	if n := len(m2.PanesInProject("p1")); n != 0 {
+		t.Fatalf("project has %d panes, want none", n)
+	}
 }
 
 // Shutdown sends detach, never stop, and the backend does not reattach on

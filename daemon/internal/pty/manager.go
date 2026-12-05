@@ -155,6 +155,8 @@ type Manager struct {
 	holderEnv      atomic.Pointer[HolderEnvResolver]
 	holderStatusMu sync.Mutex
 	holderStatus   *proto.PaneHolderStatus
+	// heldElsewhere: pane ids whose chats run on in holders left alone.
+	heldElsewhere map[string]bool
 }
 
 // defaultRemoveProjectChildWaitTimeout is the upper bound on how long
@@ -2345,7 +2347,10 @@ func (m *Manager) restoreProjectOrphansGuarded(projectID, projectCwd string, col
 		return result
 	}
 	livePanes := m.PanesInProject(projectID)
-	livePaneIDs := make(map[string]bool, len(livePanes))
+	// A chat still running in a pane holder this daemon could not take
+	// back (holder_reattach.go) counts as live too: resuming it would put
+	// a second process on its conversation.
+	livePaneIDs := m.heldElsewhereIDs()
 	for _, p := range livePanes {
 		livePaneIDs[p.ID] = true
 	}
