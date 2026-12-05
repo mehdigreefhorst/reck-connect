@@ -69,15 +69,21 @@ launcher reports is the holder's; the daemon checks it against `hello.pid`.
   look like a dead child to the daemon.
 - **Not the daemon's child.** The daemon has no wait handle for the holder.
   `forceKill` and a failed start use the pid from `hello`, and only while it
-  is still the leader of its own process group (a recycled pid almost never
-  is).
+  is still the leader of its own process group and, on Linux, still in the
+  pane's scope (a recycled pid is not).
+- **End.** After a stop the daemon asked for (close, delete, sleep) or a
+  collected exit, it runs `systemctl --user stop reck-pane-<id>.scope` before
+  it reports the pane ended, which also ends jobs that left the chat's
+  session; a close or delete also removes the log.
 - **Leftover scope.** Before a start, if nothing listens on the pane's
-  socket, `systemctl --user stop reck-pane-<id>.scope` clears a scope that a
-  job which left the chat's session kept alive; otherwise systemd-run would
-  fail with "unit already exists".
-- **Fallback.** Without `systemd-run` or a reachable user bus (checked once
-  at start with `systemctl --user show`), holders start as the daemon's
-  direct children and die with its cgroup; a warning says so. Without a
+  socket, the same stop clears a scope a dead daemon left behind. If
+  systemd-run still reports the unit as existing, the daemon stops and
+  resets it and tries once more.
+- **Fallback.** If `systemd-run` is missing or a throw-away
+  `reck-pane-probe-<rand>.scope` can't be created when the switch is turned
+  on, holders start as the daemon's direct children and die with its cgroup;
+  a warning says so. A chat whose own scope fails at start falls back the
+  same way. Without a
   launcher (`--pane-launcher=""`), systemd-run itself is the daemon's child.
 - **Binary.** `ops/install-pane-holder.sh` installs each build at
   `~/.local/bin/reck-pane-holder-<hash>` by rename and points
