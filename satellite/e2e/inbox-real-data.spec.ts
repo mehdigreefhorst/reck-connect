@@ -112,11 +112,19 @@ test("links open in the browser: the message's link and links in its body", asyn
   const link = page.locator(".inbox-msg").first().locator("a.inbox-msg-url");
   await expect(link).toHaveAttribute("href", "https://git.example.com/mehdi/hub-test/issues/2");
   await link.click();
+  // A link in the first of several bodies: each body keeps its own handling.
+  await page.locator(".inbox-msg").first().locator(".inbox-msg-body a").click();
   await pick(page, "decision-pages");
   await page.locator(".inbox-msg").first().locator(".inbox-msg-body a").click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __opened: string[] }).__opened))
-    .toEqual(["https://git.example.com/mehdi/hub-test/issues/2", "https://claude.ai/artifact/example"]);
+    .toEqual([
+      "https://git.example.com/mehdi/hub-test/issues/2",
+      "https://git.example.com/mehdi/hub-test/projects/1",
+      "https://claude.ai/artifact/example",
+    ]);
+  // The app window never navigated away.
+  await expect(page.locator(".inbox-card")).toBeVisible();
 });
 
 test("a long report reads well: measure, rhythm, collapsed with a way to expand", async ({ page }) => {

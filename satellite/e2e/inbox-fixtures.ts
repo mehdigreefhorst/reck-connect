@@ -74,7 +74,7 @@ const unnamed = mockChat(M, "cyborgstudio", "5aa8dca4", { project_name: "CyborgS
 export const realChats: Chat[] = [orch, unnamed, ...inboxChats];
 
 const forgeBody = (what: string) =>
-  `Actor: agent claude-code\n\n${what}\n\n---\n_via forge, agent: claude-code_`;
+  `Actor: agent claude-code\n\n${what} See [the board](https://git.example.com/mehdi/hub-test/projects/1).\n\n---\n_via forge, agent: claude-code_`;
 const decisionBody =
   "**\"I'm done\" was pressed** on the decision page. 0 questions are still open.\n\n" +
   "- Option A: ship tonight, restart the station daemon\n- Option B: wait for the review\n\n" +
