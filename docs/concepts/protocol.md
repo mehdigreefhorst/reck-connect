@@ -43,6 +43,8 @@ Base URL: `http://<station-host>:7315`
 | GET | `/inboxes/messages` | An inbox's messages, newest first, with who has read each (`?inbox=`, `?limit=`) | Required |
 | POST | `/inboxes/subscribe` · `/inboxes/unsubscribe` | Start or stop a chat getting an inbox (`{inbox, chat_id}`) | Required |
 | POST | `/inboxes/permission` | Whether a chat asks first or acts on inbox messages (`{chat_id, mode}`) | Required |
+| POST | `/inboxes/senders` | Make a sender key (`label`, `inboxes`, `any_chat`); the key is in the answer, once | Required |
+| POST | `/inboxes/senders/revoke` | Revoke any sender key by id | Required |
 | POST | `/panes/:pane_id/inbox/wait` · `/inbox/read` | The Reck channel's long poll and `read_inbox` | The pane's hook signature, loopback only |
 | POST | `/orchestrator/open` | Start (or find) the orchestrator pane | Required |
 | POST | `/orchestrator/reset` | Start a new orchestrator conversation | Required |
