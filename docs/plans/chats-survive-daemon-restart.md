@@ -518,6 +518,31 @@ switch exists from phase 2 but stays off on macOS.
 - **`Wait` returns only once the holder is gone.** That is what lets a wake
   reuse the pane id and socket path; keep it.
 
+### Notes for phases 4-6 (from phase 3, #259)
+
+- **A holder is no longer the daemon's child** on a station with systemd:
+  `holderProcess.Gone` is nil and `Pid`/`holderPid` (from `hello`) stand in,
+  guarded by `holderProcAlive` (pid still leads its own group). A backend
+  built from a dial (phase 4 reattach) has the same shape, so `forceKill`
+  and `killHolderProcess` already work for it.
+- **Launcher stop no longer touches holders**: the daemon closes the
+  launcher's control connection and the small pty right after `hello`, so
+  `PaneHandle`'s orphan reap never fires for a holder. Shutdown still calls
+  `p.Kill()` on every pane until phase 4 replaces it with detach.
+- **Scopes are not removed by the daemon** after a clean stop: `--collect`
+  removes an empty scope by itself. A scope kept alive by a job that left the
+  chat's session (setsid, a daemonised dev server) stays until the pane's
+  next start, which stops it first (`clearStale`). Phase 4's boot scan may
+  want to stop scopes whose holder socket is gone, and phase 6's uninstall
+  should `systemctl --user stop 'reck-pane-*.scope'`.
+- **Holder logs** (`<holder dir>/<id>.log`) are never deleted; a later phase
+  can remove them for panes that are closed for good.
+- **`/health` (phase 6)** can report `pty.PaneHolderScopes()`: whether new
+  holders get scopes, and why not.
+- **The start limit was not 120 s**: `StartLimitIntervalSec` sat in
+  `[Service]`, where systemd ignores it (10 s applied). It is in `[Unit]` now,
+  which takes effect on the next install.
+
 ### Manual check on the station (after phase 6)
 
 ```sh
