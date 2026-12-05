@@ -206,6 +206,11 @@ func (h *execHolderHost) retryStart(req holderStartRequest, failed holderProcess
 	}
 	argv := holderArgv(h.bin, dir, req)
 	if attempt == 1 && unitAlreadyThere(cause) {
+		// Never stop the scope of a holder that answers on the pane's socket
+		// (one reattached, or just slow): the same check clearStale makes.
+		if holderMayListen(sock) {
+			return holderProcess{}, fmt.Errorf("pane holder for %s is still running in %s: %w", req.PaneID, failed.unit, cause)
+		}
 		slog.Warn("pane-holder: scope unit still there; stopping it and trying again",
 			"pane_id", req.PaneID, "unit", failed.unit)
 		h.scope.reset(failed.unit)
@@ -217,6 +222,14 @@ func (h *execHolderHost) retryStart(req holderStartRequest, failed holderProcess
 }
 
 // paths returns the socket dir and socket of a pane.
+// unitFor is the scope a holder for paneID runs in; "" without scopes.
+func (h *execHolderHost) unitFor(paneID string) string {
+	if h.scope == nil {
+		return ""
+	}
+	return h.scope.unit(paneID)
+}
+
 func (h *execHolderHost) paths(paneID string) (dir, sock string, err error) {
 	dir = h.dir
 	if dir == "" {
@@ -236,7 +249,7 @@ func (h *execHolderHost) paths(paneID string) (dir, sock string, err error) {
 // final end (close or delete, not sleep) also removes the holder's log.
 func (h *execHolderHost) holderEnded(proc holderProcess, paneID string, final bool) {
 	if proc.unit != "" && h.scope != nil {
-		h.scope.stop(proc.unit)
+		h.scope.stopWithin(proc.unit, holderScopeEndTimeout)
 	}
 	if final {
 		if dir, _, err := h.paths(paneID); err == nil {
