@@ -368,3 +368,22 @@ func TestInboxTools_UnsubscribeDoesNotClaim(t *testing.T) {
 		t.Error("unsubscribing claimed the inbox")
 	}
 }
+
+// #264: a key the user made for every chat stays out of every
+// orchestrator's reach: not listed, not revocable.
+func TestInboxTools_UserDirectKeyOutOfReach(t *testing.T) {
+	e, st := inboxEnv(t)
+	_, snd, err := st.AddSender("forge (direct)", []string{inbox.PersonalAny})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := e.tools.ListInboxes(ctx); strings.Contains(out, snd.ID) {
+		t.Errorf("listed: %s", out)
+	}
+	if _, err := e.tools.RevokeSender(ctx, snd.ID); err == nil {
+		t.Error("an orchestrator revoked the user's key")
+	}
+	if len(st.Senders()) != 1 {
+		t.Error("the key is gone")
+	}
+}

@@ -26,6 +26,7 @@ func (s *Server) handleInboxSenderCreate(w nethttp.ResponseWriter, r *nethttp.Re
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
 		return
 	}
+	req.Label = strings.TrimSpace(req.Label)
 	if req.Label == "" || len(req.Label) > maxSenderLabel || strings.IndexFunc(req.Label, unicode.IsControl) >= 0 {
 		nethttp.Error(w, "label: required, one line, at most 100 bytes", nethttp.StatusBadRequest)
 		return
@@ -76,7 +77,8 @@ func (s *Server) handleInboxSenderRevoke(w nethttp.ResponseWriter, r *nethttp.Re
 		return
 	}
 	if err := st.RevokeSender(req.ID); err != nil {
-		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		// Only a concurrent revoke of the same key gets here.
+		nethttp.Error(w, "no sender has that id", nethttp.StatusNotFound)
 		return
 	}
 	w.WriteHeader(nethttp.StatusNoContent)

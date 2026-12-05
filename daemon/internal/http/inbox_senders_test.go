@@ -48,6 +48,7 @@ func TestInboxSenders_NamedScopesAndRefusals(t *testing.T) {
 	}
 	for body, want := range map[string]int{
 		`{"label":"x"}`:                                                400, // scopes nothing
+		`{"label":"   ","any_chat":true}`:                              400,
 		`{"label":"","any_chat":true}`:                                 400,
 		`{"label":"a\nb","any_chat":true}`:                             400,
 		`{"label":"` + strings.Repeat("a", 101) + `","any_chat":true}`: 400,
