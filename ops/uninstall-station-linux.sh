@@ -40,7 +40,10 @@ fi
 rm -f "${XVFB_UNIT_PATH}"
 systemctl --user daemon-reload
 
-rm -f "${BIN_DIR}/reck-stationd" "${BIN_DIR}/reck-pane-launcher"
+# Removing a holder binary does not end a chat running on it (Linux keeps
+# the file for the running process); its scope ends with the user manager.
+rm -f "${BIN_DIR}/reck-stationd" "${BIN_DIR}/reck-pane-launcher" \
+  "${BIN_DIR}/reck-pane-holder" "${BIN_DIR}"/reck-pane-holder-*
 
 if [[ "${PURGE}" -eq 1 ]]; then
   echo "==> --purge: removing ~/.config/reck and ~/.local/state/reck-stationd"

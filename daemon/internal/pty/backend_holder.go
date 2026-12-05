@@ -6,6 +6,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -51,6 +54,7 @@ var errHolderDetached = errors.New("pane holder not attached")
 const (
 	finishHolderStopped = "holder stopped"
 	finishHolderGone    = "holder gone"
+	finishStopTimedOut  = "stop timed out"
 )
 
 // holderBackend runs a pane's child under a reck-pane-holder: the holder
@@ -85,6 +89,7 @@ type holderBackend struct {
 	exit       *proto.ExitStatus
 	code       int
 	stopping   bool // a stop was sent (by Kill/hibernate, or to collect an exit)
+	final      bool // the stop is a close or delete, not a sleep
 	meta       []byte
 	metaDirty  bool // meta changed while no connection was up
 }
@@ -96,12 +101,40 @@ func startHolderBackend(host holderHost, req holderStartRequest, meta []byte) (*
 	if err != nil {
 		return nil, err
 	}
+	// Ends the launcher start window once the holder is up (or the start
+	// failed); see holder_launch.go.
+	defer func() { proc.releaseStart() }()
 	c, err := dialNewHolder(host, proc)
+	for attempt := 1; err != nil && errors.Is(err, errHolderExitedEarly) && attempt <= holderStartRetries; attempt++ {
+		r, ok := host.(holderRetrier)
+		if !ok {
+			break
+		}
+		failed := proc
+		failed.releaseStart()
+		next, rerr := r.retryStart(req, failed, attempt, err)
+		if rerr != nil {
+			if !errors.Is(rerr, errNoHolderRetry) {
+				err = fmt.Errorf("%w; retry: %v", err, rerr)
+			}
+			break
+		}
+		proc = next
+		c, err = dialNewHolder(host, proc)
+	}
 	if err != nil {
-		killHolderProcess(proc)
+		killHolderProc(proc)
 		return nil, err
 	}
 	hello := c.Hello()
+	if proc.Pid > 0 && hello.Pid != proc.Pid {
+		// Someone else serves this socket (a holder of the same pane id
+		// that was already there): not ours to use or stop. Ours could not
+		// bind and is ending; make sure it does.
+		_ = c.Close()
+		go killHolderProc(proc)
+		return nil, fmt.Errorf("pane holder socket %s is served by pid %d, not the started holder %d", proc.Socket, hello.Pid, proc.Pid)
+	}
 	if err := hello.Compatible(); err != nil {
 		abandonHolder(c, proc)
 		return nil, err
@@ -129,17 +162,42 @@ func startHolderBackend(host holderHost, req holderStartRequest, meta []byte) (*
 	return b, nil
 }
 
-// dialNewHolder waits for a just-started holder to listen.
+// holderRetrier is a host that can start a holder another way after the
+// process it started exited before listening (execHolderHost: a scope
+// that could not be created).
+type holderRetrier interface {
+	retryStart(req holderStartRequest, failed holderProcess, attempt int, cause error) (holderProcess, error)
+}
+
+// holderEnder is a host that cleans up after a holder that ended (its
+// systemd scope, its log); see execHolderHost.holderEnded.
+type holderEnder interface {
+	holderEnded(proc holderProcess, paneID string, final bool)
+}
+
+// holderStartRetries bounds the other ways retryStart may try.
+const holderStartRetries = 2
+
+var errHolderExitedEarly = errors.New("pane holder exited before listening")
+
+// dialNewHolder waits for a just-started holder to listen. A process that
+// exits first (a holder that failed, or a scope systemd-run could not
+// create) ends the wait at once.
 func dialNewHolder(host holderHost, proc holderProcess) (holderConn, error) {
-	deadline := time.Now().Add(holderStartTimeout)
+	timeout := holderStartTimeout
+	if proc.startTimeout > 0 {
+		timeout = proc.startTimeout
+	}
+	deadline := time.Now().Add(timeout)
+	early := proc.exitedEarly()
 	for {
 		c, err := host.Dial(proc.Socket)
 		if err == nil {
 			return c, nil
 		}
 		select {
-		case <-proc.Gone:
-			return nil, fmt.Errorf("pane holder exited before listening on %s", proc.Socket)
+		case <-early:
+			return nil, fmt.Errorf("%w on %s%s", errHolderExitedEarly, proc.Socket, proc.earlyDetail())
 		default:
 		}
 		if time.Now().After(deadline) {
@@ -168,17 +226,69 @@ func holderChildGroupSafe(pid int) bool {
 }
 
 // killHolderProcess ends a holder this daemon started but cannot drive.
-// SIGTERM acts like a stop frame.
+// SIGTERM acts like a stop frame. A holder the daemon is not the parent of
+// (started through the launcher) is polled by pid until it is gone.
 func killHolderProcess(proc holderProcess) {
-	if proc.Pid <= 0 || proc.Gone == nil {
+	if proc.Pid <= 0 {
+		return
+	}
+	if proc.Gone != nil {
+		_ = syscall.Kill(proc.Pid, syscall.SIGTERM)
+		select {
+		case <-proc.Gone:
+		case <-time.After(holderStopSafety):
+			_ = syscall.Kill(proc.Pid, syscall.SIGKILL)
+		}
+		return
+	}
+	if !holderProcAlive(proc.Pid, proc.unit) {
 		return
 	}
 	_ = syscall.Kill(proc.Pid, syscall.SIGTERM)
-	select {
-	case <-proc.Gone:
-	case <-time.After(holderStopSafety):
-		_ = syscall.Kill(proc.Pid, syscall.SIGKILL)
+	deadline := time.Now().Add(holderStopSafety)
+	for holderProcAlive(proc.Pid, proc.unit) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(proc.Pid, syscall.SIGKILL)
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// holderProcAlive reports whether pid still looks like a holder we may
+// signal: the same guards as for a child's group, and still the leader of
+// its own process group, as every holder is (it runs setsid, or the
+// launcher started it as a session leader). A pid that was recycled into
+// some other process is almost never a group leader with that number. On
+// Linux, a holder in a scope must also still be in that scope's cgroup,
+// which a recycled pid is not.
+func holderProcAlive(pid int, unit string) bool {
+	if !holderChildGroupSafe(pid) {
+		return false
+	}
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil || pgid != pid {
+		return false
+	}
+	return unit == "" || inScope(pid, unit)
+}
+
+// inScope reports whether pid's cgroup is the scope unit (Linux; true
+// elsewhere, where there are no scopes).
+func inScope(pid int, unit string) bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasSuffix(line, "/"+unit) {
+			return true
+		}
+	}
+	return false
 }
 
 // attach makes c the attached client and asks for the state that marks the
@@ -488,7 +598,7 @@ func (b *holderBackend) stopSafety() {
 	case <-time.After(holderStopSafety):
 		slog.Warn("pane holder: did not stop in time, killing it", "pane_id", b.paneID)
 		b.forceKill()
-		b.finish("stop timed out")
+		b.finish(finishStopTimedOut)
 	}
 }
 
@@ -504,8 +614,16 @@ func (b *holderBackend) finish(why string) {
 			b.code = -1
 		}
 		asked := b.stopping && (why == finishHolderStopped || why == finishHolderGone)
+		ended := b.stopping && (asked || why == finishStopTimedOut)
+		final := b.final
 		b.mu.Unlock()
 		slog.Debug("pane holder: done", "pane_id", b.paneID, "why", why)
+		// Cleanup (the scope, the log) before Wait returns, so a wake that
+		// reuses the pane id and unit name can't race it. Not after a
+		// replace or a give-up: the holder may still run.
+		if e, ok := b.host.(holderEnder); ok && ended {
+			e.holderEnded(b.proc, b.paneID, final)
+		}
 		if unknown && !asked {
 			_ = b.pw.CloseWithError(fmt.Errorf("pane holder: %s", why))
 		} else {
@@ -607,25 +725,40 @@ func (b *holderBackend) SetMeta(meta []byte) error {
 
 // prepareStop never refuses: the holder stops the child's whole session
 // itself (SIGTERM, SIGKILL after its grace, reap).
-func (b *holderBackend) prepareStop(bool) (func(), error) {
-	return func() { b.stop(nil) }, nil
+// strict is how Hibernate asks; Kill (close, delete) does not, which makes
+// the end final for holderEnded.
+func (b *holderBackend) prepareStop(strict bool) (func(), error) {
+	return func() {
+		if !strict {
+			b.mu.Lock()
+			b.final = true
+			b.mu.Unlock()
+		}
+		b.stop(nil)
+	}, nil
 }
 
 // forceKill is the last resort: SIGKILL the child's group while the holder
-// still reserves its pid, then the holder process if this daemon started it.
+// still reserves its pid, then the holder process. For a holder this
+// daemon is not the parent of (started through the launcher), the pid from
+// its hello stands in, checked to still be a group leader.
 func (b *holderBackend) forceKill() {
-	alive := b.proc.Gone != nil
-	if alive {
+	pid := b.proc.Pid
+	var alive bool
+	if b.proc.Gone != nil {
 		select {
 		case <-b.proc.Gone:
-			alive = false
 		default:
+			alive = true
 		}
+	} else {
+		pid = b.holderPid
+		alive = holderProcAlive(pid, b.proc.unit)
 	}
 	if alive && holderChildGroupSafe(b.childPid) {
 		_ = syscall.Kill(-b.childPid, syscall.SIGKILL)
 	}
-	if alive && b.proc.Pid > 0 {
-		_ = syscall.Kill(b.proc.Pid, syscall.SIGKILL)
+	if alive && pid > 0 {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
 }

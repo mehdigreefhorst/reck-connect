@@ -4,7 +4,8 @@
 # that will own the daemon; it will sudo only for `loginctl enable-linger`.
 #
 # What this does:
-#   1. Builds reck-stationd + reck-pane-launcher into ~/.local/bin/.
+#   1. Builds reck-stationd + reck-pane-launcher into ~/.local/bin/, and
+#      reck-pane-holder at a versioned path there (install-pane-holder.sh).
 #      Installs the Reck channel plugin for Claude Code (see below).
 #   2. Creates ~/.config/reck/ with a 0600 token if absent.
 #   3. Writes a starter ~/.config/reck/projects.toml if absent.
@@ -12,7 +13,9 @@
 #      template, substituting --addr / --claude / --pane-launcher.
 #   5. systemctl --user daemon-reload + enable --now.
 #   6. sudo loginctl enable-linger so the service runs at boot without
-#      an interactive login.
+#      an interactive login. Pane holders need it too: their systemd
+#      scopes live in the user manager, which without linger stops at
+#      logout.
 #
 # Idempotent — re-running upgrades the binary and reloads the unit.
 
@@ -68,6 +71,14 @@ echo "==> building reck-stationd"
 
 echo "==> building reck-pane-launcher"
 ( cd "${REPO_ROOT}" && go build -o "${BIN_DIR}/reck-pane-launcher" ./daemon/cmd/reck-pane-launcher )
+
+# reck-pane-holder keeps a chat running while reck-stationd restarts
+# (--pane-holder=on; see docs/plans/chats-survive-daemon-restart.md). It is
+# installed by rename at a versioned path, because a running holder's binary
+# must never be overwritten; ~/.local/bin/reck-pane-holder links to the
+# current build.
+echo "==> building reck-pane-holder"
+bash "${REPO_ROOT}/ops/install-pane-holder.sh" "${BIN_DIR}"
 
 # The Reck channel (Claude Code plugin "reck" in the "reck" marketplace):
 # inbox notices and chat reports reach a Claude chat as channel events
@@ -157,6 +168,8 @@ systemctl --user enable "${UNIT_NAME}"
 # and also starts the service cleanly on a first install.
 systemctl --user restart "${UNIT_NAME}"
 
+# Linger keeps the user manager, and with it the daemon and every chat's
+# holder scope, running without a login session.
 echo "==> ensuring linger so service runs at boot without login"
 if ! loginctl show-user "${USER}" 2>/dev/null | grep -q '^Linger=yes'; then
   sudo loginctl enable-linger "${USER}"

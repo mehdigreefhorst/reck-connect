@@ -49,8 +49,13 @@ type fakeHolder struct {
 	stopBeforeState bool
 }
 
+// fakeHolderPid is above every OS's pid limit, so a backend that signals a
+// fake holder's pid (forceKill, killHolderProcess) can never reach a real
+// process.
+const fakeHolderPid = 1<<30 + 4242
+
 func newFakeHolder(t *testing.T) *fakeHolder {
-	return &fakeHolder{t: t, pid: 4242, ringMax: 1 << 20, cols: 80, rows: 24,
+	return &fakeHolder{t: t, pid: fakeHolderPid, ringMax: 1 << 20, cols: 80, rows: 24,
 		stopExit: proto.ExitStatus{Code: -1, Signal: int(syscall.SIGTERM)}}
 }
 
