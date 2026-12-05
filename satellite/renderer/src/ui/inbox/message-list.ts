@@ -2,6 +2,12 @@
 // read each. Bodies are Markdown, rendered by the app's own sanitising
 // renderer (raw HTML stays text); a long one is collapsed to a few lines
 // with a button to read the rest.
+//
+// Two steps: renderMessages builds the list, showMessages mounts the bodies
+// once the list is in the document. The renderer drops the click handling
+// of any container that is not in the document when it mounts the next
+// one, so mounting a detached batch would leave only the last body's links
+// handled.
 
 import type { InboxLogEntry } from "@proto/proto";
 import type { MarkdownRenderer } from "../../viewer/MarkdownRenderer";
@@ -13,6 +19,9 @@ export interface MessageListOpts {
   /** Ids of messages the reader expanded; kept across re-renders. */
   expanded?: Set<string>;
 }
+
+/** Rendered bodies waiting for showMessages. */
+const pending = new WeakMap<HTMLElement, string>();
 
 export function renderMessages(entries: InboxLogEntry[], names: Record<string, string>, opts: MessageListOpts): HTMLElement {
   const list = el("div", "inbox-messages");
@@ -34,7 +43,8 @@ export function renderMessages(entries: InboxLogEntry[], names: Record<string, s
     item.append(head);
     if (m.body) {
       const body = el("div", "inbox-msg-body");
-      opts.md.mount(body, opts.md.render(m.body));
+      body.id = `inbox-body-${m.id}`;
+      pending.set(body, quietHtml(opts.md.render(m.body)));
       item.append(body);
     }
     const reads: string[] = [];
@@ -46,10 +56,44 @@ export function renderMessages(entries: InboxLogEntry[], names: Record<string, s
   return list;
 }
 
+/**
+ * A message from outside loads nothing and claims no ids: images become
+ * their alt text (a remote one would tell its sender when the inbox is
+ * read), and heading anchors lose their ids (two messages with the same
+ * heading would repeat an id). A <template> parses without loading.
+ */
+function quietHtml(html: string): string {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  for (const img of t.content.querySelectorAll("img")) {
+    const alt = img.getAttribute("alt") ?? "";
+    img.replaceWith(alt ? document.createTextNode(`[image: ${alt}]`) : document.createTextNode(""));
+  }
+  for (const n of t.content.querySelectorAll("[id]")) n.removeAttribute("id");
+  return t.innerHTML;
+}
+
+/** Mount the bodies of a list that is now in the document, then fit them. */
+export function showMessages(list: HTMLElement, opts: MessageListOpts): void {
+  for (const body of list.querySelectorAll<HTMLElement>(".inbox-msg-body")) {
+    const html = pending.get(body);
+    if (html === undefined) continue;
+    pending.delete(body);
+    opts.md.mount(body, html);
+    // File paths and [[notes]] become links that open only with ⌘ in a
+    // file viewer; here they would promise a click that does nothing.
+    for (const a of body.querySelectorAll("a")) {
+      if (!/^https?:\/\//i.test(a.getAttribute("href") ?? "")) a.replaceWith(...a.childNodes);
+    }
+  }
+  fitLongBodies(list, opts.expanded ?? new Set());
+}
+
 /** A title without Markdown's emphasis and code marks: a report's title is
  *  cut from its body, so it carries them, and a title is not rendered. */
 function plainTitle(title: string): string {
-  return title.replace(/(\*\*|__|`)/g, "");
+  // __ only around a phrase, so code names like __init__ and snake__case stay.
+  return title.replace(/\*\*|`/g, "").replace(/(^|\s)__(\S[^_]*\s[^_]*\S)__(?=\s|$|[.,:;!?])/g, "$1$2");
 }
 
 /** An http(s) link opens in the browser; anything else stays text. */
@@ -75,6 +119,8 @@ export function fitLongBodies(list: HTMLElement, expanded: Set<string>): void {
   for (const item of list.querySelectorAll<HTMLElement>(".inbox-msg")) {
     const body = item.querySelector<HTMLElement>(".inbox-msg-body");
     if (!body) continue;
+    // Re-fitting (after a resize) starts over rather than adding a second button.
+    item.querySelector(".inbox-msg-more")?.remove();
     item.classList.add("collapsed");
     const long = body.scrollHeight > body.clientHeight + 1;
     const id = item.dataset.id ?? "";
@@ -83,6 +129,7 @@ export function fitLongBodies(list: HTMLElement, expanded: Set<string>): void {
     if (!long) continue;
     const more = el("button", "btn btn-secondary inbox-msg-more");
     more.type = "button";
+    more.setAttribute("aria-controls", body.id);
     const show = (isOpen: boolean) => {
       item.classList.toggle("collapsed", !isOpen);
       more.textContent = isOpen ? "Show less" : "Show the whole message";

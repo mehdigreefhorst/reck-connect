@@ -6586,7 +6586,7 @@ a.inbox-msg-url:focus-visible, .inbox-msg-body a:focus-visible { outline: 2px so
 .inbox-msg-body ul, .inbox-msg-body ol { margin: 0 0 0.8em; padding-left: 1.35em; }
 .inbox-msg-body li + li { margin-top: 0.3em; }
 .inbox-msg-body li::marker { color: var(--app-text-dim); }
-.inbox-msg-body h1, .inbox-msg-body h2, .inbox-msg-body h3, .inbox-msg-body h4 {
+.inbox-msg-body :is(h1, h2, h3, h4, h5, h6) {
   margin: 1.1em 0 0.4em; font-size: 1rem; font-weight: 600; line-height: 1.4;
 }
 .inbox-msg-body hr { margin: 1em 0; border: 0; border-top: 1px solid var(--app-border); }

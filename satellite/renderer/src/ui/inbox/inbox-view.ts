@@ -16,7 +16,7 @@ import { el } from "./dom";
 import { defaultInbox, inboxTitle } from "./inbox-format";
 import { renderInboxList } from "./inbox-list";
 import { createMarkdownRenderer } from "../../viewer/MarkdownRenderer";
-import { fitLongBodies, renderMessages } from "./message-list";
+import { fitLongBodies, renderMessages, showMessages } from "./message-list";
 import { renderSubscribers } from "./subscriber-table";
 
 const REFRESH_MS = 10_000;
@@ -101,7 +101,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     }
     body.replaceChildren(side, main);
     const messages = main.querySelector<HTMLElement>(".inbox-messages");
-    if (messages) fitLongBodies(messages, expanded);
+    if (messages) showMessages(messages, { md, expanded });
     status.textContent = state.status;
   }
 
@@ -131,9 +131,12 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     render();
   }
 
-  // A poll waits while a dropdown has focus: re-rendering would close it.
+  // A poll waits while a dropdown has focus (re-rendering would close it)
+  // or while focus is in a message (it would be lost to the page).
   const poll = () => {
-    if (document.activeElement instanceof HTMLSelectElement && card.contains(document.activeElement)) return;
+    const focus = document.activeElement;
+    if (focus instanceof HTMLSelectElement && card.contains(focus)) return;
+    if (focus instanceof HTMLElement && focus.closest(".inbox-messages") && card.contains(focus)) return;
     void refresh();
   };
 
@@ -156,10 +159,23 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   const setPermission = (chatId: string, mode: InboxPermission) =>
     void act(api.setInboxPermission(chatId, mode), "Could not change that setting");
 
+  // A wider or narrower window wraps bodies differently: fit them again.
+  let refit = 0;
+  const onResize = () => {
+    cancelAnimationFrame(refit);
+    refit = requestAnimationFrame(() => {
+      const messages = body.querySelector<HTMLElement>(".inbox-messages");
+      if (messages) fitLongBodies(messages, expanded);
+    });
+  };
+  window.addEventListener("resize", onResize);
+
   const prevFocus = document.activeElement as HTMLElement | null;
   const timer = window.setInterval(poll, REFRESH_MS);
   const shut = () => {
     window.clearInterval(timer);
+    window.removeEventListener("resize", onResize);
+    cancelAnimationFrame(refit);
     md.dispose();
     window.removeEventListener("keydown", onKey, true);
     overlay.remove();
