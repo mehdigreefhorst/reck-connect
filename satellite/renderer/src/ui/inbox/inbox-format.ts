@@ -34,3 +34,8 @@ export function ago(at: string, now = Date.now()): string {
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return `${Math.round(s / 86400)} d ago`;
 }
+
+/** The inbox the view opens on: the first shared one, the top of the grouped list. */
+export function defaultInbox(inboxes: InboxInfo[]): string {
+  return (inboxes.find((i) => !i.personal) ?? inboxes[0])?.name ?? "";
+}

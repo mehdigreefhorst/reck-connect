@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Chat, InboxInfo, InboxLogEntry, InboxSubscriber } from "@proto/proto";
-import { inboxTitle, pickableChats, readState } from "./inbox-format";
+import { defaultInbox, inboxTitle, pickableChats, readState } from "./inbox-format";
 import { renderInboxList } from "./inbox-list";
 import { renderSubscribers } from "./subscriber-table";
 import { renderMessages } from "./message-list";
@@ -37,6 +37,13 @@ describe("inbox-format", () => {
     expect(readState(sub({ unread: 0 }))).toBe("all read");
   });
 
+  it("opens on the first shared inbox, the top of the grouped list", () => {
+    const personal = named({ name: "@station|web|s:a", personal: true });
+    expect(defaultInbox([personal, named({ name: "builds" })])).toBe("builds");
+    expect(defaultInbox([personal])).toBe("@station|web|s:a");
+    expect(defaultInbox([])).toBe("");
+  });
+
   it("offers only chats not yet subscribed", () => {
     const chats = [
       { id: "station|web|s:a", name: "fix-login", project_name: "Website" },
@@ -57,6 +64,39 @@ describe("inbox list", () => {
     (rows[0] as HTMLButtonElement).click();
     expect(onSelect).toHaveBeenCalledWith("git-hub");
   });
+
+  it("groups named inboxes before personal ones, each under a heading", () => {
+    const personal = named({ name: "@station|web|s:a", personal: true });
+    const el = renderInboxList([personal, named()], "git-hub", vi.fn());
+    const headings = [...el.querySelectorAll(".inbox-group")].map((h) => h.textContent);
+    expect(headings).toEqual(["Shared", "Personal"]);
+    const names = [...el.querySelectorAll(".inbox-row-name")].map((n) => n.textContent);
+    // Under the "Personal" heading a row needs only the chat's name.
+    expect(names).toEqual(["git-hub", "Website / fix-login"]);
+  });
+
+  it("strips the Personal prefix only from personal inboxes", () => {
+    const odd = named({ name: "Personal: notes" });
+    const names = [...renderInboxList([odd], "", vi.fn()).querySelectorAll(".inbox-row-name")].map((n) => n.textContent);
+    expect(names).toEqual(["Personal: notes"]);
+  });
+
+  it("labels each group for assistive tech and marks the selected row", () => {
+    const personal = named({ name: "@station|web|s:a", personal: true });
+    const el = renderInboxList([named(), personal], "git-hub", vi.fn());
+    const groups = [...el.querySelectorAll('[role="group"]')].map((g) => g.getAttribute("aria-label"));
+    expect(groups).toEqual(["Shared", "Personal"]);
+    // Group labels are not headings: the dialog's h2 and the inbox's h3 keep the outline.
+    expect(el.querySelector("h1,h2,h3,h4,h5,h6")).toBeNull();
+    const rows = el.querySelectorAll("button.inbox-row");
+    expect(rows[0].getAttribute("aria-current")).toBe("true");
+    expect(rows[1].hasAttribute("aria-current")).toBe(false);
+  });
+
+  it("leaves out a group's heading when it has no inboxes", () => {
+    const el = renderInboxList([named()], "git-hub", vi.fn());
+    expect([...el.querySelectorAll(".inbox-group")].map((h) => h.textContent)).toEqual(["Shared"]);
+  });
 });
 
 describe("subscriber table", () => {
@@ -72,6 +112,15 @@ describe("subscriber table", () => {
     toggle.value = "act";
     toggle.dispatchEvent(new Event("change"));
     expect(onPermission).toHaveBeenCalledWith("station|web|s:a", "act");
+  });
+
+  it("uses the app's own button and dropdown styles", () => {
+    const el = renderSubscribers(named(), { onRemove: vi.fn(), onPermission: vi.fn() });
+    const remove = el.querySelector("button.inbox-remove") as HTMLButtonElement;
+    // A text button, not the 28px icon square that clipped "Remove".
+    expect([...remove.classList]).toEqual(expect.arrayContaining(["btn", "btn-secondary"]));
+    expect(remove.classList.contains("icon-btn")).toBe(false);
+    expect(el.querySelector("select.inbox-permission")?.classList.contains("usage-project")).toBe(true);
   });
 
   it("has no remove button for a personal inbox's own chat", () => {
