@@ -939,6 +939,27 @@ export interface ChatSendResponse {
   queued: boolean;
 }
 
+/** Body of POST /inboxes/senders: a user-made sender key. */
+export interface InboxSenderRequest {
+  label: string;
+  inboxes?: string[];
+  /** May post to every chat's personal inbox. */
+  any_chat?: boolean;
+}
+
+/** Answer of POST /inboxes/senders; the key is shown this once. */
+export interface InboxSenderCreated {
+  id: string;
+  label: string;
+  scopes: string[];
+  key: string;
+}
+
+/** Body of POST /inboxes/senders/revoke. */
+export interface InboxSenderRevokeRequest {
+  id: string;
+}
+
 /** Body of POST /chats/open; argument of bridge op "pane.create". */
 export interface ChatOpenRequest {
   project_id: string;
