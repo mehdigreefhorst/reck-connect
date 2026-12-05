@@ -15,7 +15,8 @@ import { renderChatPicker } from "./chat-picker";
 import { el } from "./dom";
 import { defaultInbox, inboxTitle } from "./inbox-format";
 import { renderInboxList } from "./inbox-list";
-import { renderMessages } from "./message-list";
+import { createMarkdownRenderer } from "../../viewer/MarkdownRenderer";
+import { fitLongBodies, focusKey, renderMessages, restoreFocus, showMessages } from "./message-list";
 import { renderSubscribers } from "./subscriber-table";
 
 const REFRESH_MS = 10_000;
@@ -63,6 +64,15 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   card.append(head, body, status);
   overlay.append(card);
 
+  // Message bodies are Markdown; links in them open in the browser.
+  const md = createMarkdownRenderer({
+    imagesUnsupportedHost: true,
+    onExternalActivate: (href) => {
+      window.open(href, "_blank", "noopener");
+    },
+  });
+  const expanded = new Set<string>();
+
   const names = (): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const info of state.inboxes) for (const s of info.subscribers) if (s.name) out[s.chat_id] = s.name;
@@ -70,6 +80,8 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   };
 
   function render(): void {
+    const before = body.querySelector<HTMLElement>(".inbox-messages");
+    const focused = before ? focusKey(before) : null;
     const current = state.inboxes.find((i) => i.name === state.selected);
     const side = renderInboxList(state.inboxes, state.selected, (name) => {
       state.selected = name;
@@ -87,9 +99,14 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
       main.append(renderSubscribers(current, { onRemove: unsubscribe, onPermission: setPermission }));
       if (!current.personal) main.append(renderChatPicker(state.chats, current, subscribe));
       main.append(el("h4", "inbox-section", "Recent messages"));
-      main.append(renderMessages(state.entries, names()));
+      main.append(renderMessages(state.entries, names(), { md, expanded }));
     }
     body.replaceChildren(side, main);
+    const messages = main.querySelector<HTMLElement>(".inbox-messages");
+    if (messages) {
+      showMessages(messages, { md, expanded });
+      restoreFocus(messages, focused);
+    }
     status.textContent = state.status;
   }
 
@@ -120,8 +137,10 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   }
 
   // A poll waits while a dropdown has focus: re-rendering would close it.
+  // Focus in a message is put back by render() instead.
   const poll = () => {
-    if (document.activeElement instanceof HTMLSelectElement && card.contains(document.activeElement)) return;
+    const focus = document.activeElement;
+    if (focus instanceof HTMLSelectElement && card.contains(focus)) return;
     void refresh();
   };
 
@@ -129,6 +148,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     try {
       await what;
     } catch (err) {
+      if (overlay !== openOverlay) return; // closed while the request ran
       state.status = `${failure}: ${errorText(err)}`;
       shown = ""; // the next refresh clears the message
       render();
@@ -144,10 +164,24 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   const setPermission = (chatId: string, mode: InboxPermission) =>
     void act(api.setInboxPermission(chatId, mode), "Could not change that setting");
 
+  // A wider or narrower window wraps bodies differently: fit them again.
+  let refit = 0;
+  const onResize = () => {
+    cancelAnimationFrame(refit);
+    refit = requestAnimationFrame(() => {
+      const messages = body.querySelector<HTMLElement>(".inbox-messages");
+      if (messages) fitLongBodies(messages, expanded);
+    });
+  };
+  window.addEventListener("resize", onResize);
+
   const prevFocus = document.activeElement as HTMLElement | null;
   const timer = window.setInterval(poll, REFRESH_MS);
   const shut = () => {
     window.clearInterval(timer);
+    window.removeEventListener("resize", onResize);
+    cancelAnimationFrame(refit);
+    md.dispose();
     window.removeEventListener("keydown", onKey, true);
     overlay.remove();
     openOverlay = null;
