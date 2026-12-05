@@ -1384,6 +1384,7 @@ export async function boot(splash?: StartupSplashController) {
         const host = pane.container.parentElement ?? pane.container;
         const sb = createOverlayScrollbar({
           host,
+          scope: pane.container,
           surface: terminalScrollSurface(
             pane.getXterm() as unknown as Parameters<typeof terminalScrollSurface>[0],
             (bytes) => pane.sendInput(bytes),

@@ -34,6 +34,12 @@ export interface OverlayScrollbarOptions {
    *  in a mouse-tracking TUI pane. Higher → more travel per line (slower
    *  scroll). Default DEFAULT_LINE_STEP_PX. */
   lineStepPx?: number;
+  /** The element the surface draws in (a pane's xterm container). When set,
+   *  a mouse-tracking pane remaps only wheels that start inside it; overlays
+   *  mounted elsewhere in `host` (summaries, History, corner controls) keep
+   *  their native scroll. A `.reck-native-scroll` element is never remapped,
+   *  scope or not. */
+  scope?: HTMLElement;
 }
 
 export interface OverlayScrollbar {
@@ -145,14 +151,20 @@ export function createOverlayScrollbar(
     flashShow();
   }
 
+  /** Whether a wheel belongs to the surface rather than an overlay on it. */
+  function startsOnSurface(e: WheelEvent): boolean {
+    const target = e.target instanceof Node ? e.target : null;
+    if (opts.scope && !(target && opts.scope.contains(target))) return false;
+    return !(target instanceof Element && target.closest(".reck-native-scroll"));
+  }
+
   function onWheel(e: WheelEvent): void {
     if (isTuiPane()) {
-      // Opt-out: overlays mounted INSIDE the pane wrapper (the transcript
-      // "History" view, #51) scroll their own DOM natively. Remapping
-      // their wheel would freeze the overlay and scroll the hidden TUI
+      // Overlays mounted INSIDE the pane wrapper (the transcript "History"
+      // view #51, the summaries panel #254) scroll their own DOM natively.
+      // Remapping their wheel would freeze the overlay and scroll the TUI
       // beneath it.
-      const target = e.target as Element | null;
-      if (target?.closest?.(".reck-native-scroll")) return;
+      if (!startsOnSurface(e)) return;
       // The alt-screen has no xterm scrollback to move, so we re-emit the
       // gesture as a mouse wheel report into the PTY and let the TUI scroll
       // its own view (one line per report). We must still swallow the event
