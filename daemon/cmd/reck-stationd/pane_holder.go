@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 )
@@ -21,9 +22,8 @@ const defaultPaneHolderMode = "off"
 // logged. unitPrefix names the scopes (tests use their own). It reports
 // whether holders are on.
 //
-// Not before phase 4 is installed: until the daemon reattaches holders at
-// boot, a chat whose holder survived a restart is orphaned and resumed a
-// second time from its session.
+// With "on" the daemon also takes holders back at boot (phase 4,
+// bootPaneHolders) and lets them run on at shutdown.
 func setupPaneHolders(mode, bin, unitPrefix string) (bool, error) {
 	on, err := pty.ParsePaneHolderMode(mode)
 	if err != nil || !on {
@@ -89,4 +89,27 @@ func resolvePaneHolderPath(candidates []string) string {
 		return ""
 	}
 	return candidates[0]
+}
+
+// paneHolderBoot is the boot step for pane holders; it runs once, however
+// many callers reach it (before the orchestrator's first round, and before
+// RestoreOrphans).
+var paneHolderBoot sync.Once
+
+// bootPaneHolders, with the switch on, takes back the chats that kept
+// running in their holders through the restart. With it off, holders an
+// earlier run left (the switch turned off again, or an enable that failed
+// this time) are stopped, scopes and logs included, so RestoreOrphans
+// resumes their chats exactly once. Before RestoreOrphans either way.
+func bootPaneHolders(mgr *pty.Manager, on bool, unitPrefix string) {
+	paneHolderBoot.Do(func() {
+		if on {
+			mgr.ReattachHolders()
+			return
+		}
+		if r := mgr.StopLeftoverHolders("", unitPrefix); r.Stopped+r.Stale+r.Failed > 0 {
+			slog.Warn("pane-holder off: holders left by an earlier run cleaned up",
+				"stopped", r.Stopped, "stale", r.Stale, "unreachable", r.Failed)
+		}
+	})
 }

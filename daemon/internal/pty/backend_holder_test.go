@@ -375,7 +375,8 @@ func TestHolderBackend_setMeta(t *testing.T) {
 	if err := b.SetMeta([]byte(`{"v":2}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, meta, _, _, _, _ := h.snapshot(); string(meta) != `{"v":2}` {
-		t.Fatalf("meta = %q", meta)
-	}
+	waitFor(t, 2*time.Second, "meta sent", func() bool {
+		_, _, meta, _, _, _, _ := h.snapshot()
+		return string(meta) == `{"v":2}`
+	})
 }

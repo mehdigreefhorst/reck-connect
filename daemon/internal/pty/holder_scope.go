@@ -37,6 +37,13 @@ const holderScopeStopTimeout = "5"
 // holderScopeCtlTimeout bounds one systemctl call.
 var holderScopeCtlTimeout = 10 * time.Second
 
+// holderScopeEndTimeout bounds the scope stop at a holder's end, which runs
+// inside a sleep or close: with a hung bus it must not push a sleep past
+// hibernateKillTimeout. The holder is gone by then; the stop only collects
+// jobs that escaped the chat's session, and the scope ends with its last
+// process anyway.
+var holderScopeEndTimeout = 5 * time.Second
+
 // unitPrefixRe keeps unit names valid and free of glob or path characters.
 var unitPrefixRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$`)
 
@@ -70,10 +77,7 @@ func (s *systemdScope) wrap(paneID string, argv []string) []string {
 // pane's socket: that one is not ours to end, and the start fails on its
 // own.
 func (s *systemdScope) clearStale(paneID, sock string) {
-	if c, err := net.DialTimeout("unix", sock, time.Second); err == nil {
-		_ = c.Close()
-		return
-	} else if !holderAbsent(err) {
+	if holderMayListen(sock) {
 		return
 	}
 	// Exit code 5 ("not loaded") is the usual answer: nothing was left.
@@ -93,10 +97,33 @@ func (s *systemdScope) reset(unit string) {
 	s.systemctl("reset-failed", unit)
 }
 
+// holderMayListen reports whether a holder answers on sock, or may (a dial
+// that failed for another reason than nobody listening): its scope is then
+// not ours to stop.
+func holderMayListen(sock string) bool {
+	c, err := net.DialTimeout("unix", sock, time.Second)
+	if err == nil {
+		_ = c.Close()
+		return true
+	}
+	return !holderAbsent(err)
+}
+
+// stopWithin is stop bounded by d.
+func (s *systemdScope) stopWithin(unit string, d time.Duration) {
+	s.systemctlWithin(d, "stop", unit)
+}
+
 func (s *systemdScope) systemctl(verb, unit string) {
-	ctx, cancel := context.WithTimeout(context.Background(), holderScopeCtlTimeout)
+	s.systemctlWithin(holderScopeCtlTimeout, verb, unit)
+}
+
+func (s *systemdScope) systemctlWithin(d time.Duration, verb, unit string) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
-	_ = exec.CommandContext(ctx, s.ctl, "--user", verb, unit).Run()
+	cmd := exec.CommandContext(ctx, s.ctl, "--user", verb, unit)
+	cmd.WaitDelay = time.Second
+	_ = cmd.Run()
 }
 
 // unitAlreadyThere reports a systemd-run failure caused by a unit of the

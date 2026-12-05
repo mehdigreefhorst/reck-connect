@@ -1,0 +1,564 @@
+//go:build e2e && linux
+
+package main
+
+// Restart e2e for phase 4 of docs/plans/chats-survive-daemon-restart.md:
+// the real reck-stationd with --pane-holder=on, a fake `claude`, a temp
+// HOME (so a temp holder dir, ~/.reck/holders) and a random free port.
+// The daemon is stopped with SIGTERM, and then killed with SIGKILL (a
+// crash); each time a new daemon must give back the same pane over HTTP
+// and WS, with the output written while no daemon was up, and the chat's
+// background job alive.
+//
+//	go test -tags e2e -run TestRestartE2E ./daemon/cmd/reck-stationd/
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"nhooyr.io/websocket"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
+	"github.com/rudie-verweij/reck-connect/proto"
+)
+
+const e2eToken = "e2e-restart-token"
+
+// fakeClaude: a background job, a ticker writing while the daemon is away,
+// and cat for input. A print-mode run (summaries) exits at once.
+const fakeClaude = `#!/bin/sh
+case " $* " in *" -p "*|*" --print "*) exit 0;; esac
+sleep 600 & echo "BG=$!"
+( i=0; while [ $i -lt 3000 ]; do echo "TICK$i"; i=$((i+1)); sleep 0.1; done ) &
+exec cat
+`
+
+type e2eStation struct {
+	t       *testing.T
+	home    string
+	bin     string
+	holder  string
+	claude  string
+	config  string
+	addr    string
+	daemon  *exec.Cmd
+	exited  chan struct{}
+	logFile *os.File
+
+	// mode is --pane-holder ("on" unless a test turns it off).
+	mode string
+	// scoped: the daemon reaches the user's systemd, so holders run in
+	// their own scopes (named e2eUnitPrefix<pane id>.scope).
+	scoped bool
+	paneIDs map[string]bool
+}
+
+// e2eUnitPrefix keeps the scopes this test makes apart from real ones.
+const e2eUnitPrefix = "reck-test-pane-"
+
+func TestRestartE2E_chatSurvivesSIGTERMAndSIGKILL(t *testing.T) {
+	t.Run("child", func(t *testing.T) { testChatSurvivesRestarts(t, false) })
+	t.Run("scoped", func(t *testing.T) { testChatSurvivesRestarts(t, true) })
+}
+
+func testChatSurvivesRestarts(t *testing.T, scoped bool) {
+	st := newE2EStation(t)
+	if scoped {
+		st.useUserSystemd()
+	}
+	st.start()
+	if scoped && !strings.Contains(st.log(), "survives a daemon restart") {
+		t.Fatalf("scoped run: holders do not run in scopes; log:\n%s", st.log())
+	}
+
+	paneID := st.createPane()
+	replay := st.waitWS(paneID, "TICK3")
+	bg := mustBG(t, replay)
+	before := lastTick(replay)
+
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		t.Run(sig.String(), func(t *testing.T) {
+			st.t = t
+			st.stop(sig)
+			if !alive(bg) {
+				t.Fatalf("%v ended the chat's background job %d", sig, bg)
+			}
+			time.Sleep(time.Second) // the chat keeps writing while no daemon is up
+			st.start()
+
+			panes := st.panes()
+			if len(panes) != 1 || panes[0].ID != paneID {
+				t.Fatalf("panes after restart = %+v, want only %s", panes, paneID)
+			}
+			var h proto.HealthResponse
+			st.getJSON("/health", &h)
+			if h.PaneHolders == nil || h.PaneHolders.Reattached != 1 {
+				t.Fatalf("/health pane_holders = %+v, want 1 reattached", h.PaneHolders)
+			}
+
+			replay := st.waitWS(paneID, "TICK"+strconv.Itoa(before+12))
+			if !strings.Contains(replay, fmt.Sprintf("BG=%d", bg)) {
+				t.Fatalf("replay lost the earlier output (BG=%d)", bg)
+			}
+			if !alive(bg) {
+				t.Fatal("background job gone after the restart")
+			}
+			// Input reaches the same child: cat echoes it (plus the tty echo).
+			out := st.sendAndRead(paneID, "ping-"+sig.String()+"\r", "ping-"+sig.String(), 2)
+			before = lastTick(out)
+			if before < 0 {
+				before = lastTick(replay)
+			}
+		})
+	}
+	st.t = t
+
+	// Closing the chat ends it, its job and its holder.
+	st.deletePane(paneID)
+	waitUntil(t, 10*time.Second, "background job gone after close", func() bool { return !alive(bg) })
+	waitUntil(t, 10*time.Second, "holder socket gone", func() bool {
+		socks, _ := filepath.Glob(filepath.Join(st.home, ".reck", "holders", "*.sock"))
+		return len(socks) == 0
+	})
+	if scoped {
+		waitUntil(t, 10*time.Second, "scope gone after close", func() bool { return !unitActive(e2eUnitPrefix + paneID + ".scope") })
+	}
+}
+
+// Turned off after being on, the daemon stops the holder an earlier run
+// left (chat and jobs end) and resumes the chat once, on a daemon-held pty.
+func TestRestartE2E_switchOffStopsLeftoverHolders(t *testing.T) {
+	st := newE2EStation(t)
+	st.start()
+	paneID := st.createPane()
+	bg := mustBG(t, st.waitWS(paneID, "TICK3"))
+	st.stop(syscall.SIGKILL)
+	if !alive(bg) {
+		t.Fatal("SIGKILL ended the chat's job")
+	}
+
+	st.mode = "off"
+	st.start()
+	waitUntil(t, 10*time.Second, "leftover holder's job gone", func() bool { return !alive(bg) })
+	socks, _ := filepath.Glob(filepath.Join(st.home, ".reck", "holders", "*.sock"))
+	if len(socks) != 0 {
+		t.Fatalf("holder sockets left: %v", socks)
+	}
+	panes := st.panes()
+	if len(panes) != 1 {
+		t.Fatalf("panes = %+v, want the chat resumed once", panes)
+	}
+	st.paneIDs[panes[0].ID] = true
+	if !strings.Contains(st.log(), "stopped a holder left by an earlier run") {
+		t.Fatalf("no log line for the stopped holder; log:\n%s", st.log())
+	}
+	st.waitWS(panes[0].ID, "BG=")
+}
+
+// useUserSystemd passes the test's own user bus to the daemon, so holders
+// start in systemd scopes; skips the test where there is none.
+func (st *e2eStation) useUserSystemd() {
+	st.t.Helper()
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		st.t.Skip("no XDG_RUNTIME_DIR: no user systemd")
+	}
+	if err := exec.Command("systemctl", "--user", "is-system-running").Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) { // degraded is a non-zero exit, still usable
+			st.t.Skipf("no user systemd: %v", err)
+		}
+	}
+	st.scoped = true
+}
+
+func unitActive(unit string) bool {
+	return exec.Command("systemctl", "--user", "is-active", "--quiet", unit).Run() == nil
+}
+
+func newE2EStation(t *testing.T) *e2eStation {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("pane holders run on Linux only")
+	}
+	// Short: holder sockets live under $HOME/.reck/holders (sun_path).
+	home, err := os.MkdirTemp("", "rse")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &e2eStation{t: t, home: home, mode: "on", paneIDs: map[string]bool{}}
+	t.Cleanup(st.cleanup)
+
+	binDir := filepath.Join(home, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
+	for name, pkg := range map[string]string{
+		"reck-stationd":    "github.com/rudie-verweij/reck-connect/daemon/cmd/reck-stationd",
+		"reck-pane-holder": "github.com/rudie-verweij/reck-connect/daemon/cmd/reck-pane-holder",
+	} {
+		out := filepath.Join(binDir, name)
+		if b, err := exec.Command(goBin, "build", "-o", out, pkg).CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", name, err, b)
+		}
+	}
+	st.bin = filepath.Join(binDir, "reck-stationd")
+	st.holder = filepath.Join(binDir, "reck-pane-holder")
+	st.claude = filepath.Join(binDir, "claude")
+	if err := os.WriteFile(st.claude, []byte(fakeClaude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	proj := filepath.Join(home, "proj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st.config = filepath.Join(home, "projects.toml")
+	toml := fmt.Sprintf("[[project]]\nid = \"e2e\"\nname = \"E2E\"\ncwd = %q\n", proj)
+	if err := os.WriteFile(st.config, []byte(toml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st.addr = freeAddr(t)
+	st.logFile, err = os.Create(filepath.Join(home, "daemon.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().String()
+}
+
+func (st *e2eStation) start() {
+	t := st.t
+	t.Helper()
+	cmd := exec.Command(st.bin,
+		"--config", st.config,
+		"--addr", st.addr,
+		"--claude", st.claude,
+		"--pane-launcher=",
+		"--pane-holder="+st.mode,
+		"--pane-holder-bin", st.holder,
+		"--pane-holder-unit-prefix", e2eUnitPrefix,
+		"--no-install-hooks",
+		"--no-install-codex-hooks",
+		"--usage-poll-interval=0",
+	)
+	cmd.Env = []string{
+		"HOME=" + st.home,
+		"PATH=" + filepath.Dir(st.claude) + ":/usr/local/bin:/usr/bin:/bin",
+		"DAEMON_TOKEN=" + e2eToken,
+		"SHELL=/bin/sh",
+		"RECK_STATION_ROOT=" + filepath.Join(st.home, "projects"),
+		"XDG_CONFIG_HOME=" + filepath.Join(st.home, ".config"),
+		"TMPDIR=" + filepath.Join(st.home, "tmp"),
+	}
+	if st.scoped {
+		cmd.Env = append(cmd.Env, "XDG_RUNTIME_DIR="+os.Getenv("XDG_RUNTIME_DIR"))
+		if bus := os.Getenv("DBUS_SESSION_BUS_ADDRESS"); bus != "" {
+			cmd.Env = append(cmd.Env, "DBUS_SESSION_BUS_ADDRESS="+bus)
+		}
+	} else {
+		cmd.Env = append(cmd.Env, "XDG_RUNTIME_DIR="+filepath.Join(st.home, "run"))
+	}
+	_ = os.MkdirAll(filepath.Join(st.home, "projects"), 0o755)
+	_ = os.MkdirAll(filepath.Join(st.home, "tmp"), 0o700)
+	_ = os.MkdirAll(filepath.Join(st.home, "run"), 0o700)
+	cmd.Stdout, cmd.Stderr = st.logFile, st.logFile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	st.daemon, st.exited = cmd, make(chan struct{})
+	go func(c *exec.Cmd, done chan struct{}) { _ = c.Wait(); close(done) }(cmd, st.exited)
+	waitUntil(t, 20*time.Second, "daemon /health", func() bool {
+		select {
+		case <-st.exited:
+			t.Fatalf("daemon exited at start; log:\n%s", st.log())
+		default:
+		}
+		resp, err := st.do(http.MethodGet, "/health", nil)
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	})
+}
+
+func (st *e2eStation) stop(sig syscall.Signal) {
+	t := st.t
+	t.Helper()
+	if st.daemon == nil {
+		return
+	}
+	_ = st.daemon.Process.Signal(sig)
+	select {
+	case <-st.exited:
+	case <-time.After(20 * time.Second):
+		_ = st.daemon.Process.Kill()
+		<-st.exited
+		t.Fatalf("daemon did not exit on %v; log:\n%s", sig, st.log())
+	}
+	st.daemon = nil
+}
+
+// cleanup leaves nothing running: the daemon, every holder (stop frame,
+// which ends its chat and jobs), then the temp HOME.
+func (st *e2eStation) cleanup() {
+	if st.daemon != nil {
+		_ = st.daemon.Process.Kill()
+		<-st.exited
+	}
+	socks, _ := filepath.Glob(filepath.Join(st.home, ".reck", "holders", "*.sock"))
+	for _, s := range socks {
+		if c, err := client.Dial(s, time.Second); err == nil {
+			_ = c.Stop(0)
+			_ = c.Close()
+		}
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if left, _ := filepath.Glob(filepath.Join(st.home, ".reck", "holders", "*.sock")); len(left) == 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// Scopes of this test's panes, should any outlive their holder.
+	for id := range st.paneIDs {
+		_ = exec.Command("systemctl", "--user", "stop", e2eUnitPrefix+id+".scope").Run()
+	}
+	if st.logFile != nil {
+		st.logFile.Close()
+	}
+	if st.t.Failed() {
+		st.t.Logf("daemon log:\n%s", st.log())
+	}
+	os.RemoveAll(st.home)
+}
+
+func (st *e2eStation) log() string {
+	b, _ := os.ReadFile(filepath.Join(st.home, "daemon.log"))
+	return string(b)
+}
+
+func (st *e2eStation) do(method, path string, body any) (*http.Response, error) {
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, "http://"+st.addr+path, r)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+e2eToken)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return (&http.Client{Timeout: 10 * time.Second}).Do(req)
+}
+
+func (st *e2eStation) getJSON(path string, v any) {
+	t := st.t
+	t.Helper()
+	resp, err := st.do(http.MethodGet, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("GET %s: %d %s", path, resp.StatusCode, b)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (st *e2eStation) createPane() string {
+	t := st.t
+	t.Helper()
+	resp, err := st.do(http.MethodPost, "/projects/e2e/panes", proto.CreatePaneRequest{Kind: proto.PaneKindClaude})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("create pane: %d %s", resp.StatusCode, b)
+	}
+	var p struct {
+		PaneID string `json:"pane_id"`
+	}
+	if err := json.Unmarshal(b, &p); err != nil || p.PaneID == "" {
+		t.Fatalf("create pane: %s (%v)", b, err)
+	}
+	st.paneIDs[p.PaneID] = true
+	return p.PaneID
+}
+
+func (st *e2eStation) deletePane(id string) {
+	t := st.t
+	t.Helper()
+	resp, err := st.do(http.MethodDelete, "/projects/e2e/panes/"+id, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("delete pane: %d", resp.StatusCode)
+	}
+}
+
+func (st *e2eStation) panes() []proto.Pane {
+	var d proto.ProjectDetail
+	st.getJSON("/projects/e2e", &d)
+	return d.Panes
+}
+
+// dialWS opens the pane's WebSocket and returns it with the hello's replay.
+func (st *e2eStation) dialWS(ctx context.Context, id string) (*websocket.Conn, string) {
+	t := st.t
+	t.Helper()
+	c, _, err := websocket.Dial(ctx, "ws://"+st.addr+"/ws/e2e/"+id, &websocket.DialOptions{
+		Subprotocols: []string{"reck-bearer." + e2eToken},
+		HTTPHeader:   http.Header{"Authorization": {"Bearer " + e2eToken}},
+	})
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	c.SetReadLimit(8 << 20)
+	var hello proto.HelloMessage
+	readWSJSON(t, ctx, c, &hello)
+	if hello.Type != "hello" {
+		t.Fatalf("first ws frame is %q, want hello", hello.Type)
+	}
+	replay, _ := base64.StdEncoding.DecodeString(hello.Replay)
+	return c, string(replay)
+}
+
+// waitWS connects until the replay (plus live output) contains want, and
+// returns everything seen.
+func (st *e2eStation) waitWS(id, want string) string {
+	t := st.t
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, seen := st.dialWS(ctx, id)
+	defer c.Close(websocket.StatusNormalClosure, "")
+	for !strings.Contains(seen, want) {
+		seen += readOutput(t, ctx, c)
+	}
+	return seen
+}
+
+// sendAndRead types input and reads until want appears n times.
+func (st *e2eStation) sendAndRead(id, input, want string, n int) string {
+	t := st.t
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	c, _ := st.dialWS(ctx, id)
+	defer c.Close(websocket.StatusNormalClosure, "")
+	msg, _ := json.Marshal(proto.InputMessage{Type: "input", Data: base64.StdEncoding.EncodeToString([]byte(input))})
+	if err := c.Write(ctx, websocket.MessageText, msg); err != nil {
+		t.Fatal(err)
+	}
+	seen := ""
+	for strings.Count(seen, want) < n {
+		seen += readOutput(t, ctx, c)
+	}
+	return seen
+}
+
+func readWSJSON(t *testing.T, ctx context.Context, c *websocket.Conn, v any) {
+	t.Helper()
+	_, b, err := c.Read(ctx)
+	if err != nil {
+		t.Fatalf("ws read: %v", err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatalf("ws frame %s: %v", b, err)
+	}
+}
+
+func readOutput(t *testing.T, ctx context.Context, c *websocket.Conn) string {
+	t.Helper()
+	var m struct {
+		Type string `json:"type"`
+		Data string `json:"data"`
+		Msg  string `json:"msg"`
+	}
+	readWSJSON(t, ctx, c, &m)
+	switch m.Type {
+	case "output":
+		b, _ := base64.StdEncoding.DecodeString(m.Data)
+		return string(b)
+	case "exit", "error":
+		t.Fatalf("pane sent %s %s", m.Type, m.Msg)
+	}
+	return ""
+}
+
+var (
+	bgRe   = regexp.MustCompile(`BG=(\d+)`)
+	tickRe = regexp.MustCompile(`TICK(\d+)`)
+)
+
+func mustBG(t *testing.T, s string) int {
+	t.Helper()
+	m := bgRe.FindStringSubmatch(s)
+	if m == nil {
+		t.Fatalf("no BG= in %q", s)
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
+func lastTick(s string) int {
+	all := tickRe.FindAllStringSubmatch(s, -1)
+	if len(all) == 0 {
+		return -1
+	}
+	n, _ := strconv.Atoi(all[len(all)-1][1])
+	return n
+}
+
+func alive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+func waitUntil(t *testing.T, d time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

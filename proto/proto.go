@@ -127,6 +127,31 @@ type HealthResponse struct {
 	// Machine names this daemon in chat ids: "station", or "local:<id>"
 	// for a satellite's local daemon.
 	Machine string `json:"machine,omitempty"`
+	// PaneHolders is what the daemon found of the pane holders a previous
+	// run left (docs/plans/chats-survive-daemon-restart.md, phase 4).
+	// Omitted when pane holders are off and none were found.
+	PaneHolders *PaneHolderStatus `json:"pane_holders,omitempty"`
+}
+
+// PaneHolderStatus reports the boot scan of the pane-holder dir.
+type PaneHolderStatus struct {
+	// Reattached chats kept running through the restart.
+	Reattached int `json:"reattached"`
+	// Incompatible holders speak a protocol (or keep a meta version) this
+	// daemon doesn't. They are left running: their chats keep going without
+	// a pane here, and are not resumed (that would run the conversation
+	// twice) until the holder is stopped. Closing or removing the project
+	// stops them; otherwise end the holder process by hand.
+	Incompatible []PaneHolderIssue `json:"incompatible,omitempty"`
+}
+
+// PaneHolderIssue is one holder the daemon could not take back.
+type PaneHolderIssue struct {
+	PaneID        string `json:"pane_id"`
+	HolderVersion string `json:"holder_version,omitempty"`
+	ProtoMajor    int    `json:"proto_major"`
+	ProtoMinor    int    `json:"proto_minor"`
+	Reason        string `json:"reason"`
 }
 
 type Project struct {

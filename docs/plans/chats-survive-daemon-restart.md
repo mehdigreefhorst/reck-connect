@@ -542,14 +542,35 @@ switch exists from phase 2 but stays off on macOS.
   must start, else holders are plain children. Per start, a systemd-run that
   exits early is retried once in a scope after `stop` + `reset-failed` when
   the unit name is taken, otherwise the chat starts as a plain child.
-- **Do not turn the switch on before phase 4**: a holder that survives a
-  restart is orphaned and its session resumed a second time (stated in the
-  flag help and `ops/README.md`).
+- **Phase 4 is in** (#261): holders that survive a restart are reattached
+  at boot before RestoreOrphans (and before the orchestrator's first
+  round), so the switch may be turned on (phase 6). With it off, the boot
+  stops holders an earlier run left.
 - **`/health` (phase 6)** can report `pty.PaneHolderScopes()`: whether new
   holders get scopes, and why not.
 - **No start limit**: `StartLimitIntervalSec` sat in `[Service]`, where
   systemd ignores it (10 s applied). It is now `StartLimitIntervalSec=0` in
   `[Unit]`, which takes effect on the next install.
+
+### Notes for phases 5-6 (from phase 4, #261)
+
+- **Boot order**: `bootPaneHolders` (main) runs the scan once, before the
+  orchestrator's first round and before RestoreOrphans; `Controller.Run`
+  calls `ReattachHolders` first as well (a no-op the second time).
+- **Incompatible or unreachable holders** are kept in `heldElsewhere`:
+  RestoreOrphans skips their chats and a resume is refused with
+  `ErrHeldElsewhere`. Closing (archiving) or removing the project stops
+  them; `Manager.StopHeldElsewhere(id)` is there for a phase-6 control
+  (a button next to `/health`'s `pane_holders.incompatible`).
+- **Reattached launch env** is only what the orchestrator's resolver gives
+  back (its token, by digest); the meta's `launch_env` is not reused, so a
+  woken satellite chat starts without the extra env of its first launch.
+- **Set-meta** is asynchronous (latest wins) and every set-meta or detach
+  write is bounded (2 s); a stalled holder is let go.
+- **Switch off after on**: the boot stops every holder left in the dir
+  (scope and log too) before RestoreOrphans (`StopLeftoverHolders`).
+- **Phase 5** (hook spool): hooks arriving while no daemon is up are lost;
+  after a reattach the agent state is the one in the last meta.
 
 ### Manual check on the station (after phase 6)
 

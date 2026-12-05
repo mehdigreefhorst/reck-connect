@@ -150,6 +150,16 @@ type Manager struct {
 	hibernateSettingsPath string
 	// memSleep is the memory rule's state (memory_sleep.go).
 	memSleep memSleeper
+	// holderEnv resolves launch env withheld from pane-holder meta, and
+	// holderStatus is what the boot scan found (holder_reattach.go).
+	holderEnv      atomic.Pointer[HolderEnvResolver]
+	holderStatusMu sync.Mutex
+	holderStatus   *proto.PaneHolderStatus
+	// heldElsewhere: pane ids whose chats run on in holders left alone.
+	heldElsewhere map[string]heldHolder
+	// reattachOnce runs the boot scan once per daemon run.
+	reattachOnce   sync.Once
+	reattachResult ReattachResult
 }
 
 // defaultRemoveProjectChildWaitTimeout is the upper bound on how long
@@ -619,6 +629,7 @@ func (m *Manager) RemoveProject(id string) error {
 	for _, pane := range panes {
 		pane.Kill()
 	}
+	m.stopHeldElsewhereInProject(id)
 
 	// Step 4: wait for child reaping before deleting any on-disk state.
 	// A child that still has cwd as its working directory or has open
@@ -1095,6 +1106,7 @@ func (m *Manager) ArchiveProject(id string) error {
 	for _, pane := range panes {
 		pane.Kill()
 	}
+	m.stopHeldElsewhereInProject(id)
 
 	// Reap children against a single shared deadline (same rationale as
 	// RemoveProject: serialised per-pane waits would blow past launchd's
@@ -1531,6 +1543,10 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 			if m.reservedSlots[reservation] || m.isSessionLiveLocked(opts.ResumeSessionID) {
 				m.mu.Unlock()
 				return nil, fmt.Errorf("%w: %s", ErrSessionAlreadyLive, shortSessionID(opts.ResumeSessionID))
+			}
+			if err := m.heldElsewhereErr(e.LastPaneID); err != nil {
+				m.mu.Unlock()
+				return nil, err
 			}
 			m.reservedSlots[reservation] = true
 			m.mu.Unlock()
@@ -2033,7 +2049,11 @@ func (m *Manager) DeletePane(projectID, paneID string) error {
 			slog.Warn("sessions: clear was_live on graceful close failed", "err", err, "project", projectID, "id", shortSessionID(identity))
 		}
 	}
+	running := pane.State() == proto.PaneStateRunning
 	pane.Kill()
+	if !running {
+		forgetHolderLog(paneID) // a running holder removes its own on the stop
+	}
 	m.recomputeAggregate(projectID)
 	return nil
 }
@@ -2340,7 +2360,10 @@ func (m *Manager) restoreProjectOrphansGuarded(projectID, projectCwd string, col
 		return result
 	}
 	livePanes := m.PanesInProject(projectID)
-	livePaneIDs := make(map[string]bool, len(livePanes))
+	// A chat still running in a pane holder this daemon could not take
+	// back (holder_reattach.go) counts as live too: resuming it would put
+	// a second process on its conversation.
+	livePaneIDs := m.heldElsewhereIDs()
 	for _, p := range livePanes {
 		livePaneIDs[p.ID] = true
 	}
