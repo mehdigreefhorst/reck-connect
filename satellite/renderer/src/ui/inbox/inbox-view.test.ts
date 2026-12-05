@@ -4,6 +4,9 @@ import { defaultInbox, inboxTitle, pickableChats, readState } from "./inbox-form
 import { renderInboxList } from "./inbox-list";
 import { renderSubscribers } from "./subscriber-table";
 import { renderMessages } from "./message-list";
+import { createMarkdownRenderer } from "../../viewer/MarkdownRenderer";
+
+const md = () => createMarkdownRenderer({ imagesUnsupportedHost: true });
 
 const sub = (over: Partial<InboxSubscriber> = {}): InboxSubscriber => ({
   chat_id: "station|web|s:a",
@@ -136,7 +139,7 @@ describe("message list", () => {
       read_by: [],
       unread_by: ["station|web|s:a"],
     };
-    const el = renderMessages([entry], { "station|web|s:a": "Website / fix-login" });
+    const el = renderMessages([entry], { "station|web|s:a": "Website / fix-login" }, { md: md() });
     expect(el.querySelector("img")).toBeNull();
     expect(el.querySelector("b")).toBeNull();
     expect(el.textContent).toContain('<img src=x onerror="alert(1)">');
@@ -144,6 +147,6 @@ describe("message list", () => {
   });
 
   it("says when there is nothing", () => {
-    expect(renderMessages([], {}).textContent).toContain("No messages yet");
+    expect(renderMessages([], {}, { md: md() }).textContent).toContain("No messages yet");
   });
 });

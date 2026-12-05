@@ -15,7 +15,8 @@ import { renderChatPicker } from "./chat-picker";
 import { el } from "./dom";
 import { defaultInbox, inboxTitle } from "./inbox-format";
 import { renderInboxList } from "./inbox-list";
-import { renderMessages } from "./message-list";
+import { createMarkdownRenderer } from "../../viewer/MarkdownRenderer";
+import { fitLongBodies, renderMessages } from "./message-list";
 import { renderSubscribers } from "./subscriber-table";
 
 const REFRESH_MS = 10_000;
@@ -63,6 +64,15 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   card.append(head, body, status);
   overlay.append(card);
 
+  // Message bodies are Markdown; links in them open in the browser.
+  const md = createMarkdownRenderer({
+    imagesUnsupportedHost: true,
+    onExternalActivate: (href) => {
+      window.open(href, "_blank", "noopener");
+    },
+  });
+  const expanded = new Set<string>();
+
   const names = (): Record<string, string> => {
     const out: Record<string, string> = {};
     for (const info of state.inboxes) for (const s of info.subscribers) if (s.name) out[s.chat_id] = s.name;
@@ -87,9 +97,11 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
       main.append(renderSubscribers(current, { onRemove: unsubscribe, onPermission: setPermission }));
       if (!current.personal) main.append(renderChatPicker(state.chats, current, subscribe));
       main.append(el("h4", "inbox-section", "Recent messages"));
-      main.append(renderMessages(state.entries, names()));
+      main.append(renderMessages(state.entries, names(), { md, expanded }));
     }
     body.replaceChildren(side, main);
+    const messages = main.querySelector<HTMLElement>(".inbox-messages");
+    if (messages) fitLongBodies(messages, expanded);
     status.textContent = state.status;
   }
 
@@ -148,6 +160,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   const timer = window.setInterval(poll, REFRESH_MS);
   const shut = () => {
     window.clearInterval(timer);
+    md.dispose();
     window.removeEventListener("keydown", onKey, true);
     overlay.remove();
     openOverlay = null;
