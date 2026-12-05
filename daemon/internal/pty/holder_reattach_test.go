@@ -140,7 +140,7 @@ func TestReattach_newManagerTakesThePaneBack(t *testing.T) {
 			t.Fatal("claude pane has no session id")
 		}
 
-		m1.ShutdownPanes()
+		shutdownAndWait(t, m1)
 		if !processAlive(bg) {
 			t.Fatal("detach ended the chat's background job")
 		}
@@ -154,10 +154,7 @@ func TestReattach_newManagerTakesThePaneBack(t *testing.T) {
 		if !ok {
 			t.Fatalf("pane %s not reattached; panes: %v", p1.ID, m2.AllPanes())
 		}
-		t.Cleanup(func() {
-			p2.Kill()
-			p2.WaitForExit(10 * time.Second)
-		})
+		t.Cleanup(func() { killAndSettle(t, p2) })
 		if got, name := p2.CurrentSession(); got != sid || name != sname {
 			t.Fatalf("session = %q %q, want %q %q", got, name, sid, sname)
 		}
@@ -191,10 +188,7 @@ func TestReattach_newManagerTakesThePaneBack(t *testing.T) {
 		}
 
 		// Kill on a reattached pane ends the chat and its job.
-		p2.Kill()
-		if !p2.WaitForExit(10 * time.Second) {
-			t.Fatal("reattached pane did not exit on Kill")
-		}
+		killAndSettle(t, p2)
 		waitFor(t, 5*time.Second, "background job gone after Kill", func() bool { return !processAlive(bg) })
 	})
 }
@@ -214,17 +208,14 @@ func TestReattach_sleepAndWakeAfterReattach(t *testing.T) {
 		sid, _ := p1.CurrentSession()
 		writeFakeTranscriptFor(sid, env.dir)
 		p1.RecordEvent(events.Event{Kind: events.KindStop})
-		m1.ShutdownPanes()
+		shutdownAndWait(t, m1)
 
 		m2 := env.manager()
 		if res := m2.ReattachHolders(); res.Reattached != 1 {
 			t.Fatalf("ReattachHolders = %+v", res)
 		}
 		p2, _ := m2.PaneByID(p1.ID)
-		t.Cleanup(func() {
-			p2.Kill()
-			p2.WaitForExit(10 * time.Second)
-		})
+		t.Cleanup(func() { killAndSettle(t, p2) })
 		if err := m2.HibernatePane(p2.ID); err != nil {
 			t.Fatalf("HibernatePane: %v", err)
 		}
@@ -255,7 +246,7 @@ func TestReattach_childExitedWhileDetached(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitReplay(t, p1, "up")
-		m1.ShutdownPanes()
+		shutdownAndWait(t, m1)
 		// The detached holder keeps the child; make it exit now.
 		c := dialForTest(t, holderSocketOf(t, p1))
 		_ = c.Attach()
@@ -268,9 +259,11 @@ func TestReattach_childExitedWhileDetached(t *testing.T) {
 			t.Fatalf("ReattachHolders = %+v", res)
 		}
 		p2, _ := m2.PaneByID(p1.ID)
+		settled := exitSettled(p2)
 		if !p2.WaitForExit(10 * time.Second) {
 			t.Fatal("pane of an exited child did not exit")
 		}
+		<-settled
 		if code := p2.ExitCode(); code == nil || *code != 7 {
 			t.Fatalf("exit code = %v, want 7", code)
 		}
@@ -290,7 +283,7 @@ func TestReattach_staleSocketRemovedAndUnknownProjectStopped(t *testing.T) {
 		}
 		bg := backgroundPid(t, gone)
 		goneSock := holderSocketOf(t, gone)
-		m1.ShutdownPanes()
+		shutdownAndWait(t, m1)
 
 		stale := filepath.Join(filepath.Dir(goneSock), "p_deadbeef0000.sock")
 		makeStaleSocket(t, stale)
@@ -323,7 +316,7 @@ func TestReattach_incompatibleHolderReportedAndLeftRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m1.ShutdownPanes()
+	shutdownAndWait(t, m1)
 	h := host.holder(t, p1.ID)
 	h.mu.Lock()
 	h.helloMajor = proto.Major + 7
@@ -440,10 +433,12 @@ func TestReattach_switchOffShutdownKillsAndScanIsInert(t *testing.T) {
 		t.Fatalf("backend = %T, want the daemon-held pty", p.backend)
 	}
 	bg := backgroundPid(t, p)
+	settled := exitSettled(p)
 	m.ShutdownPanes()
 	if !p.WaitForExit(5 * time.Second) {
 		t.Fatal("switch off: shutdown did not end the pane")
 	}
+	<-settled
 	waitFor(t, 5*time.Second, "background job killed with its group", func() bool { return !processAlive(bg) })
 
 	m2 := env.manager()
@@ -470,7 +465,7 @@ func TestReattach_withheldEnvResolvedAndDaemonTokenDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m1.ShutdownPanes()
+	shutdownAndWait(t, m1)
 	h := host.holder(t, p1.ID)
 	_, _, raw, _, _, _, _ := h.snapshot()
 	if strings.Contains(string(raw), "tok-secret") {
@@ -568,7 +563,7 @@ func TestReattach_orchestratorInvariantsSurviveReattachAndWake(t *testing.T) {
 		sid, _ := p1.CurrentSession()
 		writeFakeTranscript(t, env.dir, sid)
 		p1.RecordEvent(events.Event{Kind: events.KindStop})
-		m1.ShutdownPanes()
+		shutdownAndWait(t, m1)
 
 		m2 := env.manager()
 		m2.SetHolderEnvResolver(func(_, _, name, digest string) (string, bool) {
@@ -578,10 +573,7 @@ func TestReattach_orchestratorInvariantsSurviveReattachAndWake(t *testing.T) {
 			t.Fatalf("ReattachHolders = %+v", res)
 		}
 		p2, _ := m2.PaneByID(p1.ID)
-		t.Cleanup(func() {
-			p2.Kill()
-			p2.WaitForExit(10 * time.Second)
-		})
+		t.Cleanup(func() { killAndSettle(t, p2) })
 		if err := m2.HibernatePane(p2.ID); err != nil {
 			t.Fatalf("HibernatePane: %v", err)
 		}
@@ -602,4 +594,43 @@ func TestReattach_orchestratorInvariantsSurviveReattachAndWake(t *testing.T) {
 			t.Fatal("DAEMON_TOKEN reached a pane")
 		}
 	})
+}
+
+// shutdownAndWait is ShutdownPanes, then waits until each holder has
+// processed the detach. A holder applies a leaving client's last frames
+// (the final set-meta, then detach) on that client's connection, so a new
+// daemon dialling at the same instant could otherwise see the meta from
+// just before. A real restart takes far longer than that.
+func shutdownAndWait(t *testing.T, m *Manager) {
+	t.Helper()
+	var socks []string
+	for _, p := range m.AllPanes() {
+		p.mu.Lock()
+		hb, ok := p.backend.(*holderBackend)
+		p.mu.Unlock()
+		if ok && !strings.HasPrefix(hb.proc.Socket, "/fake/") {
+			socks = append(socks, hb.proc.Socket)
+		}
+	}
+	m.ShutdownPanes()
+	for _, sock := range socks {
+		waitFor(t, 5*time.Second, "holder detached", func() bool {
+			c, err := (&inprocHolderHost{t: t}).Dial(sock)
+			if err != nil {
+				return false
+			}
+			defer c.Close()
+			st := c.Hello().State
+			return st != nil && !st.Attached
+		})
+	}
+}
+
+// exitSettled is closed once the pane's exit callbacks (the session-index
+// write among them, registered earlier) have run, so a test's temp dir is
+// not removed under that write.
+func exitSettled(p *Pane) <-chan struct{} {
+	done := make(chan struct{})
+	p.OnExit(func(string) { close(done) })
+	return done
 }
