@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hookspool"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -154,7 +155,10 @@ func (m *Manager) replaySpool(host holderHost, p *Pane) int {
 	notBefore := p.stateChangedAtMs()
 	stale := 0
 	for _, e := range entries {
-		if e.Route == hookspool.RouteAgentEvent && e.AtMs < notBefore {
+		if e.Route != hookspool.RouteAgentEvent || e.AtMs >= notBefore {
+			continue
+		}
+		if _, moves := agentStateFor(events.Event{Kind: events.Kind(e.Kind)}); moves {
 			stale++
 		}
 	}

@@ -69,12 +69,12 @@ func main() {
 		orchestrator.RunPreEditHook(os.Stdin, os.Stdout, os.Args[2], time.Now())
 		return
 	}
-	// The Reck channel (a plugin's MCP server inside each Claude chat)
-	// speaks MCP on stdio, so nothing else may write to stdout.
 	// The station uninstall stops every pane holder through its socket.
 	if len(os.Args) >= 2 && os.Args[1] == stopPaneHoldersSubcommand {
 		os.Exit(runStopPaneHolders(os.Args[2:], os.Stdout))
 	}
+	// The Reck channel (a plugin's MCP server inside each Claude chat)
+	// speaks MCP on stdio, so nothing else may write to stdout.
 	if len(os.Args) == 2 && os.Args[1] == "channel" {
 		if err := channel.Run(context.Background(), os.Stdin, os.Stdout, channel.EnvFromOS()); err != nil {
 			fmt.Fprintln(os.Stderr, "reck channel:", err)

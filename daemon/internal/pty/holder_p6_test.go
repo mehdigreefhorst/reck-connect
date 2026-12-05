@@ -206,3 +206,38 @@ func TestReplaySpool_skipsAPaneNoLongerRegistered(t *testing.T) {
 		t.Fatalf("spool of a closed pane was taken: %v", err)
 	}
 }
+
+// Review: a holder that does not answer (the "unreachable" case /health
+// lists) is still stopped through its scope; it then leaves the list.
+func TestStopHeldElsewhere_unreachableStoppedThroughItsScope(t *testing.T) {
+	host, env, p1 := fakeReattach(t)
+	h := host.holder(t, p1.ID)
+	h.mu.Lock()
+	h.dialBlocked = true
+	h.mu.Unlock()
+	m2 := env.manager()
+	m2.ReattachHolders()
+	if st := m2.HolderStatus(); len(st.Unreachable) != 1 || st.Unreachable[0].PaneID != p1.ID {
+		t.Fatalf("unreachable = %+v", st.Unreachable)
+	}
+	if err := m2.StopHeldElsewhere(p1.ID); err != nil {
+		t.Fatalf("StopHeldElsewhere(unreachable) = %v", err)
+	}
+	host.mu.Lock()
+	ended := append([]string(nil), host.ended...)
+	host.mu.Unlock()
+	want := p1.ID + " fake-" + p1.ID + ".scope final=true"
+	found := false
+	for _, e := range ended {
+		found = found || e == want
+	}
+	if !found {
+		t.Fatalf("scope not stopped: ended = %v, want %q", ended, want)
+	}
+	if st := m2.HolderStatus(); len(st.Unreachable) != 0 {
+		t.Fatalf("still listed: %+v", st.Unreachable)
+	}
+	if !errors.Is(m2.StopHeldElsewhere(p1.ID), ErrNoHeldHolder) {
+		t.Fatal("a second stop must find nothing")
+	}
+}

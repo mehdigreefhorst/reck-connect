@@ -52,7 +52,8 @@ func newUninstallFixture(t *testing.T) uninstallFixture {
 		t.Fatal(err)
 	}
 	// The installed daemon: records the subcommand it was asked to run.
-	writeStub(t, filepath.Join(bin, "reck-stationd"), `echo "reck-stationd $*" >> "$HOME/calls.log"`)
+	// The marker line stands in for the subcommand name in the real binary.
+	writeStub(t, filepath.Join(bin, "reck-stationd"), "# knows stop-pane-holders\n"+`echo "reck-stationd $*" >> "$HOME/calls.log"`)
 	// systemctl: records every call; the daemon unit reads as active and
 	// enabled, everything else as not.
 	writeStub(t, filepath.Join(f.stubs, "systemctl"), `echo "systemctl $*" >> "$HOME/calls.log"
@@ -170,5 +171,31 @@ func TestUninstallStation_stopsHoldersAndRemovesTheirDir(t *testing.T) {
 	}
 	if !exists(filepath.Join(f.home, ".config", "reck", "token")) {
 		t.Error("config removed without --purge")
+	}
+}
+
+// Review: a daemon binary from before stop-pane-holders ignores the
+// subcommand and would start a whole daemon (and block the uninstall), so
+// the script runs it only when the binary knows it, and still stops the
+// scopes and removes the dir. The daemon unit is stopped even when it does
+// not read as active (a crash loop between restarts).
+func TestUninstallStation_oldBinaryNotRunAndUnitAlwaysStopped(t *testing.T) {
+	f := newUninstallFixture(t)
+	writeStub(t, filepath.Join(f.home, ".local", "bin", "reck-stationd"), `echo "reck-stationd $*" >> "$HOME/calls.log"; sleep 30`)
+	writeStub(t, filepath.Join(f.stubs, "systemctl"), `echo "systemctl $*" >> "$HOME/calls.log"
+case "$*" in *is-active*|*is-enabled*) exit 3;; esac
+exit 0`)
+	f.run(t)
+	log := strings.Join(f.callLog(t), "\n")
+	if strings.Contains(log, "reck-stationd stop-pane-holders") {
+		t.Fatalf("ran an old daemon binary with the subcommand:\n%s", log)
+	}
+	for _, want := range []string{"systemctl --user stop reck-stationd.service", "systemctl --user stop reck-pane-*.scope"} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("missing %q:\n%s", want, log)
+		}
+	}
+	if exists(filepath.Join(f.home, ".reck", "holders")) {
+		t.Error("holder dir left")
 	}
 }

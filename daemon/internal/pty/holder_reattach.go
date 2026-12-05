@@ -472,31 +472,26 @@ func (m *Manager) heldElsewhereErr(paneID string) error {
 
 // StopHeldElsewhere stops the holder of pane id that the boot scan left
 // alone (incompatible or unreachable), and cleans up after it. Stop is a
-// frozen frame every holder version understands.
+// frozen frame every holder version understands; a holder that does not
+// answer is stopped through its systemd scope, where it has one.
 func (m *Manager) StopHeldElsewhere(id string) error {
+	// Taken out of the map first, so two concurrent stops do the work once.
 	m.holderStatusMu.Lock()
 	h, ok := m.heldElsewhere[id]
+	delete(m.heldElsewhere, id)
 	m.holderStatusMu.Unlock()
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrNoHeldHolder, id)
 	}
-	host := h.host
-	if host == nil {
-		host = currentHolderHost()
+	if err := stopHeldHolder(h, id); err != nil {
+		m.holderStatusMu.Lock()
+		if _, again := m.heldElsewhere[id]; !again {
+			m.heldElsewhere[id] = h
+		}
+		m.holderStatusMu.Unlock()
+		return err
 	}
-	if host == nil {
-		return errors.New("pane holders are off")
-	}
-	c, err := host.Dial(h.sock)
-	if err != nil && !holderAbsent(err) {
-		return fmt.Errorf("stop holder of pane %s: %w", id, err)
-	}
-	if err == nil {
-		stopHolderConn(c)
-	}
-	holderCleanup(host, id, h.sock)
 	m.holderStatusMu.Lock()
-	delete(m.heldElsewhere, id)
 	if st := m.holderStatus; st != nil {
 		kept := st.Incompatible[:0:0]
 		for _, issue := range st.Incompatible {
@@ -508,6 +503,32 @@ func (m *Manager) StopHeldElsewhere(id string) error {
 	}
 	m.holderStatusMu.Unlock()
 	slog.Info("pane holder: stopped a holder left alone at boot", "pane_id", id, "reason", h.reason)
+	return nil
+}
+
+// stopHeldHolder ends one holder left alone: through its socket, or, when
+// it does not answer, by stopping its scope.
+func stopHeldHolder(h heldHolder, id string) error {
+	host := h.host
+	if host == nil {
+		host = currentHolderHost()
+	}
+	if host == nil {
+		return errors.New("pane holders are off")
+	}
+	c, err := host.Dial(h.sock)
+	switch {
+	case err == nil:
+		stopHolderConn(c)
+	case holderAbsent(err):
+	default:
+		n, scoped := host.(holderUnitNamer)
+		if !scoped || n.unitFor(id) == "" {
+			return fmt.Errorf("stop holder of pane %s: %w (and it has no systemd scope to stop)", id, err)
+		}
+		slog.Warn("pane holder: holder left alone does not answer; stopping its scope", "pane_id", id, "err", err)
+	}
+	holderCleanup(host, id, h.sock)
 	return nil
 }
 

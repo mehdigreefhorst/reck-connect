@@ -46,10 +46,11 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "==> dry run: nothing is stopped or removed"
 fi
 
-if systemctl --user is-active --quiet "${UNIT_NAME}" 2>/dev/null; then
-  echo "==> stopping ${UNIT_NAME}"
-  run systemctl --user stop "${UNIT_NAME}" || true
-fi
+# Always stopped, active or not: a daemon in a crash loop is between
+# restarts ("activating"), and a restart now would reattach the holders
+# stopped below.
+echo "==> stopping ${UNIT_NAME}"
+run systemctl --user stop "${UNIT_NAME}" 2>/dev/null || true
 if systemctl --user is-enabled --quiet "${UNIT_NAME}" 2>/dev/null; then
   echo "==> disabling ${UNIT_NAME}"
   run systemctl --user disable "${UNIT_NAME}" || true
@@ -77,8 +78,16 @@ run systemctl --user daemon-reload || true
 # (the daemon binary, before it is removed below), then any scope left
 # (a holder that no longer answers, or jobs that left their chat).
 echo "==> stopping pane holders (every chat still running ends)"
-if [[ -x "${BIN_DIR}/reck-stationd" ]]; then
-  run "${BIN_DIR}/reck-stationd" stop-pane-holders --dir "${HOLDER_DIR}" || true
+# Only a daemon binary that knows the subcommand: an older one ignores it
+# and would start a whole daemon. Bounded, in case a holder hangs.
+if [[ -x "${BIN_DIR}/reck-stationd" ]] && grep -aq 'stop-pane-holders' "${BIN_DIR}/reck-stationd"; then
+  if command -v timeout >/dev/null 2>&1; then
+    run timeout 60 "${BIN_DIR}/reck-stationd" stop-pane-holders --dir "${HOLDER_DIR}" || true
+  else
+    run "${BIN_DIR}/reck-stationd" stop-pane-holders --dir "${HOLDER_DIR}" || true
+  fi
+else
+  echo "    (the installed reck-stationd cannot stop holders by socket; stopping their scopes)"
 fi
 run systemctl --user stop "${HOLDER_SCOPES}" || true
 echo "==> removing ${HOLDER_DIR} (holder sockets, logs, event spool)"
