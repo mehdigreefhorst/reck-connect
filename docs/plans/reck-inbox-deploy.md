@@ -138,8 +138,12 @@ types notices in instead.
     key labelled "CyborgStudio git hub", subscribe the orchestrator itself, and pass the key to
     the hub's chat with `docs/reference/inbox.md`.
 
-If a check fails, the journal (`journalctl --user -u reck-stationd -b`) has a line for each
-delivery (`inbox: ...`).
+If a check fails, look at delivery state first: `GET /inboxes` (with the daemon token) or the
+Inbox view shows each chat's read position and unread count. The journal
+(`journalctl --user -u reck-stationd -b | grep '"inbox: '`) logs only problems, not each delivery:
+a chat that is gone, a channel notice that failed or went unread (and was typed in instead), a
+typed delivery that failed, a failed mark-read. No such lines with messages read means delivery
+went through the channel.
 
 ## Rolling back
 
