@@ -1,12 +1,15 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 )
 
@@ -19,9 +22,24 @@ const spoolLateDrainDelay = 5 * time.Second
 // holder panes that have one while it serves.
 const spoolDrainInterval = 30 * time.Second
 
-// defaultPaneHolderMode keeps pane holders off everywhere until phase 6 of
-// docs/plans/chats-survive-daemon-restart.md turns them on for the station.
-const defaultPaneHolderMode = "off"
+// defaultPaneHolderMode is --pane-holder's default: "auto", on for a Linux
+// station (phase 6 of docs/plans/chats-survive-daemon-restart.md), off on
+// macOS (decision 4) and for a local daemon. See resolvePaneHolderMode.
+const defaultPaneHolderMode = "auto"
+
+// resolvePaneHolderMode turns the --pane-holder value into "on" or "off":
+// "auto" (or empty) is on only for a station on Linux; any other value is
+// passed on as given ("on" on a Mac is then refused by setupPaneHolders,
+// and a bad value is an argv error there).
+func resolvePaneHolderMode(flagValue, goos string, mode agent.DaemonMode) string {
+	if flagValue != "auto" && flagValue != "" {
+		return flagValue
+	}
+	if goos == "linux" && mode == agent.ModeStation {
+		return "on"
+	}
+	return "off"
+}
 
 // setupPaneHolders applies --pane-holder. A bad value is an error (an argv
 // problem). "on" is refused on macOS (decision 4: the Mac never starts a
@@ -44,6 +62,11 @@ func setupPaneHolders(mode, bin, unitPrefix string) (bool, error) {
 	if resolved, err := filepath.EvalSymlinks(bin); err == nil && filepath.IsAbs(resolved) {
 		bin = resolved
 	}
+	if runtime.GOOS != "darwin" { // refused there below, binary or not
+		if err := checkHolderBinary(bin); err != nil {
+			return false, err
+		}
+	}
 	if err := pty.EnablePaneHolders(pty.PaneHolderConfig{Bin: bin, Scopes: true, UnitPrefix: unitPrefix}); err != nil {
 		return false, err
 	}
@@ -57,9 +80,22 @@ func setupPaneHolders(mode, bin, unitPrefix string) (bool, error) {
 	return true, nil
 }
 
+// checkHolderBinary: bin is an executable regular file. Without it every
+// chat would fail to start; the daemon keeps daemon-held ptys instead.
+func checkHolderBinary(bin string) error {
+	fi, err := os.Stat(bin)
+	switch {
+	case err != nil:
+		return fmt.Errorf("no pane holder binary at %s (install it with ops/install-pane-holder.sh): %w", bin, err)
+	case !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0:
+		return fmt.Errorf("pane holder binary %s is not an executable file", bin)
+	}
+	return nil
+}
+
 // defaultPaneHolderPath is the installed holder, resolved to the versioned
 // file it links to (see resolvePaneHolderPath). Only read with
-// --pane-holder=on.
+// --pane-holder on.
 func defaultPaneHolderPath() string {
 	home, _ := os.UserHomeDir()
 	exe, _ := os.Executable()

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 )
 
@@ -14,13 +15,93 @@ import (
 // apart from the production reck-pane-* units.
 const testUnitPrefix = "reck-test-pane-"
 
-// The default flag value keeps holders off on every OS.
-func TestSetupPaneHolders_defaultOff(t *testing.T) {
-	t.Cleanup(pty.DisablePaneHolders)
-	on, err := setupPaneHolders(defaultPaneHolderMode, "/usr/local/bin/reck-pane-holder", testUnitPrefix)
-	if err != nil || on || pty.PaneHoldersEnabled() {
-		t.Fatalf("default: on=%v err=%v enabled=%v; want off", on, err, pty.PaneHoldersEnabled())
+// Phase 6: with no --pane-holder flag (auto), holders are on for a Linux
+// station and off everywhere else (macOS always, and a local daemon).
+// An explicit value wins, so --pane-holder=off still turns them off.
+func TestResolvePaneHolderMode(t *testing.T) {
+	for _, tc := range []struct {
+		flag, goos string
+		mode       agent.DaemonMode
+		want       string
+	}{
+		{"auto", "linux", agent.ModeStation, "on"},
+		{"", "linux", agent.ModeStation, "on"},
+		{"auto", "linux", agent.ModeLocal, "off"},
+		{"auto", "darwin", agent.ModeStation, "off"},
+		{"auto", "darwin", agent.ModeLocal, "off"},
+		{"off", "linux", agent.ModeStation, "off"},
+		{"on", "linux", agent.ModeStation, "on"},
+		// Explicit "on" on a Mac is passed on, and refused by setup.
+		{"on", "darwin", agent.ModeStation, "on"},
+		{"yes", "linux", agent.ModeStation, "yes"},
+	} {
+		if got := resolvePaneHolderMode(tc.flag, tc.goos, tc.mode); got != tc.want {
+			t.Errorf("resolvePaneHolderMode(%q, %s, %s) = %q, want %q", tc.flag, tc.goos, tc.mode, got, tc.want)
+		}
 	}
+	if defaultPaneHolderMode != "auto" {
+		t.Fatalf("flag default = %q, want auto", defaultPaneHolderMode)
+	}
+}
+
+// The default (auto) on this OS, as a station: on for Linux, refused
+// nowhere and never on for a Mac.
+func TestSetupPaneHolders_defaultPerGOOS(t *testing.T) {
+	t.Cleanup(pty.DisablePaneHolders)
+	mode := resolvePaneHolderMode(defaultPaneHolderMode, runtime.GOOS, agent.ModeStation)
+	on, err := setupPaneHolders(mode, fakeHolderBin(t), testUnitPrefix)
+	switch runtime.GOOS {
+	case "linux":
+		if err != nil || !on || !pty.PaneHoldersEnabled() {
+			t.Fatalf("linux default: on=%v err=%v enabled=%v; want on", on, err, pty.PaneHoldersEnabled())
+		}
+	default:
+		if err != nil || on || pty.PaneHoldersEnabled() {
+			t.Fatalf("%s default: on=%v err=%v enabled=%v; want off, no error", runtime.GOOS, on, err, pty.PaneHoldersEnabled())
+		}
+	}
+}
+
+// An explicit --pane-holder=off keeps holders off on every OS.
+func TestSetupPaneHolders_explicitOff(t *testing.T) {
+	t.Cleanup(pty.DisablePaneHolders)
+	mode := resolvePaneHolderMode("off", runtime.GOOS, agent.ModeStation)
+	on, err := setupPaneHolders(mode, fakeHolderBin(t), testUnitPrefix)
+	if err != nil || on || pty.PaneHoldersEnabled() {
+		t.Fatalf("off: on=%v err=%v enabled=%v; want off", on, err, pty.PaneHoldersEnabled())
+	}
+}
+
+// No holder binary installed: enabling fails (the daemon then keeps
+// today's daemon-held ptys) instead of every chat failing to start.
+func TestSetupPaneHolders_missingBinaryRefused(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only (refused on macOS before the binary is looked at)")
+	}
+	t.Cleanup(pty.DisablePaneHolders)
+	missing := filepath.Join(t.TempDir(), "reck-pane-holder")
+	on, err := setupPaneHolders("on", missing, testUnitPrefix)
+	if err == nil || on || pty.PaneHoldersEnabled() {
+		t.Fatalf("missing binary: on=%v err=%v enabled=%v; want refused", on, err, pty.PaneHoldersEnabled())
+	}
+	notExec := filepath.Join(t.TempDir(), "reck-pane-holder")
+	if err := os.WriteFile(notExec, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := setupPaneHolders("on", notExec, testUnitPrefix); err == nil || on {
+		t.Fatalf("non-executable binary: on=%v err=%v; want refused", on, err)
+	}
+}
+
+// fakeHolderBin is an executable file standing in for an installed holder
+// (setup only checks that it is there).
+func fakeHolderBin(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "reck-pane-holder")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestSetupPaneHolders_badValue(t *testing.T) {
@@ -51,7 +132,7 @@ func TestSetupPaneHolders_onLinux(t *testing.T) {
 		t.Skip("linux only")
 	}
 	t.Cleanup(pty.DisablePaneHolders)
-	on, err := setupPaneHolders("on", "/usr/local/bin/reck-pane-holder", testUnitPrefix)
+	on, err := setupPaneHolders("on", fakeHolderBin(t), testUnitPrefix)
 	if err != nil || !on || !pty.PaneHoldersEnabled() {
 		t.Fatalf("on=%v err=%v enabled=%v; want on", on, err, pty.PaneHoldersEnabled())
 	}
