@@ -13,7 +13,7 @@ import type { Chat, InboxInfo, InboxLogEntry, InboxPermission } from "@proto/pro
 import { iconClose } from "../icons";
 import { renderChatPicker } from "./chat-picker";
 import { el } from "./dom";
-import { inboxTitle } from "./inbox-format";
+import { defaultInbox, inboxTitle } from "./inbox-format";
 import { renderInboxList } from "./inbox-list";
 import { renderMessages } from "./message-list";
 import { renderSubscribers } from "./subscriber-table";
@@ -104,7 +104,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     let next: Pick<State, "inboxes" | "chats" | "entries" | "selected" | "status">;
     try {
       const [{ inboxes }, { chats }] = await Promise.all([api.listInboxes(), api.listChats()]);
-      const pick = inboxes.some((i) => i.name === selected) ? selected : (inboxes[0]?.name ?? "");
+      const pick = inboxes.some((i) => i.name === selected) ? selected : defaultInbox(inboxes);
       const entries = pick ? (await api.inboxMessages(pick)).entries : [];
       next = { inboxes, chats, entries, selected: pick, status: "" };
     } catch (err) {

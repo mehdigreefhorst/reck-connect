@@ -6477,7 +6477,7 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
    style for the active inbox, .usage-project dropdowns and .btn-secondary.
    Secondary text is --app-text-dim, not --app-text-muted: the muted grey is
    3.3-3.5:1 on the cream card at these sizes, under WCAG AA's 4.5:1. */
-.inbox-card { width: min(1040px, 94vw); display: flex; flex-direction: column; }
+.inbox-card { width: min(1040px, 94vw); max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
 .inbox-card .usage-title { color: var(--app-text-dim); }
 /* A fixed, bounded row: without it the grid row grows with its content,
    the columns' overflow never applies, and messages spill past the card. */
@@ -6487,7 +6487,10 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   grid-template-rows: minmax(0, 1fr);
   gap: 1.25rem;
   height: min(68vh, 680px);
-  min-height: 300px;
+  /* In a short window the card is capped at the viewport and the body
+     gives way, down to this, rather than the card being cut off. */
+  flex: 0 1 auto;
+  min-height: 180px;
 }
 .inbox-list, .inbox-main { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .inbox-list {
@@ -6499,7 +6502,8 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   font-family: var(--font-mono); font-size: 0.72rem; font-weight: 500;
   letter-spacing: 1.5px; text-transform: uppercase; color: var(--app-text-dim);
 }
-.inbox-group:first-child { margin-top: 0.1rem; }
+.inbox-groupbox { display: flex; flex-direction: column; gap: 2px; }
+.inbox-groupbox:first-child > .inbox-group { margin-top: 0.1rem; }
 .inbox-row {
   display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem;
   width: 100%; text-align: left; padding: 0.55rem 0.7rem;

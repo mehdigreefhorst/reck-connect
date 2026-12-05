@@ -21,21 +21,31 @@ export function renderInboxList(
   ];
   for (const [heading, members] of groups) {
     if (members.length === 0) continue;
-    list.append(el("h4", "inbox-group", heading));
-    for (const info of members) list.append(renderRow(info, info.name === selected, onSelect));
+    // A labelled group, not a heading: the dialog's h2 and the selected
+    // inbox's h3 stay the outline. The visible label is for the eye only.
+    const group = el("div", "inbox-groupbox");
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-label", heading);
+    const label = el("div", "inbox-group", heading);
+    label.setAttribute("aria-hidden", "true");
+    group.append(label);
+    for (const info of members) group.append(renderRow(info, info.name === selected, onSelect));
+    list.append(group);
   }
   return list;
 }
 
 /** Under the "Personal" heading a personal inbox needs only its chat's name. */
 function rowName(info: InboxInfo): string {
-  return inboxTitle(info).replace(/^Personal: /, "");
+  const title = inboxTitle(info);
+  return info.personal ? title.replace(/^Personal: /, "") : title;
 }
 
 function renderRow(info: InboxInfo, active: boolean, onSelect: (name: string) => void): HTMLButtonElement {
   const row = el("button", "inbox-row");
   row.type = "button";
   row.classList.toggle("active", active);
+  if (active) row.setAttribute("aria-current", "true");
   row.title = inboxTitle(info);
   row.append(el("span", "inbox-row-name", rowName(info)));
   const facts = [`${info.subscribers.length} chat${info.subscribers.length === 1 ? "" : "s"}`, `${info.messages} messages`];
