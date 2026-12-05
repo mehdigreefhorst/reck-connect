@@ -414,13 +414,21 @@ func TestSessions_StayWithTheirOrchestrator(t *testing.T) {
 
 func TestAutostart_EveryOrchestratorAndKeepAwake(t *testing.T) {
 	e := newEnv(t)
-	// The kill below is not a failed start.
 	e.ctl.SetStartTiming(10*time.Millisecond, time.Second)
 	first, info, b := e.second(t, "Research")
 	sidB, _ := b.CurrentSession()
 	e.writeTranscript(t, e.ctl, sidB)
 	b.Kill()
 	b.WaitForExit(2 * time.Second)
+	// The kill is not a failed start. On a fast machine it can still land
+	// inside the early-exit window, which would drop the user's flags from
+	// the next start; forget the judgement (an older start's watcher is
+	// ignored after a clear, whenever it reports).
+	inst, ok := e.ctl.instance(info.ID)
+	if !ok {
+		t.Fatal("no instance for the second orchestrator")
+	}
+	inst.starts.clear()
 	e.ctl.autostartAll()
 	again, ok := e.ctl.PaneFor(info.ID)
 	if !ok || again.ID == b.ID {
