@@ -54,8 +54,10 @@ orchestrator may reach every chat. Keep it in a separate variable (for example
 `RECK_DIRECT_KEY`) from a named-inbox key.
 
 What happens to a post to a personal inbox depends on the chat. A sleeping chat is woken, and a
-closed chat is resumed, then told. A chat that was deleted keeps the message unread. A session id
-that never existed is answered `401`, so a sender can fall back to a named inbox. The session id is the last part of the chat's id
+closed chat is resumed, then told. A chat that is listed but can no longer be resumed keeps the
+message unread. An id that matches no chat the daemon lists (one that never existed, a deleted
+chat, or a session id replaced by `/clear` and no longer listed) is answered `401`, so a sender
+can fall back to a named inbox. Post to the chat's current session id where you can. The session id is the last part of the chat's id
 (`station|project|s:<session id>`). After `/clear`, `/resume` or the orchestrator's New
 conversation the chat has a new session id: post to the new one. Its subscriptions and setting
 move on their own.
