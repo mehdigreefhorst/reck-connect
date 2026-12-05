@@ -123,10 +123,10 @@ type Server struct {
 	HookNonceStore *NonceStore
 	// hookNonceStoreInit guards lazy initialisation of HookNonceStore.
 	hookNonceStoreInit sync.Once
-	// spoolSeen remembers the nonces the spool replay applied
-	// (spool_replay.go); kept apart from HookNonceStore so a replay never
-	// uses up the live per-pane nonce cap.
-	spoolSeen spoolNonces
+	// SpoolDrain, when set, is told after a live hook event or usage
+	// sample from a pane is applied, so the pane's event spool (phase 5)
+	// is drained while the daemon serves (Manager.DrainSpoolAfterLiveEvent).
+	SpoolDrain func(p *pty.Pane)
 
 	// Usage ingests statusline usage/quota samples forwarded by the
 	// reck-statusline.sh shim. Nil when telemetry is disabled (e.g. the DB
@@ -1241,6 +1241,10 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 	)
 	if hookErr != nil {
 		var hae *HookAuthError
+		if errors.As(hookErr, &hae) && hae.Code == nethttp.StatusOK {
+			writeJSON(w, map[string]any{"ok": true, "duplicate": true})
+			return
+		}
 		if errors.As(hookErr, &hae) {
 			slog.Info("agent-event: hook auth rejected",
 				"pane", pane.ID, "reason", hae.Reason, "code", hae.Code)
@@ -1258,7 +1262,15 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 		nethttp.Error(w, msg, code)
 		return
 	}
+	s.drainSpool(pane)
 	writeJSON(w, map[string]any{"ok": true, "event_id": ev.ID})
+}
+
+// drainSpool tells SpoolDrain a live event from pane was applied.
+func (s *Server) drainSpool(pane *pty.Pane) {
+	if s.SpoolDrain != nil {
+		s.SpoolDrain(pane)
+	}
 }
 
 // applyAgentEvent checks an authenticated agent-event body and applies it to
@@ -1390,6 +1402,10 @@ func (s *Server) handleUsageSample(w nethttp.ResponseWriter, r *nethttp.Request)
 		r.Header.Get(HookAuthHeaderSig), r.Header.Get(HookAuthHeaderTs), r.Header.Get(HookAuthHeaderNonce),
 	); hookErr != nil {
 		var hae *HookAuthError
+		if errors.As(hookErr, &hae) && hae.Code == nethttp.StatusOK {
+			writeJSON(w, map[string]any{"ok": true, "duplicate": true})
+			return
+		}
 		if errors.As(hookErr, &hae) {
 			nethttp.Error(w, hae.Reason, hae.Code)
 			return
@@ -1403,6 +1419,7 @@ func (s *Server) handleUsageSample(w nethttp.ResponseWriter, r *nethttp.Request)
 		nethttp.Error(w, msg, code)
 		return
 	}
+	s.drainSpool(pane)
 	if res == nil {
 		// Telemetry disabled (DB failed to open): authenticate but no-op.
 		writeJSON(w, map[string]any{"ok": true, "ingested": false})

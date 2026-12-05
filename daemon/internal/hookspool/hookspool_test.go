@@ -9,6 +9,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const paneA = "p_aaaaaaaaaaaa"
@@ -275,5 +276,61 @@ func TestSweep_removesSpoolsOfUnknownPanes(t *testing.T) {
 	}
 	if Sweep(filepath.Join(t.TempDir(), "missing"), func(string) bool { return false }) != 0 {
 		t.Fatal("sweep of a missing dir")
+	}
+}
+
+// L2: a drain never blocks on a writer that holds the lock: it gives up
+// after a bounded wait and leaves the lines for the next drain, which
+// takes them (and does not clobber them with a newer spool).
+func TestTake_boundedLockWaitLeavesTheLines(t *testing.T) {
+	prev := lockWait
+	lockWait = 150 * time.Millisecond
+	t.Cleanup(func() { lockWait = prev })
+	dir := spoolDir(t)
+	path, _ := Path(dir, paneA)
+	appendLocked(t, path, line(t, entry(paneA, RouteAgentEvent, "stop", 1, "first")))
+	held, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	got, err := Take(dir, paneA)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Take blocked %v on a held lock", d)
+	}
+	if err != nil || len(got.Entries) != 0 {
+		t.Fatalf("Take under a held lock = %+v, %v", got, err)
+	}
+	// A newer line arrives while the first drain's file is still there.
+	appendLocked(t, path, line(t, entry(paneA, RouteAgentEvent, "user_prompt", 2, "second")))
+	again, _ := Take(dir, paneA)
+	if len(again.Entries) != 0 {
+		t.Fatalf("Take with the leftover still locked = %+v", again)
+	}
+	held.Close()
+	final, err := Take(dir, paneA)
+	if err != nil || len(final.Entries) != 2 || final.Entries[0].Nonce != "first" || final.Entries[1].Nonce != "second" {
+		t.Fatalf("Take after the lock is released = %+v, %v", final, err)
+	}
+}
+
+// L3: only the newest usage sample of a drain is worth replaying.
+func TestNewestUsageOnly(t *testing.T) {
+	es := []Entry{
+		entry(paneA, RouteUsageSample, "", 1, "u1"),
+		entry(paneA, RouteAgentEvent, "stop", 2, "e1"),
+		entry(paneA, RouteUsageSample, "", 3, "u2"),
+		entry(paneA, RouteUsageSample, "", 4, "u3"),
+		entry(paneA, RouteAgentEvent, "user_prompt", 5, "e2"),
+	}
+	var got []string
+	for _, e := range NewestUsageOnly(es) {
+		got = append(got, e.Nonce)
+	}
+	if strings.Join(got, ",") != "e1,u3,e2" {
+		t.Fatalf("NewestUsageOnly = %v", got)
 	}
 }

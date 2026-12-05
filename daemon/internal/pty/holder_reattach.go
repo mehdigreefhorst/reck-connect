@@ -341,18 +341,25 @@ func (m *Manager) checkReattachable(meta holderPaneMeta, startedMs int64) (holde
 }
 
 // switchedSession finds the live Claude row of the meta's project whose
-// last pane is the meta's pane, other than the meta's own session.
+// last pane is the meta's pane, other than the meta's own session; the
+// newest one when there are several.
 func (m *Manager) switchedSession(meta holderPaneMeta) (sessions.Entry, bool) {
 	rows, err := m.sessions.LiveByPane(meta.ProjectID, meta.PaneID)
 	if err != nil {
 		return sessions.Entry{}, false
 	}
+	var best sessions.Entry
+	found := false
 	for _, r := range rows {
-		if r.Kind == proto.PaneKindClaude && r.SessionID != "" && r.SessionID != meta.SessionID {
-			return r, true
+		if r.Kind != proto.PaneKindClaude || r.SessionID == "" || r.SessionID == meta.SessionID {
+			continue
+		}
+		// The newest activity is the session switched to last.
+		if !found || r.LastActiveAt.After(best.LastActiveAt) {
+			best, found = r, true
 		}
 	}
-	return sessions.Entry{}, false
+	return best, found
 }
 
 // userSleptBeforeStart: the row says the user put the chat to sleep, and

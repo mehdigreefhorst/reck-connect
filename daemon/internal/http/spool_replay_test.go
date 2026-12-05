@@ -1,8 +1,13 @@
 package http
 
 import (
+	"bytes"
+	"io"
+	nethttp "net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -160,5 +165,76 @@ func TestReplaySpool_eventSeenLiveSkipped(t *testing.T) {
 	}
 	if n := s.ReplaySpool(pane, []hookspool.Entry{e}); n != 0 {
 		t.Fatalf("applied %d, want 0", n)
+	}
+}
+
+// M1: a hook fired while the daemon boots sits in the listen backlog,
+// times out at curl and is spooled; the boot drain replays it, then the
+// server accepts the backlogged request. That request must not apply the
+// event a second time: it is answered 200 as a duplicate.
+func TestReplaySpool_thenLiveSameEventIsDuplicate(t *testing.T) {
+	s, pane := newServerWithPane(t)
+	e := spoolFromScript(t, pane, "stop")[0]
+	if n := s.ReplaySpool(pane, []hookspool.Entry{e}); n != 1 {
+		t.Fatalf("replay applied %d", n)
+	}
+	srv := httptest.NewServer(s.Router())
+	defer srv.Close()
+	req, _ := nethttp.NewRequest("POST", srv.URL+e.Path+"?kind="+e.Kind+"&agent="+e.Agent, strings.NewReader(e.Body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(HookAuthHeaderSig, e.Sig)
+	req.Header.Set(HookAuthHeaderTs, e.Ts)
+	req.Header.Set(HookAuthHeaderNonce, e.Nonce)
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), `"duplicate":true`) {
+		t.Fatalf("live POST after replay = %d %s, want 200 duplicate", resp.StatusCode, b)
+	}
+	if n := len(pane.EventLog().Snapshot()); n != 1 {
+		t.Fatalf("event applied %d times", n)
+	}
+	// A nonce never seen is still accepted and stored as before.
+	if err := s.hookNonceStore().CheckAndStore(pane.ID, "fresh-nonce"); err != nil {
+		t.Fatalf("fresh nonce: %v", err)
+	}
+}
+
+// M2: a live event from a pane asks the manager to drain that pane's
+// spool, so a line whose POST timed out but arrived is deduplicated inside
+// the live nonce window rather than at the next restart.
+func TestAgentEvent_liveEventTriggersSpoolDrain(t *testing.T) {
+	s, pane := newServerWithPane(t)
+	var mu sync.Mutex
+	var drained []string
+	s.SpoolDrain = func(p *pty.Pane) {
+		mu.Lock()
+		drained = append(drained, p.ID)
+		mu.Unlock()
+	}
+	srv := httptest.NewServer(s.Router())
+	defer srv.Close()
+	body := []byte(`{"project_id":"` + pane.ProjectID + `"}`)
+	path := "/panes/" + pane.ID + "/agent-event"
+	sig, ts, nonce := signHookRequest(t, pane.HookSecret, "POST", path, body)
+	req, _ := nethttp.NewRequest("POST", srv.URL+path+"?kind=stop&agent=claude-code", bytes.NewReader(body))
+	req.Header.Set(HookAuthHeaderSig, sig)
+	req.Header.Set(HookAuthHeaderTs, ts)
+	req.Header.Set(HookAuthHeaderNonce, nonce)
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(drained) != 1 || drained[0] != pane.ID {
+		t.Fatalf("drains = %v, want one for %s", drained, pane.ID)
 	}
 }

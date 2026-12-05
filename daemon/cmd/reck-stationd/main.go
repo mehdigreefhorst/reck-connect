@@ -495,6 +495,8 @@ func main() {
 	// through the live endpoints' code when the chat is taken back (phase
 	// 5); installed before the boot scan below.
 	mgr.SetSpoolReplayer(srv.ReplaySpool)
+	// And while serving: a live event from a holder pane drains its spool.
+	srv.SpoolDrain = mgr.DrainSpoolAfterLiveEvent
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -706,14 +708,21 @@ func main() {
 	if paneHoldersOn {
 		// Hooks that fired while this daemon was booting (after the boot
 		// scan replayed each chat's spool, before it served) were spooled
-		// too: drain once more after the hooks' POST timeout has passed.
+		// too: drain once more after the hooks' POST timeout has passed,
+		// then periodically (a POST that timed out while serving), so the
+		// lines are deduplicated inside the live nonce window.
 		startBackground(func(ctx context.Context) {
-			select {
-			case <-time.After(spoolLateDrainDelay):
-				if n := mgr.DrainHolderSpools(); n > 0 {
-					logger.Info("pane holder: late spool drain", "applied", n)
+			wait := spoolLateDrainDelay
+			for {
+				select {
+				case <-time.After(wait):
+					if n := mgr.DrainHolderSpools(); n > 0 {
+						logger.Info("pane holder: spool drain", "applied", n)
+					}
+					wait = spoolDrainInterval
+				case <-ctx.Done():
+					return
 				}
-			case <-ctx.Done():
 			}
 		})
 	}

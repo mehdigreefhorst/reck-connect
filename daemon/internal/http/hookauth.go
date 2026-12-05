@@ -64,7 +64,15 @@ const (
 	hookAuthReasonReplayedNonce  = "nonce already seen"
 	hookAuthReasonBadSignature   = "signature mismatch"
 	hookAuthReasonNonceCapHit    = "nonce store full"
+	// hookAuthReasonAlreadyReplayed: the event was applied from the
+	// spool already (Code 200: the caller answers a duplicate, not an
+	// error).
+	hookAuthReasonAlreadyReplayed = "already applied from the spool"
 )
+
+// replayedNonceCap bounds the nonces remembered for spool replays, apart
+// from the live caps (a replay must never use those up).
+const replayedNonceCap = 8192
 
 // hookAuthTimestampSkew is the symmetric ±window for accepted
 // timestamps. 60s gives NTP step tolerance + room for hook-shim
@@ -131,6 +139,11 @@ type NonceStore struct {
 	// nowFn is time.Now by default; tests override it to drive
 	// timestamp acceptance and prune behaviour deterministically.
 	nowFn func() time.Time
+	// replayed holds (paneID, nonce) applied from a hook spool, with when,
+	// so the same event arriving live afterwards (a request that sat in
+	// the listen backlog while the daemon booted) is a duplicate. Kept
+	// apart from the live sets and their caps; pruned like them.
+	replayed map[string]time.Time
 }
 
 // NewNonceStore returns an empty store ready for use.
@@ -178,6 +191,9 @@ func (s *NonceStore) CheckAndStore(paneID, nonce string) error {
 	now := s.nowFn()
 	s.pruneLocked(now)
 
+	if _, done := s.replayed[replayKey(paneID, nonce)]; done {
+		return &HookAuthError{Code: 200, Reason: hookAuthReasonAlreadyReplayed}
+	}
 	if perPane, ok := s.byPane[paneID]; ok {
 		if _, replay := perPane[nonce]; replay {
 			return &HookAuthError{Code: 401, Reason: hookAuthReasonReplayedNonce}
@@ -203,15 +219,29 @@ func (s *NonceStore) CheckAndStore(paneID, nonce string) error {
 	return nil
 }
 
-// Seen reports whether (paneID, nonce) was accepted inside the window,
-// without recording anything.
-func (s *NonceStore) Seen(paneID, nonce string) bool {
+// MarkReplayed records that the spool replay is applying (paneID, nonce).
+// It reports false, recording nothing, when the nonce was accepted live
+// inside the window or replayed already: the event must not be applied
+// again. Not counted against the live caps.
+func (s *NonceStore) MarkReplayed(paneID, nonce string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(s.nowFn())
-	_, ok := s.byPane[paneID][nonce]
-	return ok
+	key := replayKey(paneID, nonce)
+	if _, ok := s.byPane[paneID][nonce]; ok {
+		return false
+	}
+	if _, ok := s.replayed[key]; ok {
+		return false
+	}
+	if s.replayed == nil || len(s.replayed) >= replayedNonceCap {
+		s.replayed = make(map[string]time.Time)
+	}
+	s.replayed[key] = s.nowFn()
+	return true
 }
+
+func replayKey(paneID, nonce string) string { return paneID + "\x00" + nonce }
 
 // pruneLocked drops entries older than now - 2*skew. We use 2× the
 // timestamp-acceptance skew so a nonce that was accepted at the very
@@ -240,6 +270,11 @@ func (s *NonceStore) pruneLocked(now time.Time) {
 				delete(s.byPane, ent.paneID)
 				delete(s.counts, ent.paneID)
 			}
+		}
+	}
+	for k, at := range s.replayed {
+		if at.Before(cutoff) {
+			delete(s.replayed, k)
 		}
 	}
 	if dropTo > 0 {

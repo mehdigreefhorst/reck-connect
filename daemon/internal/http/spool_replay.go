@@ -3,7 +3,6 @@ package http
 import (
 	"log/slog"
 	nethttp "net/http"
-	"sync"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
@@ -21,9 +20,10 @@ import (
 // hook secret, and its nonce is new (so an event whose POST timed out but
 // reached the daemon live, or one replayed already, is not applied twice).
 // Only the timestamp window is not enforced: spooled events are old by
-// design, and the spool dir is private to this user. Replayed nonces are
-// kept apart from the live store, so a replay never uses up its per-pane
-// cap. It reports how many entries were applied.
+// design, and the spool dir is private to this user. Replayed nonces go
+// into the live store's own replayed set (not its per-pane cap), so the
+// same event arriving live afterwards is answered as a duplicate. It
+// reports how many entries were applied.
 func (s *Server) ReplaySpool(pane *pty.Pane, entries []hookspool.Entry) int {
 	applied := 0
 	for _, e := range entries {
@@ -36,7 +36,7 @@ func (s *Server) ReplaySpool(pane *pty.Pane, entries []hookspool.Entry) int {
 			slog.Info("spool replay: line skipped", "pane", pane.ID, "reason", hookAuthReasonBadSignature)
 			continue
 		}
-		if s.hookNonceStore().Seen(pane.ID, e.Nonce) || !s.spoolSeen.add(pane.ID, e.Nonce) {
+		if !s.hookNonceStore().MarkReplayed(pane.ID, e.Nonce) {
 			continue // it reached the daemon live after all, or was replayed already
 		}
 		var code int
@@ -54,30 +54,4 @@ func (s *Server) ReplaySpool(pane *pty.Pane, entries []hookspool.Entry) int {
 		applied++
 	}
 	return applied
-}
-
-// spoolNonceCap bounds the replayed nonces remembered; past it the set
-// starts over (a spool line is taken once anyway: this only guards a line
-// written twice).
-const spoolNonceCap = 8192
-
-// spoolNonces is the set of (pane, nonce) the replay applied.
-type spoolNonces struct {
-	mu   sync.Mutex
-	seen map[string]struct{}
-}
-
-// add records (paneID, nonce) and reports whether it was new.
-func (n *spoolNonces) add(paneID, nonce string) bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	key := paneID + "\x00" + nonce
-	if _, ok := n.seen[key]; ok {
-		return false
-	}
-	if n.seen == nil || len(n.seen) >= spoolNonceCap {
-		n.seen = make(map[string]struct{})
-	}
-	n.seen[key] = struct{}{}
-	return true
 }

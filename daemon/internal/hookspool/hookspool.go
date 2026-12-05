@@ -18,7 +18,8 @@
 //
 // The reader (Take) renames the spool to <pane>.jsonl.taking, takes the
 // flock on it (so a writer that opened it before the rename finishes
-// first), reads it and removes it. A writer that opened it before the
+// first; bounded: a lock held too long leaves the file for the next
+// drain), reads it and removes it. A writer that opened it before the
 // rename and gets the lock after the drain finds it is no longer the spool
 // and reopens the path. So each line is taken once: by this drain or by
 // the next.
@@ -37,6 +38,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder"
@@ -162,7 +164,10 @@ func Take(dir, paneID string) (TakeResult, error) {
 	}
 	taking := path + takingSuffix
 	var res TakeResult
-	if err := readAndRemove(taking, paneID, &res); err != nil {
+	left, err := readAndRemove(taking, paneID, &res)
+	if err != nil || left {
+		// A leftover still locked is left for the next drain; renaming the
+		// spool now would replace it.
 		return res, err
 	}
 	if err := os.Rename(path, taking); err != nil {
@@ -172,11 +177,51 @@ func Take(dir, paneID string) (TakeResult, error) {
 		}
 		return res, fmt.Errorf("hookspool: take %s: %w", path, err)
 	}
-	if err := readAndRemove(taking, paneID, &res); err != nil {
+	if _, err := readAndRemove(taking, paneID, &res); err != nil {
 		return res, err
 	}
 	sortEntries(res.Entries)
 	return res, nil
+}
+
+// lockWait bounds how long a drain waits for a writer's lock; a variable
+// for tests.
+var lockWait = 2 * time.Second
+
+// lockBounded takes an exclusive flock on f, retrying for up to lockWait.
+func lockBounded(f *os.File) (bool, error) {
+	deadline := time.Now().Add(lockWait)
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return false, err
+		}
+		if time.Now().After(deadline) {
+			return false, nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// NewestUsageOnly drops every usage sample but the newest (the ingester
+// keeps only the latest values anyway); events and their order are kept.
+func NewestUsageOnly(es []Entry) []Entry {
+	last := -1
+	for i, e := range es {
+		if e.Route == RouteUsageSample {
+			last = i
+		}
+	}
+	out := make([]Entry, 0, len(es))
+	for i, e := range es {
+		if e.Route != RouteUsageSample || i == last {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func sortEntries(es []Entry) {
@@ -185,35 +230,40 @@ func sortEntries(es []Entry) {
 
 // readAndRemove reads file under its flock, appends its lines to res and
 // removes it. A symlink or anything but a regular file of ours is removed
-// unread.
-func readAndRemove(file, paneID string, res *TakeResult) error {
+// unread. A file whose lock a writer holds past lockWait is left in place
+// (left is true) for the next drain.
+func readAndRemove(file, paneID string, res *TakeResult) (left bool, err error) {
 	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return false, nil
 		}
 		_ = os.Remove(file) // a symlink (ELOOP) or worse: never read through it
-		return fmt.Errorf("hookspool: open %s: %w", file, err)
+		return false, fmt.Errorf("hookspool: open %s: %w", file, err)
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() || !ownedByUs(fi) {
 		_ = os.Remove(file)
-		return fmt.Errorf("hookspool: %s is not a regular file of this user", file)
+		return false, fmt.Errorf("hookspool: %s is not a regular file of this user", file)
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		return fmt.Errorf("hookspool: lock %s: %w", file, err)
+	locked, err := lockBounded(f)
+	if err != nil {
+		return true, fmt.Errorf("hookspool: lock %s: %w", file, err)
+	}
+	if !locked {
+		return true, nil
 	}
 	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
 	data, err := io.ReadAll(io.LimitReader(f, readLimit))
 	if err != nil {
-		return fmt.Errorf("hookspool: read %s: %w", file, err)
+		return true, fmt.Errorf("hookspool: read %s: %w", file, err)
 	}
 	parseInto(data, paneID, res)
 	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("hookspool: remove %s: %w", file, err)
+		return false, fmt.Errorf("hookspool: remove %s: %w", file, err)
 	}
-	return nil
+	return false, nil
 }
 
 func ownedByUs(fi os.FileInfo) bool {

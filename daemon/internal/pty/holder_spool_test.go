@@ -12,6 +12,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hookspool"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	rproto "github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -108,7 +109,7 @@ func TestReattach_replaysTheSpoolAndTheStoplightGoesIdle(t *testing.T) {
 	shutdownAndWait(t, m1)
 
 	// While no daemon is up: a stale line (older than the last event the
-	// daemon saw: a leftover from an earlier gap) and the turn's end.
+	// daemon saw) and the turn's end.
 	spoolLine(t, dir, p1.ID, "stop", lastLive.Add(2*time.Second), "stop1")
 	spoolLine(t, dir, p1.ID, "pre_tool", lastLive.Add(time.Second), "tool1")
 	spoolLine(t, dir, p1.ID, "user_prompt", lastLive.Add(-time.Minute), "stale")
@@ -120,8 +121,8 @@ func TestReattach_replaysTheSpoolAndTheStoplightGoesIdle(t *testing.T) {
 		t.Fatalf("ReattachHolders = %+v", res)
 	}
 	p2, _ := m2.PaneByID(p1.ID)
-	if got := rr.got(); len(got) != 1 || strings.Join(got[0], ",") != "tool1,stop1" {
-		t.Fatalf("replayed %v, want [tool1,stop1] (in order, stale left out)", got)
+	if got := rr.got(); len(got) != 1 || strings.Join(got[0], ",") != "stale,tool1,stop1" {
+		t.Fatalf("replayed %v, want [stale,tool1,stop1] (in order; the stale one for its side effects only)", got)
 	}
 	if p2.AgentState() != rproto.AgentStateIdle {
 		t.Fatalf("agent state after replay = %s, want idle", p2.AgentState())
@@ -271,4 +272,117 @@ func TestSweepHolderSpools_removesOnlyOrphans(t *testing.T) {
 	}
 	p2, _ := m2.PaneByID(p1.ID)
 	killAndSettle(t, p2)
+}
+
+// M3: an event older than the last one the pane saw is still applied for
+// its side effects (event log, session bookkeeping) but does not move the
+// agent state back.
+func TestRecordEvent_staleReplayedEventKeepsTheState(t *testing.T) {
+	p := New("p1", rproto.PaneKindClaude)
+	now := time.Now()
+	p.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: now})
+	p.RecordEvent(events.Event{Kind: events.KindStop, At: now.Add(-time.Second), Replayed: true})
+	if p.AgentState() != rproto.AgentStateWorking {
+		t.Fatalf("a stale replayed stop moved the state to %s", p.AgentState())
+	}
+	if n := len(p.EventLog().Snapshot()); n != 2 {
+		t.Fatalf("event log has %d events, want both", n)
+	}
+	// A fresh replayed event does move it.
+	p.RecordEvent(events.Event{Kind: events.KindStop, At: now.Add(time.Second), Replayed: true})
+	if p.AgentState() != rproto.AgentStateIdle {
+		t.Fatalf("state = %s, want idle", p.AgentState())
+	}
+}
+
+// M3 + L3: every spooled event reaches the replayer (stale ones too, for
+// their side effects), and of the usage samples only the newest.
+func TestReplaySpool_passesStaleEventsAndNewestUsage(t *testing.T) {
+	host, env, p1 := fakeReattach(t)
+	dir := withSpool(t, host)
+	base := time.Now()
+	spoolLine(t, dir, p1.ID, "", base.Add(time.Second), "u1")
+	spoolLine(t, dir, p1.ID, "session_start", base.Add(-time.Hour), "old")
+	spoolLine(t, dir, p1.ID, "", base.Add(2*time.Second), "u2")
+	spoolLine(t, dir, p1.ID, "stop", base.Add(3*time.Second), "stop")
+	m2 := env.manager()
+	rr := &recordingReplayer{}
+	m2.SetSpoolReplayer(rr.replay)
+	m2.ReattachHolders()
+	if got := rr.got(); len(got) != 1 || strings.Join(got[0], ",") != "old,u2,stop" {
+		t.Fatalf("replayed %v, want [old,u2,stop]", got)
+	}
+	p2, _ := m2.PaneByID(p1.ID)
+	killAndSettle(t, p2)
+}
+
+// M2: a live event from a holder pane drains its spool (when it has one).
+func TestDrainSpoolAfterLiveEvent(t *testing.T) {
+	host, env, p1 := fakeReattach(t)
+	dir := withSpool(t, host)
+	m2 := env.manager()
+	rr := &recordingReplayer{}
+	m2.SetSpoolReplayer(rr.replay)
+	m2.ReattachHolders()
+	p2, _ := m2.PaneByID(p1.ID)
+	defer killAndSettle(t, p2)
+	m2.DrainSpoolAfterLiveEvent(p2) // no spool: nothing to do
+	spoolLine(t, dir, p1.ID, "stop", time.Now(), "timedout")
+	m2.DrainSpoolAfterLiveEvent(p2)
+	waitFor(t, 5*time.Second, "drain after a live event", func() bool { return len(rr.got()) == 1 })
+	if got := rr.got(); strings.Join(got[0], ",") != "timedout" {
+		t.Fatalf("replayed %v", got)
+	}
+}
+
+// M2: when the last event time moves on, the holder meta follows (soon),
+// even with no agent-state change, so a crash later knows it.
+func TestLastEventTime_pushedToTheHolderMeta(t *testing.T) {
+	restoreHolderHost(t)
+	host := newFakeHolderHost(t)
+	setPaneHolderHost(host)
+	env := newReattachEnv(t, `exec cat`)
+	m := env.manager()
+	p, err := m.CreatePane("p1", rproto.PaneKindClaude, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer killAndSettle(t, p)
+	at := time.Now().Truncate(time.Millisecond)
+	p.RecordEvent(events.Event{Kind: events.KindNotification, At: at})
+	h := host.holder(t, p.ID)
+	waitFor(t, 5*time.Second, "meta with the last event time", func() bool {
+		h.mu.Lock()
+		b := append([]byte(nil), h.meta...)
+		h.mu.Unlock()
+		var meta holderPaneMeta
+		return json.Unmarshal(b, &meta) == nil && meta.LastEventMs == at.UnixMilli()
+	})
+}
+
+// L4: with several live rows on the pane, the session switched to last
+// (newest activity) is the one adopted.
+func TestReattach_switchedSessionPrefersNewest(t *testing.T) {
+	_, env, p1 := fakeReattach(t)
+	oldSID, _ := p1.CurrentSession()
+	now := time.Now().UTC()
+	for i, sid := range []string{"22222222-0000-0000-0000-000000000001", "22222222-0000-0000-0000-000000000002", "22222222-0000-0000-0000-000000000003"} {
+		at := now.Add(time.Duration([]int{-2, 0, -1}[i]) * time.Minute)
+		if err := env.store.Upsert("p1", sessions.Entry{Kind: rproto.PaneKindClaude, SessionID: sid, Cwd: env.dir,
+			CreatedAt: at, LastActiveAt: at, LastPaneID: p1.ID, WasLive: true, Awake: awakeTrue()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := env.store.SetLive("p1", oldSID, false); err != nil {
+		t.Fatal(err)
+	}
+	m2 := env.manager()
+	if res := m2.ReattachHolders(); res.Reattached != 1 {
+		t.Fatalf("ReattachHolders = %+v", res)
+	}
+	p2, _ := m2.PaneByID(p1.ID)
+	defer killAndSettle(t, p2)
+	if sid, _ := p2.CurrentSession(); sid != "22222222-0000-0000-0000-000000000002" {
+		t.Fatalf("adopted %s, want the newest row", sid)
+	}
 }
