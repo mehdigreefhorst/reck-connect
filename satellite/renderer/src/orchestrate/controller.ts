@@ -155,7 +155,11 @@ export class OrchestrateController {
   /** The orchestrator whose chats are shown. */
   private selectedId(): string {
     const want = this.settings.selected ?? FIRST_ORCHESTRATOR_ID;
-    return this.orchs.some((o) => o.id === want) ? want : FIRST_ORCHESTRATOR_ID;
+    // A hidden or closed one has no tab: show the first one that has.
+    const shown = (id: string) => this.orchs.some((o) => o.id === id && !o.hidden && !o.closed);
+    if (shown(want)) return want;
+    if (shown(FIRST_ORCHESTRATOR_ID)) return FIRST_ORCHESTRATOR_ID;
+    return this.orchs.find((o) => !o.hidden && !o.closed)?.id ?? FIRST_ORCHESTRATOR_ID;
   }
 
   private current(): OrchEntry {

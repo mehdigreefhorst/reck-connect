@@ -583,6 +583,17 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.c.hiddenOrchestrators()).toEqual([]);
     });
 
+    it("hiding the selected orchestrator shows and reports a visible one", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, {}, true);
+      multiView(s, { a: { hidden: true } });
+      expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: orchestratorTabId(OB) });
+      const front = (s.station as unknown as { setFrontOrchestrator: ReturnType<typeof vi.fn> }).setFrontOrchestrator;
+      expect(front.mock.calls.at(-1)?.[0]).toBe(OB);
+    });
+
     it("an orchestrator closed while shown loses its tab, even with its last pane known", async () => {
       const s = setup();
       two(s);
