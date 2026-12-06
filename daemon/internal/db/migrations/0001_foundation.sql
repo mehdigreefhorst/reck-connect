@@ -9,6 +9,9 @@ CREATE TABLE projects(
   name TEXT NOT NULL, cwd TEXT NOT NULL, default_pane TEXT, shell TEXT,
   preamble TEXT, archived INTEGER NOT NULL DEFAULT 0, display_name TEXT,
   sort INTEGER NOT NULL, created_at INTEGER, updated_at INTEGER,
+  -- removed_at: a removed project keeps its row, so its chats keep their
+  -- project and their history; adding the id again brings the row back.
+  removed_at INTEGER,
   PRIMARY KEY (machine, id));
 
 -- awake and auto_title_at_rename are nullable on purpose: NULL is the nil

@@ -57,7 +57,10 @@ type Manager struct {
 	projStoplight map[string]proto.Stoplight
 	// default spawn commands
 	claudeCmd  []string
-	configPath string // where projects.toml lives
+	configPath string // where projects.toml lives; its directory holds the other settings files
+	// projectStore is where the registry is written: projects.toml, or
+	// reck.db's projects table on the station.
+	projectStore config.ProjectStore
 	// defaultShell is the fallback argv for a project that registers
 	// without an explicit Shell. Resolved once by the daemon's startup
 	// (main.go → config.ResolveBinary) so $PATH isn't consulted at
@@ -122,7 +125,7 @@ type Manager struct {
 	// removeProjectPersist writes the registry removal to disk. Test-
 	// injectable so ordering can be asserted against the pane-kill
 	// lifecycle (see TestRemoveProject_persistsBeforeKillingPanes).
-	// Nil defaults to config.RemoveProject; non-nil overrides it.
+	// Nil defaults to the project store's Remove; non-nil overrides it.
 	removeProjectPersist func(path, id string) error
 
 	// removeProjectChildWaitTimeout caps the per-pane wait in
@@ -230,6 +233,9 @@ type ManagerConfig struct {
 	CodexCmd     []string
 	DefaultShell []string
 	ConfigPath   string
+	// ProjectStore is where project changes are written. nil means the
+	// projects.toml at ConfigPath.
+	ProjectStore config.ProjectStore
 	Sessions     *sessions.Store
 	// ClaudeProjectsDir is the root Claude Code writes per-session JSONL
 	// transcripts into. Empty ⇒ ~/.claude/projects resolved lazily at
@@ -342,6 +348,7 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		claudeCmd:              append([]string(nil), cfg.ClaudeCmd...),
 		defaultShell:           append([]string(nil), cfg.DefaultShell...),
 		configPath:             cfg.ConfigPath,
+		projectStore:           cfg.ProjectStore,
 		sessions:               cfg.Sessions,
 		claudeProjectsDir:      cfg.ClaudeProjectsDir,
 		adapters:               agent.NewRegistry(ValidateClaudeExtraArgs, cfg.CodexCmd),
@@ -577,7 +584,7 @@ func (m *Manager) AddProject(req proto.AddProjectRequest) (config.Project, error
 		p.Shell[0] = resolved
 	}
 
-	if err := config.AppendProject(m.configPath, p); err != nil {
+	if err := m.registry().Append(p); err != nil {
 		return config.Project{}, err
 	}
 
@@ -634,7 +641,7 @@ func (m *Manager) RemoveProject(id string) error {
 	// Step 1: persist to disk.
 	persist := m.removeProjectPersist
 	if persist == nil {
-		persist = config.RemoveProject
+		persist = func(_, id string) error { return m.registry().Remove(id) }
 	}
 	if err := persist(m.configPath, id); err != nil {
 		return err
@@ -1111,7 +1118,7 @@ func (m *Manager) ArchiveProject(id string) error {
 		return nil
 	}
 
-	if err := config.SetProjectArchived(m.configPath, id, true); err != nil {
+	if err := m.registry().SetArchived(id, true); err != nil {
 		return fmt.Errorf("persist archive state: %w", err)
 	}
 
@@ -1178,7 +1185,7 @@ func (m *Manager) UnarchiveProject(id string, cols, rows int) error {
 	}
 
 	if p.Archived {
-		if err := config.SetProjectArchived(m.configPath, id, false); err != nil {
+		if err := m.registry().SetArchived(id, false); err != nil {
 			return fmt.Errorf("persist unarchive state: %w", err)
 		}
 		m.mu.Lock()
@@ -1213,7 +1220,7 @@ func (m *Manager) SetProjectDisplayName(id string, displayName string) error {
 	p.DisplayName = displayName
 	m.projects[id] = p
 	m.mu.Unlock()
-	if err := config.SetProjectDisplayName(m.configPath, id, displayName); err != nil {
+	if err := m.registry().SetDisplayName(id, displayName); err != nil {
 		m.mu.Lock()
 		p.DisplayName = prev
 		m.projects[id] = p
@@ -2814,4 +2821,12 @@ func (m *Manager) ResumeSession(projectID, sessionID string) (*Pane, error) {
 	}
 	opts := withLaunch(CreatePaneOptions{ResumeSessionID: sessionID}, m.recordedLaunchFor(projectID, proto.PaneKindClaude, &e))
 	return m.CreatePaneWith(projectID, proto.PaneKindClaude, defaultAgentCols, defaultAgentRows, opts)
+}
+
+// registry is where project changes are written.
+func (m *Manager) registry() config.ProjectStore {
+	if m.projectStore != nil {
+		return m.projectStore
+	}
+	return config.FileProjects(m.configPath)
 }
