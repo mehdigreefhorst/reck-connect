@@ -701,6 +701,21 @@ export interface ChatMessagesResponse {
   next_from?: string;
 }
 
+/** One send_message call in an orchestrator's transcript. `at` is RFC3339. */
+export interface ChatSendCall {
+  chat: string;
+  text: string;
+  at: string;
+}
+
+/** Body of GET /chats/window: a chat's messages and send_message calls between two times, oldest first. */
+export interface ChatWindowResponse {
+  messages: ChatMessage[];
+  sends: ChatSendCall[];
+  /** There were more; only the latest are here. */
+  truncated?: boolean;
+}
+
 /** Body of GET /chats/read. */
 export interface ChatReadResponse {
   chat: Chat;
@@ -815,6 +830,8 @@ export interface ChatReport {
   summary_kind?: "summary" | "reply" | "excerpt" | "";
   /** RFC3339 */
   at: string;
+  /** RFC3339: when the reported turn started; absent when unknown. */
+  turn_at?: string;
   /**
    * The orchestrator that started the turn; the report goes to it alone,
    * on the machine `orchestrator_machine`. Absent means that machine's first.
@@ -1202,6 +1219,8 @@ export interface InboxMessage {
   status?: string;
   /** RFC3339. */
   at: string;
+  /** For a report: when its turn started (RFC3339). */
+  turn_at?: string;
 }
 
 export type InboxPermission = "ask" | "act";

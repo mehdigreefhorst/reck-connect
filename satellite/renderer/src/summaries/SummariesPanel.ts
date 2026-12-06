@@ -40,6 +40,9 @@ export interface SummariesPanelOptions {
   cacheKey?: string;
   api: Pick<ApiClient, "getChatSummaries" | "summarizeNow">;
   onClose(): void;
+  /** Open an entry's full view: the summary with the turn's Sent and Reply,
+   *  as a ⌘-clicked notice line opens a report (#281). */
+  onOpenEntry?(s: ChatSummary): void;
 }
 
 /** Each chat's last loaded list, for instant reopening. */
@@ -340,7 +343,7 @@ export class SummariesPanel {
     // renderer's enhancement passes skip a detached container.
     this.md ??= createMarkdownRenderer({ imagesUnsupportedHost: true });
     const md = this.md;
-    const items = this.entries.map((s) => renderEntry(s));
+    const items = this.entries.map((s) => renderEntry(s, this.opts.onOpenEntry));
     this.list.replaceChildren(...items.map((i) => i.item));
     if (this.loadingNext) this.list.appendChild(entrySkeleton(NEXT_SKELETON_ROWS));
     items.forEach(({ body }, i) => md.mount(body, md.render(this.entries[i].text)));
@@ -351,8 +354,23 @@ function errorText(e: unknown): string {
   return `Could not load summaries: ${(e as Error)?.message ?? e}`;
 }
 
-function renderEntry(s: ChatSummary): { item: HTMLElement; body: HTMLElement } {
+function renderEntry(s: ChatSummary, onOpen?: (s: ChatSummary) => void): { item: HTMLElement; body: HTMLElement } {
   const item = el("article", "summaries-entry");
+  if (onOpen) {
+    item.classList.add("summaries-entry-open");
+    item.tabIndex = 0;
+    item.title = "Open with its Sent and Reply";
+    // A link in the summary keeps its own click.
+    item.addEventListener("click", (e) => {
+      if (e.target instanceof Element && e.target.closest("a")) return;
+      onOpen(s);
+    });
+    item.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      onOpen(s);
+    });
+  }
   const meta = el("div", "summaries-meta");
   const time = el("time", "summaries-time", formatTime(s.at));
   time.setAttribute("datetime", s.at);

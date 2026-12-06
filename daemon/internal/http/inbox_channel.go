@@ -138,5 +138,12 @@ func wireMessage(m inbox.Message) proto.InboxMessage {
 		where = "direct"
 	}
 	return proto.InboxMessage{ID: m.ID, Inbox: where, From: m.From, Title: m.Title, Body: m.Body, URL: m.URL,
-		SenderChat: m.SenderChat, Status: m.Status, At: m.At.UTC().Format(time.RFC3339)}
+		SenderChat: m.SenderChat, Status: m.Status, At: m.At.UTC().Format(time.RFC3339), TurnAt: rfc3339OrEmpty(m.TurnAt)}
+}
+
+func rfc3339OrEmpty(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }

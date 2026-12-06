@@ -191,3 +191,13 @@ describe("long bodies", () => {
     expect(list.querySelector(".inbox-msg.collapsed")).toBeNull();
   });
 });
+
+describe("quietHtml (shared with the notice card, #281)", () => {
+  it("is exported: images become text, ids go", async () => {
+    const { quietHtml } = await import("./message-list");
+    const out = quietHtml('<h2 id="x">T</h2><p><img src="https://tracker.example/p.png" alt="pic"></p>');
+    expect(out).not.toContain("<img");
+    expect(out).toContain("[image: pic]");
+    expect(out).not.toContain('id="x"');
+  });
+});

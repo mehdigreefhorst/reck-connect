@@ -24,9 +24,16 @@ const REFRESH_MS = 10_000;
 
 export interface InboxOverlayOpts {
   api: ApiClient;
+  /** Open at these messages of this inbox: selected, lit and scrolled to
+   *  (a ⌘-clicked notice line, #281). */
+  focus?: { inbox: string; ids: string[] };
 }
 
+/** How far back the view reads an inbox it was opened at a message of. */
+const FOCUS_LOG_LIMIT = 200;
+
 let openOverlay: HTMLElement | null = null;
+let closeOverlay: (() => void) | null = null;
 
 interface State {
   inboxes: InboxInfo[];
@@ -44,12 +51,18 @@ function errorText(err: unknown): string {
 }
 
 export function openInboxOverlay(opts: InboxOverlayOpts): void {
+  if (openOverlay && opts.focus) closeOverlay?.();
   if (openOverlay) {
     (openOverlay.querySelector(".usage-card") as HTMLElement | null)?.focus();
     return;
   }
-  const { api } = opts;
-  const state: State = { inboxes: [], senders: [], defaultWait: 10, chats: [], entries: [], selected: "", status: "Loading…" };
+  const { api, focus } = opts;
+  const state: State = {
+    inboxes: [], senders: [], defaultWait: 10, chats: [], entries: [], selected: focus?.inbox ?? "", status: "Loading…",
+  };
+  // The messages to light while their inbox is shown; scrolled to once.
+  const lit = new Set(focus?.ids ?? []);
+  let scrollTo = focus?.ids[0] ?? "";
 
   const overlay = el("div", "usage-overlay");
   const card = el("div", "usage-card inbox-card");
@@ -74,7 +87,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
       window.open(href, "_blank", "noopener");
     },
   });
-  const expanded = new Set<string>();
+  const expanded = new Set<string>(lit);
 
   const names = (): Record<string, string> => {
     const out: Record<string, string> = {};
@@ -116,8 +129,20 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     if (messages) {
       showMessages(messages, { md, expanded });
       restoreFocus(messages, focused);
+      if (focus && state.selected === focus.inbox) light(messages);
     }
     status.textContent = state.status;
+  }
+
+  function light(messages: HTMLElement): void {
+    for (const item of messages.querySelectorAll<HTMLElement>(".inbox-msg")) {
+      const on = lit.has(item.dataset.id ?? "");
+      item.classList.toggle("inbox-msg-focus", on);
+      if (on && item.dataset.id === scrollTo) {
+        scrollTo = "";
+        item.scrollIntoView({ block: "start" });
+      }
+    }
   }
 
   // Each refresh has a number; a slower, older one that finishes after a
@@ -135,7 +160,8 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
       const senders = list.senders ?? [];
       const defaultWait = list.default_wait_seconds ?? 10;
       const pick = inboxes.some((i) => i.name === selected) ? selected : defaultInbox(inboxes);
-      const entries = pick ? (await api.inboxMessages(pick)).entries : [];
+      const limit = focus && pick === focus.inbox ? FOCUS_LOG_LIMIT : undefined;
+      const entries = pick ? (await api.inboxMessages(pick, limit)).entries : [];
       next = { inboxes, senders, defaultWait, chats, entries, selected: pick, status: "" };
     } catch (err) {
       next = { ...state, status: `Could not load the inboxes: ${errorText(err)}` };
@@ -202,6 +228,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     window.removeEventListener("keydown", onKey, true);
     overlay.remove();
     openOverlay = null;
+    closeOverlay = null;
     prevFocus?.focus?.();
   };
   const onKey = (e: KeyboardEvent) => {
@@ -218,6 +245,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
 
   document.body.appendChild(overlay);
   openOverlay = overlay;
+  closeOverlay = shut;
   render();
   card.focus();
   void refresh();

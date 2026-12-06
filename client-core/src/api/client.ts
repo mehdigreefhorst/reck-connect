@@ -40,6 +40,7 @@ import type {
   ChatStart,
   ChatResumeRequest,
   ChatSummariesResponse,
+  ChatWindowResponse,
   ChatSummarizeNowRequest,
   ChatSummarizeNowResponse,
   OrchestratorOpenRequest,
@@ -1051,6 +1052,15 @@ export class ApiClient {
     if (opts.before) q.set("before", opts.before);
     if (opts.limit) q.set("limit", String(opts.limit));
     return this.fetch<ChatSummariesResponse>(`/chats/summaries?${q}`);
+  }
+
+  /** A chat's text messages and send_message calls between two RFC3339
+   *  times (either may be left out), oldest first. */
+  chatWindow(chat: ChatRef, range: { since?: string; until?: string } = {}) {
+    const q = new URLSearchParams(chatRefQuery(chat));
+    if (range.since) q.set("since", range.since);
+    if (range.until) q.set("until", range.until);
+    return this.fetch<ChatWindowResponse>(`/chats/window?${q}`);
   }
 
   /** Have a Claude chat write a summary now (409 while one is being written). */

@@ -855,6 +855,18 @@ describe("ApiClient", () => {
       expect(res).toEqual({ started: true });
     });
 
+    it("reads a window of a chat by chat id, session or pane (#281)", async () => {
+      const calls = capture({ messages: [], sends: [] });
+      await client().chatWindow(CHAT, { since: "2026-12-06T10:00:00Z", until: "2026-12-06T10:05:00Z" });
+      await client().chatWindow({ session: "sid-1" }, { until: "2026-12-06T10:05:00Z" });
+      await client().chatWindow({ pane: "p_1" });
+      expect(calls[0].url).toBe(
+        "http://x:7315/chats/window?chat=station%7Cweb%7Cs%3Aabc&since=2026-12-06T10%3A00%3A00Z&until=2026-12-06T10%3A05%3A00Z",
+      );
+      expect(calls[1].url).toBe("http://x:7315/chats/window?session=sid-1&until=2026-12-06T10%3A05%3A00Z");
+      expect(calls[2].url).toBe("http://x:7315/chats/window?pane=p_1");
+    });
+
     it("sends a message into a chat", async () => {
       const calls = capture({ queued: true });
       const res = await client().sendChat(CHAT, "hello");

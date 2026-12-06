@@ -220,6 +220,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/chats/messages", s.handleChatMessages)
 	r.Get("/chats/reports", s.handleChatReports)
 	r.Get("/chats/summaries", s.handleChatSummaries)
+	r.Get("/chats/window", s.handleChatWindow)
 	r.Post("/chats/summaries/now", s.handleChatSummarizeNow)
 	r.Post("/chats/send", s.handleChatSend)
 	r.Post("/chats/question/answer", s.handleChatAnswer)

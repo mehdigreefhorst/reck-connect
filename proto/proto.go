@@ -717,6 +717,23 @@ type ChatMessagesResponse struct {
 	NextFrom  string             `json:"next_from,omitempty"`
 }
 
+// ChatSendCall is one send_message call in an orchestrator's transcript:
+// the chat it sent to, the text, and when (RFC3339).
+type ChatSendCall struct {
+	Chat string `json:"chat"`
+	Text string `json:"text"`
+	At   string `json:"at"`
+}
+
+// ChatWindowResponse is the body of GET /chats/window: a chat's text
+// messages and send_message calls between two times, oldest first.
+// Truncated: there were more, and only the latest are here.
+type ChatWindowResponse struct {
+	Messages  []ChatMessage  `json:"messages"`
+	Sends     []ChatSendCall `json:"sends"`
+	Truncated bool           `json:"truncated,omitempty"`
+}
+
 // ChatReadResponse is the body of GET /chats/read.
 type ChatReadResponse struct {
 	Chat     Chat          `json:"chat"`
@@ -845,6 +862,8 @@ type ChatReport struct {
 	Summary     string `json:"summary"`
 	SummaryKind string `json:"summary_kind,omitempty"`
 	At          string `json:"at"` // RFC3339
+	// TurnAt is when the reported turn started (RFC3339), "" when unknown.
+	TurnAt string `json:"turn_at,omitempty"`
 	// Orchestrator is the id of the orchestrator that started the turn,
 	// and OrchestratorMachine the machine whose daemon runs it; the report
 	// is delivered to that orchestrator alone, by that daemon only. An
@@ -1308,6 +1327,8 @@ type InboxMessage struct {
 	SenderChat string `json:"sender_chat,omitempty"`
 	Status     string `json:"status,omitempty"`
 	At         string `json:"at"` // RFC3339
+	// TurnAt is, for a report, when its turn started (RFC3339).
+	TurnAt string `json:"turn_at,omitempty"`
 }
 
 // InboxSubscriber is one chat that gets an inbox, as the Inbox view

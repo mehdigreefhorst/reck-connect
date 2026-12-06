@@ -20,6 +20,8 @@ import { installPathLinkProvider } from "./viewer/PathLinkProvider";
 import { installUrlLinkProvider } from "./viewer/UrlLinkProvider";
 import { installWikiLinkProvider } from "./viewer/WikiLinkProvider";
 import { installImageMarkerLinkProvider } from "./viewer/ImageMarkerLinkProvider";
+import { installNoticeLinkProvider } from "./viewer/NoticeLinkProvider";
+import { createNoticeOpener, noticePreference } from "./ui/inbox/notice-wiring";
 import { showImageOverlay } from "./viewer/ImageOverlay";
 import { showToast } from "./viewer/Toast";
 import { openPastedImage } from "./transcript/openPastedImage";
@@ -233,6 +235,15 @@ async function bootPopout(): Promise<void> {
   // `[[note]]` wikilinks work in a detached pane window too (issue #186).
   // Before the path linkifier so a wikilink wins over a path inside it.
   installWikiLinkProvider(term.getXterm(), { onActivate: openPaneFile });
+  // ⌘-click a `← reck:` notice line → its message (#281). Before the path
+  // linkifier. The opener is built below, with the window's api; it is only
+  // reached on a click, after that.
+  const noticePref = noticePreference();
+  installNoticeLinkProvider(term.getXterm(), {
+    preferred: () => noticePref.get(),
+    onActivate: (line, mode, ev) =>
+      notices.open({ paneId: panePaneId, host: paneHost, projectId: paneProjectId, sessionId: popoutSession }, line, mode, ev),
+  });
   installPathLinkProvider(term.getXterm(), {
     resolveBatch: (paths) => window.reckAPI.files.resolve(paths),
     onActivate: openPaneFile,
@@ -371,6 +382,16 @@ async function bootPopout(): Promise<void> {
     }),
   });
 
+  // A detached window talks to its pane's daemon only: a chat on another
+  // machine is looked for there too.
+  let popoutSession: string | undefined;
+  const notices = createNoticeOpener({
+    api: () => api,
+    hosts: () => [paneHost],
+    home: paneHost,
+    notify: (msg) => showToast(document.body, msg, { kind: "error", durationMs: 6000 }),
+  });
+
   // ⌘-click the `[Image #N]` placeholder for a pasted screenshot → show it
   // over the pane. Installed here rather than beside the path/URL providers
   // above because it needs `api` and the pane ids, which are declared below
@@ -396,6 +417,7 @@ async function bootPopout(): Promise<void> {
         listSessions: () => api.listSessions(paneProjectId),
       });
       if (!sessionId) return; // not a Claude pane (or no transcript yet)
+      popoutSession = sessionId;
       // History (clock) lives in the top-right control stack, alongside
       // search + TTS — same component as the main window.
       ensureHistoryButton(body, {

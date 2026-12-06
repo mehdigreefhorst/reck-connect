@@ -150,7 +150,7 @@ test("tour: lists scroll, inboxes and messages respond, every control works", as
 
   // A paused inbox with nobody and nothing.
   await page.locator(".inbox-row", { hasText: "nightly-builds" }).click();
-  await expect(page.locator(".inbox-facts")).toContainText("paused");
+  await expect(page.locator(".inbox-facts", { hasText: "paused" })).toContainText("paused");
   await shot(page, "08-light-paused-empty");
 
   // Escape closes it.

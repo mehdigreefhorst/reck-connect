@@ -99,3 +99,21 @@ func TestInboxAdmin_NeedsTheBearer(t *testing.T) {
 		t.Errorf("no bearer: %d", code)
 	}
 }
+
+// A report's turn start reaches the app with the message (issue #281).
+func TestInboxAdmin_LogCarriesTurnAt(t *testing.T) {
+	s, srv, chatID := adminServer(t)
+	turn := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	_, _ = s.Inbox.PostInternal(inbox.Personal(chatID), inbox.Message{From: "web / x", Title: "finished", TurnAt: turn})
+	_, _ = s.Inbox.PostInternal(inbox.Personal(chatID), inbox.Message{From: "web / y", Title: "finished"})
+	var log proto.InboxMessagesResponse
+	if code := doJSON(t, "GET", srv.URL+"/inboxes/messages?inbox="+inbox.Personal(chatID), "", &log); code != 200 || len(log.Entries) != 2 {
+		t.Fatalf("log: %d %+v", code, log)
+	}
+	if got := log.Entries[1].Message.TurnAt; got != "2026-12-06T10:00:00Z" {
+		t.Errorf("turn_at = %q", got)
+	}
+	if got := log.Entries[0].Message.TurnAt; got != "" {
+		t.Errorf("no turn: turn_at = %q, want empty", got)
+	}
+}

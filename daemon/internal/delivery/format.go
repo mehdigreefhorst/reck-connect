@@ -157,7 +157,32 @@ func notice(ms []inbox.Message, p inbox.Permission) Notice {
 			meta["status"] = m.Status
 		}
 	}
-	return Notice{Content: content, Meta: meta}
+	return Notice{Content: idPrefix(ms) + idSep + content, Meta: meta}
+}
+
+// idSep parts a line's message ids from its text.
+const idSep = " · "
+
+// idPrefix names the messages at the start of a notice line, so the app can
+// open exactly those (issue #281): "inb-412", or "inb-9,411,412" for
+// several, in id order.
+func idPrefix(ms []inbox.Message) string {
+	seen := map[int]bool{}
+	var nums []int
+	for _, m := range ms {
+		n, err := strconv.Atoi(strings.TrimPrefix(m.ID, "inb-"))
+		if err != nil || seen[n] {
+			continue
+		}
+		seen[n] = true
+		nums = append(nums, n)
+	}
+	sort.Ints(nums)
+	parts := make([]string, len(nums))
+	for i, n := range nums {
+		parts[i] = strconv.Itoa(n)
+	}
+	return "inb-" + strings.Join(parts, ",")
 }
 
 func joinIDs(ms []inbox.Message) string {
@@ -202,17 +227,18 @@ func cleanBody(s string) string {
 // then each message with its body.
 func typedText(ms []inbox.Message, p inbox.Permission) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "[reck inbox] %s.", summary(ms))
+	fmt.Fprintf(&b, "[reck inbox] %s%s%s.", idPrefix(ms), idSep, summary(ms))
 	if line, ok := lineFor(ms, p); ok {
 		b.WriteString(" " + line)
 	}
-	for _, m := range ms {
+	for i, m := range ms {
+		one := idPrefix(ms[i:i+1]) + idSep
 		if isRequest(m) {
-			fmt.Fprintf(&b, "\n[reck request] %s: %s", unmark(m.From), unmark(m.Title))
+			fmt.Fprintf(&b, "\n[reck request] %s%s: %s", one, unmark(m.From), unmark(m.Title))
 		} else if isReport(m) {
-			fmt.Fprintf(&b, "\n[reck report] %s: %s", unmark(m.From), unmark(m.Title))
+			fmt.Fprintf(&b, "\n[reck report] %s%s: %s", one, unmark(m.From), unmark(m.Title))
 		} else {
-			fmt.Fprintf(&b, "\n[reck inbox] %s from %s: %s", where(m), unmark(m.From), unmark(m.Title))
+			fmt.Fprintf(&b, "\n[reck inbox] %s%s%s from %s: %s", idPrefix(ms[i:i+1]), idSep, where(m), unmark(m.From), unmark(m.Title))
 			if m.URL != "" {
 				b.WriteString(" — " + m.URL)
 			}
