@@ -214,3 +214,64 @@ func TestStandIns_UnhiddenMainSkipsWhatCameWhileHidden(t *testing.T) {
 		t.Fatalf("main back: pending %v, want only %s (%s went to its stand-in)", got, after.ID, before.ID)
 	}
 }
+
+// #298: main (A) hidden, its only stand-in B closes and A is shown again.
+// What B had not read comes back to A; what B read stays skipped.
+func TestUncover_TheLastStandInsUnreadComeBack(t *testing.T) {
+	s, key, _, _ := withIssues(t)
+	if err := s.Subscribe("issues", chatA); err != nil {
+		t.Fatal(err)
+	}
+	hidden := true
+	s.SetStandIns(func(chat string) []string {
+		if chat == chatA && hidden {
+			return []string{chatB}
+		}
+		return nil
+	})
+	read, _ := s.Post("issues", key, msg("read by B"))
+	if err := s.MarkRead(chatB, s.Pending(chatB)); err != nil {
+		t.Fatal(err)
+	}
+	unread, _ := s.Post("issues", key, msg("Decision page done, unread by B"))
+	hidden = false
+	var told [][]string
+	s.OnPosted(func(c []string) { told = append(told, c) })
+	if err := s.Uncover(chatA, chatB, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(told) != 1 || !slices.Equal(told[0], []string{chatA}) {
+		t.Fatalf("main must be told at once, told %v", told)
+	}
+	if got := ids(s.Pending(chatA)); !slices.Equal(got, []string{unread.ID}) {
+		t.Fatalf("main back: pending %v, want %s (not %s, B read it)", got, unread.ID, read.ID)
+	}
+}
+
+// #298: the stand-in was mid-turn when it closed, so what it read may not
+// have been acted on: everything from main's hidden time comes back.
+func TestUncover_MidTurnGivesBackAll(t *testing.T) {
+	s, key, _, _ := withIssues(t)
+	if err := s.Subscribe("issues", chatA); err != nil {
+		t.Fatal(err)
+	}
+	hidden := true
+	s.SetStandIns(func(chat string) []string {
+		if chat == chatA && hidden {
+			return []string{chatB}
+		}
+		return nil
+	})
+	first, _ := s.Post("issues", key, msg("read by B, turn cut off"))
+	if err := s.MarkRead(chatB, s.Pending(chatB)); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := s.Post("issues", key, msg("unread"))
+	hidden = false
+	if err := s.Uncover(chatA, chatB, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(s.Pending(chatA)); !slices.Equal(got, []string{first.ID, second.ID}) {
+		t.Fatalf("main back: pending %v, want both", got)
+	}
+}

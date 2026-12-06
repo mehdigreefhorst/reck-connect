@@ -138,3 +138,50 @@ func (s *Store) standInTargets() []string {
 	}
 	return out
 }
+
+// Uncover gives chatID back what its last stand-in, standIn, leaves behind
+// when it goes away and chatID is shown again (#298): its covered
+// positions drop to where standIn had read, so the notices standIn had not
+// read reach chatID instead of being lost. all (standIn was mid-turn, so
+// what it read may not have been acted on) drops them to chatID's own read
+// positions: everything from its hidden time comes back. A doubled notice
+// is better than a lost one.
+func (s *Store) Uncover(chatID, standIn string, all bool) error {
+	if err := s.uncover(chatID, standIn, all); err != nil {
+		return err
+	}
+	// Tell it now: what came back is waiting, and nothing else may come.
+	s.mu.Lock()
+	cb := s.onPosted
+	s.mu.Unlock()
+	if cb != nil && len(s.Pending(chatID)) > 0 {
+		cb([]string{chatID})
+	}
+	return nil
+}
+
+func (s *Store) uncover(chatID, standIn string, all bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	covered := s.st.Covered[chatID]
+	if len(covered) == 0 {
+		return nil
+	}
+	next := map[string]int{}
+	for name, n := range covered {
+		if all {
+			continue
+		}
+		// A stand-in with no position of its own started from chatID's.
+		had := max(s.st.Read[standIn][name], s.st.Read[chatID][name])
+		if lowered := min(n, had); lowered > s.st.Read[chatID][name] {
+			next[name] = lowered
+		}
+	}
+	if len(next) == 0 {
+		delete(s.st.Covered, chatID)
+	} else {
+		s.st.Covered[chatID] = next
+	}
+	return s.saveLocked()
+}
