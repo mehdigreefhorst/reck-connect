@@ -10,9 +10,14 @@ import (
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
-// withScrollback gives the env's manager a scrollback dir.
+// withScrollback gives the env's manager a scrollback dir. Its panes run
+// without holders, also under RECK_TEST_PANE_HOLDER=binary: these tests are
+// about chats that end with the daemon (the Mac, a reboot), which a holder
+// would keep running; the holder cases are in the restart e2e.
 func withScrollback(t *testing.T, e *hibEnv) string {
 	t.Helper()
+	restoreHolderHost(t)
+	DisablePaneHolders()
 	dir := filepath.Join(t.TempDir(), "scrollback")
 	e.mgr.scrollback = newScrollbackStore(dir)
 	return dir

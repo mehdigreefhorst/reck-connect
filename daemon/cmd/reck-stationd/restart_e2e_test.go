@@ -932,6 +932,12 @@ func TestRestartE2E_scopesStartInTheSlice(t *testing.T) {
 	if !alive(bg) || cgroupPath(t, bg) != cg {
 		t.Fatal("the chat left its scope over the restart")
 	}
+	// The reattached pane keeps saving its output (the holder's ring
+	// replaces the file).
+	waitUntil(t, 5*time.Second, "reattached pane's scrollback", func() bool {
+		b, _ := os.ReadFile(filepath.Join(st.home, ".reck", "scrollback", paneID+".log"))
+		return strings.Contains(string(b), fmt.Sprintf("BG=%d", bg))
+	})
 	st.deletePane(paneID)
 	waitUntil(t, 10*time.Second, "scope gone after close", func() bool { return !unitActive(unit) })
 }
