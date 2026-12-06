@@ -257,6 +257,38 @@ around that time: no line means the hook event did not name an artifact
 link the daemon accepts; a line with `on_this_pane=false` means the hook
 named another session than the one the pane is bound to.
 
+## The station's database (reck.db)
+
+The station keeps its projects and chats (the session index) in one
+SQLite file, `~/.config/reck/reck.db`, next to `projects.toml`. The Mac
+does not have one; it keeps `projects.toml` and the JSON session files.
+Design: `docs/superpowers/specs/2026-12-06-reck-database-design.md`.
+
+**First start after the upgrade.** The daemon imports `projects.toml` and
+every `sessions/<project>.json` once, then renames each to
+`<name>.imported-YYYYMMDD`. The renamed files are the backup; nothing is
+deleted. The log says `reck.db: imported projects.toml` and
+`reck.db: imported session files`. A session file that does not parse is
+logged (`session file could not be read`), left in place and not imported.
+A `projects.toml` that an install script writes later is ignored: the
+table is the truth. Edit projects through the app.
+
+**Upgrades.** The schema changes in numbered steps built into the daemon.
+Before applying a step to an existing database, the daemon copies it to
+`reck.db.bak-<version>-<unix>`. If that copy cannot be written, nothing is
+applied.
+
+**If reck.db cannot be opened** (a corrupt file, a full disk, a failed
+upgrade) the daemon still starts, logs at Error level
+`reck.db unavailable; running without it`, and runs without resume. Projects
+then come from `projects.toml`, or read-only from its newest imported copy.
+
+**Rollback.** Stop the daemon, then run `ops/rollback-db.sh` (`--dry-run`
+first). It renames the imported files back, sets `reck.db` aside as
+`reck.db.rolledback-<unix>`, and puts back `reck-stationd.bak-pre-db-1206`.
+Chats, renames and projects made after the upgrade exist only in the
+set-aside database.
+
 ## Cross-cutting concerns
 
 ### Reboot-mount not hardware-tested

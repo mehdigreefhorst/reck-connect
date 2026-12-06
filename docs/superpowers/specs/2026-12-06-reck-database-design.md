@@ -125,14 +125,17 @@ chats.
 All times are UTC unix milliseconds (`INTEGER`). Text ids as Reck has them.
 
 ```sql
-projects(
-  id TEXT PRIMARY KEY, machine TEXT NOT NULL, name TEXT, path TEXT,
-  archived INTEGER NOT NULL DEFAULT 0, sort INTEGER, extra TEXT /*json*/,
-  created_at INTEGER, updated_at INTEGER)
+projects(                                -- keyed per machine: both have "reck-connect"
+  machine TEXT NOT NULL, id TEXT NOT NULL, name TEXT, cwd TEXT,
+  default_pane TEXT, shell TEXT /*json*/, preamble TEXT,
+  archived INTEGER NOT NULL DEFAULT 0, display_name TEXT, sort INTEGER,
+  created_at INTEGER, updated_at INTEGER,
+  removed_at INTEGER,                    -- removed projects keep their row (and chats)
+  PRIMARY KEY (machine, id))
 
 chats(                                   -- was sessions/<project>.json
-  id TEXT PRIMARY KEY,                   -- "<machine>|<project>|s:<session>" or p:<slot>
-  machine TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id),
+  id TEXT PRIMARY KEY,                   -- "<machine>|<project>|s:<session>"; shell/codex "…|k:<slot>"
+  machine TEXT NOT NULL, project_id TEXT NOT NULL,  -- FK (machine, project_id) → projects
   session_id TEXT, slot_id TEXT, kind TEXT NOT NULL,
   name TEXT, display_name TEXT, cwd TEXT, thread_id TEXT,
   launch TEXT /*json*/, keep_awake INTEGER, awake INTEGER,
@@ -324,6 +327,18 @@ after the deploy exist only in `reck.db` and are lost on rollback; the deploy
 note says so.
 
 ## Calls made here, not decided by the user
+
+- Step 1 (built): projects are keyed `(machine, id)`; a removed project is
+  marked `removed_at`, not deleted, so its chats keep their project; chats
+  of a project with no registry row (the orchestrator's own, long-removed
+  ones) get a row born removed, so they never appear on the rail.
+- Step 1: shell and codex rows use the chat id prefix `k:<slot>`.
+- Step 1: times are stored at millisecond precision.
+- Step 1: a session save writes only the rows that changed (a project on
+  the station has 268 chats, and every Touch saves the list).
+- Step 1: if reck.db cannot be opened or upgraded the station still
+  starts, without resume, with projects from projects.toml or read-only
+  from its imported copy.
 
 - Times as unix milliseconds; JSON columns for nested values that are never
   queried by part (launch options, wait rules).
