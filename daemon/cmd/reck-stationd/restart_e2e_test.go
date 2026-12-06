@@ -840,7 +840,14 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 	if !np.ContinueOffered {
 		t.Fatalf("resumed mid-turn chat does not offer Continue: %+v", np)
 	}
-	replay := st.waitWS(np.ID, "BG=")
+	// The old output has a BG= line too: wait for the new process's own,
+	// after the separator.
+	var replay string
+	waitUntil(t, 10*time.Second, "the new process's output after the separator", func() bool {
+		replay = st.waitWS(np.ID, "— resumed after")
+		i := strings.Index(replay, "— resumed after")
+		return i >= 0 && strings.Contains(replay[i:], "BG=")
+	})
 	old := strings.Index(replay, "said-before-the-crash")
 	sep := strings.Index(replay, "— resumed after a restart at ")
 	newOut := strings.LastIndex(replay, "BG=")
