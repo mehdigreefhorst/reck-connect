@@ -82,6 +82,30 @@ export interface HealthResponse {
   codex_available?: boolean;
   /** Names this daemon in chat ids: "station" or "local:<id>". Absent on older daemons. */
   machine?: string;
+  /** Pane holders (chats that survive a daemon restart). Absent on older daemons. */
+  pane_holders?: PaneHolderStatus;
+}
+
+export interface PaneHolderIssue {
+  pane_id: string;
+  holder_version?: string;
+  proto_major: number;
+  proto_minor: number;
+  reason: string;
+}
+
+export interface PaneHolderStatus {
+  enabled: boolean;
+  degraded?: boolean;
+  degraded_reason?: string;
+  scoped: boolean;
+  scope_note?: string;
+  count: number;
+  versions?: Record<string, number>;
+  reattached: number;
+  incompatible?: PaneHolderIssue[];
+  unreachable?: PaneHolderIssue[];
+  spool: { applied: number; stale: number; invalid: number; usage_dropped: number };
 }
 
 export interface Project {

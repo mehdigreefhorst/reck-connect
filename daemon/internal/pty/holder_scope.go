@@ -187,6 +187,9 @@ func trimOutput(b []byte) string {
 	return string(regexp.MustCompile(`\s+`).ReplaceAll(b, []byte(" ")))
 }
 
+// CheckHolderUnitPrefix reports whether p can name pane holder scopes.
+func CheckHolderUnitPrefix(p string) error { return checkUnitPrefix(p) }
+
 // checkUnitPrefix validates a configured unit prefix.
 func checkUnitPrefix(p string) error {
 	if !unitPrefixRe.MatchString(p) {

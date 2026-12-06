@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,9 +56,9 @@ func main() {
 		noInstallCodexHooks = flag.Bool("no-install-codex-hooks", false, "skip auto-installing Codex CLI hooks at startup")
 		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
 		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
-		paneHolderMode      = flag.String("pane-holder", defaultPaneHolderMode, "off|on: run each new chat under its own reck-pane-holder (Linux only; refused on macOS), so it survives a daemon restart and is reattached at boot. Off by default. Turned off again, the next boot stops the holders an earlier run left and resumes their chats normally")
+		paneHolderMode      = flag.String("pane-holder", defaultPaneHolderMode, "auto|on|off: run each new chat under its own reck-pane-holder, so it (and the jobs it started) survives a daemon restart and is reattached at boot. auto (the default) is on for --mode=station on Linux and off everywhere else; on is refused on macOS. Without the flag, $RECK_PANE_HOLDER is used. Turned off, the next boot stops the holders an earlier run left and resumes their chats normally; if enabling fails, running holders are still taken back")
 		paneHolderUnitPrefix = flag.String("pane-holder-unit-prefix", pty.DefaultHolderUnitPrefix, "name prefix of the systemd scopes pane holders run in (<prefix><pane id>.scope); tests use their own")
-		paneHolderBin       = flag.String("pane-holder-bin", defaultPaneHolderPath(), "absolute path to the reck-pane-holder binary, used with --pane-holder=on")
+		paneHolderBin       = flag.String("pane-holder-bin", defaultPaneHolderPath(), "absolute path to the reck-pane-holder binary, used while pane holders are on")
 
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
@@ -67,6 +68,10 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == orchestrator.HookSubcommand {
 		orchestrator.RunPreEditHook(os.Stdin, os.Stdout, os.Args[2], time.Now())
 		return
+	}
+	// The station uninstall stops every pane holder through its socket.
+	if len(os.Args) >= 2 && os.Args[1] == stopPaneHoldersSubcommand {
+		os.Exit(runStopPaneHolders(os.Args[2:], os.Stdout))
 	}
 	// The Reck channel (a plugin's MCP server inside each Claude chat)
 	// speaks MCP on stdio, so nothing else may write to stdout.
@@ -359,21 +364,37 @@ func main() {
 		logger.Info("pane-launcher disabled by flag; using in-process spawn")
 	}
 
-	// --pane-holder (phases 2-4 of docs/plans/chats-survive-daemon-restart.md).
-	// Off by default. "on" is refused on macOS; any failure keeps today's
-	// daemon-held ptys rather than stopping the daemon. On Linux each holder
-	// starts through the pane launcher inside its own systemd user scope.
-	paneHoldersOn := false
-	if on, err := setupPaneHolders(*paneHolderMode, *paneHolderBin, *paneHolderUnitPrefix); err != nil {
-		if _, perr := pty.ParsePaneHolderMode(*paneHolderMode); perr != nil {
-			fmt.Fprintf(os.Stderr, "reck-stationd: %v\n", err)
-			os.Exit(2)
-		}
-		logger.Error("pane-holder not enabled; chats use daemon-held ptys", "err", err, "bin", *paneHolderBin)
-	} else if on {
-		paneHoldersOn = true
-		logger.Info("pane-holder on: new chats start under reck-pane-holder", "bin", *paneHolderBin)
+	// --pane-holder (docs/plans/chats-survive-daemon-restart.md). auto, the
+	// default, is on for a Linux station and off elsewhere; "on" is refused
+	// on macOS. Any failure to enable (no holder binary, ...) keeps today's
+	// daemon-held ptys rather than stopping the daemon, and is logged as an
+	// error. On Linux each holder starts through the pane launcher inside
+	// its own systemd user scope.
+	holderFlagSet := false
+	flag.Visit(func(f *flag.Flag) { holderFlagSet = holderFlagSet || f.Name == "pane-holder" })
+	holderSetting, envErr := paneHolderSetting(holderFlagSet, *paneHolderMode, os.Getenv(paneHolderEnv))
+	if envErr != nil {
+		logger.Error("pane-holder: bad env value", "err", envErr)
 	}
+	holderMode := resolvePaneHolderMode(holderSetting, runtime.GOOS, mode)
+	holders, err := configurePaneHolders(holderMode, *paneHolderBin, *paneHolderUnitPrefix)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "reck-stationd: %v\n", err)
+		os.Exit(2)
+	}
+	switch {
+	case holders.startsNew:
+		logger.Info("pane-holder on: new chats start under reck-pane-holder", "bin", *paneHolderBin, "setting", holderSetting)
+	case holders.reattach:
+		logger.Error("pane-holder DEGRADED: holders could not be enabled; chats still running in holders are taken back, but new chats use daemon-held ptys and end on every daemon restart. Fix the cause and restart",
+			"err", holders.degraded, "bin", *paneHolderBin, "setting", holderSetting)
+	case holders.degraded != "":
+		logger.Error("pane-holder not enabled; chats use daemon-held ptys and end on every daemon restart",
+			"err", holders.degraded, "bin", *paneHolderBin, "setting", holderSetting)
+	default:
+		logger.Info("pane-holder off: chats use daemon-held ptys", "setting", holderSetting)
+	}
+	paneHoldersOn := holders.reattach
 
 	reg, warns, err := config.Load(*configPath)
 	if err != nil {
@@ -630,7 +651,7 @@ func main() {
 		// Before ctl.Run's first autostart: an orchestrator whose holder
 		// survived the restart is taken back, not started a second time.
 		// (Run also calls it first; the scan runs once.)
-		bootPaneHolders(mgr, paneHoldersOn, *paneHolderUnitPrefix)
+		bootPaneHolders(mgr, holders, *paneHolderUnitPrefix)
 		startBackground(ctl.Run)
 	}
 
@@ -662,7 +683,7 @@ func main() {
 	// started; the scan runs once). With the switch off, holders an
 	// earlier run left are stopped instead, so their chats are resumed
 	// once, here.
-	bootPaneHolders(mgr, paneHoldersOn, *paneHolderUnitPrefix)
+	bootPaneHolders(mgr, holders, *paneHolderUnitPrefix)
 	if r := mgr.RestoreOrphans(0, 0); r.Restored+r.Dormant+r.Failed+r.ReadOnly > 0 {
 		logger.Info("restore-orphans complete",
 			"restored", r.Restored,

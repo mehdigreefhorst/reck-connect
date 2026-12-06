@@ -73,10 +73,11 @@ echo "==> building reck-pane-launcher"
 ( cd "${REPO_ROOT}" && go build -o "${BIN_DIR}/reck-pane-launcher" ./daemon/cmd/reck-pane-launcher )
 
 # reck-pane-holder keeps a chat running while reck-stationd restarts
-# (--pane-holder=on; see docs/plans/chats-survive-daemon-restart.md). It is
+# (on by default on a Linux station; see docs/reference/pane-holder-protocol.md). It is
 # installed by rename at a versioned path, because a running holder's binary
 # must never be overwritten; ~/.local/bin/reck-pane-holder links to the
 # current build.
+# Installed before the daemon restart below, so the new daemon finds it.
 echo "==> building reck-pane-holder"
 bash "${REPO_ROOT}/ops/install-pane-holder.sh" "${BIN_DIR}"
 
@@ -139,6 +140,14 @@ if ! grep -q "^RECK_STATION_ROOT=" "${CFG_DIR}/.env" 2>/dev/null; then
 else
   STATION_ROOT="$(grep "^RECK_STATION_ROOT=" "${CFG_DIR}/.env" | cut -d= -f2-)"
   echo "==> RECK_STATION_ROOT already set: ${STATION_ROOT} (kept)"
+fi
+
+# Pane holders (chats that survive a daemon restart) are on by default on
+# a Linux station. RECK_PANE_HOLDER=off in .env turns them off and survives
+# this install (the unit is re-rendered, .env is kept).
+if grep -q '^RECK_PANE_HOLDER=off' "${CFG_DIR}/.env" 2>/dev/null; then
+  echo "NOTICE: RECK_PANE_HOLDER=off is set in ${CFG_DIR}/.env: pane holders stay OFF,"
+  echo "        so every daemon restart ends all chats. Remove that line to turn them on."
 fi
 
 echo "==> rendering systemd units"
