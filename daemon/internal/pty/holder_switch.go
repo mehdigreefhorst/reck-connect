@@ -15,9 +15,11 @@ import (
 // docs/plans/chats-survive-daemon-restart.md, phase 2.
 
 // ErrPaneHolderRefusedOnDarwin is returned when pane holders are asked for
-// on macOS. Decision 4 of the plan: the Mac never starts a holder until a
-// check on a real Mac shows no Accessibility prompt appears (phase 8).
-var ErrPaneHolderRefusedOnDarwin = errors.New("pane holders are not allowed on macOS (no-prompt check pending)")
+// on macOS. Decision 4 of the plan: the Mac never starts a holder. The
+// check that a holder causes no new privacy prompt could not be done
+// safely (phase 8), so Mac holders (phase 9) are dropped; see
+// docs/reference/mac-no-prompt-check.md.
+var ErrPaneHolderRefusedOnDarwin = errors.New("pane holders are not supported on macOS (see docs/reference/mac-no-prompt-check.md)")
 
 // PaneHolderConfig configures holder-backed panes.
 type PaneHolderConfig struct {

@@ -58,8 +58,18 @@ describe("holder upgrade setting", () => {
     expect(field("holder-upgrade-orch-idle").value).toBe("120");
     expect(field("holder-upgrade-gap").value).toBe("5");
     expect(hint()).toContain("station");
-    // Says what a sleep costs (review): it ends what runs in the chat.
-    expect(hint()).toContain("ends");
+    // Says what a misjudged sleep costs (review): the chat's commands end.
+    expect(root.querySelector(".holder-upgrade-default")?.textContent).toContain("would end");
+  });
+
+  it("says in one line that it is off by default and why", async () => {
+    mountHolderUpgradeSetting(root, () => api({ enabled: false }), "station");
+    await flush();
+    expect(box().checked).toBe(false);
+    const line = root.querySelector(".holder-upgrade-default")?.textContent ?? "";
+    expect(line).toContain("Off by default");
+    expect(line).toContain("only moves idle chats");
+    expect(line).toContain("misjudge");
   });
 
   it("says when upgrades are paused after a failed wake", async () => {

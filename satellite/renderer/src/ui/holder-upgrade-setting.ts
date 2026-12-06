@@ -96,6 +96,12 @@ export function mountHolderUpgradeSetting(
   box.style.width = "auto";
   box.disabled = true;
   label.append(box, document.createTextNode(`Move idle chats to the updated chat helper (${hostLabel})`));
+  // The one line to read before turning it on.
+  const byDefault = document.createElement("p");
+  byDefault.className = "holder-upgrade-default";
+  byDefault.style.cssText = SETTING_HINT_CSS;
+  byDefault.textContent =
+    "Off by default. It only moves idle chats; if it ever misjudged a chat as idle, the commands that chat was running would end.";
   const hint = document.createElement("p");
   hint.className = "holder-upgrade-hint";
   hint.style.cssText = SETTING_HINT_CSS;
@@ -126,10 +132,10 @@ export function mountHolderUpgradeSetting(
     err.textContent = msg;
     err.hidden = msg === "";
   };
-  root.append(label, hint, paused, row, err);
+  root.append(label, byDefault, hint, paused, row, err);
 
   const describe = () =>
-    `On the ${hostLabel} daemon. Each chat there runs in a small helper process that keeps its version until the chat sleeps or closes. With this on, when a new helper is installed, a chat that has been idle this long is briefly put to sleep and woken on the new helper; the conversation continues where it was. Sleeping a chat ends every command it started, so it is only done when nothing seems to be running besides Claude and its tools, no question or unsent text is open, the chat is not open in a window, and it scheduled nothing for later (session-only crons, /loop) and changed no mode or model this run. Some work can't be seen from outside, so it is off by default. One chat at a time. Applies immediately.`;
+    `On the ${hostLabel} daemon. Each chat there runs in a small helper process that keeps its version until the chat sleeps or closes. With this on, when a new helper is installed, a chat that has been idle this long is briefly put to sleep and woken on the new helper; the conversation continues where it was. A chat is only moved when nothing seems to run besides Claude and its tools, no question or unsent text is open, it is not open in a window, and it scheduled nothing for later (session-only crons, /loop) and changed no mode or model this run. One chat at a time. Applies immediately.`;
 
   let api: HolderUpgradeApi;
   try {

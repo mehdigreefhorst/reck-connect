@@ -97,8 +97,8 @@ func configurePaneHolders(mode, bin, unitPrefix, slice string) (holderPlan, erro
 }
 
 // setupPaneHolders applies --pane-holder. A bad value is an error (an argv
-// problem). "on" is refused on macOS (decision 4: the Mac never starts a
-// holder until the no-prompt check passes) and on any other failure to
+// problem). "on" is refused on macOS (decision 4: holders are not
+// supported there, see docs/reference/mac-no-prompt-check.md) and on any other failure to
 // enable; the daemon then keeps today's daemon-held ptys. With "on", each
 // holder starts in its own systemd user scope when systemd is there
 // (phase 3), else as a direct child that won't survive a restart; that is
