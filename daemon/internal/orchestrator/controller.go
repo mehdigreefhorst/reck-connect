@@ -175,6 +175,17 @@ func (c *Controller) toolsForBearer(authorization string) http.Handler {
 // take it. A report for an orchestrator on another machine, or one that
 // no longer exists, is dropped: no other may read it.
 func (c *Controller) Report(rep proto.ChatReport) {
+	if rep.Outcome == requestOutcome {
+		// A request relayed from the other machine: a request's rules. One
+		// for the other machine's orchestrator is not ours.
+		if _, ok := c.recipient(rep); !ok {
+			return
+		}
+		if _, err := c.Request(rep); err != nil {
+			slog.Info("orchestrator: a relayed request was not delivered", "err", err, "chat", rep.ChatID)
+		}
+		return
+	}
 	id, ok := c.recipient(rep)
 	if !ok {
 		slog.Debug("orchestrator: report not for an orchestrator here, dropped",

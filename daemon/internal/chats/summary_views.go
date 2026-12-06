@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
@@ -81,6 +82,11 @@ func summaryView(m *pty.Manager, machine string, proj proto.Project, info proto.
 	v.Activity.Working = state == proto.AgentStateWorking || state == proto.AgentStateAttention
 	v.Activity.LastInput = pane.LastInputAt()
 	v.Activity.LastOutput = pane.LastOutputAt()
+	v.LastOrchestrator, v.LastOrchAt = pane.LastOrchestrator()
+	if at, typing := pane.UnsubmittedInputAt(); typing {
+		v.TypingAt = at
+	}
+	v.Asleep = pane.IsHibernated()
 	v.Argv = pane.LaunchArgv()
 	v.Env = pty.ForkEnv()
 	return v
@@ -144,11 +150,7 @@ func NewEventReporter(m *pty.Manager, sched *summaries.Scheduler, machine string
 		// next.
 		ended, next := p.FinishTurn()
 		v.Origin, v.OriginAt, v.Orchestrator, v.NextStarted = ended.Origin, ended.At, ended.Orchestrator, next
-		if v.TranscriptPath != "" {
-			if st, err := os.Stat(v.TranscriptPath); err == nil {
-				v.TranscriptLen = st.Size()
-			}
-		}
+		v.EndedAt = time.Now()
 		sched.TurnEnded(v, outcome)
 	}
 }

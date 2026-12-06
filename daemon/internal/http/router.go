@@ -97,6 +97,11 @@ type Server struct {
 	Reports *chats.ReportLog
 	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
 	Orchestrator *orchestrator.Controller
+	// TellOrchestrator delivers a chat's request to an orchestrator on
+	// this machine and says what became of it (Controller.Request).
+	TellOrchestrator   func(proto.ChatReport) (string, error)
+	requestLimiterOnce sync.Once
+	requestLimiter     *requestLimiter
 	// Inbox is the inbox store behind POST /inbox/{name}. Nil: 503.
 	Inbox *inbox.Store
 	// InboxHub hands inbox notices to the Reck channel in each chat.
@@ -242,6 +247,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	r.Post("/panes/{pane_id}/inbox/wait", s.handleInboxWait)
 	r.Post("/panes/{pane_id}/inbox/read", s.handleInboxRead)
+	r.Post("/panes/{pane_id}/inbox/request", s.handleInboxRequest)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the
 	// bearer token), so it is exempted from bearer auth in authMiddleware.

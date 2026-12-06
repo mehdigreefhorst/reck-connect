@@ -177,3 +177,15 @@ func TestSummaries_OrchestratorChat(t *testing.T) {
 		t.Fatalf("fork argv keeps orchestrator powers: %s", fork)
 	}
 }
+
+// The view carries what the hand-back needs (#280).
+func TestSummaryView_HandBackFields(t *testing.T) {
+	e := newSendEnv(t)
+	p, _ := e.pane(t, proto.PaneKindClaude)
+	at := time.Now().Add(-time.Minute)
+	p.MarkOrchestratorTurn(at, pty.Sender{ID: "o1", Machine: "station"})
+	v, ok := chats.SummaryViewFor(e.mgr, "station", p)
+	if !ok || v.LastOrchestrator.ID != "o1" || !v.LastOrchAt.Equal(at) || v.Asleep || !v.TypingAt.IsZero() {
+		t.Fatalf("view: ok=%v %+v", ok, v)
+	}
+}

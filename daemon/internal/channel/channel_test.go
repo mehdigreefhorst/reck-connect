@@ -22,15 +22,17 @@ const secret = "s3cret"
 
 // daemon is a stand-in for the daemon's channel routes.
 type daemon struct {
-	mu      sync.Mutex
-	notices chan proto.InboxNotice
-	badSig  int
+	mu       sync.Mutex
+	notices  chan proto.InboxNotice
+	badSig   int
+	requests []string
 }
 
 func (d *daemon) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write([]byte(r.Method + "\n" + r.URL.Path + "\n"))
+		mac.Write([]byte(r.Method + "\n" + r.URL.Path + "\n" + string(body)))
 		if r.Header.Get("X-Reck-Hook-Sig") != hex.EncodeToString(mac.Sum(nil)) || r.Header.Get("X-Reck-Hook-Nonce") == "" || r.Header.Get("X-Reck-Hook-Ts") == "" {
 			d.mu.Lock()
 			d.badSig++
@@ -53,6 +55,13 @@ func (d *daemon) handler(t *testing.T) http.Handler {
 				{ID: "inb-1", Inbox: "issues", From: "git-hub", Title: "Fix login", Body: "the body", URL: "http://x/1"},
 				{ID: "inb-2", Inbox: "report", From: "web / fix", Title: "finished: tests pass", SenderChat: "station|web|s:x", Status: "finished"},
 			}})
+		case "/panes/p1/inbox/request":
+			var req proto.InboxRequestRequest
+			_ = json.Unmarshal(body, &req)
+			d.mu.Lock()
+			d.requests = append(d.requests, req.Text)
+			d.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(proto.InboxRequestResponse{Delivered: true, Result: "delivered to Orchestrator"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -143,6 +152,40 @@ func TestChannel_ReadInboxTool(t *testing.T) {
 	}
 }
 
+func TestChannel_TellOrchestratorTool(t *testing.T) {
+	d := &daemon{notices: make(chan proto.InboxNotice)}
+	srv := httptest.NewServer(d.handler(t))
+	defer srv.Close()
+	send, next := session(t, Env{DaemonURL: srv.URL, PaneID: "p1", Secret: secret})
+	initialize(send, next)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if list := mustJSON(next()); !strings.Contains(list, `"tell_orchestrator"`) || !strings.Contains(list, `"read_inbox"`) {
+		t.Fatalf("tools/list offers both tools: %s", list)
+	}
+	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tell_orchestrator","arguments":{"text":"Please merge #12"}}}`)
+	got := mustJSON(next())
+	if !strings.Contains(got, "delivered to Orchestrator") || strings.Contains(got, `"isError":true`) {
+		t.Fatalf("the daemon's answer comes back: %s", got)
+	}
+	d.mu.Lock()
+	reqs, bad := d.requests, d.badSig
+	d.mu.Unlock()
+	if len(reqs) != 1 || reqs[0] != "Please merge #12" || bad != 0 {
+		t.Fatalf("the text is posted, signed over its body: %v bad=%d", reqs, bad)
+	}
+	for i, args := range []string{`{"text":"  "}`, `{}`, `{"text":"` + strings.Repeat("x", MaxRequestRunes+1) + `"}`} {
+		send(`{"jsonrpc":"2.0","id":` + string(rune('4'+i)) + `,"method":"tools/call","params":{"name":"tell_orchestrator","arguments":` + args + `}}`)
+		if got := mustJSON(next()); !strings.Contains(got, `"isError":true`) {
+			t.Errorf("%s must be an error: %s", args[:min(len(args), 20)], got)
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.requests) != 1 {
+		t.Errorf("a refused text is not posted: %v", d.requests)
+	}
+}
+
 func TestChannel_OutsideAReckPaneOffersNothing(t *testing.T) {
 	send, next := session(t, Env{})
 	init := initialize(send, next)
@@ -160,3 +203,14 @@ func TestChannel_OutsideAReckPaneOffersNothing(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestFormatRead_ARequestAsks(t *testing.T) {
+	got := formatRead(proto.InboxReadResponse{Permission: "act", Messages: []proto.InboxMessage{
+		{ID: "inb-9", Inbox: "request", From: "web / fix", Title: "request: merge #12", Body: "merge #12", SenderChat: "station|web|s:x", Status: "request"},
+	}})
+	for _, want := range []string{"inb-9 · request from web / fix", "chat: station|web|s:x", askLine} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %q: %s", want, got)
+		}
+	}
+}
