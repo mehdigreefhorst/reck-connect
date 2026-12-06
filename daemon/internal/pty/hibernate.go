@@ -33,6 +33,10 @@ const SleepingLine = "Sleeping to save memory. Start typing to resume."
 // terminal left in those modes would keep sending reports nobody reads.
 const sleepingBanner = resumeModeReset + "\r\n\x1b[2m" + SleepingLine + "\x1b[0m\r\n"
 
+// quietSleepBanner is sleepingBanner without its line: a sleep the daemon
+// wakes at once (a holder upgrade) shows nothing.
+const quietSleepBanner = "\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l"
+
 const (
 	defaultCols = 80
 	defaultRows = 24
@@ -95,7 +99,7 @@ func (p *Pane) StartedAt() time.Time {
 // is already closed, so when the child does die the pane still lands in
 // hibernated rather than looking like a crash.
 func (p *Pane) Hibernate(timeout time.Duration) error {
-	return p.hibernate(timeout, false, time.Time{})
+	return p.hibernate(timeout, false, time.Time{}, false)
 }
 
 // HibernateIfIdle is Hibernate with the safety checks done under the
@@ -103,7 +107,7 @@ func (p *Pane) Hibernate(timeout time.Duration) error {
 // it refuses a pane whose agent is working or waiting on a permission
 // prompt, and a pane that is in the middle of being woken.
 func (p *Pane) HibernateIfIdle(timeout time.Duration) error {
-	return p.hibernate(timeout, true, time.Time{})
+	return p.hibernate(timeout, true, time.Time{}, false)
 }
 
 // HibernateIfQuietSince is HibernateIfIdle for a caller that measured
@@ -113,13 +117,24 @@ func (p *Pane) HibernateIfIdle(timeout time.Duration) error {
 // between), and a prompt submitted in that gap has not yet flipped the
 // agent state to working.
 func (p *Pane) HibernateIfQuietSince(timeout time.Duration, measured time.Time) error {
-	return p.hibernate(timeout, true, measured)
+	return p.hibernate(timeout, true, measured, false)
 }
 
 // getpgid is syscall.Getpgid, replaceable in tests.
 var getpgid = syscall.Getpgid
 
-func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince time.Time) error {
+// ErrHibernateTimeout: the sleep was committed but the child had not
+// exited within the timeout; the pane still lands asleep once it does.
+var ErrHibernateTimeout = errors.New("pane child did not exit in time")
+
+// hibernateQuietIfQuietSince is HibernateIfQuietSince for a sleep the
+// daemon wakes at once (a holder upgrade): it leaves no sleeping line.
+// The flag is set at the commit point, so only this sleep is quiet.
+func (p *Pane) hibernateQuietIfQuietSince(timeout time.Duration, measured time.Time) error {
+	return p.hibernate(timeout, true, measured, true)
+}
+
+func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince time.Time, quiet bool) error {
 	if requireIdle {
 		// A writer holds the input lock from its checks to its last Enter;
 		// stopping the agent in between would queue its text for the next
@@ -171,6 +186,7 @@ func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince tim
 		stop = s
 	}
 	p.hibernating = true
+	p.quietSleep = quiet
 	exited := p.exited
 	p.mu.Unlock()
 
@@ -196,7 +212,7 @@ func (p *Pane) hibernate(timeout time.Duration, requireIdle bool, quietSince tim
 		if b != nil {
 			b.forceKill()
 		}
-		return fmt.Errorf("pane child did not exit within %s", timeout)
+		return fmt.Errorf("%w: not within %s", ErrHibernateTimeout, timeout)
 	}
 }
 
@@ -215,8 +231,12 @@ func (p *Pane) finalizeHibernate() {
 		}
 	}
 
-	banner := []byte(sleepingBanner)
 	p.mu.Lock()
+	banner := []byte(sleepingBanner)
+	if p.quietSleep {
+		banner = []byte(quietSleepBanner)
+	}
+	p.quietSleep = false
 	p.hibernating = false
 	p.state = proto.PaneStateHibernated
 	p.Cmd, p.Tty, p.launcherHandle, p.backend = nil, nil, nil, nil
@@ -262,6 +282,7 @@ func (p *Pane) Restart(argv []string, cwd string, extraEnv []string) error {
 	prevExited := p.exited
 	p.exited = make(chan struct{})
 	p.state = proto.PaneStateRunning
+	p.quietSleep = false
 	p.mu.Unlock()
 
 	if err := p.Start(argv, cwd, cols, rows, extraEnv); err != nil {

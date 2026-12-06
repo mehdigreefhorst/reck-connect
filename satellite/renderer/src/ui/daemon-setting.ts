@@ -6,6 +6,9 @@ import type { HostRef } from "../host";
 
 export const SETTING_LABEL_CSS =
   "display:flex;align-items:center;gap:0.5rem;margin-top:1rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.95rem;color:var(--app-text);font-weight:500;";
+/** A label around a number field, on one line, under a setting. */
+export const SETTING_FIELD_LABEL_CSS =
+  "margin:0;display:flex;align-items:center;gap:0.5rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--app-text);font-weight:400;";
 export const SETTING_HINT_CSS =
   "margin-top:0.25rem;margin-left:1.5rem;color:var(--text-secondary);font-size:0.85rem;";
 
@@ -42,4 +45,10 @@ export function mountPerHost(
     root.append(slot);
     mountOne(slot, host);
   }
+}
+
+/** The whole number typed into a field, or null. */
+export function wholeNumber(raw: string): number | null {
+  if (!/^\s*-?\d+\s*$/.test(raw)) return null;
+  return parseInt(raw, 10);
 }

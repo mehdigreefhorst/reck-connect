@@ -170,6 +170,20 @@ type PaneHolderStatus struct {
 	// Spool counts the hook events replayed from the spool since this
 	// daemon started.
 	Spool PaneHolderSpoolStats `json:"spool"`
+	// Current is the holder build new chats (and woken ones) start on;
+	// empty when unknown or holders are off. PendingUpgrade counts the
+	// Claude chats still on another build, which the daemon moves over
+	// by putting them to sleep and waking them once they are idle (see
+	// GET /settings/holder-upgrade). Upgraded counts the chats moved
+	// over since this daemon started, UpgradeFailed the cycles that did
+	// not land on Current. UpgradesPaused, when set, says why no chat is
+	// moved now (a wake could not start a holder of Current; it waits for
+	// another install).
+	Current        string `json:"current,omitempty"`
+	PendingUpgrade int    `json:"pending_upgrade"`
+	Upgraded       int    `json:"upgraded"`
+	UpgradeFailed  int    `json:"upgrade_failed,omitempty"`
+	UpgradesPaused string `json:"upgrades_paused,omitempty"`
 }
 
 // PaneHolderSpoolStats counts replayed spool lines (phase 5).
@@ -394,6 +408,37 @@ type HibernationSettingsUpdate struct {
 	Enabled      *bool `json:"enabled,omitempty"`
 	FloorPercent *int  `json:"floor_percent,omitempty"`
 	BudgetMB     *int  `json:"budget_mb,omitempty"`
+}
+
+// HolderUpgradeSettings is the body of GET /settings/holder-upgrade (and
+// of the PUT response). While Enabled, the daemon moves Claude chats that
+// run on an older pane-holder build to the current one by putting them to
+// sleep and waking them, one at a time, at most one every GapMinutes, and
+// only a chat that has been idle for IdleMinutes (an orchestrator's chat:
+// OrchestratorIdleMinutes; 0 = never) with nothing running but Claude and
+// its MCP servers. Off by default. Available is false where chats don't
+// run in pane holders (macOS, holders off or degraded); Note then says
+// why. Paused, when set, says why upgrades are paused (see
+// PaneHolderStatus.UpgradesPaused).
+type HolderUpgradeSettings struct {
+	Available               bool   `json:"available"`
+	Note                    string `json:"note,omitempty"`
+	Paused                  string `json:"paused,omitempty"`
+	Enabled                 bool   `json:"enabled"`
+	IdleMinutes             int    `json:"idle_minutes"`
+	OrchestratorIdleMinutes int    `json:"orchestrator_idle_minutes"`
+	GapMinutes              int    `json:"gap_minutes"`
+}
+
+// HolderUpgradeSettingsUpdate is the body of PUT /settings/holder-upgrade.
+// Absent fields keep their value. IdleMinutes 5 to 1440;
+// OrchestratorIdleMinutes 0 (never) or 30 to 10080; GapMinutes 1 to 240.
+// One invalid field rejects the whole request.
+type HolderUpgradeSettingsUpdate struct {
+	Enabled                 *bool `json:"enabled,omitempty"`
+	IdleMinutes             *int  `json:"idle_minutes,omitempty"`
+	OrchestratorIdleMinutes *int  `json:"orchestrator_idle_minutes,omitempty"`
+	GapMinutes              *int  `json:"gap_minutes,omitempty"`
 }
 
 type ProjectsListResponse struct {

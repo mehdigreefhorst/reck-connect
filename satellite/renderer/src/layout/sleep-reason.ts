@@ -77,6 +77,8 @@ export function sleepReasonLine(rec: SleepRecord | null | undefined, now: Date =
       return `Asleep since the daemon restarted at ${when(t, now)}`;
     case "user":
       return `${since} — you put it to sleep`;
+    case "holder_upgrade":
+      return `${since} — moving to the updated chat helper`;
     default:
       return since;
   }

@@ -59,6 +59,8 @@ type fakeHolder struct {
 	dialBlocked bool
 	// startedMs is the state's started_unix_ms (when the holder started).
 	startedMs int64
+	// version is the holder build its hello reports; "" is "fake".
+	version string
 }
 
 // fakeHolderPid is above every OS's pid limit, so a backend that signals a
@@ -185,9 +187,16 @@ func (h *fakeHolder) dial() (holderConn, error) {
 		major = h.helloMajor
 	}
 	c := &fakeHolderConn{h: h, frames: make(chan proto.Frame, 1024), closed: make(chan struct{}),
-		hello: proto.Hello{ProtoMajor: major, ProtoMinor: proto.Minor, HolderVersion: "fake", Pid: h.pid, State: &st}}
+		hello: proto.Hello{ProtoMajor: major, ProtoMinor: proto.Minor, HolderVersion: h.helloVersion(), Pid: h.pid, State: &st}}
 	h.conns = append(h.conns, c)
 	return c, nil
+}
+
+func (h *fakeHolder) helloVersion() string {
+	if h.version == "" {
+		return "fake"
+	}
+	return h.version
 }
 
 type fakeHolderConn struct {
@@ -406,6 +415,23 @@ type fakeHolderHost struct {
 	removed  []string // sockets removed as stale
 	ended    []string // holderEnded calls: "<pane id> <unit> final=<bool>"
 	spool    string   // spool dir; "" has none (see holder_spool_test.go)
+	// version is the build of the holders Start makes ("" is "fake");
+	// current, when set, is the build buildVersion reports instead
+	// (holder_upgrade_test.go).
+	version, current string
+}
+
+// buildVersion is the build new holders start on (holderBuildReporter).
+func (f *fakeHolderHost) buildVersion() (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.current != "":
+		return f.current, nil
+	case f.version != "":
+		return f.version, nil
+	}
+	return "fake", nil
 }
 
 // unitFor names the scope a holder for paneID would run in.
@@ -436,6 +462,7 @@ func (f *fakeHolderHost) Start(req holderStartRequest) (holderProcess, error) {
 		return holderProcess{}, f.startErr
 	}
 	h := newFakeHolder(f.t)
+	h.version = f.version
 	sock := "/fake/" + req.PaneID + ".sock"
 	f.holders[sock] = h
 	if f.onStart != nil {

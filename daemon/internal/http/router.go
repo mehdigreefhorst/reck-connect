@@ -204,6 +204,8 @@ func (s *Server) Router() *chi.Mux {
 	r.Delete("/projects/{id}/panes/{pane_id}/continue", s.handlePaneContinueDismiss)
 	r.Get("/settings/hibernation", s.handleHibernationSettings)
 	r.Put("/settings/hibernation", s.handleSetHibernationSettings)
+	r.Get("/settings/holder-upgrade", s.handleHolderUpgradeSettings)
+	r.Put("/settings/holder-upgrade", s.handleSetHolderUpgradeSettings)
 	r.Get("/projects/{id}/sessions", s.handleListSessions)
 	r.Get("/projects/{id}/sessions/{session_id}/transcript", s.handleTranscript)
 	r.Post("/projects/{id}/sessions/dismiss", s.handleDismissSessions)

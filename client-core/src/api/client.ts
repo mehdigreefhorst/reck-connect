@@ -26,6 +26,8 @@ import type {
   ArtifactsResponse,
   HibernationSettings,
   HibernationSettingsUpdate,
+  HolderUpgradeSettings,
+  HolderUpgradeSettingsUpdate,
   DictationProvidersResponse,
   ChatState,
   ChatsListResponse,
@@ -860,6 +862,19 @@ export class ApiClient {
    */
   updateHibernationSettings(update: HibernationSettingsUpdate) {
     return this.fetch<HibernationSettings>("/settings/hibernation", {
+      method: "PUT",
+      body: JSON.stringify(update),
+    });
+  }
+
+  /** Whether this daemon moves idle chats to the current pane-holder build. */
+  getHolderUpgradeSettings(init?: RequestInit) {
+    return this.fetch<HolderUpgradeSettings>("/settings/holder-upgrade", init);
+  }
+
+  /** Change the holder-upgrade switch or limits; absent fields keep their value. */
+  updateHolderUpgradeSettings(update: HolderUpgradeSettingsUpdate) {
+    return this.fetch<HolderUpgradeSettings>("/settings/holder-upgrade", {
       method: "PUT",
       body: JSON.stringify(update),
     });

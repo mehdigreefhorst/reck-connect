@@ -130,6 +130,16 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
   let artifacts: Record<string, PaneArtifact[]> = { ...(opts.artifacts ?? {}) };
   const continueOffered = new Set(opts.continueOffered ?? []);
   let artifactSettings = { max_per_chat: 20, max_per_orchestrator: 50 };
+  // Only the station's daemon runs its chats in pane holders.
+  const holders = opts.machine === "station";
+  let holderUpgrade = {
+    available: holders,
+    note: holders ? undefined : "chats on this machine don't run in pane holders",
+    enabled: false,
+    idle_minutes: 30,
+    orchestrator_idle_minutes: 120,
+    gap_minutes: 5,
+  };
   // Chats asked to summarise now: the next read finishes the summary.
   const writing = new Set<string>();
   const requests: Recorded[] = [];
@@ -252,6 +262,11 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       return {
         chats: listed.map((c) => (c.pane_id && artifacts[c.pane_id]?.length ? { ...c, artifacts: artifacts[c.pane_id] } : c)),
       };
+    }
+    if (p === "/settings/holder-upgrade" && method === "GET") return holderUpgrade;
+    if (p === "/settings/holder-upgrade" && method === "PUT") {
+      holderUpgrade = { ...holderUpgrade, ...(body as object) };
+      return holderUpgrade;
     }
     if (p === "/settings/artifacts" && method === "GET") return artifactSettings;
     if (p === "/settings/artifacts" && method === "PUT") {

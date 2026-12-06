@@ -42,6 +42,7 @@ import type { DictationProviderStatus } from "@proto/proto";
 import { setDictationFabsVisible } from "../transcription/micOverlay";
 import { confirmDialog } from "./new-pane-dialog";
 import { mountHibernationSettings } from "./hibernation-setting";
+import { mountHolderUpgradeSettings } from "./holder-upgrade-setting";
 import {
   ORCHESTRATOR_ARTIFACT_LIMIT,
   ORCH_ARTIFACT_LIMIT_EVENT,
@@ -223,6 +224,7 @@ export async function renderSettings(
           ⌘-click a <code>← reck:</code> notice line in a chat to open its message this way; ⇧⌘-click opens it the other way.
         </p>
         <div id="s-hibernation-slot"></div>
+        <div id="s-holder-upgrade-slot"></div>
         <div id="s-artifact-slot"></div>
         <label style="display:flex;align-items:center;gap:0.5rem;margin-top:1rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.95rem;color:var(--app-text);font-weight:500;">
           <input id="s-rail-wiggle" type="checkbox" ${savedRailWiggle.enabled ? "checked" : ""} style="width:auto;" />
@@ -460,6 +462,12 @@ export async function renderSettings(
   if (hibernationSlot) {
     mountHibernationSettings(hibernationSlot, daemonHosts, (host) => apiForHost(host));
   }
+  // Moving idle chats to a newly installed chat helper: daemon-side, one
+  // block per host (the Mac's daemon says it has no helpers).
+  const holderUpgradeSlot = root.querySelector("#s-holder-upgrade-slot") as HTMLElement | null;
+  if (holderUpgradeSlot) {
+    mountHolderUpgradeSettings(holderUpgradeSlot, daemonHosts, (host) => apiForHost(host));
+  }
   // The artifact strip's limit is daemon-side too: one field per host.
   const artifactSlot = root.querySelector("#s-artifact-slot") as HTMLElement | null;
   if (artifactSlot) {
@@ -493,7 +501,7 @@ export async function renderSettings(
 
   // Fields that save on their own (daemon-side sections, chip inputs) are
   // not "unsaved changes" of the main form.
-  const ownSave = ["#s-hibernation-slot", "#s-artifact-slot", "#s-orch-slot", "#s-orch-artifact-slot", "#s-linkifier-input", "#s-dragdrop-input"];
+  const ownSave = ["#s-hibernation-slot", "#s-holder-upgrade-slot", "#s-artifact-slot", "#s-orch-slot", "#s-orch-artifact-slot", "#s-linkifier-input", "#s-dragdrop-input"];
   const savedForm = formSnapshot(root, ownSave);
   let disposeClose = (): void => {};
   if (opts.onClose) {
