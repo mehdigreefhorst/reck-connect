@@ -214,7 +214,7 @@ func (t *Tools) ListInboxes(ctx context.Context) (string, error) {
 		if err != nil {
 			continue
 		}
-		fmt.Fprintf(&b, "%s: %d subscribers", n, len(in.Subscribers))
+		fmt.Fprintf(&b, "%s: %d subscribers%s", n, len(in.Subscribers), waitText(in.Wait))
 		if in.Paused {
 			b.WriteString(", paused")
 		}
@@ -233,7 +233,7 @@ func (t *Tools) ListInboxes(ctx context.Context) (string, error) {
 	if len(senders) > 0 {
 		b.WriteString("\nSender keys (the keys themselves are never shown again):\n")
 		for _, s := range senders {
-			fmt.Fprintf(&b, "  - %s (%s): may post to %s\n", s.Label, s.ID, strings.Join(s.Scopes, ", "))
+			fmt.Fprintf(&b, "  - %s (%s): may post to %s%s\n", s.Label, s.ID, strings.Join(s.Scopes, ", "), waitText(s.Wait))
 		}
 	}
 	return b.String(), nil
@@ -452,4 +452,56 @@ func (t *Tools) InboxLog(ctx context.Context, name string, n int) (string, error
 		}))
 	}
 	return b.String(), nil
+}
+
+// SetInboxWait sets how long a chat waits after a message before it is
+// told (#279): for a named inbox, or for what a sender key posts to
+// personal inboxes. seconds 0 goes back to the default. Only this
+// orchestrator's own inboxes and keys: an unowned inbox or the user's key
+// is the user's to set (in the Inbox view), and a key for every chat's own
+// inbox would slow other orchestrators' chats.
+func (t *Tools) SetInboxWait(_ context.Context, target string, seconds int) (string, error) {
+	st, err := t.store(ActionSend)
+	if err != nil {
+		return "", err
+	}
+	target = strings.TrimSpace(target)
+	var secs *int
+	if seconds != 0 {
+		secs = &seconds
+	}
+	what := "default (" + inbox.DefaultWait.String() + ")"
+	if secs != nil {
+		what = fmt.Sprintf("%d s", seconds)
+	}
+	if strings.HasPrefix(target, "snd-") {
+		ok := false
+		for _, snd := range st.Senders() {
+			ok = ok || snd.ID == target && t.senderReachable(st, snd)
+		}
+		if !ok {
+			return "", errNoSender
+		}
+		if err := st.SetSenderWait(target, secs); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("What %s posts to a chat's own inbox now waits %s before the chat is told.", target, what), nil
+	}
+	// Only its own inboxes: an unowned one is the user's, whose setting
+	// must not change behind their back (review M1).
+	if in, err := t.reachableInbox(st, target); err != nil || in.Owner != t.orchestratorID() {
+		return "", errInboxNotYours
+	}
+	if err := st.SetInboxWait(target, secs); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Inbox %s now waits %s before its subscribers are told.", target, what), nil
+}
+
+// waitText is a wait setting for list_inboxes.
+func waitText(w *int) string {
+	if w == nil {
+		return ", wait default"
+	}
+	return fmt.Sprintf(", wait %d s", *w)
 }

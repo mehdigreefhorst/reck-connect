@@ -9,7 +9,7 @@ export function renderChatPicker(chats: Chat[], info: InboxInfo, onAdd: (chatId:
   const wrap = el("div", "inbox-picker");
   const options = pickableChats(chats, info);
   if (options.length === 0) return wrap;
-  const select = el("select", "inbox-picker-select");
+  const select = el("select", "usage-project inbox-picker-select");
   const prompt = el("option", "", "Add a chat…");
   prompt.value = "";
   select.append(prompt);

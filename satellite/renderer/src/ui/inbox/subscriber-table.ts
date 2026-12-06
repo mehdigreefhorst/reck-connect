@@ -3,7 +3,7 @@
 
 import type { InboxInfo, InboxPermission } from "@proto/proto";
 import { el } from "./dom";
-import { readState } from "./inbox-format";
+import { readableChatName, readState } from "./inbox-format";
 
 export interface SubscriberActions {
   onRemove: (chatId: string) => void;
@@ -18,12 +18,12 @@ export function renderSubscribers(info: InboxInfo, actions: SubscriberActions): 
   }
   for (const sub of info.subscribers) {
     const row = el("div", "inbox-sub-row");
-    const who = el("span", "inbox-sub-name", sub.name || `${sub.chat_id} (gone)`);
+    const who = el("span", "inbox-sub-name", readableChatName(sub.name, sub.chat_id) || `${sub.chat_id} (gone)`);
     who.title = sub.chat_id;
     row.append(who, el("span", "inbox-sub-read", readState(sub)));
     row.append(permissionToggle(sub.chat_id, sub.permission, actions.onPermission));
     if (!info.personal) {
-      const remove = el("button", "icon-btn inbox-remove", "Remove");
+      const remove = el("button", "btn btn-secondary inbox-remove", "Remove");
       remove.type = "button";
       remove.title = "Stop this chat getting the inbox";
       remove.addEventListener("click", () => actions.onRemove(sub.chat_id));
@@ -39,7 +39,7 @@ function permissionToggle(
   mode: InboxPermission,
   onChange: (chatId: string, mode: InboxPermission) => void,
 ): HTMLSelectElement {
-  const select = el("select", "inbox-permission");
+  const select = el("select", "usage-project inbox-permission");
   select.title = "What this chat does with inbox messages";
   for (const [value, label] of [
     ["ask", "Ask me first"],

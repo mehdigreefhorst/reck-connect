@@ -28,7 +28,7 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 | Setting | Effect | Applies |
 |---|---|---|
 | Projects | All projects, or only those you tick, per machine (the station's and this Mac's projects are listed) | next tool call |
-| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`), *Send messages and manage inboxes* (`send_message`, `create_inbox`, `pause_inbox`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `create_inbox`, `pause_inbox`, `set_inbox_wait`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
 | Reports | Whether it receives the reports of the chats it started | next report |
 | Launch | Its own model, effort and remote control (*as the shared settings say*, on, off), over the shared launch settings | next start |
 | Extra instructions | Text added to the shared role prompt for this orchestrator only | next start |
@@ -112,20 +112,34 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `list_projects` | Every project on both machines; archived ones are marked |
 | `list_chats` | Chats with their state (running, asleep, closed), newest first |
 | `search_chats` | Find chats by name or by what was said, closed chats and archived projects included |
-| `read_chat` | The latest messages of a chat, and its terminal tail if it is running |
+| `read_chat` | The latest messages of a chat, its terminal tail if it is running, and its open question if it waits on one |
 | `open_chat` | Start a new Claude chat in a project under a name (1 to 3 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes. Optional `model`, `effort` and `remote_control` override [how it starts](#how-the-chats-it-opens-start) |
 | `resume_chat` | Bring a closed chat back (unarchives its project if needed) |
 | `close_chat` | Close a chat's pane; the conversation is kept |
 | `send_message` | Type a message into a chat and submit it; wakes a sleeping chat |
+| `answer_question` | Answer a chat's open AskUserQuestion with the option the user named ([below](#answering-a-chats-question)) |
 | `place_chat` / `remove_chat` | Add a chat to, or take it out of, the Orchestrate view |
 | `show_chat` | Make the chat the active tab and bring the window to the front |
 | `unarchive_project` | Restore an archived project |
 | `list_inboxes` | This machine's inboxes: subscribers, paused or not, last message, and the sender keys (never the keys themselves) |
 | `create_inbox` / `pause_inbox` | Make a named inbox; refuse its posts for a while, or take them again |
+| `set_inbox_wait` | How long a chat waits after a message before it is told: per named inbox, or per sender key for what it posts to chats' own inboxes. Only its own inboxes and its own keys |
 | `subscribe_chat` / `unsubscribe_chat` | A chat on this machine, or the orchestrator itself (`me`), starts or stops getting an inbox |
 | `set_inbox_permission` | Whether a chat asks you before acting on its inbox messages (`ask`, the default) or acts (`act`) |
 | `add_sender` / `revoke_sender` | Make a sender key, shown once in the chat, or revoke one |
 | `inbox_log` | An inbox's messages, newest first, and how far each subscriber has read; also a chat's personal inbox (`me` for its own) |
+
+### Answering a chat's question
+
+When a chat waits on an AskUserQuestion, `send_message` is refused, and `read_chat` shows the question with its `question_id`, every option, and whether it takes one answer or several. `answer_question` then answers it with what the user said ("option 2"), on the station or on the Mac (bridge op `question.answer`). The daemon types the keys the question screen takes and waits for Claude Code to record the answer, so the tool reports what was actually recorded. Notes the user adds go afterwards with `send_message`.
+
+The limits, and why:
+- **Only a question, never a permission prompt.** Tool, plan, trust and bypass approvals stay the user's own click. The daemon tracks every open prompt from the chat's hooks, and a question counts only while it is the chat's one open prompt. A prompt can sit behind or on top of a question, and the same digit would approve it.
+- **A question the user touched is theirs.** Pressing Esc on a question fires no hook, so any key the user presses in that pane makes it unanswerable from here.
+- **An old question is refused.** The answer names the `question_id`, which changes with every question. The daemon checks it before every key, and checks the review screen is showing before the final key, so typing stops the moment the chat moves on.
+- **Every answer is logged** (`chats: question answered` in the daemon log) with the orchestrator, its machine, the chat and what Claude Code recorded.
+
+Free text works on one-answer questions only: on a several-answers question the screen loses it. The keys are those of Claude Code 2.1.337; the plan, `docs/plans/orchestrator-answer-question.md`, says how they were established.
 
 The inbox tools reach chats on this machine only, because inboxes and their delivery belong to one daemon. They never reach another orchestrator's chat or personal inbox: the rule from #225 that one orchestrator's tools reach no other holds here too. An orchestrator can subscribe its own chat (`me`), so an outside sender such as a git hub can tell it directly. A named inbox belongs to the orchestrator that made it, or that first changed it (subscribed a chat, made a key, paused it); the claim is atomic. The others do not see it in `list_inboxes` and cannot read, pause, subscribe to or make keys for it, nor see or revoke keys that reach it. Why an owner and not just a check of who is subscribed: a key made for an inbox before another orchestrator subscribed would otherwise reach that one. Inboxes no orchestrator has touched, and those whose orchestrator was removed, stay manageable from the Inbox view. A sender key belongs to the orchestrator that made it, and never covers every personal inbox at once, only named inboxes and chosen chats; keys you made yourself are not the orchestrators' to see or revoke. Subscribers in projects an orchestrator may not use are counted, not named. Whether an orchestrator itself acts on inbox messages without asking is set by you, not by its tools. Why these come under the existing *read* and *send* permissions rather than a new one: subscribing a chat, giving out a key or letting a chat act on messages all decide what reaches chats, which is what *send* already guards. The sender contract is [`docs/reference/inbox.md`](../reference/inbox.md).
 

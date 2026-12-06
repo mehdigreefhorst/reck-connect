@@ -216,6 +216,7 @@ func (p *Pane) finalizeHibernate() {
 	p.Cmd, p.Tty, p.launcherHandle, p.backend = nil, nil, nil, nil
 	p.agentState = proto.AgentStateUnknown
 	p.awaitingApproval = false
+	p.clearPromptsLocked()
 	p.replay.write(banner)
 	subs := make([]*Subscriber, 0, len(p.subs))
 	for _, s := range p.subs {

@@ -74,6 +74,12 @@ type sendArgs struct {
 	Text string `json:"text" jsonschema:"the message, exactly as it should be sent"`
 }
 
+type answerArgs struct {
+	Chat       string             `json:"chat" jsonschema:"the chat id"`
+	QuestionID string             `json:"question_id" jsonschema:"the question_id read_chat showed for the open question"`
+	Answers    []proto.ChatAnswer `json:"answers" jsonschema:"one answer per question, in order: options (labels or numbers; several only where the question takes several answers) or other (free text, one-answer questions only)"`
+}
+
 type projectArgs struct {
 	Project string `json:"project" jsonschema:"the project id or name"`
 	Machine string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both; usually left out"`
@@ -102,6 +108,11 @@ type addSenderArgs struct {
 	Label   string   `json:"label" jsonschema:"who the key is for, such as 'CyborgStudio git hub'"`
 	Inboxes []string `json:"inboxes,omitempty" jsonschema:"named inboxes it may post to"`
 	Chats   []string `json:"chats,omitempty" jsonschema:"chats whose personal inbox it may post to, by chat id or 'me'"`
+}
+
+type waitArgs struct {
+	Inbox   string `json:"inbox" jsonschema:"a named inbox, or a sender id (snd-...) for what that key posts to chats' own inboxes"`
+	Seconds int    `json:"seconds" jsonschema:"1 to 300 seconds, or 0 for the default (10 s)"`
 }
 
 type senderArg struct {
@@ -138,6 +149,10 @@ func newMCPServer(t *Tools, acts proto.OrchestratorActions) *mcp.Server {
 		func(ctx context.Context, a chatArg) (string, error) { return t.CloseChat(ctx, a.Chat) })
 	addTool(s, allowed, "send_message", "Type a message into a chat and submit it, as the user would. A sleeping chat is woken. A chat that is mid-turn gets the message at its next pause.",
 		func(ctx context.Context, a sendArgs) (string, error) { return t.SendMessage(ctx, a.Chat, a.Text) })
+	addTool(s, allowed, "answer_question", "Answer a chat's open question (the kind read_chat shows under 'Open question'), with the option the user named. Call read_chat first and answer only with what the user said. A permission prompt is never answered: only the user answers those, in the pane. If the user added notes, send them afterwards with send_message.",
+		func(ctx context.Context, a answerArgs) (string, error) {
+			return t.AnswerQuestion(ctx, a.Chat, a.QuestionID, a.Answers)
+		})
 	addTool(s, allowed, "place_chat", "Add a chat to the Orchestrate view so it stays there as a tab, without bringing it to the front.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.PlaceChat(ctx, a.Chat) })
 	addTool(s, allowed, "remove_chat", "Take a chat out of the Orchestrate view. The chat itself keeps running.",
@@ -159,6 +174,8 @@ func addInboxTools(s *mcp.Server, allowed func(string) bool, t *Tools) {
 		func(ctx context.Context, a inboxArg) (string, error) { return t.CreateInbox(ctx, a.Inbox) })
 	addTool(s, allowed, "pause_inbox", "Pause an inbox (posts are refused) or take posts again.",
 		func(ctx context.Context, a pauseArgs) (string, error) { return t.PauseInbox(ctx, a.Inbox, a.Paused) })
+	addTool(s, allowed, "set_inbox_wait", "Set how long a chat waits after a message before it is told, so a burst arrives as one notice: per named inbox, or per sender key for what it posts to chats' own inboxes. Only your own keys. Only when the user asked for it.",
+		func(ctx context.Context, a waitArgs) (string, error) { return t.SetInboxWait(ctx, a.Inbox, a.Seconds) })
 	addTool(s, allowed, "subscribe_chat", "Subscribe a chat on this machine, or yourself ('me'), to an inbox: it is told about what is posted from now on.",
 		func(ctx context.Context, a inboxChatArgs) (string, error) {
 			return t.SubscribeChat(ctx, a.Inbox, a.Chat)

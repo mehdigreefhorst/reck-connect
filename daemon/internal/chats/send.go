@@ -13,7 +13,7 @@ var (
 	// ErrChatClosed: the chat has no pane; it must be resumed first.
 	ErrChatClosed = errors.New("that chat is closed; resume it first")
 	// ErrChatNeedsUser: the chat is showing a question or permission prompt.
-	ErrChatNeedsUser = errors.New("That chat is waiting on a question or permission prompt. Answer it there, or tell me exactly what to reply.")
+	ErrChatNeedsUser = errors.New("That chat is waiting on a question or permission prompt, so nothing was sent. If it is a question, read_chat shows it and answer_question answers it with what the user said; a permission prompt only the user answers, in the pane.")
 	// ErrCodexBusy: Codex is mid-turn; what it does with typed input then
 	// has not been established, so nothing is sent.
 	ErrCodexBusy = errors.New("Codex chat is busy; try again when its turn has finished")
@@ -112,7 +112,9 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 				if pane.Waking() || pane.State() != proto.PaneStateRunning {
 					return false, errNotUp
 				}
-				if pane.AgentState() == proto.AgentStateAttention {
+				// HasOpenPrompt too: a subagent's tool event makes a chat
+				// look working while a dialog is still on screen.
+				if pane.AgentState() == proto.AgentStateAttention || pane.HasOpenPrompt() {
 					return false, ErrChatNeedsUser
 				}
 				if !pane.ReadyForInput() {

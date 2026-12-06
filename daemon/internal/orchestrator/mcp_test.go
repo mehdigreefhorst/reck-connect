@@ -79,9 +79,9 @@ func TestMCP_AuthAndToolList(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"add_sender", "close_chat", "create_inbox", "inbox_log", "list_chats", "list_inboxes", "list_projects",
+	want := []string{"add_sender", "answer_question", "close_chat", "create_inbox", "inbox_log", "list_chats", "list_inboxes", "list_projects",
 		"open_chat", "pause_inbox", "place_chat", "read_chat", "remove_chat", "resume_chat", "revoke_sender", "search_chats",
-		"send_message", "set_inbox_permission", "show_chat", "subscribe_chat", "unarchive_project", "unsubscribe_chat"}
+		"send_message", "set_inbox_permission", "set_inbox_wait", "show_chat", "subscribe_chat", "unarchive_project", "unsubscribe_chat"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("tools:\n got %v\nwant %v", names, want)
 	}

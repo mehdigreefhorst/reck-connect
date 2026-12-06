@@ -29,6 +29,8 @@ import type {
   ChatReportsResponse,
   ChatSendRequest,
   ChatSendResponse,
+  ChatAnswerRequest,
+  ChatAnswerResponse,
   ChatOpenRequest,
   ChatStart,
   ChatResumeRequest,
@@ -50,6 +52,7 @@ import type {
   InboxPermission,
   InboxPermissionRequest,
   InboxSubscribeRequest,
+  InboxWaitRequest,
 } from "@proto/proto";
 
 export interface ClientConfig {
@@ -1013,6 +1016,15 @@ export class ApiClient {
     });
   }
 
+  /** Answer a chat's open AskUserQuestion (never a permission prompt; the daemon refuses those). */
+  answerQuestion(req: ChatAnswerRequest, opts: CallOptions = {}) {
+    return this.fetch<ChatAnswerResponse>("/chats/question/answer", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
   /** Start a new Claude chat in a project, optionally under a name (its title). */
   openChat(projectId: string, opts: CallOptions & { name?: string; start?: ChatStart } = {}) {
     const body: ChatOpenRequest = { project_id: projectId };
@@ -1112,6 +1124,16 @@ export class ApiClient {
   async setInboxPermission(chatId: string, mode: InboxPermission): Promise<void> {
     const body: InboxPermissionRequest = { chat_id: chatId, mode };
     await this.fetchText("/inboxes/permission", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** How long a chat waits after a message before it is told: for one named inbox or one sender key. 0 is the default. */
+  async setInboxWait(target: { inbox: string } | { sender: string }, seconds: number): Promise<void> {
+    const body: InboxWaitRequest = { ...target, seconds };
+    await this.fetchText("/inboxes/wait", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

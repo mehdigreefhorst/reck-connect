@@ -216,6 +216,13 @@ type Pane struct {
 	wake wakeState
 	// inputMu serialises writers that paste and submit (see InputLock).
 	inputMu sync.Mutex
+
+	// Open prompts and the open question (question.go), under mu.
+	prompts         []openPrompt
+	askPre          map[string]string
+	questionTouched bool
+	lastUserKey     time.Time
+	outcome         *QuestionOutcome
 	// metaMu serialises holder meta pushes (pushHolderMeta).
 	metaMu sync.Mutex
 	// metaTooLargeWarned: the meta-too-large warning was logged (once per
@@ -441,6 +448,7 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 	// A new process has to report its own session_start.
 	p.mu.Lock()
 	p.agentReady = false
+	p.clearPromptsLocked()
 	p.mu.Unlock()
 
 	env := paneBaseEnv()
@@ -825,6 +833,7 @@ func (p *Pane) Write(data []byte) error {
 	if !hibernated && tty != nil {
 		p.lastInputAt = time.Now()
 		p.noteInputLocked(data, p.lastInputAt)
+		p.noteUserKeyLocked(data)
 	}
 	p.mu.Unlock()
 	if hibernated {
@@ -1256,6 +1265,15 @@ func (p *Pane) RecordEvent(e events.Event) {
 		// A pane being woken holds queued input until the agent is up.
 		p.signalWakeReady()
 	}
+	var atMs int64
+	if !e.At.IsZero() {
+		atMs = e.At.UnixMilli()
+	}
+	// Open prompts follow every event that is not stale, including the
+	// ones that leave the agent state alone (session start and end).
+	if !(e.Replayed && atMs != 0 && atMs < p.stateChangedAtMs()) {
+		p.trackPrompts(e)
+	}
 	next, ok := agentStateFor(e)
 	if !ok {
 		return
@@ -1263,10 +1281,6 @@ func (p *Pane) RecordEvent(e events.Event) {
 	// The stale check and the change are one step under p.mu: a replayed
 	// event older than the newest event that set the state is applied for
 	// its side effects (logged above) but must not move the state back.
-	var atMs int64
-	if !e.At.IsZero() {
-		atMs = e.At.UnixMilli()
-	}
 	p.mu.Lock()
 	if e.Replayed && atMs != 0 && atMs < p.stateAtMs {
 		p.mu.Unlock()

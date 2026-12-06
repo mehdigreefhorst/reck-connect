@@ -50,6 +50,7 @@ func Read(m *pty.Manager, l *Lister, chatID string, n int) (proto.ChatReadRespon
 	if chat.State == proto.ChatStateRunning && chat.PaneID != "" {
 		if pane, found := m.PaneByID(chat.PaneID); found {
 			out.Terminal = stripTerminal(pane.ReplayTail(terminalTailBytes))
+			out.Question = QuestionOf(pane)
 		}
 	}
 	return out, nil

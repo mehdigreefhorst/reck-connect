@@ -688,6 +688,56 @@ type ChatReadResponse struct {
 	Terminal string `json:"terminal,omitempty"`
 	// Summaries are the chat's newest summaries, newest first (at most 3).
 	Summaries []ChatSummary `json:"summaries,omitempty"`
+	// Question is the chat's open AskUserQuestion, when the orchestrator
+	// may answer it (POST /chats/question/answer). Written by the chat.
+	Question *ChatQuestion `json:"question,omitempty"`
+}
+
+// ChatQuestion is a chat's open AskUserQuestion. QuestionID changes with
+// every new question; an answer names it, so an answer to an old one is
+// refused.
+type ChatQuestion struct {
+	QuestionID string             `json:"question_id"`
+	Questions  []ChatQuestionItem `json:"questions"`
+}
+
+// ChatQuestionItem is one question of it.
+type ChatQuestionItem struct {
+	Question    string               `json:"question"`
+	Header      string               `json:"header"`
+	MultiSelect bool                 `json:"multi_select"`
+	Options     []ChatQuestionOption `json:"options"`
+}
+
+// ChatQuestionOption is one option of a question.
+type ChatQuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description"`
+}
+
+// ChatAnswerRequest is the body of POST /chats/question/answer: one answer
+// per question, in order.
+type ChatAnswerRequest struct {
+	ChatID     string       `json:"chat_id"`
+	QuestionID string       `json:"question_id"`
+	Answers    []ChatAnswer `json:"answers"`
+	// Orchestrator / OrchestratorMachine: who answers, for the log. Set by
+	// the daemon or the bridge, never from what a model wrote.
+	Orchestrator        string `json:"orchestrator,omitempty"`
+	OrchestratorMachine string `json:"orchestrator_machine,omitempty"`
+}
+
+// ChatAnswer answers one question: options by label or number, or free
+// text (single-select questions only).
+type ChatAnswer struct {
+	Options []string `json:"options,omitempty"`
+	Other   string   `json:"other,omitempty"`
+}
+
+// ChatAnswerResponse carries the answers Claude Code recorded, keyed by
+// question text.
+type ChatAnswerResponse struct {
+	Answers map[string]string `json:"answers"`
 }
 
 // ChatSearchHit is one chat matching a search, with a snippet around the
@@ -1115,6 +1165,7 @@ const (
 	OrchOpPaneClose        = "pane.close"        // OrchPaneCloseArgs → {}
 	OrchOpPaneInput        = "pane.input"        // ChatSendRequest → ChatSendResponse
 	OrchOpProjectUnarchive = "project.unarchive" // OrchProjectArgs → {}
+	OrchOpQuestionAnswer   = "question.answer"   // ChatAnswerRequest → ChatAnswerResponse
 )
 
 type OrchChatsListArgs struct {
@@ -1211,12 +1262,37 @@ type InboxInfo struct {
 	Subscribers []InboxSubscriber `json:"subscribers"`
 	Messages    int               `json:"messages"`
 	Last        *InboxMessage     `json:"last,omitempty"`
+	// WaitSeconds: how long a chat waits after a message here before it
+	// is told; nil for the default. Named inboxes only: in a personal
+	// inbox the wait is the posting key's (InboxSenderInfo).
+	WaitSeconds *int `json:"wait_seconds,omitempty"`
+}
+
+// InboxSenderInfo is one sender key in GET /inboxes (never the key).
+// WaitSeconds is the wait for what it posts to chats' own inboxes.
+type InboxSenderInfo struct {
+	ID          string   `json:"id"`
+	Label       string   `json:"label"`
+	Scopes      []string `json:"scopes"`
+	Owner       string   `json:"owner"`
+	WaitSeconds *int     `json:"wait_seconds,omitempty"`
 }
 
 // InboxesResponse answers GET /inboxes: named inboxes by name, then
-// personal ones.
+// personal ones, the sender keys, and the wait used when none is set.
 type InboxesResponse struct {
-	Inboxes []InboxInfo `json:"inboxes"`
+	Inboxes            []InboxInfo       `json:"inboxes"`
+	Senders            []InboxSenderInfo `json:"senders"`
+	DefaultWaitSeconds int               `json:"default_wait_seconds"`
+}
+
+// InboxWaitRequest is the body of POST /inboxes/wait: the wait of one
+// named inbox or one sender key (exactly one of the two), in seconds
+// from 1 to 300, or 0 for the default.
+type InboxWaitRequest struct {
+	Inbox   string `json:"inbox,omitempty"`
+	Sender  string `json:"sender,omitempty"`
+	Seconds int    `json:"seconds"`
 }
 
 // InboxLogEntry is one message with the subscribers that have and have

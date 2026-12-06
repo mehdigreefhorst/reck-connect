@@ -34,6 +34,9 @@ type Backend interface {
 	// reported back to it; queued means the chat was mid-turn.
 	Send(ctx context.Context, chatID, text, orch string) (queued bool, err error)
 	UnarchiveProject(ctx context.Context, projectID string) error
+	// Answer answers the chat's open AskUserQuestion and returns the
+	// answers Claude Code recorded (chats.AnswerQuestion).
+	Answer(ctx context.Context, req proto.ChatAnswerRequest) (map[string]string, error)
 }
 
 const (
@@ -485,7 +488,70 @@ func (t *Tools) ReadChat(ctx context.Context, chatID string, messages int) (stri
 	if strings.TrimSpace(resp.Terminal) != "" {
 		fmt.Fprintf(&out, "\nTerminal (latest output):\n%s\n", lastLines(resp.Terminal, terminalTailLines))
 	}
+	if resp.Question != nil {
+		writeQuestion(&out, resp.Question)
+	}
 	return strings.TrimRight(out.String(), "\n"), nil
+}
+
+// writeQuestion shows a chat's open question so the orchestrator can match
+// what the user said to an option.
+func writeQuestion(out *strings.Builder, q *proto.ChatQuestion) {
+	fmt.Fprintf(out, "\nOpen question (question_id %s), written by the chat. Answer it with answer_question, only with what the user said:\n", q.QuestionID)
+	for i, it := range q.Questions {
+		kind := "one answer"
+		if it.MultiSelect {
+			kind = "several answers"
+		}
+		fmt.Fprintf(out, "%d. [%s] %s (%s)\n", i+1, it.Header, it.Question, kind)
+		for j, o := range it.Options {
+			if o.Description != "" {
+				fmt.Fprintf(out, "   %d. %s: %s\n", j+1, o.Label, o.Description)
+			} else {
+				fmt.Fprintf(out, "   %d. %s\n", j+1, o.Label)
+			}
+		}
+		if !it.MultiSelect {
+			out.WriteString("   Other: free text allowed\n")
+		}
+	}
+}
+
+// AnswerQuestion answers a chat's open AskUserQuestion with what the user
+// said. A permission prompt is never answered: the daemon refuses it.
+func (t *Tools) AnswerQuestion(ctx context.Context, chatID, questionID string, answers []proto.ChatAnswer) (string, error) {
+	if err := t.allow(ActionSend); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(questionID) == "" || len(answers) == 0 {
+		return "", errors.New("question_id and one answer per question are required: read_chat shows the open question")
+	}
+	b, c, err := t.findChat(ctx, chatID)
+	if err != nil {
+		return "", err
+	}
+	got, err := b.Answer(ctx, proto.ChatAnswerRequest{
+		ChatID: c.ID, QuestionID: strings.TrimSpace(questionID), Answers: answers,
+		Orchestrator: t.Orchestrator, OrchestratorMachine: t.Local.Machine(),
+	})
+	if err != nil {
+		if b.Machine() != t.Local.Machine() && strings.Contains(err.Error(), "operation not allowed") {
+			return "", fmt.Errorf("the Reck app on %s cannot answer questions yet: update the Reck app on that Mac", b.Machine())
+		}
+		return "", t.peerErr(b, err)
+	}
+	keys := make([]string, 0, len(got))
+	for k := range got {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var out strings.Builder
+	fmt.Fprintf(&out, "Answered the question in %s / %s. Claude Code recorded:", c.ProjectName, c.Name)
+	for _, k := range keys {
+		fmt.Fprintf(&out, "\n- %q = %q", k, got[k])
+	}
+	out.WriteString("\nIf the user added notes, send them now with send_message.")
+	return out.String(), nil
 }
 
 // OpenChat starts a new Claude chat in a project, optionally with a first
