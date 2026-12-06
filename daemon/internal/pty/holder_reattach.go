@@ -658,6 +658,7 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 	m.byID[p.ID] = p
 	m.mu.Unlock()
 	m.wireAdoptedPane(p)
+	m.adoptScrollback(p)
 
 	cols, rows := st.Cols, st.Rows
 	if cols <= 0 || rows <= 0 {
@@ -668,6 +669,7 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 		m.mu.Lock()
 		delete(m.byID, p.ID)
 		m.mu.Unlock()
+		p.closeScrollback() // nothing was written: the files stay as they were
 		return nil, err
 	}
 	startedAt := time.Now()
@@ -678,6 +680,7 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 	p.seedStateTime(meta)
 	p.adoptHolder(adoptedCmd(meta.Argv, meta.Cwd, hb.Pid()), hb, meta.Cwd, cols, rows,
 		m.reattachLaunchEnv(p, meta), startedAt, adoptedAgentState(meta.AgentState))
+	m.adoptedContinueOffer(p)
 
 	m.mu.Lock()
 	m.byProj[p.ProjectID] = append(m.byProj[p.ProjectID], p)
@@ -872,6 +875,11 @@ func (m *Manager) ShutdownPanes() {
 		}()
 	}
 	wg.Wait()
+	// Last: the panes' output reaches the disk, for chats that a later
+	// start resumes rather than reattaches.
+	for _, p := range m.AllPanes() {
+		p.closeScrollback()
+	}
 }
 
 // LeftoverResult is what StopLeftoverHolders did.

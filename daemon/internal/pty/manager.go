@@ -150,6 +150,12 @@ type Manager struct {
 	hibernateSettingsPath string
 	// memSleep is the memory rule's state (memory_sleep.go).
 	memSleep memSleeper
+	// scrollback keeps each pane's recent output on disk so a chat resumed
+	// in a new pane replays it (scrollback.go). nil = not kept.
+	scrollback *scrollbackStore
+	// bootedAt is when this manager (the daemon run) started: saved output
+	// older than it was cut off by a restart.
+	bootedAt time.Time
 	// holderEnv resolves launch env withheld from pane-holder meta, and
 	// holderStatus is what the boot scan found (holder_reattach.go).
 	holderEnv      atomic.Pointer[HolderEnvResolver]
@@ -253,6 +259,10 @@ type ManagerConfig struct {
 	// otherwise. When empty the choice is not persisted and hibernation
 	// follows HibernateAfter alone.
 	HibernateSettingsPath string
+	// ScrollbackDir is where each pane's recent output is kept, so a chat
+	// resumed in a new pane (after a reboot, a restart without holders, a
+	// holder crash) replays it. Empty keeps none.
+	ScrollbackDir string
 }
 
 // NewManager. claudeCmd is the command to spawn for a claude pane; shell
@@ -338,6 +348,10 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		permittedProjectPrefix: cfg.PermittedProjectPrefix,
 		hibernateAfter:         cfg.HibernateAfter,
 		hibernateSettingsPath:  cfg.HibernateSettingsPath,
+		bootedAt:               time.Now(),
+	}
+	if cfg.ScrollbackDir != "" {
+		m.scrollback = newScrollbackStore(cfg.ScrollbackDir)
 	}
 	if cfg.HibernateSettingsPath != "" {
 		m.loadHibernationSettings(cfg.HibernateSettingsPath)
@@ -636,6 +650,7 @@ func (m *Manager) RemoveProject(id string) error {
 	// Step 3: kill panes.
 	for _, pane := range panes {
 		pane.Kill()
+		pane.discardScrollback()
 	}
 	m.stopHeldElsewhereInProject(id)
 
@@ -1737,6 +1752,20 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 	// but not yet running stays invisible to the liveness ticker and the
 	// aggregate stoplight.
 	pane := New(projectID, kind)
+	// A resumed chat starts with the output of the pane it last ran in
+	// (and, if that was cut off mid-turn, a Continue offer).
+	prevPaneID := ""
+	switch {
+	case resumeEntry != nil:
+		prevPaneID = resumeEntry.LastPaneID
+	case emptySession != nil:
+		prevPaneID = emptySession.LastPaneID
+	case restoreEntry != nil:
+		prevPaneID = restoreEntry.LastPaneID
+	}
+	seed, midTurn := m.savedScrollback(prevPaneID)
+	pane.replay.write(seed)
+	m.attachScrollback(pane, midTurn)
 	// codexPlaceholderSlot is set when we wrote a row for a fresh codex pane
 	// before starting it, so a failed Start can undo it.
 	codexPlaceholderSlot := ""
@@ -1785,6 +1814,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		m.mu.Lock()
 		delete(m.byID, pane.ID)
 		m.mu.Unlock()
+		pane.discardScrollback() // the older pane's files stay
 		undoSetAside()
 		// Mark the placeholder not-live rather than deleting it: the store
 		// has no row delete, and restore-orphans skips rows that aren't
@@ -1919,6 +1949,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 	m.byProj[projectID] = append(m.byProj[projectID], pane)
 	m.byID[pane.ID] = pane
 	m.mu.Unlock()
+	m.handOverScrollback(pane, prevPaneID)
 	m.recomputeAggregate(projectID)
 	return pane, nil
 }
@@ -2062,6 +2093,8 @@ func (m *Manager) DeletePane(projectID, paneID string) error {
 	if !running {
 		forgetHolderLog(paneID) // a running holder removes its own on the stop
 	}
+	// Closed for good: nothing will resume it, so its saved output goes.
+	pane.discardScrollback()
 	m.recomputeAggregate(projectID)
 	return nil
 }

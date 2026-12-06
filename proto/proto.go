@@ -331,6 +331,14 @@ type Pane struct {
 	// first, for the chip strip at the bottom of the pane. Omitted when
 	// there are none, and for non-Claude panes. Additive on the wire.
 	Artifacts []PaneArtifact `json:"artifacts,omitempty"`
+	// ContinueOffered is true when this pane resumed a chat (Claude or
+	// Codex) that was cut off mid-turn, by a reboot, a restart without
+	// pane holders or a holder crash, and no one has answered yet. The
+	// client shows a one-click Continue: POST
+	// /projects/:id/panes/:pane_id/continue sends ContinuePrompt, DELETE
+	// drops the offer. Typing into the pane drops it too. Nothing is ever
+	// sent without that click. Omitted when false; additive on the wire.
+	ContinueOffered bool `json:"continue_offered,omitempty"`
 }
 
 // PaneUsage is the live usage glance for a pane. All fields are optional:
@@ -1345,4 +1353,10 @@ type InboxRequestRequest struct {
 type InboxRequestResponse struct {
 	Delivered bool   `json:"delivered"`
 	Result    string `json:"result"`
+}
+
+// ContinueResponse answers POST /projects/:id/panes/:pane_id/continue.
+// Queued: the chat was mid-turn again and queued the prompt itself.
+type ContinueResponse struct {
+	Queued bool `json:"queued"`
 }

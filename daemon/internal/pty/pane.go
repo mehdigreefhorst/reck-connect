@@ -235,6 +235,14 @@ type Pane struct {
 	// is scheduled; spoolDraining: a drain after a live event runs.
 	metaPushPending atomic.Bool
 	spoolDraining   atomic.Bool
+
+	// scroll keeps the pane's output on disk for a pane that resumes this
+	// one (scrollback.go); nil when the manager keeps none. Set before the
+	// pane starts, never changed after.
+	scroll *paneScrollback
+	// continueOffered: the pane resumed a chat that was cut off mid-turn
+	// and offers a one-click Continue (continue.go). Under mu.
+	continueOffered bool
 }
 
 // Subscriber is a single WS connection listening to this pane.
@@ -842,6 +850,7 @@ func (p *Pane) Write(data []byte) error {
 	if tty == nil {
 		return ErrPaneNotStarted
 	}
+	p.dropContinueOnInput(data)
 	_, err := tty.Write(data)
 	return err
 }
@@ -1062,6 +1071,7 @@ func (p *Pane) Info() proto.Pane {
 			// the /uploads path-typing route.
 			ClipboardImage: p.Kind == proto.PaneKindClaude && macclipboard.Available(),
 		},
+		ContinueOffered: p.continueOffered,
 	}
 	if p.Cmd != nil && p.Cmd.Process != nil {
 		pid := p.Cmd.Process.Pid
@@ -1296,6 +1306,8 @@ func (p *Pane) RecordEvent(e events.Event) {
 		// A holder keeps the state for a daemon that reattaches after a
 		// crash (no-op for a pane not on a holder).
 		p.pushHolderMeta()
+		// So does the disk, for a chat that ends anyway (continue.go).
+		p.persistMidTurn()
 	}
 }
 
@@ -1368,6 +1380,16 @@ type replayBuffer struct {
 	mu    sync.Mutex
 	buf   []byte
 	limit int
+	// sink also gets every write (the pane's scrollback recorder); it
+	// must not block. nil = none.
+	sink func([]byte)
+}
+
+// setSink makes fn receive every later write.
+func (r *replayBuffer) setSink(fn func([]byte)) {
+	r.mu.Lock()
+	r.sink = fn
+	r.mu.Unlock()
 }
 
 func newReplayBuffer(limit int) *replayBuffer {
@@ -1380,6 +1402,9 @@ func (r *replayBuffer) write(p []byte) {
 	r.buf = append(r.buf, p...)
 	if len(r.buf) > r.limit {
 		r.buf = r.buf[len(r.buf)-r.limit:]
+	}
+	if r.sink != nil {
+		r.sink(p)
 	}
 }
 
