@@ -44,6 +44,14 @@ const TEMPLATE = `
     <legend>Actions</legend>
   </fieldset>
   <fieldset class="orch-dialog-group">
+    <legend>Side panel</legend>
+    <label>Chats it shows <select name="panel" class="form-input">
+      <option value="">default: the first every awake chat, the others their own</option>
+      <option value="all">every awake chat, and its own</option>
+      <option value="own">only its own: what it opened, resumed, placed, showed or sent into</option>
+    </select></label>
+  </fieldset>
+  <fieldset class="orch-dialog-group">
     <legend>Reports</legend>
     <label><input type="checkbox" name="reports" /> Receive the reports of the chats it started</label>
     <label class="orch-dialog-reserved"><input type="checkbox" name="inbox" disabled /> Reck inbox
@@ -130,6 +138,7 @@ export function renderPermissionsForm(root: HTMLElement, p: OrchestratorPermissi
   }
   effort.value = EFFORTS.includes(p.launch.effort) ? p.launch.effort : "";
   input<HTMLSelectElement>('select[name="remote_control"]').value = p.launch.remote_control;
+  input<HTMLSelectElement>('select[name="panel"]').value = p.panel === "all" || p.panel === "own" ? p.panel : "";
   input<HTMLTextAreaElement>('textarea[name="extra_instructions"]').value = p.extra_instructions;
   const syncProjects = () => {
     const all = input<HTMLInputElement>('input[name="projects-mode"][value="all"]').checked;
@@ -154,6 +163,7 @@ export function readPermissionsForm(root: HTMLElement, base: OrchestratorPermiss
     .map((b) => parseProject(b.value))
     .filter((p): p is OrchestratorProject => p !== null);
   const remote = value('select[name="remote_control"]');
+  const panel = value('select[name="panel"]');
   return {
     projects: { mode: checked('input[name="projects-mode"][value="list"]') ? "list" : "all", list },
     actions: {
@@ -172,5 +182,6 @@ export function readPermissionsForm(root: HTMLElement, base: OrchestratorPermiss
     extra_instructions: value('textarea[name="extra_instructions"]').trim(),
     // Reserved: kept as stored until the inbox exists.
     inbox: base.inbox,
+    panel: panel === "all" || panel === "own" ? panel : "",
   };
 }
