@@ -272,14 +272,16 @@ func (s *Server) handleSetArtifactSettings(w nethttp.ResponseWriter, r *nethttp.
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
 		return
 	}
-	next := s.ArtifactSettings.Get()
-	if req.MaxPerChat != nil {
-		next.MaxPerChat = *req.MaxPerChat
-	}
-	if req.MaxPerOrchestrator != nil {
-		next.MaxPerOrchestrator = *req.MaxPerOrchestrator
-	}
-	if err := s.ArtifactSettings.Set(next); err != nil {
+	now, err := s.ArtifactSettings.Update(func(next artifacts.Settings) artifacts.Settings {
+		if req.MaxPerChat != nil {
+			next.MaxPerChat = *req.MaxPerChat
+		}
+		if req.MaxPerOrchestrator != nil {
+			next.MaxPerOrchestrator = *req.MaxPerOrchestrator
+		}
+		return next
+	})
+	if err != nil {
 		if errors.Is(err, artifacts.ErrInvalidSettings) {
 			nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 			return
@@ -288,7 +290,7 @@ func (s *Server) handleSetArtifactSettings(w nethttp.ResponseWriter, r *nethttp.
 		nethttp.Error(w, "the setting could not be saved", nethttp.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, artifactSettingsWire(s.ArtifactSettings.Get()))
+	writeJSON(w, artifactSettingsWire(now))
 }
 
 func artifactSettingsWire(st artifacts.Settings) proto.ArtifactSettings {

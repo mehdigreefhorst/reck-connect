@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -287,5 +288,32 @@ func TestSettings(t *testing.T) {
 	}
 	if got := NewSettingsStore(path).Get().MaxPerChat; got != DefaultMaxPerChat {
 		t.Fatalf("an out-of-range file gave %d", got)
+	}
+}
+
+// Two partial updates at the same time both land.
+func TestSettings_UpdatesDoNotUndoEachOther(t *testing.T) {
+	st := NewSettingsStore(filepath.Join(t.TempDir(), "s.json"))
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = st.Update(func(s Settings) Settings { s.MaxPerChat = 7; return s })
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = st.Update(func(s Settings) Settings { s.MaxPerOrchestrator = 120; return s })
+		}()
+	}
+	wg.Wait()
+	if got := st.Get(); got.MaxPerChat != 7 || got.MaxPerOrchestrator != 120 {
+		t.Fatalf("after both updates: %+v", got)
+	}
+	if _, err := st.Update(func(s Settings) Settings { s.MaxPerChat = 0; return s }); !errors.Is(err, ErrInvalidSettings) {
+		t.Fatalf("an invalid update: %v", err)
+	}
+	if st.Get().MaxPerChat != 7 {
+		t.Fatalf("an invalid update changed the settings: %+v", st.Get())
 	}
 }

@@ -695,23 +695,43 @@ export async function boot(splash?: StartupSplashController) {
     const sources = orch?.artifactSourcesFor(paneId);
     return sources ? orchestratorStrip(sources) : chatArtifacts.get(paneId);
   }
-  /** Take one chip off a chat's strip: hidden at once, back if the daemon refuses. */
-  function removeStripArtifact(host: HostRef, projectId: string, paneId: string, url: string): void {
-    paneArtifacts.remove(paneId, url);
-    chatArtifacts.remove(paneId, url);
+  /**
+   * Take a chip off chats' strips: hidden at once, back if a daemon
+   * refuses. Several targets (an orchestrator's chip held by more than
+   * one chat) repaint once and show one error. The removal waits in the
+   * store this view is fed from, the only one whose polls can settle it.
+   */
+  function removeStripArtifact(
+    url: string,
+    targets: readonly { host: HostRef; projectId: string; paneId: string }[],
+  ): void {
+    if (targets.length === 0) return;
+    const store = orchOpen() ? chatArtifacts : paneArtifacts;
+    for (const t of targets) store.remove(t.paneId, url);
     layout.refresh();
     void (async () => {
-      try {
-        await apiForHost(host).removePaneArtifact(projectId, paneId, url);
-        paneArtifacts.confirmRemoval(paneId, url);
-        chatArtifacts.confirmRemoval(paneId, url);
-      } catch (e) {
-        console.error("removePaneArtifact failed", e);
-        paneArtifacts.cancelRemoval(paneId, url);
-        chatArtifacts.cancelRemoval(paneId, url);
-        layout.refresh();
-        showToast(document.body, "That artifact could not be removed from the strip.", { kind: "error" });
-      }
+      const results = await Promise.allSettled(
+        targets.map((t) => apiForHost(t.host).removePaneArtifact(t.projectId, t.paneId, url)),
+      );
+      let failed = 0;
+      results.forEach((r, i) => {
+        if (r.status === "fulfilled") {
+          store.confirmRemoval(targets[i].paneId, url);
+          return;
+        }
+        failed++;
+        console.error("removePaneArtifact failed", targets[i], r.reason);
+        store.cancelRemoval(targets[i].paneId, url);
+      });
+      if (failed === 0) return;
+      layout.refresh();
+      showToast(
+        document.body,
+        targets.length === 1
+          ? "That artifact could not be removed from the strip."
+          : `That artifact could not be removed from ${failed} of the ${targets.length} chats that hold it.`,
+        { kind: "error" },
+      );
     })();
   }
   /** The project of the pane the user is looking at. */
@@ -2105,9 +2125,7 @@ export async function boot(splash?: StartupSplashController) {
       const sources = orchOpen() ? orch?.artifactSourcesFor(paneId) : null;
       if (sources) {
         const chip = orchestratorStrip(sources).find((a) => a.url === artifact.url);
-        for (const src of chip?.sources ?? []) {
-          removeStripArtifact(src.host, src.projectId, src.paneId, artifact.url);
-        }
+        removeStripArtifact(artifact.url, chip?.sources ?? []);
         return;
       }
       const projectId = paneProjectId(paneId);
@@ -2117,7 +2135,7 @@ export async function boot(splash?: StartupSplashController) {
         .flatMap((leaf) => leaf.tabs)
         .find((t) => t.paneId === paneId);
       if (!tab) return;
-      removeStripArtifact(tab.host, projectId, paneId, artifact.url);
+      removeStripArtifact(artifact.url, [{ host: tab.host, projectId, paneId }]);
     },
     // Keep-awake toggle: opt a Claude pane out of idle hibernation. Applied
     // locally first so the button responds at once; rolled back if the

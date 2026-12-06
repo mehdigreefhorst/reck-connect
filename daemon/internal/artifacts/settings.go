@@ -92,6 +92,24 @@ func (st *SettingsStore) Get() Settings {
 
 // Set validates, stores and adopts new settings.
 func (st *SettingsStore) Set(s Settings) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.setLocked(s)
+}
+
+// Update applies change to the current settings and stores the result,
+// under one lock, so two partial updates at once cannot undo each other.
+// It returns the settings now in force.
+func (st *SettingsStore) Update(change func(Settings) Settings) (Settings, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if err := st.setLocked(change(st.cur)); err != nil {
+		return st.cur, err
+	}
+	return st.cur, nil
+}
+
+func (st *SettingsStore) setLocked(s Settings) error {
 	if err := s.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
 	}
@@ -99,8 +117,6 @@ func (st *SettingsStore) Set(s Settings) error {
 	if err != nil {
 		return err
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
 		return err
 	}
