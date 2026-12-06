@@ -1137,6 +1137,15 @@ export class ApiClient {
     return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/reopen`, { method: "POST" });
   }
 
+  /** Hide an orchestrator's tab; it keeps running (#283). */
+  hideOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/hide`, { method: "POST" });
+  }
+
+  showOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/show`, { method: "POST" });
+  }
+
   // --- Inboxes: the Inbox view (docs/concepts/inbox.md). ---
 
   listInboxes() {

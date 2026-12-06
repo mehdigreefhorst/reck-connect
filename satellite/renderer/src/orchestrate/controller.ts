@@ -221,6 +221,11 @@ export class OrchestrateController {
     return applyChatFates(rows, fates, (h) => this.deps.api(h) as unknown as ChatFateApi);
   }
 
+  /** The open orchestrators the user hid, for "Show …" items (#283). */
+  hiddenOrchestrators(): { id: string; name: string }[] {
+    return this.orchs.filter((o) => o.hidden && !o.closed).map((o) => ({ id: o.id, name: o.name }));
+  }
+
   /** The orchestrators the user closed, for "Open …" items. */
   closedOrchestrators(): { id: string; name: string }[] {
     return this.orchs.filter((o) => o.closed).map((o) => ({ id: o.id, name: o.name }));

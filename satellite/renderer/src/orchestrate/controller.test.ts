@@ -564,6 +564,21 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.c.closedOrchestrators()).toEqual([{ id: OB, name: "Research" }]);
     });
 
+    // #283 round 2: a hidden orchestrator keeps running but has no tab.
+    it("a hidden orchestrator, main too, has no tab and is offered to Show", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, { a: { hidden: true } }, true);
+      expect(pinnedTabs(s).map((t) => t.id)).not.toContain(ORCH_TAB_ID);
+      expect(pinnedTabs(s)).toHaveLength(1);
+      expect(s.c.hiddenOrchestrators()).toEqual([{ id: "main", name: "Orchestrator" }]);
+      expect(s.c.closedOrchestrators()).toEqual([]);
+      multiView(s, {});
+      expect(pinnedTabs(s)).toHaveLength(2);
+      expect(s.c.hiddenOrchestrators()).toEqual([]);
+    });
+
     it("an orchestrator closed while shown loses its tab, even with its last pane known", async () => {
       const s = setup();
       two(s);

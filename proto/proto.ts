@@ -836,6 +836,8 @@ export interface OrchestratorInfo {
   first: boolean;
   /** Closed by the user: kept, but not started until reopened. */
   closed?: boolean;
+  /** Hidden by the user: no tab, but it keeps running (#283). */
+  hidden?: boolean;
   /** Its running pane; absent while it has none. */
   pane_id?: string;
   stoplight: Stoplight;
@@ -1004,6 +1006,8 @@ export interface OrchViewEntry {
   first: boolean;
   /** Closed by the user: no tab until opened again. */
   closed?: boolean;
+  /** Hidden by the user: no tab, but it keeps running (#283). */
+  hidden?: boolean;
   pane_id?: string;
   stoplight: Stoplight;
   placed: string[];
