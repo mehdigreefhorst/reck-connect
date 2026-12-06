@@ -154,8 +154,9 @@ arrives within a fraction of a second, and a hand-over by dragging an issue on t
 show up while the user still watches (45 s looked like a missed notice, #273). The chat then reads all of them at once.
 A Claude chat gets the notice as a channel event and reads the messages with its `read_inbox`
 tool. A chat without the channel, such as Codex, has the messages typed into it, each as one line
-(`[reck inbox] git-hub from git-hub: Issue #42 assigned — http://127.0.0.1:3000/… (inb-17)`) with its body below, the
-body at most 2 KiB there. In both cases `from` and `title` are shown exactly as sent, so keep them
+(`[reck inbox] inb-17 · git-hub from git-hub: Issue #42 assigned — http://127.0.0.1:3000/… (inb-17)`) with its body below, the
+body at most 2 KiB there. Every notice and typed line starts with its message ids (`inb-17 · …`, or
+`inb-9,411,412 · 3 new: …`), so a ⌘-click on the line in the Reck app opens exactly those messages (#281). In both cases `from` and `title` are shown exactly as sent, so keep them
 short and plain.
 Each message shows its inbox, `from`, `title`, `url`, `body`, id and time. Each chat has one
 setting for inbox messages: read them and ask the user first (the default), or act on them. So
