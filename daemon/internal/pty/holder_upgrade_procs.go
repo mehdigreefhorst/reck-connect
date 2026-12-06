@@ -103,12 +103,8 @@ func isClaudeHelper(procs map[int]chatProc, pid, claudePid int) bool {
 	return false
 }
 
-// procRoot is where /proc and the cgroup filesystem are; tests point it
-// at a fake tree.
-var (
-	procRoot   = "/proc"
-	cgroupRoot = "/sys/fs/cgroup"
-)
+// /proc and the cgroup filesystem are read at procRoot and cgroupRoot
+// (memory_scope.go), which tests point at a fake tree.
 
 // readChatProcs reads the processes of the chat whose holder is
 // holderPid; scoped says the holder was started in a systemd scope (a

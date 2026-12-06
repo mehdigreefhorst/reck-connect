@@ -443,7 +443,9 @@ func TestHolderUpgrade_realHoldersAcrossARestart(t *testing.T) {
 	host := &inprocHolderHost{t: t, dir: shortTempDir(t), version: "v1"}
 	setPaneHolderHost(host)
 	env := newReattachEnv(t, `echo up; exec cat`)
+	scrollDir := t.TempDir() // phase 7's saved output, kept as in the daemon
 	m1 := env.manager()
+	m1.scrollback = newScrollbackStore(scrollDir)
 	p1, err := m1.CreatePane("p1", rproto.PaneKindClaude, 80, 24)
 	if err != nil {
 		t.Fatal(err)
@@ -456,6 +458,7 @@ func TestHolderUpgrade_realHoldersAcrossARestart(t *testing.T) {
 
 	host.version = "v2" // the new install
 	m2 := env.manager()
+	m2.scrollback = newScrollbackStore(scrollDir)
 	m2.SetHolderUpgradeMinute(time.Millisecond)
 	if res := m2.ReattachHolders(); res.Reattached != 1 {
 		t.Fatalf("ReattachHolders = %+v", res)
@@ -495,6 +498,15 @@ func TestHolderUpgrade_realHoldersAcrossARestart(t *testing.T) {
 	waitReplay(t, p2, "ping")
 	if st := m2.HolderStatus(); st.Upgraded != 1 || st.Versions["v2"] != 1 || st.PendingUpgrade != 0 {
 		t.Fatalf("status after = %+v", st)
+	}
+	// Silent: no sleeping line, no phase-7 "resumed" separator, no
+	// Continue offer.
+	tail := string(p2.ReplayTail(64 << 10))
+	if strings.Contains(tail, SleepingLine) || strings.Contains(tail, "resumed after") {
+		t.Fatalf("upgrade left a visible line: %q", tail)
+	}
+	if p2.ContinueOffered() {
+		t.Fatal("upgrade offered Continue")
 	}
 }
 
