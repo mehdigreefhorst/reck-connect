@@ -146,6 +146,7 @@ func (m *Manager) HolderStatus() *proto.PaneHolderStatus {
 	m.holderStatusMu.Unlock()
 	sort.Slice(st.Unreachable, func(i, j int) bool { return st.Unreachable[i].PaneID < st.Unreachable[j].PaneID })
 	st.Spool = m.spoolStatsSnapshot()
+	m.addHolderUpgradeStatus(st)
 	return st
 }
 

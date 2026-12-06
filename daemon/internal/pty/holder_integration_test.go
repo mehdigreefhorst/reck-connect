@@ -32,7 +32,19 @@ import (
 type inprocHolderHost struct {
 	t   *testing.T
 	dir string
+	// version is the build of the holders Start makes; "" is "test".
+	version string
 }
+
+func (h *inprocHolderHost) build() string {
+	if h.version == "" {
+		return "test"
+	}
+	return h.version
+}
+
+// buildVersion is the build new holders start on (holderBuildReporter).
+func (h *inprocHolderHost) buildVersion() (string, error) { return h.build(), nil }
 
 func (h *inprocHolderHost) Start(req holderStartRequest) (holderProcess, error) {
 	sock, err := holder.SocketPath(h.dir, req.PaneID)
@@ -40,7 +52,7 @@ func (h *inprocHolderHost) Start(req holderStartRequest) (holderProcess, error) 
 		return holderProcess{}, err
 	}
 	hd, err := holder.Start(holder.Config{SocketPath: sock, Argv: req.Argv, Env: req.Env,
-		Dir: req.Dir, Cols: req.Cols, Rows: req.Rows, Version: "test"})
+		Dir: req.Dir, Cols: req.Cols, Rows: req.Rows, Version: h.build()})
 	if err != nil {
 		return holderProcess{}, err
 	}

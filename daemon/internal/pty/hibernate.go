@@ -33,6 +33,10 @@ const SleepingLine = "Sleeping to save memory. Start typing to resume."
 // terminal left in those modes would keep sending reports nobody reads.
 const sleepingBanner = resumeModeReset + "\r\n\x1b[2m" + SleepingLine + "\x1b[0m\r\n"
 
+// quietSleepBanner is sleepingBanner without its line: a sleep the daemon
+// wakes at once (a holder upgrade) shows nothing.
+const quietSleepBanner = "\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l"
+
 const (
 	defaultCols = 80
 	defaultRows = 24
@@ -215,8 +219,12 @@ func (p *Pane) finalizeHibernate() {
 		}
 	}
 
-	banner := []byte(sleepingBanner)
 	p.mu.Lock()
+	banner := []byte(sleepingBanner)
+	if p.quietSleep {
+		banner = []byte(quietSleepBanner)
+	}
+	p.quietSleep = false
 	p.hibernating = false
 	p.state = proto.PaneStateHibernated
 	p.Cmd, p.Tty, p.launcherHandle, p.backend = nil, nil, nil, nil

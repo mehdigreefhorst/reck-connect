@@ -22,6 +22,9 @@ const (
 	// SleepReasonUser: the user asked for it. Reserved: no control sends
 	// a chat to sleep on request yet.
 	SleepReasonUser SleepReason = "user"
+	// SleepReasonHolderUpgrade: the chat was idle on an older pane-holder
+	// build and was put to sleep to be woken on the current one at once.
+	SleepReasonHolderUpgrade SleepReason = "holder_upgrade"
 	// SleepReasonOther: anything else (e.g. a direct HibernatePane call).
 	SleepReasonOther SleepReason = "other"
 )

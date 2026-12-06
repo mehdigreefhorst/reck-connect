@@ -517,8 +517,17 @@ the conversation.
 `scoped`, `scope_note`, `count`, `versions` (holder build → panes),
 `reattached`, `incompatible[]` and `unreachable[]` (`{pane_id,
 holder_version, proto_major, proto_minor, reason}`), and `spool`
-(`applied`, `stale`, `invalid`, `usage_dropped`). See
+(`applied`, `stale`, `invalid`, `usage_dropped`), and for upgrades
+`current` (the build new chats get), `pending_upgrade`, `upgraded` and
+`upgrade_failed`. See
 [`docs/reference/pane-holder-protocol.md`](../docs/reference/pane-holder-protocol.md#what-survives-a-daemon-restart).
+
+`GET /settings/holder-upgrade` → `HolderUpgradeSettings` (`available`,
+`note`, `enabled`, `idle_minutes`, `orchestrator_idle_minutes`,
+`gap_minutes`); `PUT` with a `HolderUpgradeSettingsUpdate` (absent fields
+keep their value; 400 for a value out of range). While enabled, a Linux
+station moves idle Claude chats from an older pane-holder build to the
+current one by sleeping and waking them, one at a time. Daemon bearer only.
 
 ### Orchestrator channel
 

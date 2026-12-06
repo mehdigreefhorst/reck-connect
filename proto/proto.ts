@@ -106,6 +106,13 @@ export interface PaneHolderStatus {
   incompatible?: PaneHolderIssue[];
   unreachable?: PaneHolderIssue[];
   spool: { applied: number; stale: number; invalid: number; usage_dropped: number };
+  /** The holder build new and woken chats start on. */
+  current?: string;
+  /** Claude chats still on another build, waiting to be moved over. */
+  pending_upgrade?: number;
+  /** Chats moved to `current` since the daemon started. */
+  upgraded?: number;
+  upgrade_failed?: number;
 }
 
 export interface Project {
@@ -318,6 +325,7 @@ export type SleepReason =
   | "restart_legacy"
   | "restart_low_memory"
   | "user"
+  | "holder_upgrade"
   | "other";
 
 /**
@@ -405,6 +413,36 @@ export interface HibernationSettingsUpdate {
   enabled?: boolean;
   floor_percent?: number;
   budget_mb?: number;
+}
+
+/**
+ * Body of GET /settings/holder-upgrade (and of the PUT response). While
+ * `enabled`, the daemon moves idle Claude chats from an older pane-holder
+ * build to the current one by putting each to sleep and waking it at once:
+ * one at a time, at most one every `gap_minutes`, only after `idle_minutes`
+ * idle (an orchestrator: `orchestrator_idle_minutes`, 0 = never) and only
+ * with nothing running but Claude and its MCP servers. `available` is
+ * false where chats don't run in pane holders (`note` says why).
+ */
+export interface HolderUpgradeSettings {
+  available: boolean;
+  note?: string;
+  enabled: boolean;
+  idle_minutes: number;
+  orchestrator_idle_minutes: number;
+  gap_minutes: number;
+}
+
+/**
+ * Body of PUT /settings/holder-upgrade. Absent fields keep their value.
+ * `idle_minutes` 5 to 1440; `orchestrator_idle_minutes` 0 (never) or 30 to
+ * 10080; `gap_minutes` 1 to 240. One invalid field rejects the request (400).
+ */
+export interface HolderUpgradeSettingsUpdate {
+  enabled?: boolean;
+  idle_minutes?: number;
+  orchestrator_idle_minutes?: number;
+  gap_minutes?: number;
 }
 
 export interface ProjectsListResponse {

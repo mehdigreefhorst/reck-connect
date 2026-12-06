@@ -192,6 +192,9 @@ type Pane struct {
 	// startedAt feed the idle policy; launchEnv is the extraEnv the pane
 	// was last started with, reused when it is woken.
 	hibernating bool
+	// quietSleep: the next sleep is a holder upgrade (woken at once), so
+	// it leaves no "Sleeping…" line in the output (holder_upgrade.go).
+	quietSleep  bool
 	readDone    chan struct{}
 	lastInputAt time.Time
 	// unsubmitted: text typed since the last submit; see UnsubmittedInputAt.

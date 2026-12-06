@@ -156,6 +156,9 @@ type Manager struct {
 	// bootedAt is when this manager (the daemon run) started: saved output
 	// older than it was cut off by a restart.
 	bootedAt time.Time
+	// holderUp moves idle chats off old pane-holder builds
+	// (holder_upgrade.go).
+	holderUp holderUpgrader
 	// holderEnv resolves launch env withheld from pane-holder meta, and
 	// holderStatus is what the boot scan found (holder_reattach.go).
 	holderEnv      atomic.Pointer[HolderEnvResolver]
