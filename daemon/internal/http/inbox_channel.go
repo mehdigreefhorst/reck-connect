@@ -47,6 +47,17 @@ func (s *Server) channelPaneBody(w nethttp.ResponseWriter, r *nethttp.Request, b
 		nethttp.Error(w, "inboxes are not available on this daemon", nethttp.StatusServiceUnavailable)
 		return nil, false
 	}
+	return s.signedPane(w, r, body)
+}
+
+// signedPane checks a request from the Reck channel inside a pane: from
+// this machine, and signed with the pane's secret over body. It writes
+// the refusal and returns false when it fails.
+func (s *Server) signedPane(w nethttp.ResponseWriter, r *nethttp.Request, body []byte) (*pty.Pane, bool) {
+	if !isLoopbackAddr(r.RemoteAddr) {
+		nethttp.Error(w, "the Reck channel is for this machine only", nethttp.StatusForbidden)
+		return nil, false
+	}
 	pane, ok := s.Manager.PaneByID(chi.URLParam(r, "pane_id"))
 	if !ok {
 		nethttp.Error(w, "pane not found", nethttp.StatusNotFound)

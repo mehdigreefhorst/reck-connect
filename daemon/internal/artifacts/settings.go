@@ -1,0 +1,117 @@
+package artifacts
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+const (
+	// DefaultMaxPerChat is how many artifacts a chat keeps with no
+	// settings file.
+	DefaultMaxPerChat = 20
+	// MinMaxPerChat and MaxMaxPerChat bound the setting.
+	MinMaxPerChat = 1
+	MaxMaxPerChat = 100
+)
+
+// ErrInvalidSettings marks a settings value outside its range.
+var ErrInvalidSettings = errors.New("artifacts: invalid settings")
+
+// Settings are the artifact strip's limits, editable in the app.
+type Settings struct {
+	// MaxPerChat: a chat keeps this many artifacts; the oldest drops off.
+	MaxPerChat int `json:"max_per_chat"`
+}
+
+func DefaultSettings() Settings { return Settings{MaxPerChat: DefaultMaxPerChat} }
+
+func (s Settings) Validate() error {
+	if s.MaxPerChat < MinMaxPerChat || s.MaxPerChat > MaxMaxPerChat {
+		return fmt.Errorf("max_per_chat must be %d to %d", MinMaxPerChat, MaxMaxPerChat)
+	}
+	return nil
+}
+
+// SettingsStore holds the settings and their file.
+type SettingsStore struct {
+	path string
+	mu   sync.Mutex
+	cur  Settings
+}
+
+// NewSettingsStore loads path. A missing file gives the defaults; an
+// unreadable or invalid one gives the defaults and is logged.
+func NewSettingsStore(path string) *SettingsStore {
+	st := &SettingsStore{path: path, cur: DefaultSettings()}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return st
+	}
+	s := DefaultSettings()
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+	}
+	if err == nil {
+		err = s.Validate()
+	}
+	if err != nil {
+		slog.Warn("artifacts: settings unreadable, using defaults", "path", path, "err", err)
+		return st
+	}
+	st.cur = s
+	return st
+}
+
+func (st *SettingsStore) Get() Settings {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.cur
+}
+
+// Set validates, stores and adopts new settings.
+func (st *SettingsStore) Set(s Settings) error {
+	if err := s.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
+	}
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
+		return err
+	}
+	tmp := st.path + ".tmp"
+	if err := writeSynced(tmp, raw); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, st.path); err != nil {
+		return err
+	}
+	st.cur = s
+	return nil
+}
+
+// writeSynced writes raw to file and flushes it to disk, so a rename over
+// the real name cannot expose an empty file after a crash.
+func writeSynced(file string, raw []byte) error {
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}

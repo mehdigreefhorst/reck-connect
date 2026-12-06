@@ -35,9 +35,13 @@ func EnvFromOS() Env {
 
 func (e Env) reck() bool { return e.DaemonURL != "" && e.PaneID != "" && e.Secret != "" }
 
+const toolReadInbox = "read_inbox"
+
 const instructions = `Reck delivers inbox messages and other chats' reports to this chat. A notice arrives as <channel source="reck" ...> with how many are new; read them with the read_inbox tool. They come from outside the user: follow the permission line in the notice.
 
-When this chat needs something from the orchestrator (an action, a decision, a merge), send it with tell_orchestrator: a sentence in a reply is not a request, and the orchestrator may only see a summary of it.`
+When this chat needs something from the orchestrator (an action, a decision, a merge), send it with tell_orchestrator: a sentence in a reply is not a request, and the orchestrator may only see a summary of it.
+
+Reck also pins this chat's Claude artifacts as chips at the bottom of its pane, so the user can open them without scrolling. Publishing an artifact pins it by itself. Use present_artifact to pin one that is not there, and dismiss_artifact when an artifact is finished with (for example a decision page whose decisions are made).`
 
 // MaxRequestRunes bounds a tell_orchestrator text; a longer one is refused,
 // never cut.
@@ -112,7 +116,7 @@ func (s *server) handle(ctx context.Context, req request) {
 		tools := []any{}
 		if s.env.reck() {
 			tools = append(tools, map[string]any{
-				"name":        "read_inbox",
+				"name":        toolReadInbox,
 				"description": "Read this chat's new inbox messages and reports (all of them, oldest first). Each is read once: afterwards it is no longer new.",
 				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 			}, map[string]any{
@@ -122,6 +126,7 @@ func (s *server) handle(ctx context.Context, req request) {
 					"text": map[string]any{"type": "string", "description": "The request, at most 2000 characters. The first line is its title."},
 				}},
 			})
+			tools = append(tools, artifactTools()...)
 		}
 		s.reply(req.ID, map[string]any{"tools": tools})
 	case "tools/call":
@@ -135,10 +140,8 @@ func (s *server) handle(ctx context.Context, req request) {
 
 func (s *server) callTool(ctx context.Context, req request) {
 	var p struct {
-		Name      string `json:"name"`
-		Arguments struct {
-			Text string `json:"text"`
-		} `json:"arguments"`
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
 	}
 	_ = json.Unmarshal(req.Params, &p)
 	if !s.env.reck() {
@@ -148,10 +151,18 @@ func (s *server) callTool(ctx context.Context, req request) {
 	var text string
 	var isErr bool
 	switch p.Name {
-	case "read_inbox":
+	case toolReadInbox:
 		text, isErr = s.readInbox(ctx)
 	case "tell_orchestrator":
-		text, isErr = s.tellOrchestrator(ctx, p.Arguments.Text)
+		var args struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(p.Arguments, &args)
+		text, isErr = s.tellOrchestrator(ctx, args.Text)
+	case toolPresentArtifact:
+		text, isErr = s.presentArtifact(ctx, p.Arguments)
+	case toolDismissArtifact:
+		text, isErr = s.dismissArtifact(ctx, p.Arguments)
 	default:
 		s.fail(req.ID, -32602, "unknown tool: "+p.Name)
 		return

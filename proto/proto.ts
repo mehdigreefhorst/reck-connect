@@ -246,6 +246,40 @@ export interface Pane {
    * the latest value. Additive on the wire — old clients ignore it.
    */
   usage?: PaneUsage;
+  /**
+   * The Claude artifacts this chat published, newest first, for the chip
+   * strip at the bottom of the pane. Absent when there are none, and for
+   * non-Claude panes. Additive on the wire.
+   */
+  artifacts?: PaneArtifact[];
+}
+
+/** One Claude artifact a chat published (see `Pane.artifacts`). */
+export interface PaneArtifact {
+  /** The artifact's page: always `https://claude.ai/artifact/<id>`. */
+  url: string;
+  title: string;
+  /** The artifact's server-assigned id, when the publish gave one. */
+  slug?: string;
+  /** RFC 3339. */
+  updated_at: string;
+}
+
+/** Body of GET and PUT /settings/artifacts. */
+export interface ArtifactSettings {
+  /** How many artifacts one chat keeps on its strip; the oldest drops off. */
+  max_per_chat: number;
+}
+
+/** Names one artifact of a chat: its URL, its slug, or its URL's id. */
+export interface ArtifactRef {
+  artifact: string;
+}
+
+/** A chat's artifacts after a change, newest first. */
+export interface ArtifactsResponse {
+  artifacts: PaneArtifact[];
+  removed?: boolean;
 }
 
 /**

@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
@@ -104,6 +105,10 @@ type Server struct {
 	requestLimiter     *requestLimiter
 	// Inbox is the inbox store behind POST /inbox/{name}. Nil: 503.
 	Inbox *inbox.Store
+	// Artifacts keeps each chat's published artifacts for the pane's chip
+	// strip; ArtifactSettings its limit. Nil: the strip is off.
+	Artifacts        *artifacts.Store
+	ArtifactSettings *artifacts.SettingsStore
 	// InboxHub hands inbox notices to the Reck channel in each chat.
 	InboxHub  *delivery.Hub
 	WS        *ws.Handler
@@ -248,6 +253,14 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/panes/{pane_id}/inbox/wait", s.handleInboxWait)
 	r.Post("/panes/{pane_id}/inbox/read", s.handleInboxRead)
 	r.Post("/panes/{pane_id}/inbox/request", s.handleInboxRequest)
+	// The artifact strip (artifacts.go): the chat's own tools, signed
+	// like the inbox channel; the app's remove and the limit, behind the
+	// bearer.
+	r.Post("/panes/{pane_id}/artifacts/present", s.handleArtifactPresent)
+	r.Post("/panes/{pane_id}/artifacts/dismiss", s.handleArtifactDismiss)
+	r.Post("/projects/{id}/panes/{pane_id}/artifacts/remove", s.handleArtifactRemove)
+	r.Get("/settings/artifacts", s.handleArtifactSettings)
+	r.Put("/settings/artifacts", s.handleSetArtifactSettings)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the
 	// bearer token), so it is exempted from bearer auth in authMiddleware.
@@ -410,7 +423,7 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 		// gone. Local processes that didn't inherit the per-pane
 		// secret now hit a 401 from the handler, which is the F4
 		// invariant.
-		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) || (r.Method == nethttp.MethodPost && isInboxChannelPath(r.URL.Path)) {
+		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) || (r.Method == nethttp.MethodPost && (isInboxChannelPath(r.URL.Path) || isArtifactChannelPath(r.URL.Path))) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -576,6 +589,7 @@ func (s *Server) handleProjectDetail(w nethttp.ResponseWriter, r *nethttp.Reques
 		return
 	}
 	s.attachUsageGlance(d.Panes)
+	s.attachArtifacts(d.ID, d.Panes)
 	writeJSON(w, d)
 }
 
@@ -1340,6 +1354,7 @@ func (s *Server) applyAgentEvent(pane *pty.Pane, agent string, kind events.Kind,
 	}
 	pane.RecordEvent(ev)
 	s.Manager.NotifyPaneEvent(pane, ev)
+	s.recordArtifactEvent(pane, agent, kind, envelope.SessionID, raw, at)
 	// Capture codex's thread UUID the first time it announces itself. This
 	// is the only place it appears, and it's what a later `codex resume`
 	// needs, so it has to be persisted against the pane's session-index row

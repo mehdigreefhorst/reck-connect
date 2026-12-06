@@ -40,6 +40,7 @@ import { MarkdownSearchAdapter } from "./search/MarkdownSearchAdapter";
 import { createOverlayScrollbar } from "./search/OverlayScrollbar";
 import { terminalScrollSurface } from "./search/scrollSurfaces";
 import { ApiClient } from "@client-core/api/client";
+import { startArtifactStripPoll } from "./ui/artifact-strip-poll";
 import { createTranscriptController } from "./transcript/TranscriptController";
 import { resolveTranscriptSession } from "./transcript/resolveSession";
 import { ensurePaneControls, ensureHistoryButton } from "./ui/paneControls";
@@ -316,6 +317,18 @@ async function bootPopout(): Promise<void> {
   // guard's narrowing inside nested functions.
   const panePaneId = info.paneId;
   const paneProjectId = info.projectId;
+  // The chat's artifact strip: the same component as a docked pane's,
+  // mounted on the popout body and kept current by its own small poll.
+  const stopArtifactStrip = startArtifactStripPoll({
+    anchor: body,
+    fetchArtifacts: async () => {
+      const detail = await api.getProject(paneProjectId, { autoSpawn: false });
+      return detail.panes.find((p) => p.id === panePaneId)?.artifacts ?? [];
+    },
+    removeArtifact: (artifact) => api.removePaneArtifact(paneProjectId, panePaneId, artifact.url),
+    onRemoveFailed: (err) => console.error("[popout] removePaneArtifact failed:", err),
+  });
+  window.addEventListener("beforeunload", stopArtifactStrip);
   const paneTitle = info.title;
   const paneHost = info.host;
   const transcripts = createTranscriptController({
