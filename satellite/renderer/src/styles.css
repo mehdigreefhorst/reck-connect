@@ -6643,6 +6643,23 @@ a.inbox-msg-url:focus-visible, .inbox-msg-body a:focus-visible { outline: 2px so
   overflow-y: hidden;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
+  --artifact-fade: 28px;
+}
+/* Chips scrolled out of view: the edge they are past fades out. */
+.artifact-strip-more-right {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--artifact-fade)), transparent);
+}
+.artifact-strip-more-left {
+  mask-image: linear-gradient(to right, transparent, #000 var(--artifact-fade));
+}
+.artifact-strip-more-left.artifact-strip-more-right {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--artifact-fade),
+    #000 calc(100% - var(--artifact-fade)),
+    transparent
+  );
 }
 .artifact-strip::-webkit-scrollbar {
   display: none;

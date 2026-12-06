@@ -99,6 +99,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
   let chats = opts.chats;
   const summaries: Record<string, ChatSummary[]> = { ...(opts.summaries ?? {}) };
   let artifacts: Record<string, PaneArtifact[]> = { ...(opts.artifacts ?? {}) };
+  let artifactSettings = { max_per_chat: 20 };
   // Chats asked to summarise now: the next read finishes the summary.
   const writing = new Set<string>();
   const requests: Recorded[] = [];
@@ -204,6 +205,12 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       const states = url.searchParams.get("state")?.split(",") ?? url.searchParams.getAll("states");
       const wanted = states.flatMap((s) => s.split(",")).filter(Boolean);
       return { chats: wanted.length ? chats.filter((c) => wanted.includes(c.state)) : chats };
+    }
+    if (p === "/settings/artifacts" && method === "GET") return artifactSettings;
+    if (p === "/settings/artifacts" && method === "PUT") {
+      const n = (body as { max_per_chat?: number } | null)?.max_per_chat;
+      if (typeof n === "number" && n >= 1 && n <= 100) artifactSettings = { max_per_chat: n };
+      return artifactSettings;
     }
     const list = () => ({
       orchestrators: [

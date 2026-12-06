@@ -131,9 +131,16 @@ export function syncArtifactStrip(
         if (e.deltaX !== 0 || el.scrollWidth <= el.clientWidth) return;
         el.scrollLeft += e.deltaY;
         e.preventDefault();
+        markOverflow(el);
       },
       { passive: false },
     );
+    // Fade the edge that has more chips past it, so a scrolled row says so.
+    const row = strip;
+    row.addEventListener("scroll", () => markOverflow(row), { passive: true });
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => markOverflow(row)).observe(row);
+    }
     // The strip is its own surface: a press or click on it, also between
     // two chips, must not reach the pane under it (which would focus the
     // pane, or resume a sleeping chat's card).
@@ -156,6 +163,14 @@ export function syncArtifactStrip(
     // A new chip arrives on the left: bring it into view.
     strip.scrollLeft = 0;
   }
+  markOverflow(strip);
+}
+
+/** Mark which ends of the row have chips scrolled out of view. */
+function markOverflow(strip: HTMLElement): void {
+  const room = strip.scrollWidth - strip.clientWidth;
+  strip.classList.toggle("artifact-strip-more-left", room > 1 && strip.scrollLeft > 1);
+  strip.classList.toggle("artifact-strip-more-right", room > 1 && strip.scrollLeft < room - 1);
 }
 
 /** Which chip holds keyboard focus, or -1. */
