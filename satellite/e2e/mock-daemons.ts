@@ -122,7 +122,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
   const summaries: Record<string, ChatSummary[]> = { ...(opts.summaries ?? {}) };
   let artifacts: Record<string, PaneArtifact[]> = { ...(opts.artifacts ?? {}) };
   const continueOffered = new Set(opts.continueOffered ?? []);
-  let artifactSettings = { max_per_chat: 20 };
+  let artifactSettings = { max_per_chat: 20, max_per_orchestrator: 50 };
   // Chats asked to summarise now: the next read finishes the summary.
   const writing = new Set<string>();
   const requests: Recorded[] = [];
@@ -227,12 +227,19 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     if (method === "GET" && p === "/chats") {
       const states = url.searchParams.get("state")?.split(",") ?? url.searchParams.getAll("states");
       const wanted = states.flatMap((s) => s.split(",")).filter(Boolean);
-      return { chats: wanted.length ? chats.filter((c) => wanted.includes(c.state)) : chats };
+      const listed = wanted.length ? chats.filter((c) => wanted.includes(c.state)) : chats;
+      // Like the daemon: each chat carries its pane's artifacts.
+      return {
+        chats: listed.map((c) => (c.pane_id && artifacts[c.pane_id]?.length ? { ...c, artifacts: artifacts[c.pane_id] } : c)),
+      };
     }
     if (p === "/settings/artifacts" && method === "GET") return artifactSettings;
     if (p === "/settings/artifacts" && method === "PUT") {
-      const n = (body as { max_per_chat?: number } | null)?.max_per_chat;
-      if (typeof n === "number" && n >= 1 && n <= 100) artifactSettings = { max_per_chat: n };
+      const b = (body ?? {}) as { max_per_chat?: number; max_per_orchestrator?: number };
+      const n = b.max_per_chat;
+      if (typeof n === "number" && n >= 1 && n <= 100) artifactSettings = { ...artifactSettings, max_per_chat: n };
+      const o = b.max_per_orchestrator;
+      if (typeof o === "number" && o >= 1 && o <= 200) artifactSettings = { ...artifactSettings, max_per_orchestrator: o };
       return artifactSettings;
     }
     const list = () => ({
@@ -280,7 +287,10 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         if (id === ORCH_PROJECT) {
           return {
             id, name: "Orchestrator", cwd: "/orch",
-            panes: ["main", ...extras.map((o) => o.id)].map((o) => ({ id: paneOf(o), kind: "claude", state: "running", stoplight: "gray" })),
+            panes: ["main", ...extras.map((o) => o.id)].map((o) => ({
+              id: paneOf(o), kind: "claude", state: "running", stoplight: "gray",
+              ...(artifacts[paneOf(o)]?.length ? { artifacts: artifacts[paneOf(o)] } : {}),
+            })),
           };
         }
         const proj = opts.projects.find((x) => x.id === id);

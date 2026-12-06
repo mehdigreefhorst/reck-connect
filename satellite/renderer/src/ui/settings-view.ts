@@ -41,7 +41,12 @@ import type { DictationProviderStatus } from "@proto/proto";
 import { setDictationFabsVisible } from "../transcription/micOverlay";
 import { confirmDialog } from "./new-pane-dialog";
 import { mountHibernationSettings } from "./hibernation-setting";
-import { mountArtifactSettings } from "./artifact-setting";
+import {
+  ORCHESTRATOR_ARTIFACT_LIMIT,
+  ORCH_ARTIFACT_LIMIT_EVENT,
+  mountArtifactSetting,
+  mountArtifactSettings,
+} from "./artifact-setting";
 import { mountOrchestratorSettings } from "./orchestrator-settings";
 import { formSnapshot, installSettingsClose } from "./settings-close";
 import { apiForHost } from "../api-for-host";
@@ -296,6 +301,7 @@ export async function renderSettings(
           The chat in the Orchestrate view that steers your other chats. These settings live on the daemon it runs on and have their own Save.
         </p>
         <div id="s-orch-slot"></div>
+        <div id="s-orch-artifact-slot" class="artifact-setting-host"></div>
         <div class="divider" style="margin-top:1.5rem;"></div>
         <h3>File viewer allowed paths</h3>
         <p style="margin-top:0.4rem;color:var(--text-secondary);font-size:0.85rem;">
@@ -465,10 +471,19 @@ export async function renderSettings(
       openOrchestratorSettings: orchestratorSettingsOpener({ api: () => apiForHost(orchHost) }),
     });
   }
+  // The orchestrator strip's limit: kept on the same home daemon; the
+  // open app hears of a change at once.
+  const orchArtifactSlot = root.querySelector("#s-orch-artifact-slot") as HTMLElement | null;
+  if (orchArtifactSlot) {
+    const orchHost = existing ? primaryHost(existing) : "local";
+    mountArtifactSetting(orchArtifactSlot, () => apiForHost(orchHost), orchHost, ORCHESTRATOR_ARTIFACT_LIMIT, (s) =>
+      window.dispatchEvent(new CustomEvent(ORCH_ARTIFACT_LIMIT_EVENT, { detail: s.max_per_orchestrator })),
+    );
+  }
 
   // Fields that save on their own (daemon-side sections, chip inputs) are
   // not "unsaved changes" of the main form.
-  const ownSave = ["#s-hibernation-slot", "#s-artifact-slot", "#s-orch-slot", "#s-linkifier-input", "#s-dragdrop-input"];
+  const ownSave = ["#s-hibernation-slot", "#s-artifact-slot", "#s-orch-slot", "#s-orch-artifact-slot", "#s-linkifier-input", "#s-dragdrop-input"];
   const savedForm = formSnapshot(root, ownSave);
   let disposeClose = (): void => {};
   if (opts.onClose) {

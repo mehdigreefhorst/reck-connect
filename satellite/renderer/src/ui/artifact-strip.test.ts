@@ -108,6 +108,19 @@ describe("syncArtifactStrip", () => {
     expect(titles(anchor)).toEqual(["ok"]);
   });
 
+  it("a chip gathered from another chat shows its project tag and where it came from", () => {
+    const { anchor, cb } = setup();
+    syncArtifactStrip(anchor, [{ ...art("t", "Plan"), tag: "rc", tagHost: "local", from: "Reck / strip work" }, art("u", "Own")], cb);
+    const tags = anchor.querySelectorAll<HTMLElement>(".artifact-chip-tag");
+    expect(Array.from(tags).map((t) => t.textContent)).toEqual(["rc"]);
+    expect(tags[0].dataset.host).toBe("local");
+    expect(anchor.querySelector<HTMLElement>(".artifact-chip-open")!.title).toContain("from Reck / strip work");
+    expect(titles(anchor)).toEqual(["Plan", "Own"]);
+    // A tag that changes repaints the chip.
+    syncArtifactStrip(anchor, [{ ...art("t", "Plan"), tag: "nx", from: "Nexa / x" }, art("u", "Own")], cb);
+    expect(anchor.querySelector(".artifact-chip-tag")!.textContent).toBe("nx");
+  });
+
   it("puts a title in as text, never as markup", () => {
     const { anchor, cb } = setup();
     syncArtifactStrip(anchor, [art("a", "<img src=x onerror=alert(1)>")], cb);

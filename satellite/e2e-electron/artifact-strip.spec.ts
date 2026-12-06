@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import path from "node:path";
 import type { PaneArtifact } from "../../proto/proto";
 import { launchApp, type LaunchedApp } from "./harness";
-import { mockChat, mockProject, startMockDaemon, type MockDaemon } from "../e2e/mock-daemons";
+import { ORCH_PANE, mockChat, mockProject, startMockDaemon, type MockDaemon } from "../e2e/mock-daemons";
 
 // The artifact strip in the real app: the main process, its link handling
 // and a real popout window, against the stand-in daemons. The browser e2e
@@ -11,6 +11,7 @@ import { mockChat, mockProject, startMockDaemon, type MockDaemon } from "../e2e/
 // RECK_E2E_SHOTS=<dir> saves a screenshot of each state for a visual check.
 
 const A1 = mockChat("station", "alpha", "a1");
+const N1 = mockChat("local:e2e00001", "beta", "n1");
 const PANE = A1.pane_id!;
 const SHOTS = process.env.RECK_E2E_SHOTS;
 
@@ -39,14 +40,22 @@ async function shot(page: Page, name: string) {
 }
 
 /** The app, configured against the mocks, showing the Alpha chat. */
-async function openApp(artifacts: PaneArtifact[]): Promise<Page> {
+async function openApp(
+  artifacts: PaneArtifact[],
+  more: { orch?: PaneArtifact[]; mac?: PaneArtifact[] } = {},
+): Promise<Page> {
   station = await startMockDaemon({
     machine: "station",
-    projects: [mockProject("alpha", "Alpha")],
+    projects: [mockProject("alpha", "Alpha"), mockProject("beta", "Beta")],
     chats: [A1],
-    artifacts: { [PANE]: artifacts },
+    artifacts: { [PANE]: artifacts, ...(more.orch ? { [ORCH_PANE]: more.orch } : {}) },
   });
-  local = await startMockDaemon({ machine: "local:e2e00001", projects: [], chats: [] });
+  local = await startMockDaemon({
+    machine: "local:e2e00001",
+    projects: [mockProject("alpha", "Alpha"), mockProject("beta", "Beta")],
+    chats: more.mac ? [N1] : [],
+    artifacts: more.mac ? { [N1.pane_id!]: more.mac } : {},
+  });
   launched = await launchApp();
   const w = launched.window;
   await expect(w.locator(".settings-card")).toBeVisible({ timeout: 15_000 });
@@ -206,4 +215,51 @@ test("the limit is a setting", async () => {
     .toBeGreaterThan(0);
   const put = station.requests.find((r) => r.method === "PUT" && r.path === "/settings/artifacts")!;
   expect(put.body).toEqual({ max_per_chat: 5 });
+});
+
+test("an orchestrator's strip gathers the chats in its view, tagged, and its limit is a setting", async () => {
+  const at = (id: string, title: string, minute: number): PaneArtifact => ({
+    url: `https://claude.ai/artifact/${id}`,
+    title,
+    updated_at: new Date(Date.UTC(2026, 11, 6, 12, minute)).toISOString(),
+  });
+  const w = await openApp([at("ALPHANEW0001", "Alpha deploy plan", 30), at("ALPHAOLD0001", "Alpha decisions", 1)], {
+    orch: [at("ORCHOWN00001", "Orchestrator overview", 10)],
+    mac: [at("BETA00000001", "Beta usage dashboard", 20)],
+  });
+  await w.locator(".rail-orchestrate").click();
+  const strip = w.locator('[data-leaf-id="l_orch"] .artifact-strip');
+  await expect(strip.locator(".artifact-chip-title")).toHaveText(
+    ["Alpha deploy plan", "Beta usage dashboard", "Orchestrator overview", "Alpha decisions"],
+    { timeout: 15_000 },
+  );
+  await expect(strip.locator(".artifact-chip-tag")).toHaveText(["al", "be", "al"]);
+  // The tag is drawn like the tab's: same font size and border.
+  const tagFont = await strip.locator(".artifact-chip-tag").first().evaluate((el) => getComputedStyle(el).fontSize);
+  const tabFont = await w.locator(".tab .tab-project-tag").first().evaluate((el) => getComputedStyle(el).fontSize);
+  expect(tagFont).toBe(tabFont);
+  await w.mouse.move(5, 5);
+  await shot(w, "10-orchestrator-strip");
+
+  // A click opens it through the main process.
+  await strip.locator(".artifact-chip-open").nth(1).click();
+  await expect.poll(opened).toEqual(["https://claude.ai/artifact/BETA00000001"]);
+
+  // The limit sits in the Orchestrator section of Settings.
+  await launched!.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.send("menu:preferences"),
+  );
+  const field = w.locator("input.artifact-orch-max");
+  await expect(field).toBeEnabled({ timeout: 15_000 });
+  await expect(field).toHaveValue("50");
+  await field.scrollIntoViewIfNeeded();
+  if (SHOTS) {
+    await w.locator("#s-orch-artifact-slot").screenshot({ path: path.join(SHOTS, "11-orchestrator-setting.png") });
+  }
+  await field.fill("2");
+  await field.press("Enter");
+  await field.blur();
+  await expect
+    .poll(() => station.requests.find((r) => r.method === "PUT" && r.path === "/settings/artifacts")?.body)
+    .toEqual({ max_per_orchestrator: 2 });
 });

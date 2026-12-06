@@ -27,7 +27,7 @@ import type { PaneSleepInfo } from "../layout/pane-sleep";
 import { ensureDictationFab } from "../transcription/micOverlay";
 import { installVoiceErrorHint } from "../transcription/voiceErrorHint";
 import { computeReorder } from "./reorder";
-import { syncArtifactStrip } from "./artifact-strip";
+import { syncArtifactStrip, type StripArtifact } from "./artifact-strip";
 import { syncContinueOffer } from "./continue-offer";
 import { zoomedTerminalFontSize } from "./content-zoom";
 import { HoverFocusController } from "./hover-focus-controller";
@@ -247,9 +247,9 @@ export interface PaneLayoutCallbacks {
    * The Claude artifacts a pane's chat published, newest first, for the
    * chip strip at the bottom of the pane. Optional: no strip without it.
    */
-  getPaneArtifacts?: (paneId: string) => readonly PaneArtifact[];
+  getPaneArtifacts?: (paneId: string) => readonly StripArtifact[];
   /** The user clicked the cross on one of a pane's artifact chips. */
-  onArtifactRemove?: (paneId: string, artifact: PaneArtifact) => void;
+  onArtifactRemove?: (paneId: string, artifact: StripArtifact) => void;
   /**
    * Whether a resumed chat cut off mid-reply offers Continue
    * (`Pane.continue_offered`). Optional: no Continue banner without it.

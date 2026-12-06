@@ -22,6 +22,13 @@ describe("chatsToPanes", () => {
     expect(panes).toHaveLength(2);
   });
 
+  it("carries each chat's artifacts, for the Orchestrate view's strips", () => {
+    const art = { url: "https://claude.ai/artifact/abcdef123", title: "Plan", updated_at: "2026-12-06T12:00:00Z" };
+    const panes = chatsToPanes([chat({ pane_id: "a", artifacts: [art] }), chat({ pane_id: "b" })]);
+    expect(panes[0].artifacts).toEqual([art]);
+    expect("artifacts" in panes[1]).toBe(false);
+  });
+
   it("appends extra panes, such as the orchestrator's own", () => {
     const orch = { id: "o", kind: "claude", state: "hibernated", stoplight: "gray" } as Pane;
     const store = new PaneSleepStore();
