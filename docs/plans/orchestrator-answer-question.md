@@ -36,97 +36,142 @@ orchestrator answers it, on station and Mac chats alike. Today `send_message` is
     after that lands in the chat's input as a queued message.
   - **Free text in a multi-select doesn't work.** In the probe it left the answer empty.
 
-## Design
+## Design (revised after the independent plan review)
 
-### Daemon: the open question (package `pty`, the pane)
+The review found two critical holes, which this design closes:
+- **C1:** a question could open while a permission prompt is still on screen.
+- **C2:** the user can decline a question with Esc, which fires **no hook** (probed). Keys sent after
+  that would go into the input box.
 
-- `Pane.RecordEvent` keeps `openQuestion`. It is **set** on a `permission_request` whose
-  `tool_name` is `AskUserQuestion`: the parsed `tool_input` plus `ID` = that event's id. It is
-  **cleared** on any later event except `notification`. So a permission prompt never yields an open
-  question, and a prompt that comes on top of a question (a subagent's tool approval) clears it.
-- `Pane.OpenQuestion() (Question, bool)` returns a copy, and only while the agent state is
-  `attention`.
+Further probes:
+- `PermissionRequest` carries no `tool_use_id`.
+- Multi-select answers come back in **toggle order** ("Cherry, Apple").
 
-### Daemon: reading and answering (package `chats`, new file `question.go`)
+### Daemon: open prompts and the open question (package `pty`, new file `question.go`)
 
-- `ReadQuestion(m, l, chatID) (proto.ChatQuestion, error)` returns the open question, or one of these
-  errors:
-  - `ErrNoQuestion`: "That chat has no open question";
-  - `ErrPermissionPrompt`: "That chat is waiting on a permission prompt; only the user answers those,
-    in the pane". Attention without an open question means a permission prompt.
-- `AnswerQuestion(m, l, req) (proto.ChatAnswerResponse, error)`:
-  1. Find the chat. It must be a running Claude pane.
-  2. **Build the keys before touching the chat** (a pure function, `answerKeys(q, answers)`):
-     - one answer per question, in order;
-     - each picks options by **label** (exact, case-insensitive) or **number** (1..N), or gives
-       `other` text;
-     - `other` is allowed only on a single-select question, sanitized to one line of at most 500
-       bytes;
-     - a multi-select question needs at least one option;
-     - anything else answers 400 with the options listed, and nothing is typed;
-     - a digit above `N+1` is never produced.
-  3. Take the pane's input lock (as `Submit` does, with a deadline) and **re-check under the lock**
-     that the open question's id is still `question_id`. If it isn't, answer `ErrQuestionChanged`
-     ("The question in that chat changed since you read it; read it again"), with the new one.
-  4. Type the keys one by one, 150 ms apart. A single-question single-select ends with its digit;
-     otherwise `→` follows each multi-select, then `1` on the review screen.
-  5. **Confirm:** wait up to 5 s for the pane's `post_tool` event for `AskUserQuestion`, and compare its
-     `tool_response.answers` to what was meant.
-     - Same: answered.
-     - Different or missing: an error that says what Claude Code recorded, so the orchestrator
-       tells the user instead of claiming success.
+**Open prompts.** The pane keeps a list of open prompts, recorded in `RecordEvent` after the stale
+check and before the state switch:
+- **Added** by every `permission_request`, keyed by tool name plus canonical `tool_input` (unmarshal,
+  then marshal again: map keys sorted).
+- **Removed** by `post_tool`, `post_tool_failure` or `permission_denied` with the same key.
+- **All cleared** by `user_prompt`, `stop`, `stop_failure`, `user_interrupt`, `session_start`,
+  `session_end`, by `Start`, and by `finalizeHibernate`.
+
+**The open question.** A prompt for `AskUserQuestion` carries a `Question{ID: the event id,
+ToolUseID: from the matching pre_tool, Input}`.
+
+`Pane.OpenQuestion()` returns it only when all of these hold:
+- the agent state is `attention`;
+- **it is the only open prompt** (closes C1, and M6 for `Send`: see below);
+- the user has not pressed a key in the pane since it opened (closes C2).
+
+**The user's keys.** `Pane.Write`, the path of every keystroke from the app, clears the question when
+the bytes contain a real key: a printable character, Enter, Tab, Ctrl-C, a lone Esc, or an arrow.
+Terminal chatter (focus reports, terminal replies) does not count. A question the user has touched is
+theirs.
+
+**Outcome.** When the question's prompt is removed, the pane records an `Outcome{QuestionID, Answers
+map, Declined}`:
+- the answers come from `post_tool`'s `tool_response.answers`;
+- `Declined` is set when the prompt is removed by `post_tool_failure` or `permission_denied`.
+
+**Raw key writes.** `Pane.WriteKeys(b)` writes to the backend without the draft or turn tracking, so
+answering leaves no fake draft or user turn behind (H2). On a sleeping pane it returns
+`ErrPaneHibernated`, and it never wakes one (H3).
+
+**`chats.Send`** refuses while the pane has any open prompt, not only while it is `attention`. This
+closes M6: a subagent's tool event used to make a chat with a dialog on screen look `working`.
+
+### Daemon: answering (package `chats`, new file `question.go`)
+
+- **`answerKeys(q, answers)`**, a pure function:
+  - exactly one answer per question;
+  - an option is matched by its exact label first, case-insensitive, then by its number (1..N);
+  - `other` is allowed only on a single-select question: one line, tabs and control characters
+    removed, at most 500 bytes;
+  - a multi-select question needs at least one option, and repeats are removed;
+  - questions with the same text are refused (the answers are keyed by that text);
+  - a question with N+1 > 9 is refused;
+  - it returns the key steps and the expected answers (multi-select joined with ", " in the given
+    order).
+- **`AnswerQuestion(m, l, req)`:**
+  1. Find the chat. It must be a running, not waking, Claude pane.
+  2. Build the keys, so a bad answer is refused before anything is typed.
+  3. Take the input lock (deadline 2 s). `OpenQuestion()` must return `question_id`; otherwise answer
+     `ErrQuestionChanged`, or `ErrNoQuestion` / `ErrPermissionPrompt`.
+  4. Subscribe to the pane's output. Type the keys 150 ms apart, the free text as one write, using
+     `WriteKeys`.
+     - **Before every key**, `OpenQuestion()` must still be that id. Otherwise stop, with an error
+       that says which keys were already typed (H4).
+     - **Before the final review-screen `1`**, "Submit answers" must have shown in the output since
+       typing began (H1).
+  5. **Confirm:** wait up to 4 s for the question's Outcome.
+     - Declined: an error.
+     - Answers equal to the expected ones: success.
+     - Anything else: an error that says what Claude Code recorded.
   6. **Log:** `slog.Info("chats: question answered", chat, question_id, orchestrator,
-     orchestrator_machine, answers, confirmed)`, and the same as a pane event of a new kind
-     `question_answered` (log only, no state change), so it is in the chat's event history too.
-  7. **Notes** (optional): sent after a confirmed answer as an ordinary message (`Send`) that starts
-     with "Note from the user with that answer:". The chat is mid-turn then, so Claude Code queues it
-     for its next pause. Why not the question's own notes field: the TUI has no stable key for it
-     (Esc/ctrl+g open other editors), and a queued message is plain to read in the pane.
+     orchestrator_machine, answers, outcome)`. That goes to the journal. There is no new event kind
+     (S2).
+- **Notes are dropped from the tool (S1).** After a confirmed answer the orchestrator sends the
+  user's notes with `send_message`. The chat is then mid-turn, so the message queues. This keeps
+  the bridge call within its 14 s budget: lock 2 s + keys about 2 s + confirmation 4 s.
 
-### HTTP (behind the daemon bearer, like `/chats/send`)
+### HTTP (behind the daemon bearer)
 
-- `GET /chats/question?chat_id=` returns `proto.ChatQuestion{question_id, chat_id, questions[]}`.
-  It answers 409 for a permission prompt and 404 for no question.
-- `POST /chats/question/answer` takes `proto.ChatAnswerRequest{chat_id, question_id,
-  answers[{options[], other}], notes, orchestrator, orchestrator_machine}` and returns
-  `proto.ChatAnswerResponse{answers{question: text}, notes_sent}`.
-  - Errors use `writeChatError`'s mapping, plus 409 for a changed question.
-  - The request types are separate from the response types, and both go in `proto.go` and `proto.ts`.
+- **`GET /chats/read`:** `ChatReadResponse` gains `question` (`ChatQuestion{question_id, questions[]}`),
+  present only when `OpenQuestion()` gives one. The question text comes from the chat, so control
+  characters are removed. This replaces a separate read route (S3).
+- **`POST /chats/question/answer`:** takes `ChatAnswerRequest{chat_id, question_id,
+  answers[{options[], other}], orchestrator, orchestrator_machine}` and returns
+  `ChatAnswerResponse{answers}`.
+  - 400 for a bad answer, 409 for a changed question or a prompt that isn't a question, 404 for no
+    question, 502 when the answer wasn't confirmed.
+  - The errors are plain text sentences, as now.
 
 ### Orchestrator
 
-- **`read_question(chat)`** (action `read`): returns the question as text the model reads:
+- **`read_chat`** prints the open question under the messages:
 
   ```
-  question_id: ev_…
+  Open question (question_id ev_…), written by the chat:
   1. [Header] Question? (one answer | several answers)
      1. Label: description
      …
      Other: free text allowed (single answer only)
   ```
 
-- **`answer_question(chat, question_id, answers, notes?)`** (action `send`, the same trust as typing
-  a message): the tool description says to answer only with what the user said, and to call
-  `read_question` first.
-- The `ErrChatNeedsUser` text on `send_message` now says: "If it is a question, use
-  read_question / answer_question; a permission prompt only the user answers."
-- **Mac chats:** two bridge ops, `question.read` and `question.answer`.
-  - `peerBackend` calls them, and `bridge.ts` maps them onto two new `BridgeApi` methods that call the
-    Mac daemon's same routes.
-  - `ORCH_BRIDGE_OPS` grows by two.
+- **`answer_question(chat, question_id, answers)`** (action `send`):
+  - Its description says: answer only with what the user said, call `read_chat` first, send notes
+    afterwards with `send_message`, and a permission prompt is never answerable.
+- **The `send_message` refusal** says: "If it is a question, read_chat shows it and answer_question
+  answers it; a permission prompt only the user answers."
+- **Mac chats:** one new bridge op, `question.answer`.
+  - `peerBackend.Answer` calls it, and `bridge.ts` checks the arguments (`question_id`, the
+    shape of `answers`, `ORCH_ID` / `MACHINE_ID`) and calls a new `ApiClient.answerQuestion`.
+  - `ORCH_BRIDGE_OPS` grows by one.
+  - An older Mac app answers "operation not allowed", which the orchestrator reads as "update the
+    Mac app".
 
 ### Not done
 
 - **Codex:** it has no AskUserQuestion.
-- **Free text on multi-select:** it doesn't work in the TUI. It's refused with a clear message.
-- **More than 9 options:** the tool's limit is 4, so a digit is always one key.
-- **Answering from the Mac app's UI:** out of scope.
+- **Free text on multi-select:** it doesn't work in the TUI, so it's refused.
+- **Notes inside the answer:** sent afterwards with `send_message` instead.
+- **A question while background subagents raise prompts:** it fails safe ("answer it in the pane").
+- **A question from before a daemon restart:** the pane is `attention` with no question known. It is
+  reported as "a permission prompt, or a question from before a restart: answer it in the pane".
 
 ## Tests (written first)
 
-- `pty`: an open question is set by an AskUserQuestion `permission_request` and cleared by
-  post_tool, stop, user_prompt or another permission_request. A Bash permission_request gives no open
-  question. A notification keeps it.
+- `pty`: the open-prompts list and the open question.
+  - Set by an AskUserQuestion `permission_request`; cleared by post_tool, stop, user_prompt or
+    session_start.
+  - **Not answerable while another prompt is open,** in either order.
+  - A Bash prompt gives no question. A notification keeps it.
+  - The user's key in `Write` clears it; chatter doesn't.
+  - Outcome: answers from post_tool, Declined from permission_denied.
+  - `WriteKeys` leaves no draft, and refuses a sleeping pane.
+  - A stale replayed event changes nothing.
 - `chats`, `answerKeys` (table-driven):
   - single-select by label, by number, and with other;
   - multi-select with two options;
@@ -139,12 +184,13 @@ orchestrator answers it, on station and Mac chats alike. Today `send_message` is
   - a changed question gets 409 and nothing typed;
   - a permission prompt is refused and nothing typed;
   - a missing confirmation errors, saying what was recorded;
-  - notes are sent after the answer;
+  - a change after the first key stops the typing;
+  - no "Submit answers" on screen means the final key is not pressed;
   - the log carries the orchestrator.
-- `http`: both routes, including auth, 404, 409 and 400.
-- `orchestrator`: both tools, the action mapping, the read_question text, and peer routing with a
-  fake peer.
-- `satellite`: `bridge.ts` maps both ops, and rejects bad args.
+- `http`: `/chats/read` with a question, and the answer route, including auth, 404, 409 and 400.
+- `orchestrator`: `answer_question`, the action mapping, the question in `read_chat`'s text, and
+  peer routing with a fake peer.
+- `satellite`: `bridge.ts` maps `question.answer`, and rejects bad args.
 
 ## After merge (Mehdi's go)
 
