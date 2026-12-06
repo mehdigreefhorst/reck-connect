@@ -2,6 +2,7 @@
 // DOM so it can be tested: which chats are shown, in what order and
 // layout, and what happens when the orchestrator asks to show one.
 
+import { applyChatFates, chatsToSettle, type ChatFate, type ChatFateApi, type CloseRow } from "./close-chats";
 import type { ApiClient } from "@client-core/api/client";
 import type { Chat, OrchViewMessage, Stoplight } from "@proto/proto";
 import type { HostRef } from "../host";
@@ -48,7 +49,7 @@ export type OrchApi = Pick<
   ApiClient,
   "openOrchestrator" | "resetOrchestrator" | "removeFromOrchestrateView" | "listChats"
 > &
-  Partial<Pick<ApiClient, "listOrchestrators">>;
+  Partial<Pick<ApiClient, "listOrchestrators" | "setFrontOrchestrator">>;
 
 export interface OrchDeps {
   /** The host the orchestrator runs on. */
@@ -138,10 +139,27 @@ export class OrchestrateController {
     return this.pendingShow !== null;
   }
 
+  /** The orchestrator last told to the daemon as in front. */
+  private toldFront: string | null = null;
+
+  /** Tell the home daemon which orchestrator is in front, once per switch (#283). */
+  private reportFront(id: string): void {
+    if (id === this.toldFront) return;
+    this.toldFront = id;
+    this.deps.api(this.deps.home).setFrontOrchestrator?.(id).catch((e: unknown) => {
+      this.toldFront = null; // try again on the next render
+      console.warn("[orchestrate] could not tell the daemon which orchestrator is in front", e);
+    });
+  }
+
   /** The orchestrator whose chats are shown. */
   private selectedId(): string {
     const want = this.settings.selected ?? FIRST_ORCHESTRATOR_ID;
-    return this.orchs.some((o) => o.id === want) ? want : FIRST_ORCHESTRATOR_ID;
+    // A hidden or closed one has no tab: show the first one that has.
+    const shown = (id: string) => this.orchs.some((o) => o.id === id && !o.hidden && !o.closed);
+    if (shown(want)) return want;
+    if (shown(FIRST_ORCHESTRATOR_ID)) return FIRST_ORCHESTRATOR_ID;
+    return this.orchs.find((o) => !o.hidden && !o.closed)?.id ?? FIRST_ORCHESTRATOR_ID;
   }
 
   private current(): OrchEntry {
@@ -208,6 +226,21 @@ export class OrchestrateController {
   /** Orchestrator `id` as last known, or null. */
   entry(id: string): OrchEntry | null {
     return this.orchs.find((o) => o.id === id) ?? null;
+  }
+
+  /** Orchestrator `id`'s chats that are open or asleep, for its close pop-up (#283). */
+  chatsToSettle(id: string): CloseRow[] {
+    return chatsToSettle(this.entry(id)?.placed ?? [], this.chats);
+  }
+
+  /** Close, sleep or leave each chat, on its own machine; the failures, as text. */
+  applyChatFates(rows: CloseRow[], fates: Map<string, ChatFate>): Promise<string[]> {
+    return applyChatFates(rows, fates, (h) => this.deps.api(h) as unknown as ChatFateApi);
+  }
+
+  /** The open orchestrators the user hid, for "Show …" items (#283). */
+  hiddenOrchestrators(): { id: string; name: string }[] {
+    return this.orchs.filter((o) => o.hidden && !o.closed).map((o) => ({ id: o.id, name: o.name }));
   }
 
   /** The orchestrators the user closed, for "Open …" items. */
@@ -297,6 +330,7 @@ export class OrchestrateController {
   onView(v: OrchViewMessage, first: boolean): void {
     this.homeMachine = v.machine;
     const next = entriesFromView(v);
+    this.unhideNewlyPlaced(next);
     const missing = next.filter((n) => n.paneId === null && !n.closed).map((n) => n.id);
     this.orchs = mergeView(this.orchs, next);
     const stoplight = combinedStoplight(this.orchs);
@@ -310,6 +344,18 @@ export class OrchestrateController {
       this.render();
     }
     if (stoplightChanged || first) this.emit();
+  }
+
+  /**
+   * A chat an orchestrator places again after the user closed its tab
+   * here comes back: with its own chats only, placing is the one way
+   * into that panel (#283).
+   */
+  private unhideNewlyPlaced(next: OrchEntry[]): void {
+    for (const n of next) {
+      const was = this.orchs.find((o) => o.id === n.id)?.placed ?? [];
+      for (const id of n.placed) if (!was.includes(id)) this.hidden.get(n.id)?.delete(id);
+    }
   }
 
   /**
@@ -456,7 +502,13 @@ export class OrchestrateController {
     const pinned = pinnedOf(this.orchs);
     if (!this.opened || pinned.length === 0) return;
     const cur = this.current();
-    const built = buildOrchTabs({ chats: this.chats, placed: cur.placed, hidden: this.hiddenIn(cur.id) });
+    this.reportFront(cur.id);
+    const built = buildOrchTabs({
+      chats: this.chats,
+      placed: cur.placed,
+      hidden: this.hiddenIn(cur.id),
+      ownChatsOnly: cur.ownChatsOnly,
+    });
     this.tabs = applyFrozenOrder(
       built,
       this.tabs.map((t) => t.chatId),

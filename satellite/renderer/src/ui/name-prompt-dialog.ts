@@ -12,7 +12,45 @@ export interface NamePromptOpts {
   maxLength?: number;
 }
 
-export function promptForName(opts: NamePromptOpts): Promise<string | null> {
+export interface NameAndNotesOpts extends NamePromptOpts {
+  /** Label of the notes box under the name. */
+  notesLabel: string;
+  notesPlaceholder?: string;
+  notesMaxLength?: number;
+}
+
+export interface NameAndNotes {
+  name: string;
+  /** Trimmed; "" when left empty. */
+  notes: string;
+}
+
+export async function promptForName(opts: NamePromptOpts): Promise<string | null> {
+  const got = await openPrompt(opts, null);
+  return got?.name ?? null;
+}
+
+/** The same pop-up with a notes box under the name. Enter in the notes is a new line. */
+export function promptForNameAndNotes(opts: NameAndNotesOpts): Promise<NameAndNotes | null> {
+  return openPrompt(opts, opts);
+}
+
+function notesBox(o: NameAndNotesOpts): { label: HTMLLabelElement; area: HTMLTextAreaElement } {
+  const area = document.createElement("textarea");
+  area.className = "form-input";
+  area.rows = 5;
+  area.style.width = "100%";
+  area.style.resize = "vertical";
+  if (o.notesPlaceholder) area.placeholder = o.notesPlaceholder;
+  if (o.notesMaxLength) area.maxLength = o.notesMaxLength;
+  const label = document.createElement("label");
+  label.className = "name-prompt-hint";
+  label.textContent = o.notesLabel;
+  label.appendChild(area);
+  return { label, area };
+}
+
+function openPrompt(opts: NamePromptOpts, withNotes: NameAndNotesOpts | null): Promise<NameAndNotes | null> {
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
     overlay.className = "new-pane-dialog";
@@ -45,6 +83,11 @@ export function promptForName(opts: NamePromptOpts): Promise<string | null> {
     const error = document.createElement("p");
     error.className = "name-prompt-error";
     body.append(input, error);
+    const notes = withNotes ? notesBox(withNotes) : null;
+    if (notes) {
+      card.style.maxWidth = "460px";
+      body.appendChild(notes.label);
+    }
 
     const buttons = document.createElement("div");
     buttons.className = "dialog-buttons";
@@ -63,7 +106,7 @@ export function promptForName(opts: NamePromptOpts): Promise<string | null> {
     overlay.appendChild(card);
     document.body.appendChild(overlay);
 
-    const finish = (value: string | null): void => {
+    const finish = (value: NameAndNotes | null): void => {
       overlay.remove();
       window.removeEventListener("keydown", onKey, true);
       resolve(value);
@@ -75,14 +118,14 @@ export function promptForName(opts: NamePromptOpts): Promise<string | null> {
         input.focus();
         return;
       }
-      finish(name);
+      finish({ name, notes: notes?.area.value.trim() ?? "" });
     };
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         finish(null);
-      } else if (e.key === "Enter") {
+      } else if (e.key === "Enter" && e.target !== notes?.area) {
         e.preventDefault();
         e.stopPropagation();
         commit();

@@ -74,9 +74,11 @@ func (c *Controller) Close(id string) error {
 	if !ok {
 		return ErrUnknownOrchestrator
 	}
+	gone := c.leavingOf(id)
 	if err := c.updateEntry(id, func(e entry) entry { e.Closed = true; return e }); err != nil {
 		return err
 	}
+	c.showFirstIfNoneVisible(gone)
 	inst.starts.clear()
 	if p, ok := c.PaneFor(id); ok {
 		// Its conversation is in the list, so the next start resumes it.
@@ -100,7 +102,7 @@ func (c *Controller) Reopen(id string) error {
 	if !e.Closed {
 		return nil
 	}
-	if err := c.updateEntry(id, func(e entry) entry { e.Closed = false; return e }); err != nil {
+	if err := c.updateEntry(id, func(e entry) entry { e.Closed, e.Hidden = false, false; return e }); err != nil {
 		return fmt.Errorf("orchestrator: reopen: %w", err)
 	}
 	c.peers.Broadcast()

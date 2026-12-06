@@ -94,6 +94,11 @@ type inboxChatArgs struct {
 	Chat  string `json:"chat" jsonschema:"a chat id on this machine from list_chats, or 'me' for yourself"`
 }
 
+type createOrchArgs struct {
+	Name  string `json:"name" jsonschema:"its name, such as 'Session 6 Dec'"`
+	Notes string `json:"notes,omitempty" jsonschema:"what it is for; written to its own notes file, at most 8000 characters"`
+}
+
 type pauseArgs struct {
 	Inbox  string `json:"inbox" jsonschema:"the inbox name"`
 	Paused bool   `json:"paused" jsonschema:"true to refuse posts, false to take them again"`
@@ -159,6 +164,14 @@ func newMCPServer(t *Tools, acts proto.OrchestratorActions) *mcp.Server {
 		func(ctx context.Context, a chatArg) (string, error) { return t.RemoveChat(ctx, a.Chat) })
 	addTool(s, allowed, "show_chat", "Put a chat in front of the user on their computer: it becomes the active tab in the Orchestrate view and the window comes to the front. Use this when the user asks to see or open a chat.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.ShowChat(ctx, a.Chat) })
+	addTool(s, allowed, "list_orchestrators", "List the orchestrators on this machine and whether each is open, hidden (its tab is hidden, it keeps running) or closed.",
+		func(ctx context.Context, _ noArgs) (string, error) { return t.ListOrchestrators(ctx) })
+	if t.Orchestrator == FirstID {
+		addTool(s, allowed, "create_orchestrator", "Add an orchestrator for a work session, with a name and notes saying what it is for. It is a Claude process that runs with permission prompts skipped: only when the user asked for one.",
+			func(ctx context.Context, a createOrchArgs) (string, error) {
+				return t.CreateOrchestrator(ctx, a.Name, a.Notes)
+			})
+	}
 	addTool(s, allowed, "unarchive_project", "Restore an archived project. Only when the user asked for it.",
 		func(ctx context.Context, a projectArgs) (string, error) {
 			return t.UnarchiveProject(ctx, a.Machine, a.Project)

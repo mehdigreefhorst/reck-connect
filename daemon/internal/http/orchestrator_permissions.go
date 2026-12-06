@@ -117,6 +117,17 @@ func (s *Server) handleOrchestratorReopen(w nethttp.ResponseWriter, r *nethttp.R
 	s.orchestratorListAction(w, r, func(c *orchestrator.Controller, id string) error { return c.Reopen(id) })
 }
 
+// handleOrchestratorHide serves POST /orchestrator/{id}/hide: its tab goes
+// away and it keeps running (#283). 400 when it is the last one visible.
+func (s *Server) handleOrchestratorHide(w nethttp.ResponseWriter, r *nethttp.Request) {
+	s.orchestratorListAction(w, r, func(c *orchestrator.Controller, id string) error { return c.SetHidden(id, true) })
+}
+
+// handleOrchestratorShow serves POST /orchestrator/{id}/show.
+func (s *Server) handleOrchestratorShow(w nethttp.ResponseWriter, r *nethttp.Request) {
+	s.orchestratorListAction(w, r, func(c *orchestrator.Controller, id string) error { return c.SetHidden(id, false) })
+}
+
 func (s *Server) orchestratorListAction(w nethttp.ResponseWriter, r *nethttp.Request, act func(*orchestrator.Controller, string) error) {
 	c, ok := s.orchestratorOr503(w)
 	if !ok {
@@ -136,5 +147,6 @@ func (s *Server) orchestratorListAction(w nethttp.ResponseWriter, r *nethttp.Req
 // isOrchestratorClientError reports errors that are the request's fault.
 func isOrchestratorClientError(err error) bool {
 	return errors.Is(err, orchestrator.ErrFirstOrchestrator) || errors.Is(err, orchestrator.ErrInvalidName) ||
-		errors.Is(err, orchestrator.ErrInvalidPermissions)
+		errors.Is(err, orchestrator.ErrInvalidPermissions) || errors.Is(err, orchestrator.ErrInvalidNotes) ||
+		errors.Is(err, orchestrator.ErrLastVisible)
 }

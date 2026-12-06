@@ -48,6 +48,7 @@ import type {
   OrchestratorTarget,
   OrchestratorInfo,
   OrchestratorList,
+  OrchestratorCreateRequest,
   OrchestratorNameRequest,
   OrchestratorPermissions,
   OrchViewRemoveRequest,
@@ -833,6 +834,14 @@ export class ApiClient {
     );
   }
 
+  /** Put a Claude pane to sleep now; 409 when it is working or waiting on a prompt. */
+  sleepPane(projectId: string, paneId: string) {
+    return this.fetch<void>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/sleep`,
+      { method: "POST" },
+    );
+  }
+
   /** Whether this daemon hibernates idle Claude panes. */
   getHibernationSettings(init?: RequestInit) {
     return this.fetch<HibernationSettings>("/settings/hibernation", init);
@@ -1124,9 +1133,9 @@ export class ApiClient {
     return this.fetch<OrchestratorList>("/orchestrator/list");
   }
 
-  /** Add an orchestrator; the daemon starts it. */
-  createOrchestrator(name: string) {
-    const body: OrchestratorNameRequest = { name };
+  /** Add an orchestrator, with optional notes of its own; the daemon starts it. */
+  createOrchestrator(name: string, notes?: string) {
+    const body: OrchestratorCreateRequest = notes?.trim() ? { name, notes } : { name };
     return this.fetch<OrchestratorInfo>("/orchestrator/create", { method: "POST", body: JSON.stringify(body) });
   }
 
@@ -1151,6 +1160,20 @@ export class ApiClient {
   /** Let a closed orchestrator start again; openOrchestrator starts it. */
   reopenOrchestrator(id: string) {
     return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/reopen`, { method: "POST" });
+  }
+
+  /** Hide an orchestrator's tab; it keeps running (#283). */
+  hideOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/hide`, { method: "POST" });
+  }
+
+  /** Tell the daemon the user switched to orchestrator `id`'s tab. */
+  setFrontOrchestrator(id: string) {
+    return this.fetch<void>(`/orchestrator/${encodeURIComponent(id)}/front`, { method: "POST" });
+  }
+
+  showOrchestrator(id: string) {
+    return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/show`, { method: "POST" });
   }
 
   // --- Inboxes: the Inbox view (docs/concepts/inbox.md). ---

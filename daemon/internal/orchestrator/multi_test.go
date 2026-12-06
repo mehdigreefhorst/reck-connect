@@ -210,6 +210,10 @@ func TestMCPCallCarriesOrchestratorID(t *testing.T) {
 	if got := chat.LastTurn().Orchestrator.ID; got != FirstID {
 		t.Fatalf("the turn must be the first orchestrator's, got %q", got)
 	}
+	// Both sends placed the chat in each sender's view (#283); clear them
+	// so the place below shows where it goes.
+	e.ctl.View().Remove(chatID)
+	e.ctl.ViewFor(info.ID).Remove(chatID)
 	// A place goes into the caller's own view.
 	code, _ := rpc(t, srv.URL, e.ctl.TokenFor(info.ID), "tools/call", map[string]any{"name": "place_chat", "arguments": map[string]any{"chat": chatID}})
 	if code != 200 || !contains(e.ctl.ViewFor(info.ID).Placed(), chatID) || contains(e.ctl.View().Placed(), chatID) {

@@ -363,6 +363,22 @@ chat, name matches first, then newest activity first. `limit` defaults to
 Stored chat summaries are searched too; a hit whose snippet comes from a
 summary carries `source: "summary"`.
 
+`GET /chats/messages?from=<RFC3339>[&to=…][&project=<id>][&chat=<id>][&role=user|assistant][&limit=<n>]`
+→ `ChatMessagesResponse` (#289). The user and assistant text messages of every Claude chat on
+this daemon written in `[from, to)`, oldest first, with each one's chat, project and pane.
+Messages are as in `/chats/read`; each carries its transcript `id`. The orchestrator's own
+chats are never listed.
+
+- `to` defaults to now. The range is at most 31 days. `limit` defaults to 500 and is at most
+  2000.
+- `truncated` means there were more. Ask again with `from=next_from`. A page holds everything
+  before `next_from` and nothing at or after it, so pages neither overlap nor leave gaps.
+- One read is limited to 30 s.
+- Errors: 400 for a bad or missing parameter, a hidden project, or another machine's chat id.
+  503 when reading took too long (ask for a shorter range).
+- Read-only, daemon token only. It is for a caller such as CyborgStudio's MCP server: Reck
+  exposes the data, and the caller holds the logic. Keep the token in that server's process.
+
 ### Chat summaries
 
 A Claude chat writes its own summary in a throwaway fork (see
@@ -415,9 +431,11 @@ body takes `orchestrator`, leaving it out means the first.
 (`id`, `name`, `first`, `pane_id`, `stoplight`, `last_start_error`), the
 first one first.
 
-`POST /orchestrator/create` with `{"name"}` → `OrchestratorInfo`. Adds an
+`POST /orchestrator/create` with `{"name", "notes"}` → `OrchestratorInfo`. Adds an
 orchestrator (name: 1 to 40 characters, none of them control, format
 (bidi, zero-width) or line/paragraph separator characters; else 400).
+`notes` is optional: at most 8000 characters (else 400, and nothing is
+created), written to its own notes file `notes/<id>.md`.
 The daemon starts it within a second. `PATCH /orchestrator/{id}` with
 `{"name"}` renames one and `DELETE /orchestrator/{id}` removes one (its
 pane closes, its token stops working, its conversation stays on disk);
@@ -432,6 +450,19 @@ conversation, token, view and permissions stay, and neither the daemon nor
 closed (400). Closed orchestrators carry `closed` in the channel's view
 entries too.
 
+`POST /orchestrator/{id}/hide` and `/show` → `OrchestratorList` (#283).
+A hidden orchestrator has no tab but keeps running, and carries `hidden:
+true` in the list and the view entries; the first can be hidden too.
+Hiding the last open orchestrator that is visible is 400. Reopening a
+closed one shows it. While the first is hidden, the notices of the named
+inboxes it subscribes to go to the visible orchestrators instead.
+
+`GET /orchestrator/front` → `OrchestratorFront` `{id, name, is_main,
+since}` (`since` RFC 3339 UTC), or 204 while no app has said which is in
+front: an app sends `POST /orchestrator/{id}/front` (204; unknown id 404)
+when the user switches orchestrator tabs. Kept in memory only, so it is
+204 again after a daemon restart; a reader treats that as unknown.
+
 `GET /orchestrator/{id}/permissions` → `OrchestratorPermissions`; `PUT`
 with one stores it and answers what was stored. Fields:
 `projects` (`mode` `all` or `list`; `list` of `{machine: "station"|"mac",
@@ -439,7 +470,9 @@ project_id}`, at most 500), `actions` (`read`, `send`, `open`, `close`,
 `place`: booleans), `reports` (boolean), `launch` (`model`, `effort`
 empty or `low|medium|high|xhigh|max`, `remote_control`
 `inherit|on|off`), `extra_instructions` (at most 4000 characters, no
-control characters but newline and tab) and `inbox` (reserved). A field
+control characters but newline and tab), `inbox` (reserved) and `panel`
+(`all`, `own`, or empty for the default: all for the first orchestrator,
+own for every other; which chats its side panel shows). A field
 left out keeps its default; the defaults allow everything. Unknown
 fields, wrong types and invalid values are 400, and so are
 `extra_instructions` that, with the baseline and the shared role prompt,
@@ -480,7 +513,7 @@ as pane sockets). JSON messages discriminated by `type`:
 
 | Type | Direction | Meaning |
 |---|---|---|
-| `view` | daemon → satellite | Whole view state: `machine`, and `orchestrators`, each an `OrchViewEntry` (`id`, `name`, `first`, `pane_id`, `stoplight`, `placed`, `show`). The top-level `pane_id`, `stoplight`, `placed`, `show` repeat the first orchestrator's. Sent on connect and on every change |
+| `view` | daemon → satellite | Whole view state: `machine`, and `orchestrators`, each an `OrchViewEntry` (`id`, `name`, `first`, `pane_id`, `stoplight`, `placed`, `show`, `own_chats_only`: its side panel shows only `placed`). The top-level `pane_id`, `stoplight`, `placed`, `show` repeat the first orchestrator's. Sent on connect and on every change |
 | `hello` | satellite → daemon | `machine`: the satellite's local daemon id, `""` if none |
 | `bridge_request` | daemon → satellite | `id`, `op`, `args`: run one operation on the local daemon |
 | `bridge_response` | satellite → daemon | `id`, `ok`, `result` or `error` |

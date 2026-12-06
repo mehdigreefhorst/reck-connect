@@ -199,6 +199,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/projects/{id}/panes/{pane_id}/rename", s.handleRenamePane)
 	r.Post("/projects/{id}/panes/{pane_id}/keep-awake", s.handlePaneKeepAwake)
 	r.Post("/projects/{id}/panes/{pane_id}/wake", s.handlePaneWake)
+	r.Post("/projects/{id}/panes/{pane_id}/sleep", s.handlePaneSleep)
 	r.Post("/projects/{id}/panes/{pane_id}/continue", s.handlePaneContinue)
 	r.Delete("/projects/{id}/panes/{pane_id}/continue", s.handlePaneContinueDismiss)
 	r.Get("/settings/hibernation", s.handleHibernationSettings)
@@ -216,6 +217,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/chats", s.handleChats)
 	r.Get("/chats/read", s.handleChatRead)
 	r.Get("/chats/search", s.handleChatSearch)
+	r.Get("/chats/messages", s.handleChatMessages)
 	r.Get("/chats/reports", s.handleChatReports)
 	r.Get("/chats/summaries", s.handleChatSummaries)
 	r.Post("/chats/summaries/now", s.handleChatSummarizeNow)
@@ -249,6 +251,10 @@ func (s *Server) Router() *chi.Mux {
 	r.Put("/orchestrator/{id}/permissions", s.handleOrchestratorPermissionsPut)
 	r.Post("/orchestrator/{id}/close", s.handleOrchestratorClose)
 	r.Post("/orchestrator/{id}/reopen", s.handleOrchestratorReopen)
+	r.Post("/orchestrator/{id}/hide", s.handleOrchestratorHide)
+	r.Post("/orchestrator/{id}/show", s.handleOrchestratorShow)
+	r.Get("/orchestrator/front", s.handleOrchestratorFront)
+	r.Post("/orchestrator/{id}/front", s.handleOrchestratorSetFront)
 	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
 	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
@@ -1010,6 +1016,26 @@ func (s *Server) handlePaneWake(w nethttp.ResponseWriter, r *nethttp.Request) {
 			slog.Warn("wake pane failed", "pane", paneID, "project", projectID, "err", err)
 		}
 	}()
+	w.WriteHeader(nethttp.StatusNoContent)
+}
+
+// handlePaneSleep puts one Claude pane to sleep now, as the idle check
+// would: 204, 404 for an unknown pane, 409 when it cannot sleep now (it
+// is working, waits on a prompt, is not running, or is not Claude). The
+// close-orchestrator dialog uses it (#283).
+func (s *Server) handlePaneSleep(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projectID := chi.URLParam(r, "id")
+	paneID := chi.URLParam(r, "pane_id")
+	pane, ok := s.Manager.PaneByID(paneID)
+	if !ok || pane.ProjectID != projectID {
+		nethttp.Error(w, "pane not found", nethttp.StatusNotFound)
+		return
+	}
+	if err := s.Manager.HibernatePane(paneID); err != nil {
+		slog.Info("sleep pane refused", "pane", paneID, "project", projectID, "err", err)
+		nethttp.Error(w, "the chat cannot sleep now: "+err.Error(), nethttp.StatusConflict)
+		return
+	}
 	w.WriteHeader(nethttp.StatusNoContent)
 }
 

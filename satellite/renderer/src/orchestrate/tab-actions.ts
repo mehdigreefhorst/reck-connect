@@ -4,24 +4,32 @@
 
 import type { OrchestratorInfo, OrchestratorList } from "@proto/proto";
 import type { ContextMenuItem } from "../ui/context-menu";
-import type { NamePromptOpts } from "../ui/name-prompt-dialog";
+import type { NameAndNotes, NameAndNotesOpts } from "../ui/name-prompt-dialog";
 import type { OrchestrateController } from "./controller";
-import { ORCHESTRATOR_NAME_MAX_CHARS, cleanOrchestratorName } from "./names";
+import { ORCHESTRATOR_NAME_MAX_CHARS, ORCHESTRATOR_NOTES_MAX_CHARS, cleanOrchestratorName, sessionName } from "./names";
 import { orchestratorBarMenu, orchestratorTabMenu, type OrchMenuHandlers } from "./tab-menu";
 import { orchestratorOfTab } from "./tree";
+import type { ChatFate, CloseRow } from "./close-chats";
 
 export interface OrchTabActionsApi {
-  createOrchestrator(name: string): Promise<OrchestratorInfo>;
+  createOrchestrator(name: string, notes?: string): Promise<OrchestratorInfo>;
   renameOrchestrator(id: string, name: string): Promise<OrchestratorList>;
   closeOrchestrator(id: string): Promise<OrchestratorList>;
   reopenOrchestrator(id: string): Promise<OrchestratorList>;
+  hideOrchestrator(id: string): Promise<OrchestratorList>;
+  showOrchestrator(id: string): Promise<OrchestratorList>;
 }
 
 export interface OrchTabActionsDeps {
   /** The home daemon. */
   api: () => OrchTabActionsApi;
-  view: Pick<OrchestrateController, "entry" | "closedOrchestrators" | "refreshList">;
-  promptName: (opts: NamePromptOpts) => Promise<string | null>;
+  view: Pick<OrchestrateController, "entry" | "closedOrchestrators" | "hiddenOrchestrators" | "refreshList" | "chatsToSettle" | "applyChatFates">;
+  /** Asks what happens to each of a closing orchestrator's chats; null: cancelled. */
+  askChatFates: (orchestratorName: string, rows: CloseRow[]) => Promise<Map<string, ChatFate> | null>;
+  /** Asks for a new orchestrator's name and its own notes. */
+  promptNew: (opts: NameAndNotesOpts) => Promise<NameAndNotes | null>;
+  /** Today, for the session name; the clock by default. */
+  now?: () => Date;
   /** The orchestrator's settings pop-up; resolves once it is closed. */
   openSettings: (o: { id: string; name: string; first: boolean }) => Promise<void>;
   showMenu: (x: number, y: number, items: ContextMenuItem[]) => void;
@@ -39,6 +47,8 @@ export class OrchTabActions {
     create: () => void this.create(),
     close: (id) => void this.close(id),
     open: (id) => void this.open(id),
+    hide: (id) => void this.hide(id),
+    show: (id) => void this.show(id),
   };
 
   constructor(private readonly deps: OrchTabActionsDeps) {}
@@ -46,7 +56,7 @@ export class OrchTabActions {
   /** Right-click on orchestrator tab `tabId`, or on the empty bar (null). */
   onContextMenu(tabId: string | null, x: number, y: number): void {
     if (tabId === null) {
-      this.deps.showMenu(x, y, orchestratorBarMenu(this.deps.view.closedOrchestrators(), this.handlers));
+      this.deps.showMenu(x, y, orchestratorBarMenu(this.deps.view.closedOrchestrators(), this.handlers, this.deps.view.hiddenOrchestrators()));
       return;
     }
     const id = orchestratorOfTab(tabId);
@@ -71,19 +81,49 @@ export class OrchTabActions {
   }
 
   async create(): Promise<void> {
-    const name = await this.deps.promptName({
+    const got = await this.deps.promptNew({
       title: "New orchestrator",
       hint: "It gets its own conversation and its own chats, and starts at once.",
       placeholder: "Name, for example Research",
+      initial: sessionName(this.deps.now?.() ?? new Date()),
       confirmLabel: "Add",
       maxLength: ORCHESTRATOR_NAME_MAX_CHARS,
+      notesLabel: "Its own notes (optional): what this session is for. CLAUDE.md stays shared.",
+      notesMaxLength: ORCHESTRATOR_NOTES_MAX_CHARS,
     });
-    if (name === null) return;
-    await this.run("Not added", () => this.deps.api().createOrchestrator(name));
+    if (got === null) return;
+    await this.run("Not added", () => this.deps.api().createOrchestrator(got.name, got.notes));
   }
 
+  /**
+   * Close orchestrator `id`. When it has chats open or asleep, the user
+   * first picks for each: close, sleep or leave open (#283). Cancelling
+   * that closes nothing.
+   */
   async close(id: string): Promise<void> {
+    if (!(await this.settleChats(id))) return;
     await this.run("Not closed", () => this.deps.api().closeOrchestrator(id));
+  }
+
+  /** Hide orchestrator `id` (#283): the same question about its chats first. */
+  async hide(id: string): Promise<void> {
+    if (!(await this.settleChats(id))) return;
+    await this.run("Not hidden", () => this.deps.api().hideOrchestrator(id));
+  }
+
+  async show(id: string): Promise<void> {
+    await this.run("Not shown", () => this.deps.api().showOrchestrator(id));
+  }
+
+  /** Ask what happens to orchestrator `id`'s chats and do it; false: cancelled. */
+  private async settleChats(id: string): Promise<boolean> {
+    const rows = this.deps.view.chatsToSettle(id);
+    if (rows.length === 0) return true;
+    const fates = await this.deps.askChatFates(this.deps.view.entry(id)?.name ?? "this orchestrator", rows);
+    if (fates === null) return false;
+    const failed = await this.deps.view.applyChatFates(rows, fates);
+    if (failed.length > 0) this.deps.report(`Some chats were left as they were: ${failed.join("; ")}`);
+    return true;
   }
 
   async open(id: string): Promise<void> {

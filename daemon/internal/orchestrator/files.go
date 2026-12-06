@@ -152,7 +152,7 @@ func RunPreEditHook(in io.Reader, out io.Writer, folder string, now time.Time) {
 		path = filepath.Join(req.Cwd, path)
 	}
 	path = filepath.Clean(path)
-	if path == filepath.Join(folder, "CLAUDE.md") {
+	if path == filepath.Join(folder, "CLAUDE.md") || isNotesFile(folder, path) {
 		return
 	}
 

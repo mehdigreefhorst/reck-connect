@@ -33,6 +33,7 @@ const (
 // holds titles, snapshots, request blobs and other bookkeeping.
 type transcriptLine struct {
 	Type        string `json:"type"`
+	UUID        string `json:"uuid"`
 	IsMeta      bool   `json:"isMeta"`
 	IsSidechain bool   `json:"isSidechain"`
 	Timestamp   string `json:"timestamp"`
@@ -48,35 +49,35 @@ var (
 
 // messageText returns the visible text of a transcript line, or "" when
 // the line is not a real user or assistant text message.
-func messageText(raw []byte) (role, text, at string) {
+func messageText(raw []byte) (m proto.ChatMessage) {
 	// Cheap reject before parsing: transcripts are mostly tool traffic.
 	if !bytes.Contains(raw, userMarker) && !bytes.Contains(raw, assistantMarker) {
-		return "", "", ""
+		return proto.ChatMessage{}
 	}
 	var ln transcriptLine
 	if err := json.Unmarshal(raw, &ln); err != nil {
-		return "", "", ""
+		return proto.ChatMessage{}
 	}
 	if (ln.Type != "user" && ln.Type != "assistant") || ln.IsMeta || ln.IsSidechain {
-		return "", "", ""
+		return proto.ChatMessage{}
 	}
 	c := bytes.TrimSpace(ln.Message.Content)
 	if len(c) == 0 {
-		return "", "", ""
+		return proto.ChatMessage{}
 	}
 	if c[0] == '"' {
 		var s string
 		if json.Unmarshal(c, &s) != nil {
-			return "", "", ""
+			return proto.ChatMessage{}
 		}
-		return ln.Type, strings.TrimSpace(s), ln.Timestamp
+		return proto.ChatMessage{ID: ln.UUID, Role: ln.Type, Text: strings.TrimSpace(s), At: ln.Timestamp}
 	}
 	var blocks []struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	}
 	if json.Unmarshal(c, &blocks) != nil {
-		return "", "", ""
+		return proto.ChatMessage{}
 	}
 	var parts []string
 	for _, b := range blocks {
@@ -84,7 +85,7 @@ func messageText(raw []byte) (role, text, at string) {
 			parts = append(parts, strings.TrimSpace(b.Text))
 		}
 	}
-	return ln.Type, strings.Join(parts, "\n"), ln.Timestamp
+	return proto.ChatMessage{ID: ln.UUID, Role: ln.Type, Text: strings.Join(parts, "\n"), At: ln.Timestamp}
 }
 
 // scanMessages calls fn for each real message in the transcript, in order.
@@ -99,8 +100,8 @@ func scanMessages(path string, fn func(proto.ChatMessage) bool) error {
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
-			if role, text, at := messageText(line); text != "" {
-				if !fn(proto.ChatMessage{Role: role, Text: text, At: at}) {
+			if m := messageText(line); m.Text != "" {
+				if !fn(m) {
 					return nil
 				}
 			}

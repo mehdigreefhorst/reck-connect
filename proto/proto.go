@@ -686,9 +686,32 @@ type ChatsListResponse struct {
 // ChatMessage is one user or assistant text message from a transcript.
 // Tool calls, tool results and thinking are left out.
 type ChatMessage struct {
+	// ID is the transcript line's uuid: stable, for de-duplicating.
+	ID   string `json:"id,omitempty"`
 	Role string `json:"role"` // "user" | "assistant"
 	Text string `json:"text"`
 	At   string `json:"at,omitempty"` // RFC3339, as written by the agent
+}
+
+// ChatMessageEntry is one message in GET /chats/messages: the message
+// and the chat it is from. At is UTC RFC3339Nano.
+type ChatMessageEntry struct {
+	ChatMessage
+	ChatID      string `json:"chat_id"`
+	ProjectID   string `json:"project_id"`
+	ProjectName string `json:"project_name"`
+	ChatName    string `json:"chat_name"`
+	PaneID      string `json:"pane_id,omitempty"`
+}
+
+// ChatMessagesResponse is the body of GET /chats/messages (#289): the
+// messages in the range, oldest first. Truncated: there were more; the
+// next page is from=NextFrom. The page holds everything before NextFrom
+// and nothing at or after it, so pages neither overlap nor leave gaps.
+type ChatMessagesResponse struct {
+	Messages  []ChatMessageEntry `json:"messages"`
+	Truncated bool               `json:"truncated"`
+	NextFrom  string             `json:"next_from,omitempty"`
 }
 
 // ChatReadResponse is the body of GET /chats/read.
@@ -867,6 +890,9 @@ type OrchestratorInfo struct {
 	// Closed: the user closed it. It keeps its conversation and
 	// permissions and is not started until POST /orchestrator/{id}/reopen.
 	Closed bool `json:"closed,omitempty"`
+	// Hidden: the user hid its tab; it keeps running and is started like
+	// any open one (#283).
+	Hidden bool `json:"hidden,omitempty"`
 	// PaneID is its running pane, "" while it has none.
 	PaneID    string    `json:"pane_id,omitempty"`
 	Stoplight Stoplight `json:"stoplight"`
@@ -880,8 +906,27 @@ type OrchestratorList struct {
 	Orchestrators []OrchestratorInfo `json:"orchestrators"`
 }
 
-// OrchestratorNameRequest is the body of POST /orchestrator/create and
-// PATCH /orchestrator/{id}: 1 to 40 characters, no control characters.
+// OrchestratorFront is the response of GET /orchestrator/front: the
+// orchestrator whose tab the user last switched to in an app, and when
+// (#283). Kept in memory only.
+type OrchestratorFront struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	IsMain bool   `json:"is_main"`
+	// Since is when it came in front, RFC 3339 in UTC.
+	Since string `json:"since"`
+}
+
+// OrchestratorCreateRequest is the body of POST /orchestrator/create: a
+// name as in OrchestratorNameRequest, and optional notes (at most 8000
+// characters) that become its own notes file, notes/<id>.md (#283).
+type OrchestratorCreateRequest struct {
+	Name  string `json:"name"`
+	Notes string `json:"notes,omitempty"`
+}
+
+// OrchestratorNameRequest is the body of PATCH /orchestrator/{id}: 1 to
+// 40 characters, no control characters.
 type OrchestratorNameRequest struct {
 	Name string `json:"name"`
 }
@@ -904,6 +949,11 @@ type OrchestratorPermissions struct {
 	ExtraInstructions string `json:"extra_instructions"`
 	// Inbox is reserved for the Reck inbox; it does nothing yet.
 	Inbox bool `json:"inbox"`
+	// Panel is which chats its side panel in the Orchestrate view shows:
+	// "all" (every awake chat, plus its own), "own" (only the chats it
+	// opened, resumed, placed, showed or sent into), or "" for the
+	// default: all for the first orchestrator, own for every other (#283).
+	Panel string `json:"panel"`
 }
 
 // OrchestratorProjectScope is Mode "all", or "list": only the projects
@@ -1038,11 +1088,16 @@ type OrchViewEntry struct {
 	Name  string `json:"name"`
 	First bool   `json:"first"`
 	// Closed: the user closed it; it has no tab until opened again.
-	Closed    bool      `json:"closed,omitempty"`
+	Closed bool `json:"closed,omitempty"`
+	// Hidden: the user hid its tab; it keeps running (#283).
+	Hidden    bool      `json:"hidden,omitempty"`
 	PaneID    string    `json:"pane_id,omitempty"`
 	Stoplight Stoplight `json:"stoplight"`
 	Placed    []string  `json:"placed"`
 	Show      *OrchShow `json:"show,omitempty"`
+	// OwnChatsOnly: its side panel shows only Placed, not every awake
+	// chat (its Panel setting, resolved).
+	OwnChatsOnly bool `json:"own_chats_only,omitempty"`
 }
 
 // OrchShow asks satellites to bring one chat in front of the user.

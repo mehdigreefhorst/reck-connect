@@ -165,12 +165,13 @@ func TestMCP_ToolListFollowsPermissions(t *testing.T) {
 	e.withPerms(&p)
 	srv := httptest.NewServer(NewMCPHandler(e.tools, func() string { return testOrchToken }))
 	t.Cleanup(srv.Close)
-	if got := toolNames(t, srv.URL); len(got) != len(toolActions) {
-		t.Fatalf("defaults list every tool: %v", got)
+	// create_orchestrator is only the main orchestrator's.
+	if got := toolNames(t, srv.URL); len(got) != len(toolActions)-1 || slices.Contains(got, "create_orchestrator") {
+		t.Fatalf("defaults list every tool but create_orchestrator: %v", got)
 	}
 	p.Actions.Send, p.Actions.Close, p.Actions.Place = false, false, false
 	got := toolNames(t, srv.URL)
-	want := []string{"inbox_log", "list_chats", "list_inboxes", "list_projects", "open_chat", "read_chat", "resume_chat", "search_chats", "unarchive_project"}
+	want := []string{"inbox_log", "list_chats", "list_inboxes", "list_orchestrators", "list_projects", "open_chat", "read_chat", "resume_chat", "search_chats", "unarchive_project"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("tools/list = %v, want %v", got, want)
 	}

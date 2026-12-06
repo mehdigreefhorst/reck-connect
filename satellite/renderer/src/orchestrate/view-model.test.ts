@@ -66,6 +66,33 @@ describe("buildOrchTabs", () => {
     expect(ids(buildOrchTabs({ ...input, hidden: new Map([["s1", at - 1000]]) }))).toEqual(["s1"]);
   });
 
+  // #283: a work-session orchestrator sees only the chats it opened,
+  // resumed, placed, showed or sent into.
+  describe("ownChatsOnly", () => {
+    const chats = {
+      station: [chat({ id: "mine" }), chat({ id: "others" }), chat({ id: "mine-asleep", state: "asleep", awake: false })],
+      local: [chat({ id: "mac-mine", machine: "local:ab" })],
+    };
+    it("leaves out awake chats it did not place, on both machines", () => {
+      const tabs = buildOrchTabs({ chats, placed: ["mine", "mine-asleep", "mac-mine"], hidden: none, ownChatsOnly: true });
+      expect(ids(tabs).sort()).toEqual(["mac-mine", "mine", "mine-asleep"]);
+    });
+    it("is empty when it placed nothing", () => {
+      expect(buildOrchTabs({ chats, placed: [], hidden: none, ownChatsOnly: true })).toEqual([]);
+    });
+    it("still hides a chat the user closed here until it is active again", () => {
+      const at = Date.parse("2026-12-02T10:00:00Z");
+      const tabs = buildOrchTabs({ chats, placed: ["mine"], hidden: new Map([["mine", at + 1]]), ownChatsOnly: true });
+      expect(tabs).toEqual([]);
+    });
+    it("off (or left out) shows every awake chat as before", () => {
+      const off = buildOrchTabs({ chats, placed: ["mine-asleep"], hidden: none, ownChatsOnly: false });
+      const left = buildOrchTabs({ chats, placed: ["mine-asleep"], hidden: none });
+      expect(ids(off).sort()).toEqual(["mac-mine", "mine", "mine-asleep", "others"]);
+      expect(ids(left)).toEqual(ids(off));
+    });
+  });
+
   it("orders by last activity, newest first", () => {
     const tabs = buildOrchTabs({
       chats: {

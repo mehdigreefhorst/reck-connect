@@ -8,7 +8,25 @@ It is an ordinary Claude pane. Everything a pane can do (history, dictation, kee
 
 ## More than one orchestrator
 
-Every daemon has one orchestrator, the first. You can add more (each under a name of 1 to 40 characters) from the orchestrator tab bar or in **Settings → Orchestrator → Orchestrators**. All of them share the role prompt, the notes (`CLAUDE.md`), the launch settings and the tools. Each has its own name, its own conversation, its own credential, its own chats in the Orchestrate view and its own [permissions](#what-each-orchestrator-may-do), and each gets the reports of the turns it started, and no others.
+Every daemon has one orchestrator, the first. You can add more (each under a name of 1 to 40 characters) from the orchestrator tab bar or in **Settings → Orchestrator → Orchestrators**. All of them share the role prompt, the notes (`CLAUDE.md`), the launch settings and the tools. Each has its own name, its own conversation, its own credential, its own notes file (`notes/<id>.md`), its own chats in the Orchestrate view and its own [permissions](#what-each-orchestrator-may-do), and each gets the reports of the turns it started, and no others.
+
+### Work sessions (#283)
+
+The use this is built for: one orchestrator per work session, next to the first, which stays home. Mehdi's decisions of 6 Dec 2026 on the [decision page](https://claude.ai/artifact/VY1r99zdsNZFTXYTpqiAkk):
+
+- **Its side panel shows its own chats.** By default the first orchestrator shows every awake chat, and every other one only the chats it opened, resumed, placed, showed or sent a message into. The *Side panel* setting changes that per orchestrator. Several orchestrators can list the same chat. Why the first keeps every chat: it is where he goes back to at a break or at the end of the day.
+- **Its name starts as the day.** *New orchestrator…* fills in `Session 6 Dec`, and has a box for its own notes.
+- **Its own notes.** `notes/<id>.md` in the shared folder, named in that orchestrator's system prompt, which tells it to read the file before its first task. Filled when it is created, or by any orchestrator later (the pre-edit check lets notes files through, like `CLAUDE.md`). Why a file and not more extra instructions: the main orchestrator can write a session's notes, the session can add to its own, and nothing waits for a restart or eats into the 16 KiB system prompt. `CLAUDE.md` stays shared.
+- **Closing asks about its chats.** When it has chats open or asleep, *Close orchestrator* first lists them, each with *Close*, *Sleep* or *Leave open* (the start), plus *Close all*, *Sleep all* and *Leave all open*. Cancel closes nothing; Enter never confirms. Sleep uses `POST /projects/{id}/panes/{pane_id}/sleep`, which refuses a chat that is working or waiting on a prompt; such a chat is named in an error and left as it was.
+- **Its chats are still heard after it closes.** Reports, requests and hand-backs for a closed orchestrator go to the first. A deleted one's stay dropped.
+- **No walls.** Every orchestrator can still reach every chat its permissions allow; the panel is about focus.
+
+Round 2, decided the same day:
+
+- **Hide, main too.** *Hide orchestrator* takes its tab away and keeps it running; *Show <name>* on the empty bar brings it back. It asks about its chats first, as *Close* does. The daemon refuses to hide the last visible open one, so there is always a tab, and the notices below always have somewhere to go. Why not just allow closing main: a hidden main keeps running and keeps its reports; only its tab and its outside notices move.
+- **Outside notices follow what is visible.** A notice in a named inbox the main orchestrator subscribes to goes to every visible orchestrator (main included while it is visible). While main is hidden only the visible sessions get it; if none is visible, main keeps it. Each stand-in reads from where main had read, so it does not get the inbox's whole history. A hidden main does not see those inboxes itself, so the two never both act on a notice. Shown again, main skips what went to its stand-ins while it was hidden (including what it had left unread, which they had too) and gets everything after; a visible main never loses a notice because a session read it first. Reports and requests (personal inboxes) are never moved: they follow the orchestrator that started the turn. How: the inbox store asks the daemon "who stands in for this chat?" (`inbox/standin.go`); it does not know orchestrators itself.
+- **The main orchestrator can add a session.** `create_orchestrator` (name and notes) is offered to main only, because an orchestrator is a Claude process that runs with permission prompts skipped. `list_orchestrators` shows every orchestrator as open, hidden or closed, to any orchestrator allowed to read.
+- **Which one is in front.** The app tells the daemon when the user switches orchestrator tabs, and `GET /orchestrator/front` answers which and since when. Reck keeps no log and no timers; the day review in CyborgStudio polls it and keeps its own log (CyborgStudio #1750).
 
 Every orchestrator launches like a regular Claude chat (including `--remote-control`, so each shows in the Claude app under its name), is started again by the daemon whenever its process is gone, and is keep-awake.
 
@@ -16,8 +34,8 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 
 ### Menus
 
-- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *New orchestrator…* (asks for a name, then starts it), *Close orchestrator* (greyed out on the first).
-- **Right-click the empty part of the bar that holds the orchestrator tabs:** *New orchestrator…*, and *Open <name>* for each closed orchestrator.
+- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *New orchestrator…* (asks for a name, then starts it), *Hide orchestrator*, *Close orchestrator* (greyed out on the first).
+- **Right-click the empty part of the bar that holds the orchestrator tabs:** *New orchestrator…*, *Show <name>* for each hidden orchestrator, and *Open <name>* for each closed one.
 - **Double-click an orchestrator's name** on its tab to rename it in place: Enter or clicking away saves, Escape cancels; an empty name is ignored.
 - In **Settings → Orchestrator → Orchestrators**, each row has *Change…* (the same pop-up) and, for a closed one, *Open*.
 
@@ -28,7 +46,8 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 | Setting | Effect | Applies |
 |---|---|---|
 | Projects | All projects, or only those you tick, per machine (the station's and this Mac's projects are listed) | next tool call |
-| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `create_inbox`, `pause_inbox`, `set_inbox_wait`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`, `list_orchestrators`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `create_inbox`, `pause_inbox`, `set_inbox_wait`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`; for main also `create_orchestrator`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Side panel | Which chats its side panel shows: the default (first: every awake chat; others: its own), every awake chat, or only its own | at once |
 | Reports | Whether it receives the reports of the chats it started | next report |
 | Launch | Its own model, effort and remote control (*as the shared settings say*, on, off), over the shared launch settings | next start |
 | Extra instructions | Text added to the shared role prompt for this orchestrator only | next start |
@@ -42,7 +61,7 @@ The first orchestrator keeps the id (`main`) and the file names it always had (`
 
 ## The Orchestrate view
 
-The view takes the place of a project. Each orchestrator has a tab pinned at the far left, with no close button and a "New conversation" button instead (which starts a new conversation for that orchestrator only). Together the pinned tabs are the switcher: clicking one shows that orchestrator beside its own chats, and the app remembers which one you looked at last. The other tabs are the chats that are awake on either machine, most recently active first, plus any chat the selected orchestrator placed there (asleep included). Each tab carries a small tag naming its project. When an orchestrator asks to show a chat, the view switches to that orchestrator. Closing a chat's tab takes it out of the selected orchestrator's view only.
+The view takes the place of a project. Each orchestrator has a tab pinned at the far left, with no close button and a "New conversation" button instead (which starts a new conversation for that orchestrator only). Together the pinned tabs are the switcher: clicking one shows that orchestrator beside its own chats, and the app remembers which one you looked at last. The other tabs are the chats that are awake on either machine, most recently active first, plus any chat the selected orchestrator placed there (asleep included); for an orchestrator whose [side panel](#work-sessions-283) shows its own chats, only the ones it placed. A chat is placed when the orchestrator opens, resumes, places, shows or sends a message into it. A chat you closed here comes back when it is placed again. Each tab carries a small tag naming its project. When an orchestrator asks to show a chat, the view switches to that orchestrator. Closing a chat's tab takes it out of the selected orchestrator's view only.
 
 - The split button (⌘D) switches between two formats: orchestrator on the left with the chats on the right, or one strip with the orchestrator tab stuck at the left.
 - × takes a chat out of the view. The chat keeps running under its project.
@@ -63,6 +82,7 @@ Their shared working directory is `.orchestrator/` under the home daemon's proje
 | `CLAUDE.md` | you | Your notes to the orchestrator. Written once from a template, never overwritten. The orchestrator adds to it when you tell it to remember something. |
 | `.claude/settings.json`, `mcp.json` | daemon | The pre-edit hook and the tools endpoint. Rewritten on every start. |
 | `settings.json` | you, through Settings | Launch settings: whether to launch like your other Claude chats or with its own flags, and the role prompt (empty means the built-in one). Mode 0600. |
+| `notes/<id>.md` | you, or any orchestrator | One orchestrator's own notes (`main.md` for the first), named in its system prompt. Written at creation when notes are given; exempt from the pre-edit check. |
 | `.hook-state/` | daemon | Which edits the pre-edit check has already asked about. |
 
 The daemon's own state is kept beside it, in `.orchestrator-state/` (mode 0700, files 0600), never inside the panes' working folder, and no launch flag can add it:
@@ -116,7 +136,7 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `open_chat` | Start a new Claude chat in a project under a name (1 to 3 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes. Optional `model`, `effort` and `remote_control` override [how it starts](#how-the-chats-it-opens-start) |
 | `resume_chat` | Bring a closed chat back (unarchives its project if needed) |
 | `close_chat` | Close a chat's pane; the conversation is kept |
-| `send_message` | Type a message into a chat and submit it; wakes a sleeping chat |
+| `send_message` | Type a message into a chat and submit it; wakes a sleeping chat; places the chat in the sender's view |
 | `answer_question` | Answer a chat's open AskUserQuestion with the option the user named ([below](#answering-a-chats-question)) |
 | `place_chat` / `remove_chat` | Add a chat to, or take it out of, the Orchestrate view |
 | `show_chat` | Make the chat the active tab and bring the window to the front |
@@ -167,7 +187,7 @@ Chats on the other machine are reachable only while the satellite is running and
 
 ## Reports
 
-An orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. The turn remembers which orchestrator sent it and the machine that orchestrator runs on (on the other machine too: the bridge's `pane.input` names both), and the report goes to that orchestrator alone: every daemon has a first orchestrator, so a daemon delivers only reports whose machine is its own, though the satellite relays all of them. A report for an orchestrator that has been deleted, or whose *Reports* setting is off, is dropped. A report from an older daemon names no machine; the home daemon gives it to its first orchestrator only if the first was the last to send into that chat over the bridge, and drops it otherwise. Turns you start yourself in a chat are not reported as turns (they are [handed back](#hand-back) instead), and typing a prompt into the chat yourself sends a report still waiting at once. A turn that no prompt started (an inbox notice, a background task's notification) belongs to nobody: it is never credited to the orchestrator that last sent into the chat. There is no per-chat toggle.
+An orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. The turn remembers which orchestrator sent it and the machine that orchestrator runs on (on the other machine too: the bridge's `pane.input` names both), and the report goes to that orchestrator alone: every daemon has a first orchestrator, so a daemon delivers only reports whose machine is its own, though the satellite relays all of them. A report for an orchestrator that is closed goes to the first orchestrator (#283); one for an orchestrator that has been deleted, or whose *Reports* setting is off, is dropped. A report from an older daemon names no machine; the home daemon gives it to its first orchestrator only if the first was the last to send into that chat over the bridge, and drops it otherwise. Turns you start yourself in a chat are not reported as turns (they are [handed back](#hand-back) instead), and typing a prompt into the chat yourself sends a report still waiting at once. A turn that no prompt started (an inbox notice, a background task's notification) belongs to nobody: it is never credited to the orchestrator that last sent into the chat. There is no per-chat toggle.
 
 A finished or failed turn is reported once the chat has been quiet for a minute. When the turn did real work, the report carries the chat's own summary (or, if that takes more than 20 seconds, an excerpt of the last reply); otherwise it quotes the last reply. Needs-you is reported at once with the pending tool or question. The format is one line:
 

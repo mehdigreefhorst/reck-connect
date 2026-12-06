@@ -13,7 +13,7 @@ import (
 )
 
 func orchestratorInfoWire(i orchestrator.Info) proto.OrchestratorInfo {
-	return proto.OrchestratorInfo{ID: i.ID, Name: i.Name, First: i.First, Closed: i.Closed, PaneID: i.PaneID,
+	return proto.OrchestratorInfo{ID: i.ID, Name: i.Name, First: i.First, Closed: i.Closed, Hidden: i.Hidden, PaneID: i.PaneID,
 		Stoplight: i.Stoplight, LastStartError: i.LastStartError}
 }
 
@@ -35,18 +35,20 @@ func (s *Server) handleOrchestratorList(w nethttp.ResponseWriter, r *nethttp.Req
 	writeJSON(w, orchestratorListWire(c))
 }
 
-// handleOrchestratorCreate serves POST /orchestrator/create {name}. The
-// new orchestrator starts on the daemon's next round, or when opened.
+// handleOrchestratorCreate serves POST /orchestrator/create {name, notes}.
+// The new orchestrator starts on the daemon's next round, or when opened.
+// Notes, when given, become its own notes file (#283); they are checked
+// before anything is created.
 func (s *Server) handleOrchestratorCreate(w nethttp.ResponseWriter, r *nethttp.Request) {
 	c, ok := s.orchestratorOr503(w)
 	if !ok {
 		return
 	}
-	var req proto.OrchestratorNameRequest
+	var req proto.OrchestratorCreateRequest
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
 		return
 	}
-	info, err := c.Create(req.Name)
+	info, err := c.CreateWithNotes(req.Name, req.Notes)
 	if err != nil {
 		writeOrchestratorError(w, err)
 		return

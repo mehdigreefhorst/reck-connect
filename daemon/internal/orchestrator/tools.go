@@ -68,6 +68,8 @@ type Tools struct {
 	// Self returns this orchestrator's own chat id, "" before its first
 	// start.
 	Self func() string
+	// Orchestrators are this daemon's orchestrators (tools_orch.go).
+	Orchestrators orchestratorAdmin
 	// ChatStart returns the start configuration for new chats; nil
 	// gives the built-in default.
 	ChatStart func() *proto.ChatStartSettings
@@ -681,7 +683,8 @@ func (t *Tools) CloseChat(ctx context.Context, chatID string) (string, error) {
 	return fmt.Sprintf("Closed %s / %s. It can be brought back with resume_chat.", c.ProjectName, c.Name), nil
 }
 
-// SendMessage types a message into a chat and submits it.
+// SendMessage types a message into a chat and submits it, and places the
+// chat in this orchestrator's view.
 func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, error) {
 	if err := t.allow(ActionSend); err != nil {
 		return "", err
@@ -697,6 +700,9 @@ func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, e
 	if err != nil {
 		return "", t.peerErr(b, err)
 	}
+	// Its requests and hand-backs now come here, so it joins this
+	// orchestrator's side panel (#283).
+	t.View.Place(c.ID)
 	target := fmt.Sprintf("%s / %s", c.ProjectName, c.Name)
 	switch {
 	case queued:
