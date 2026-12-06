@@ -45,6 +45,9 @@ type SendOptions struct {
 	// turn's report goes back to it. Set by the daemon from the orchestrator's
 	// credential (or by the bridge), never from what a model wrote.
 	Orchestrator pty.Sender
+	// ByUser: the user sent it (the Continue of a resumed chat, clicked in
+	// the pane), so the turn is not marked as an orchestrator's.
+	ByUser bool
 }
 
 // sanitize makes text safe to paste: no escape sequences (which could end
@@ -92,6 +95,13 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 	if !ok {
 		return false, ErrChatClosed
 	}
+	return SendToPane(m, pane, text, opts)
+}
+
+// SendToPane is Send for a pane already in hand (the Continue of a resumed
+// chat, which the user clicks on the pane itself). text must already be
+// clean; Send sanitizes and trims its own.
+func SendToPane(m *pty.Manager, pane *pty.Pane, text string, opts SendOptions) (queued bool, err error) {
 	timeout := opts.ReadyTimeout
 	if timeout <= 0 {
 		timeout = DefaultReadyTimeout
@@ -136,7 +146,9 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 		if err != nil {
 			return false, err
 		}
-		pane.MarkOrchestratorTurn(time.Now(), opts.Orchestrator)
+		if !opts.ByUser {
+			pane.MarkOrchestratorTurn(time.Now(), opts.Orchestrator)
+		}
 		return working, nil
 	}
 }

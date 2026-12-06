@@ -199,6 +199,8 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/projects/{id}/panes/{pane_id}/rename", s.handleRenamePane)
 	r.Post("/projects/{id}/panes/{pane_id}/keep-awake", s.handlePaneKeepAwake)
 	r.Post("/projects/{id}/panes/{pane_id}/wake", s.handlePaneWake)
+	r.Post("/projects/{id}/panes/{pane_id}/continue", s.handlePaneContinue)
+	r.Delete("/projects/{id}/panes/{pane_id}/continue", s.handlePaneContinueDismiss)
 	r.Get("/settings/hibernation", s.handleHibernationSettings)
 	r.Put("/settings/hibernation", s.handleSetHibernationSettings)
 	r.Get("/projects/{id}/sessions", s.handleListSessions)
