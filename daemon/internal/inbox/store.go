@@ -56,6 +56,9 @@ type Inbox struct {
 	// while no orchestrator has. Only its owner's tools may change it, so
 	// one orchestrator cannot reach another through it.
 	Owner string `json:"owner,omitempty"`
+	// Wait is how many seconds a chat waits for more after a message
+	// here before it is told; nil means DefaultWait. See wait.go.
+	Wait *int `json:"wait,omitempty"`
 }
 
 // ErrNotOwner: another orchestrator owns the inbox.
@@ -72,6 +75,9 @@ type Sender struct {
 	// Owner is the orchestrator that made the key; "" for the user's.
 	Owner     string    `json:"owner,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	// Wait is the wait for what this key posts to personal inboxes; nil
+	// means DefaultWait. See wait.go.
+	Wait *int `json:"wait,omitempty"`
 }
 
 type state struct {
@@ -258,7 +264,7 @@ func (s *Store) Inbox(name string) *Inbox {
 	if !ok {
 		return nil
 	}
-	return &Inbox{Subscribers: slices.Clone(in.Subscribers), Paused: in.Paused, Owner: in.Owner}
+	return &Inbox{Subscribers: slices.Clone(in.Subscribers), Paused: in.Paused, Owner: in.Owner, Wait: cloneInt(in.Wait)}
 }
 
 // Names lists the named inboxes, sorted.
@@ -383,6 +389,7 @@ func (s *Store) Senders() []Sender {
 	out := make([]Sender, len(s.st.Senders))
 	for i, snd := range s.st.Senders {
 		snd.Scopes = slices.Clone(snd.Scopes)
+		snd.Wait = cloneInt(snd.Wait)
 		out[i] = snd
 	}
 	return out
