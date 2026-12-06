@@ -38,6 +38,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -840,17 +841,23 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 	if !np.ContinueOffered {
 		t.Fatalf("resumed mid-turn chat does not offer Continue: %+v", np)
 	}
-	// The old output has a BG= line too: wait for the new process's own,
-	// after the separator.
+	// After the separator: the new process's output (the old output has a
+	// BG= line too), or, when the boot restored the chat asleep (a station
+	// short of memory does), the sleeping line.
+	asleep := np.State == proto.PaneStateHibernated
+	next := "BG="
+	if asleep {
+		next = pty.SleepingLine
+	}
 	var replay string
-	waitUntil(t, 10*time.Second, "the new process's output after the separator", func() bool {
+	waitUntil(t, 10*time.Second, "what follows the separator ("+next+")", func() bool {
 		replay = st.waitWS(np.ID, "— resumed after")
 		i := strings.Index(replay, "— resumed after")
-		return i >= 0 && strings.Contains(replay[i:], "BG=")
+		return i >= 0 && strings.Contains(replay[i:], next)
 	})
 	old := strings.Index(replay, "said-before-the-crash")
 	sep := strings.Index(replay, "— resumed after a restart at ")
-	newOut := strings.LastIndex(replay, "BG=")
+	newOut := strings.LastIndex(replay, next)
 	if old < 0 || sep < old || newOut < sep {
 		t.Fatalf("replay order (old=%d sep=%d new=%d):\n%q", old, sep, newOut, replay)
 	}
@@ -862,15 +869,17 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 		t.Fatalf("old scrollback left: %v", err)
 	}
 	time.Sleep(500 * time.Millisecond)
-	if strings.Contains(st.waitWS(np.ID, "BG="), "Continue where you left off") {
+	if strings.Contains(st.waitWS(np.ID, next), "Continue where you left off") {
 		t.Fatal("the continue prompt was typed without a click")
 	}
 
 	// Typing drops the offer (and is the user's own input, not a Continue).
-	st.sendAndRead(np.ID, "typed-instead\r", "typed-instead", 2)
-	if st.panes()[0].ContinueOffered {
-		t.Fatal("typing did not drop the Continue offer")
-	}
+	st.sendAndRead(np.ID, "typed-instead\r", "", 0)
+	waitUntil(t, 10*time.Second, "typing drops the Continue offer", func() bool {
+		var d proto.ProjectDetail
+		st.getJSON("/projects/e2e?autospawn=false", &d)
+		return len(d.Panes) == 1 && !d.Panes[0].ContinueOffered
+	})
 	resp, err := st.do(http.MethodPost, "/projects/e2e/panes/"+np.ID+"/continue", nil)
 	if err != nil {
 		t.Fatal(err)
