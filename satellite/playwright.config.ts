@@ -5,6 +5,13 @@ import { defineConfig } from "@playwright/test";
 // already owns it, `reuseExistingServer` happily reuses THAT one and the whole
 // suite runs against someone else's app, failing in ways that look like our
 // bugs. `RECK_E2E_PORT=5199 pnpm test:e2e` gets you off the contested port.
+// The renderer needs VITE_RECK_STATION_ROOT (#300), and the Vite dev server
+// below inherits this process's env. Seed it as vitest.config.ts does, so the
+// browser tests run in a shell that never sourced satellite.env (#312). `??=`
+// keeps a value the developer set.
+process.env.RECK_STATION_ROOT ??= "/Users/reck-connect/projects";
+process.env.VITE_RECK_STATION_ROOT ??= "/Users/reck-connect/projects";
+
 export const E2E_PORT = Number(process.env.RECK_E2E_PORT ?? 5173);
 export const E2E_ORIGIN = `http://localhost:${E2E_PORT}`;
 
