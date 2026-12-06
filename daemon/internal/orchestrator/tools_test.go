@@ -705,3 +705,25 @@ func TestOpenChat_StartConfiguration(t *testing.T) {
 		t.Errorf("started %+v, want %+v", got, want)
 	}
 }
+
+// #283: a chat an orchestrator sends into joins its side panel, so the
+// chats whose requests reach it are the ones it sees.
+func TestSendMessage_PlacesTheChat(t *testing.T) {
+	e := newToolEnv(t)
+	if _, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "also this"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.tools.View.Placed(); len(got) != 1 || got[0] != "station|web|s:s-escape-fix" {
+		t.Fatalf("placed = %v", got)
+	}
+}
+
+func TestSendMessage_RefusedSendDoesNotPlace(t *testing.T) {
+	e := newToolEnv(t)
+	if _, err := e.tools.SendMessage(ctx, "station|web|s:s-old-work", "hello"); err == nil {
+		t.Fatal("a closed chat must be refused")
+	}
+	if got := e.tools.View.Placed(); len(got) != 0 {
+		t.Fatalf("a refused send places nothing: %v", got)
+	}
+}

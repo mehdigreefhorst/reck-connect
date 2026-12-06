@@ -77,6 +77,7 @@ describe("openOrchestratorDialog", () => {
       launch: { model: "opus", effort: "high", remote_control: "off" },
       extra_instructions: "Notes only.",
       inbox: false,
+      panel: "",
     });
     expect(api.renameOrchestrator).not.toHaveBeenCalled();
     expect(deps.onChanged).toHaveBeenCalled();

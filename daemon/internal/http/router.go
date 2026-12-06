@@ -199,6 +199,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/projects/{id}/panes/{pane_id}/rename", s.handleRenamePane)
 	r.Post("/projects/{id}/panes/{pane_id}/keep-awake", s.handlePaneKeepAwake)
 	r.Post("/projects/{id}/panes/{pane_id}/wake", s.handlePaneWake)
+	r.Post("/projects/{id}/panes/{pane_id}/sleep", s.handlePaneSleep)
 	r.Get("/settings/hibernation", s.handleHibernationSettings)
 	r.Put("/settings/hibernation", s.handleSetHibernationSettings)
 	r.Get("/projects/{id}/sessions", s.handleListSessions)
@@ -1008,6 +1009,26 @@ func (s *Server) handlePaneWake(w nethttp.ResponseWriter, r *nethttp.Request) {
 			slog.Warn("wake pane failed", "pane", paneID, "project", projectID, "err", err)
 		}
 	}()
+	w.WriteHeader(nethttp.StatusNoContent)
+}
+
+// handlePaneSleep puts one Claude pane to sleep now, as the idle check
+// would: 204, 404 for an unknown pane, 409 when it cannot sleep now (it
+// is working, waits on a prompt, is not running, or is not Claude). The
+// close-orchestrator dialog uses it (#283).
+func (s *Server) handlePaneSleep(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projectID := chi.URLParam(r, "id")
+	paneID := chi.URLParam(r, "pane_id")
+	pane, ok := s.Manager.PaneByID(paneID)
+	if !ok || pane.ProjectID != projectID {
+		nethttp.Error(w, "pane not found", nethttp.StatusNotFound)
+		return
+	}
+	if err := s.Manager.HibernatePane(paneID); err != nil {
+		slog.Info("sleep pane refused", "pane", paneID, "project", projectID, "err", err)
+		nethttp.Error(w, "the chat cannot sleep now: "+err.Error(), nethttp.StatusConflict)
+		return
+	}
 	w.WriteHeader(nethttp.StatusNoContent)
 }
 

@@ -839,6 +839,9 @@ export interface OrchestratorPermissions {
   extra_instructions: string;
   /** Reserved for the Reck inbox. */
   inbox: boolean;
+  /** Which chats its side panel shows: "all", "own", or "" for the
+   *  default (all for the first orchestrator, own for every other). */
+  panel?: "" | "all" | "own";
 }
 
 export type OrchestratorMachine = "station" | "mac";
@@ -874,9 +877,16 @@ export interface OrchestratorList {
   orchestrators: OrchestratorInfo[];
 }
 
-/** Body of POST /orchestrator/create and PATCH /orchestrator/{id}: 1 to 40 characters. */
+/** Body of PATCH /orchestrator/{id}: 1 to 40 characters. */
 export interface OrchestratorNameRequest {
   name: string;
+}
+
+/** Body of POST /orchestrator/create: a name, and optional notes (at most
+ *  8000 characters) that become its own notes file, notes/<id>.md. */
+export interface OrchestratorCreateRequest {
+  name: string;
+  notes?: string;
 }
 
 /** Body of PUT /orchestrator/settings. An empty prompt means the built-in one. */
@@ -980,6 +990,8 @@ export interface OrchViewEntry {
   stoplight: Stoplight;
   placed: string[];
   show?: OrchShow;
+  /** Its side panel shows only `placed`, not every awake chat. */
+  own_chats_only?: boolean;
 }
 
 export interface OrchShow {

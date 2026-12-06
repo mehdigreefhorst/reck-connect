@@ -220,11 +220,18 @@ func (c *Controller) Report(rep proto.ChatReport) {
 // only that machine's daemon delivers it. A report with no machine comes
 // from a daemon older than that: it is the first orchestrator's only when
 // the first was the last to send into that chat over the bridge (such a
-// daemon reports every turn as the first's, whoever sent it).
+// daemon reports every turn as the first's, whoever sent it). One for a
+// closed orchestrator here is the first's.
 func (c *Controller) recipient(rep proto.ChatReport) (string, bool) {
 	switch rep.OrchestratorMachine {
 	case c.cfg.Machine:
 		if rep.Orchestrator == "" {
+			return FirstID, true
+		}
+		// A closed orchestrator's reports and requests go to the first,
+		// so a chat is still heard after its session ends (#283). A
+		// deleted one's stay dropped: deleting is meant to end it.
+		if c.closed(rep.Orchestrator) {
 			return FirstID, true
 		}
 		return rep.Orchestrator, true
@@ -307,7 +314,8 @@ func (c *Controller) Snapshot() proto.OrchViewMessage {
 			continue
 		}
 		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, Closed: info.Closed, PaneID: info.PaneID,
-			Stoplight: info.Stoplight, Placed: inst.view.Placed(), Show: inst.view.LastShow()}
+			Stoplight: info.Stoplight, Placed: inst.view.Placed(), Show: inst.view.LastShow(),
+			OwnChatsOnly: c.permsFor(info.ID).OwnChatsOnly(info.First)}
 		m.Orchestrators = append(m.Orchestrators, v)
 		if info.First {
 			m.PaneID, m.Stoplight, m.Placed, m.Show = v.PaneID, v.Stoplight, v.Placed, v.Show
@@ -450,7 +458,7 @@ func (c *Controller) launchOptions(id, token string, appExtras []string, useUser
 	return pty.CreatePaneOptions{
 		ExtraArgs:      append(args, user...),
 		ExtraEnv:       []string{TokenEnv + "=" + token},
-		GlobalPreamble: extraInstructionsPreamble(name, perms.ExtraInstructions),
+		GlobalPreamble: ownPreamble(id, name, perms.ExtraInstructions),
 		PinnedFlags:    pinnedLaunchFlags(perms.Launch, useUserFlags),
 	}, user
 }

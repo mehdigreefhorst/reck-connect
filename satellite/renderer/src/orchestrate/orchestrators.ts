@@ -16,11 +16,13 @@ export interface OrchEntry {
   /** Chat ids it placed in its view. */
   placed: string[];
   show?: OrchShow;
+  /** Its side panel shows only `placed`, not every awake chat (#283). */
+  ownChatsOnly: boolean;
 }
 
 /** What a daemon with one orchestrator (or before the list is known) has. */
 export function firstOnly(paneId: string | null = null): OrchEntry[] {
-  return [{ id: FIRST_ORCHESTRATOR_ID, name: ORCH_TAB_TITLE, first: true, closed: false, paneId, stoplight: "gray", placed: [] }];
+  return [{ id: FIRST_ORCHESTRATOR_ID, name: ORCH_TAB_TITLE, first: true, closed: false, paneId, stoplight: "gray", placed: [], ownChatsOnly: false }];
 }
 
 /**
@@ -38,6 +40,7 @@ export function entriesFromView(v: OrchViewMessage): OrchEntry[] {
       stoplight: o.stoplight,
       placed: o.placed ?? [],
       show: o.show,
+      ownChatsOnly: o.own_chats_only === true,
     }));
   }
   return [{ ...firstOnly(v.pane_id ?? null)[0], stoplight: v.stoplight, placed: v.placed ?? [], show: v.show }];
@@ -58,6 +61,8 @@ export function entriesFromList(list: OrchestratorInfo[], known: OrchEntry[]): O
       stoplight: o.stoplight,
       placed: was?.placed ?? [],
       show: was?.show,
+      // Until its first view message: the daemon's default.
+      ownChatsOnly: was?.ownChatsOnly ?? !o.first,
     };
   });
 }

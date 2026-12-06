@@ -37,6 +37,8 @@ export interface OrchTabsInput {
   hidden: Map<string, number>;
   /** A better project name than the chat carries, when one is known. */
   projectName?: (host: HostRef, projectId: string) => string | undefined;
+  /** Show only the placed chats, not every awake one (#283). */
+  ownChatsOnly?: boolean;
 }
 
 const HOSTS: HostRef[] = ["station", "local"];
@@ -44,8 +46,8 @@ const HOSTS: HostRef[] = ["station", "local"];
 /**
  * The view's chat tabs: every awake Claude or Codex chat on either
  * machine, plus every chat the orchestrator placed (asleep included),
- * newest activity first. A chat the user closed here stays out until it
- * is active again.
+ * newest activity first; with ownChatsOnly, the placed chats alone. A
+ * chat the user closed here stays out until it is active again.
  */
 export function buildOrchTabs(input: OrchTabsInput): OrchTab[] {
   const placed = new Set(input.placed);
@@ -57,7 +59,7 @@ export function buildOrchTabs(input: OrchTabsInput): OrchTab[] {
       if (c.kind === "shell" || c.state === "closed" || !c.pane_id) continue;
       if (c.project_id === ORCHESTRATOR_PROJECT_ID) continue;
       const isPlaced = placed.has(c.id);
-      if (!c.awake && !isPlaced) continue;
+      if (!isPlaced && (input.ownChatsOnly || !c.awake)) continue;
       const lastActiveAt = Date.parse(c.last_active_at) || 0;
       const hiddenAt = input.hidden.get(c.id);
       if (hiddenAt !== undefined && lastActiveAt <= hiddenAt) continue;

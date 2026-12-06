@@ -14,8 +14,8 @@ import (
 
 // preambleOverflow is how many bytes too long orchestrator name's system
 // prompt would be with extra instructions and role prompt; 0 when it fits.
-func (c *Controller) preambleOverflow(name, extra, rolePrompt string) (int, error) {
-	got, err := c.cfg.Manager.ComposedPreambleWith(ProjectID, extraInstructionsPreamble(name, extra), rolePrompt)
+func (c *Controller) preambleOverflow(id, name, extra, rolePrompt string) (int, error) {
+	got, err := c.cfg.Manager.ComposedPreambleWith(ProjectID, ownPreamble(id, name, extra), rolePrompt)
 	if err != nil {
 		return 0, err
 	}
@@ -29,7 +29,7 @@ func (c *Controller) checkExtraInstructions(id, extra string) error {
 	if e, ok := c.entryOf(id); ok {
 		name = e.Name
 	}
-	over, err := c.preambleOverflow(name, extra, c.Settings().EffectivePrompt())
+	over, err := c.preambleOverflow(id, name, extra, c.Settings().EffectivePrompt())
 	if err != nil {
 		return err
 	}
@@ -44,7 +44,7 @@ func (c *Controller) checkExtraInstructions(id, extra string) error {
 // orchestrator's extra instructions.
 func (c *Controller) checkRolePrompt(rolePrompt string) error {
 	for _, info := range c.List() {
-		over, err := c.preambleOverflow(info.Name, c.permsFor(info.ID).ExtraInstructions, rolePrompt)
+		over, err := c.preambleOverflow(info.ID, info.Name, c.permsFor(info.ID).ExtraInstructions, rolePrompt)
 		if err != nil {
 			return err
 		}
