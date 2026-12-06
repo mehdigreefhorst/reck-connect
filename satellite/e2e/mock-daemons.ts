@@ -135,7 +135,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
   let holderUpgrade = {
     available: holders,
     note: holders ? undefined : "chats on this machine don't run in pane holders",
-    enabled: true,
+    enabled: false,
     idle_minutes: 30,
     orchestrator_idle_minutes: 120,
     gap_minutes: 5,

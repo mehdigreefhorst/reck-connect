@@ -58,6 +58,20 @@ describe("holder upgrade setting", () => {
     expect(field("holder-upgrade-orch-idle").value).toBe("120");
     expect(field("holder-upgrade-gap").value).toBe("5");
     expect(hint()).toContain("station");
+    // Says what a sleep costs (review): it ends what runs in the chat.
+    expect(hint()).toContain("ends");
+  });
+
+  it("says when upgrades are paused after a failed wake", async () => {
+    mountHolderUpgradeSetting(root, () => api({ paused: "a wake could not start a holder of build v9" }), "station");
+    await flush();
+    expect(root.querySelector(".holder-upgrade-paused")?.textContent).toContain("build v9");
+  });
+
+  it("shows no pause note when not paused", async () => {
+    mountHolderUpgradeSetting(root, () => api(), "station");
+    await flush();
+    expect((root.querySelector(".holder-upgrade-paused") as HTMLElement).hidden).toBe(true);
   });
 
   it("applies a change at once", async () => {

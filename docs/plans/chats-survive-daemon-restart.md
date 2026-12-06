@@ -801,17 +801,36 @@ holder_upgrade.go`, the route in `daemon/internal/http/holder_upgrade.go`.
 A chat is moved only when all of these hold (checked again under the
 pane lock at the moment of sleep, as for idle sleep):
 
-- agent idle or unknown; no open prompt; no unsubmitted typed text;
-- no input and no transcript write for the idle time (default 30 min),
-  and no output for 2 minutes;
+- its hooks reported the agent idle (not merely unknown); no open
+  prompt; no unsubmitted typed text;
+- no client has it open (no subscriber), and no input for 10 minutes
+  whatever the idle setting (focus and mouse reports are input);
+- no input, no write to its transcript or to any subagent transcript
+  (`<session>/subagents/*.jsonl`, where background subagents write) for
+  the idle time (default 30 min), and no output for 2 minutes. The
+  subagent transcripts count for idle sleep too (`lastActivity`), so a
+  running background subagent also keeps a chat from idle sleep;
 - not kept awake by the user;
-- nothing runs in the chat's scope besides the holder, Claude and its
-  helpers. A helper descends from Claude through a direct child that is
-  not a shell, with every process on the way on a pipe or socket stdin
-  (MCP servers, `npx`'s `sh -c`). The Bash tool's commands and their
-  background jobs sit on `/dev/null`, so they count as jobs; so does
-  anything whose stdin can't be read. A scoped holder whose scope can't
-  be listed is held back.
+- nothing runs in the chat besides the holder, Claude and its helpers. A
+  helper descends from Claude through a direct child that is not a
+  shell, and every process on the way has its stdin on a pipe or socket
+  and started within 90 s of Claude (MCP servers start 33-53 s after it
+  on the station). The Bash tool's commands and their background jobs sit
+  on `/dev/null`; what an MCP tool starts (dev server, browser, kernel)
+  inherits a pipe but starts later; a server restarted later (`/mcp`, a
+  lazy language server) too: all of those count as jobs, and so does
+  anything whose stdin or start can't be read. Members of the scope's
+  sub-cgroups count; a descendant of the holder outside the scope (Claude
+  Code can move tools and MCP servers to cgroups of their own) is a job;
+  a scoped holder whose scope can't be listed is held back;
+- this run of Claude (transcript lines after the last one stamped before
+  it started) scheduled nothing that lives only in memory (a CronCreate
+  without `durable: true`, a ScheduleWakeup in the last 24 h), switched
+  no permission mode (more than one mode among its permission-mode
+  records) and used no `/model` or `/add-dir`: a wake resumes with the
+  launch flags and would drop or reset those. Lost anyway, as on any
+  sleep: approvals given "for this session", and a mode switched after
+  the last message (no record yet);
 - a dry run of the resume plan works (the chat has a session to resume).
 
 Orchestrators (hidden `__` projects, kept awake by the daemon): moved
@@ -830,7 +849,8 @@ Pacing and failures: one chat at a time, then a gap (default 5 min). A
 chat whose wake lands on another build is not tried again for that
 build. A wake that cannot start a holder at all keeps the chat asleep
 (the usual line; the next input wakes it) and pauses upgrades to that
-build until another install changes the binary.
+build until another install changes the binary; `/health`
+(`upgrades_paused`) and the settings block say so.
 
 Visible: the upgrade's sleep writes only the mode reset, no "Sleeping"
 line; the sleep record says `holder_upgrade` ("moving to the updated chat
@@ -840,7 +860,8 @@ neither. `/health` `pane_holders` has `current`, `pending_upgrade`,
 `upgraded`, `upgrade_failed`; the log has `holder upgrade:` lines.
 
 Settings: `GET/PUT /settings/holder-upgrade` (daemon token only), saved in
-`<config dir>/holder-upgrade.json`: on/off (default on), idle minutes
+`<config dir>/holder-upgrade.json`: on/off (default **off**: some work
+can't be seen from outside, and a sleep ends it; the owner decides), idle minutes
 (5-1440), orchestrator idle minutes (0 or 30-10080), gap (1-240). In the
 satellite: one block per host under the sleep setting; the Mac's block
 says it has no helpers. `--holder-upgrade-minute` (default 1m, 0 = off)

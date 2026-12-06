@@ -114,6 +114,10 @@ export function mountHolderUpgradeSetting(
     row.append(l);
     inputs.set(f.key, input);
   }
+  const paused = document.createElement("p");
+  paused.className = "holder-upgrade-paused";
+  paused.style.cssText = SETTING_HINT_CSS + "color:var(--danger, #c0392b);";
+  paused.hidden = true;
   const err = document.createElement("p");
   err.className = "holder-upgrade-error";
   err.style.cssText = SETTING_HINT_CSS + "color:var(--danger, #c0392b);";
@@ -122,10 +126,10 @@ export function mountHolderUpgradeSetting(
     err.textContent = msg;
     err.hidden = msg === "";
   };
-  root.append(label, hint, row, err);
+  root.append(label, hint, paused, row, err);
 
   const describe = () =>
-    `On the ${hostLabel} daemon. Each chat there runs in a small helper process that keeps its version until the chat sleeps or closes. When a new helper is installed, a chat that has been idle this long, has no question open, no unsent text and nothing running besides Claude is briefly put to sleep and woken on the new helper; the conversation continues where it was. One chat at a time. Applies immediately.`;
+    `On the ${hostLabel} daemon. Each chat there runs in a small helper process that keeps its version until the chat sleeps or closes. With this on, when a new helper is installed, a chat that has been idle this long is briefly put to sleep and woken on the new helper; the conversation continues where it was. Sleeping a chat ends every command it started, so it is only done when nothing seems to be running besides Claude and its tools, no question or unsent text is open, the chat is not open in a window, and it scheduled nothing for later (session-only crons, /loop) and changed no mode or model this run. Some work can't be seen from outside, so it is off by default. One chat at a time. Applies immediately.`;
 
   let api: HolderUpgradeApi;
   try {
@@ -141,6 +145,8 @@ export function mountHolderUpgradeSetting(
     box.checked = s.enabled;
     for (const f of FIELDS) inputs.get(f.key)!.value = String(s[f.key]);
     hint.textContent = s.available ? describe() : `Not used on the ${hostLabel} daemon: ${s.note ?? "its chats don't run in helpers"}.`;
+    paused.textContent = s.paused ? `Paused: ${s.paused}.` : "";
+    paused.hidden = !s.paused;
   };
   const setDisabled = (d: boolean) => {
     const off = d || !current?.available;
