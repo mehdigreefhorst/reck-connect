@@ -298,3 +298,39 @@ func TestSanitizeReplay_dropsSideEffectsAndQueries(t *testing.T) {
 		t.Fatalf("plain changed: %q", got)
 	}
 }
+
+// Re-review N1: a malformed or cut-off sequence must not turn the filter
+// off for the rest of the replay. Parsing follows xterm: C0 controls inside
+// a CSI are executed and skipped; ESC, CAN and SUB abort a CSI or a string
+// sequence; any other bad byte ends the CSI and scanning goes on.
+func TestSanitizeReplay_malformedSequencesDoNotStopTheFilter(t *testing.T) {
+	bad := []string{"\x1b]52;", "\x1b[6n"}
+	for _, tc := range []struct {
+		name, in string
+		keep []string
+	}{
+		{"C0 inside a CSI", "\x1b[1\r;2H text \x1b]52;c;aGk=\x07\x1b[6n", []string{"\r", "\x1b[1;2H", " text "}},
+		{"CSI cut by the next reset", "\x1b[38;5" + resumeModeReset + "new \x1b]52;c;aGk=\x07", []string{"new "}},
+		{"high byte in a CSI", "\x1b[é text \x1b]52;c;aGk=\x07", []string{"é text "}},
+		{"OSC ended by a bare ESC", "\x1b]0;title\x1b[6n text \x1b]52;c;aGk=\x07", []string{"\x1b]0;title", " text "}},
+		{"DCS ended by a bare ESC", "\x1bP$qm\x1b[6n text \x1b]52;c;aGk=\x07", []string{" text "}},
+	} {
+		got := string(sanitizeReplay([]byte(tc.in)))
+		for _, b := range bad {
+			if strings.Contains(got, b) {
+				t.Errorf("%s: %q left in %q", tc.name, b, got)
+			}
+		}
+		for _, k := range tc.keep {
+			if !strings.Contains(got, k) {
+				t.Errorf("%s: %q lost from %q", tc.name, k, got)
+			}
+		}
+	}
+	// A clipboard write cut by a kill, then CAN: the text after it stays,
+	// not eaten up to the next ST.
+	got := string(sanitizeReplay([]byte("\x1b]52;c;aGk\x18later text\x1b[1m more\x1b\\")))
+	if strings.Contains(got, "52;") || !strings.Contains(got, "later text") || !strings.Contains(got, "\x1b[1m more") {
+		t.Fatalf("OSC 52 cut by CAN: %q", got)
+	}
+}

@@ -67,6 +67,9 @@ func TestReboot_holderGone_bootResumesWithScrollbackAndContinue(t *testing.T) {
 	if old < 0 || sep < old {
 		t.Fatalf("replay (old=%d sep=%d): %q", old, sep, got)
 	}
+	if !strings.Contains(got[old:sep], resumeModeReset) {
+		t.Fatal("no full mode reset between the old output and the separator")
+	}
 	if strings.Contains(got[:sep], "\x1b]52;") || strings.Contains(got[:sep], "\x1b[6n") {
 		t.Fatalf("the replay kept a clipboard write or a query: %q", got[:sep])
 	}
