@@ -95,12 +95,16 @@ type e2eStation struct {
 const e2eUnitPrefix = "reck-test-pane-"
 
 func TestRestartE2E_chatSurvivesSIGTERMAndSIGKILL(t *testing.T) {
-	t.Run("child", func(t *testing.T) { testChatSurvivesRestarts(t, false) })
-	t.Run("scoped", func(t *testing.T) { testChatSurvivesRestarts(t, true) })
+	t.Run("child", func(t *testing.T) { testChatSurvivesRestarts(t, false, "on") })
+	t.Run("scoped", func(t *testing.T) { testChatSurvivesRestarts(t, true, "on") })
+	// Phase 6: a Linux station started with no --pane-holder flag at all
+	// (as the systemd unit does) runs its chats on holders.
+	t.Run("default", func(t *testing.T) { testChatSurvivesRestarts(t, true, "") })
 }
 
-func testChatSurvivesRestarts(t *testing.T, scoped bool) {
+func testChatSurvivesRestarts(t *testing.T, scoped bool, mode string) {
 	st := newE2EStation(t)
+	st.mode = mode
 	if scoped {
 		st.useUserSystemd()
 	}
@@ -113,6 +117,7 @@ func testChatSurvivesRestarts(t *testing.T, scoped bool) {
 	replay := st.waitWS(paneID, "TICK3")
 	bg := mustBG(t, replay)
 	before := lastTick(replay)
+	st.checkHealth(scoped, 0)
 
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
 		t.Run(sig.String(), func(t *testing.T) {
@@ -128,11 +133,7 @@ func testChatSurvivesRestarts(t *testing.T, scoped bool) {
 			if len(panes) != 1 || panes[0].ID != paneID {
 				t.Fatalf("panes after restart = %+v, want only %s", panes, paneID)
 			}
-			var h proto.HealthResponse
-			st.getJSON("/health", &h)
-			if h.PaneHolders == nil || h.PaneHolders.Reattached != 1 {
-				t.Fatalf("/health pane_holders = %+v, want 1 reattached", h.PaneHolders)
-			}
+			st.checkHealth(scoped, 1)
 
 			replay := st.waitWS(paneID, "TICK"+strconv.Itoa(before+12))
 			if !strings.Contains(replay, fmt.Sprintf("BG=%d", bg)) {
@@ -161,6 +162,59 @@ func testChatSurvivesRestarts(t *testing.T, scoped bool) {
 	if scoped {
 		waitUntil(t, 10*time.Second, "scope gone after close", func() bool { return !unitActive(e2eUnitPrefix + paneID + ".scope") })
 	}
+}
+
+// Review M1: a later boot whose enable fails (here the holder link is
+// dangling: the build it pointed at is gone) must not end the chats still
+// running in holders. They are taken back, unchanged; /health says
+// degraded; a new chat starts on a daemon-held pty.
+func TestRestartE2E_failedEnableKeepsRunningChats(t *testing.T) {
+	st := newE2EStation(t)
+	st.mode = "" // the default, as the unit runs it
+	versioned := st.holder + "-0123456789ab"
+	if err := os.Rename(st.holder, versioned); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Base(versioned), st.holder); err != nil {
+		t.Fatal(err)
+	}
+	st.start()
+	paneID := st.createPane()
+	bg := mustBG(t, st.waitWS(paneID, "TICK3"))
+	st.stop(syscall.SIGTERM)
+
+	if err := os.Remove(versioned); err != nil { // the link now dangles
+		t.Fatal(err)
+	}
+	st.start()
+	if !strings.Contains(st.log(), "pane-holder DEGRADED") {
+		t.Fatalf("no degraded log line; log:\n%s", st.log())
+	}
+	if strings.Contains(st.log(), "stopped a holder left by an earlier run") {
+		t.Fatal("a failed enable stopped the running holder")
+	}
+	if !alive(bg) {
+		t.Fatal("the chat's job ended")
+	}
+	panes := st.panes()
+	if len(panes) != 1 || panes[0].ID != paneID {
+		t.Fatalf("panes = %+v, want only %s", panes, paneID)
+	}
+	st.waitWS(paneID, fmt.Sprintf("BG=%d", bg))
+	var h proto.HealthResponse
+	st.getJSON("/health", &h)
+	ph := h.PaneHolders
+	if ph == nil || ph.Enabled || !ph.Degraded || ph.DegradedReason == "" || ph.Count != 1 || ph.Reattached != 1 {
+		t.Fatalf("/health pane_holders = %+v, want degraded, 1 holder reattached", ph)
+	}
+	// A new chat runs on a daemon-held pty: still one holder.
+	second := st.createPane()
+	st.waitWS(second, "TICK3")
+	st.getJSON("/health", &h)
+	if h.PaneHolders.Count != 1 {
+		t.Fatalf("holders = %d after a new chat, want 1", h.PaneHolders.Count)
+	}
+	st.deletePane(second)
 }
 
 // Turned off after being on, the daemon stops the holder an earlier run
@@ -259,6 +313,26 @@ func TestRestartE2E_switchOffNeverSpools(t *testing.T) {
 		t.Fatalf("spool dir exists with the switch off: %v", err)
 	}
 	st.deletePane(paneID)
+}
+
+// checkHealth: /health reports holders on, scoped as expected, one holder
+// with its version, the boot scan's reattached count, and spool counters.
+func (st *e2eStation) checkHealth(scoped bool, reattached int) {
+	t := st.t
+	t.Helper()
+	var h proto.HealthResponse
+	st.getJSON("/health", &h)
+	ph := h.PaneHolders
+	if ph == nil || !ph.Enabled || ph.Count != 1 || ph.Reattached != reattached {
+		t.Fatalf("/health pane_holders = %+v, want enabled, 1 holder, %d reattached", ph, reattached)
+	}
+	if ph.Scoped != scoped || (!scoped && ph.ScopeNote == "") {
+		t.Fatalf("/health scoped = %v (%q), want %v", ph.Scoped, ph.ScopeNote, scoped)
+	}
+	// The test builds the holder without -X main.version: "dev".
+	if n := ph.Versions["dev"]; n != 1 || len(ph.Versions) != 1 {
+		t.Fatalf("/health versions = %v, want 1 holder on dev", ph.Versions)
+	}
 }
 
 // installHooks installs the real hook script into the temp HOME (the
@@ -400,18 +474,23 @@ func freeAddr(t *testing.T) string {
 func (st *e2eStation) start() {
 	t := st.t
 	t.Helper()
-	cmd := exec.Command(st.bin,
+	args := []string{
 		"--config", st.config,
 		"--addr", st.addr,
 		"--claude", st.claude,
 		"--pane-launcher=",
-		"--pane-holder="+st.mode,
+	}
+	if st.mode != "" { // "": no flag, the default
+		args = append(args, "--pane-holder="+st.mode)
+	}
+	args = append(args,
 		"--pane-holder-bin", st.holder,
 		"--pane-holder-unit-prefix", e2eUnitPrefix,
 		"--no-install-hooks",
 		"--no-install-codex-hooks",
 		"--usage-poll-interval=0",
 	)
+	cmd := exec.Command(st.bin, args...)
 	cmd.Env = []string{
 		"HOME=" + st.home,
 		"PATH=" + filepath.Dir(st.claude) + ":/usr/local/bin:/usr/bin:/bin",

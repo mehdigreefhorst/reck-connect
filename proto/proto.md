@@ -57,6 +57,7 @@ Optional auth: `Authorization: Bearer <DAEMON_TOKEN>` — enforced if `DAEMON_TO
 | GET | `/projects/:id/sessions` | — | `SessionsListResponse` (Claude-only; shell rows are filtered out server-side to keep the legacy resume-picker contract stable — see "Capability negotiation" below) |
 | POST | `/projects/:id/sessions/dismiss` | `DismissSessionsRequest` | `DismissSessionsResponse` |
 | GET | `/restore-candidates[?kinds=claude,shell]` | — | `RestoreCandidatesResponse` |
+| POST | `/pane-holders/:pane_id/stop` | — | `{ok, pane_id}`; stops a pane holder the daemon left alone at boot (`pane_holders.incompatible` / `.unreachable` in `/health`); daemon bearer only, 404 when there is none, 409 while a stop runs |
 | POST | `/panes/:pane_id/input` | `{text, submit?}` | `{ok, bytes}` |
 | GET | `/panes/:pane_id/output?bytes=N` | — | `{pane_id, agent_state, bytes, text}` |
 | POST | `/panes/:pane_id/uploads` | `multipart/form-data` with `file` field | `PaneUploadResponse` |
@@ -455,6 +456,14 @@ Closes that orchestrator's pane (every one's when none is named) and keeps
 the conversation.
 
 `GET /health` carries `machine`: `station`, or `local:<id>`.
+
+`GET /health` also carries `pane_holders` (`PaneHolderStatus`): `enabled`, `degraded`,
+`degraded_reason`,
+`scoped`, `scope_note`, `count`, `versions` (holder build → panes),
+`reattached`, `incompatible[]` and `unreachable[]` (`{pane_id,
+holder_version, proto_major, proto_minor, reason}`), and `spool`
+(`applied`, `stale`, `invalid`, `usage_dropped`). See
+[`docs/reference/pane-holder-protocol.md`](../docs/reference/pane-holder-protocol.md#what-survives-a-daemon-restart).
 
 ### Orchestrator channel
 

@@ -61,7 +61,10 @@ func (s *Server) channelPaneBody(w nethttp.ResponseWriter, r *nethttp.Request, b
 		r.Header.Get(HookAuthHeaderSig), r.Header.Get(HookAuthHeaderTs), r.Header.Get(HookAuthHeaderNonce))
 	if err != nil {
 		var hae *HookAuthError
-		if errors.As(err, &hae) {
+		if errors.Is(err, ErrHookDuplicate) {
+			// The channel never spools: a nonce already used is a replay.
+			nethttp.Error(w, "nonce already seen", nethttp.StatusUnauthorized)
+		} else if errors.As(err, &hae) {
 			nethttp.Error(w, hae.Reason, hae.Code)
 		} else {
 			nethttp.Error(w, "hook auth failed", nethttp.StatusUnauthorized)

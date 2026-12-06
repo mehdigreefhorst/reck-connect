@@ -121,13 +121,9 @@ func setupStdio(logPath string) (*log.Logger, error) {
 	}
 	errOut := null
 	if logPath != "" {
-		// O_NOFOLLOW: never write through a symlink planted at the log path.
-		f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+		f, err := openHolderLog(logPath)
 		if err != nil {
-			return nil, fmt.Errorf("open log: %w", err)
-		}
-		if err := f.Chmod(0o600); err != nil { // fchmod on the open fd
-			return nil, fmt.Errorf("chmod log: %w", err)
+			return nil, err
 		}
 		errOut = f
 	}
@@ -136,7 +132,52 @@ func setupStdio(logPath string) (*log.Logger, error) {
 			return nil, fmt.Errorf("redirect fd %d: %w", fd, err)
 		}
 	}
-	return log.New(os.Stderr, fmt.Sprintf("[reck-pane-holder %d] ", os.Getpid()), log.LstdFlags), nil
+	return log.New(&cappedWriter{w: os.Stderr, left: holderLogCap}, fmt.Sprintf("[reck-pane-holder %d] ", os.Getpid()), log.LstdFlags), nil
+}
+
+// holderLogCap bounds a holder log: a log already past it is truncated
+// when a holder opens it, and a holder writes at most this much of its own
+// log lines.
+const holderLogCap = 5 << 20
+
+// openHolderLog opens the log for appending, private to the user, never
+// through a symlink (O_NOFOLLOW), truncated first when it is past the cap.
+func openHolderLog(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open log: %w", err)
+	}
+	if err := f.Chmod(0o600); err != nil { // fchmod on the open fd
+		f.Close()
+		return nil, fmt.Errorf("chmod log: %w", err)
+	}
+	if fi, err := f.Stat(); err == nil && fi.Size() > holderLogCap {
+		if err := f.Truncate(0); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("truncate log: %w", err)
+		}
+	}
+	return f, nil
+}
+
+// cappedWriter passes writes on until left bytes are used, then drops them
+// after one note. A write never fails: logging must not stop the holder.
+type cappedWriter struct {
+	w    io.Writer
+	left int
+	full bool
+}
+
+func (c *cappedWriter) Write(p []byte) (int, error) {
+	switch {
+	case len(p) <= c.left:
+		c.left -= len(p)
+		_, _ = c.w.Write(p)
+	case !c.full:
+		c.full = true
+		_, _ = io.WriteString(c.w, "reck-pane-holder: log cap reached; further log lines are dropped\n")
+	}
+	return len(p), nil
 }
 
 // newSession detaches the holder from whoever started it: a new session with

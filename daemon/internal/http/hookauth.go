@@ -64,11 +64,14 @@ const (
 	hookAuthReasonReplayedNonce  = "nonce already seen"
 	hookAuthReasonBadSignature   = "signature mismatch"
 	hookAuthReasonNonceCapHit    = "nonce store full"
-	// hookAuthReasonAlreadyReplayed: the event was applied from the
-	// spool already (Code 200: the caller answers a duplicate, not an
-	// error).
-	hookAuthReasonAlreadyReplayed = "already applied from the spool"
 )
+
+// ErrHookDuplicate is returned by CheckAndStore (and VerifyHookSignature)
+// for a signed event that was applied from the spool already (phase 5): not
+// a rejection, so not a HookAuthError. The hook routes answer it
+// 200 {"duplicate":true} and do not apply the event again; a route that
+// never spools refuses it.
+var ErrHookDuplicate = errors.New("already applied from the spool")
 
 // replayedNonceCap bounds the nonces remembered for spool replays, apart
 // from the live caps (a replay must never use those up).
@@ -174,7 +177,8 @@ func (s *NonceStore) Len() int {
 
 // CheckAndStore atomically tests whether (paneID, nonce) has been seen
 // inside the acceptance window. On a fresh nonce it inserts and returns
-// nil. On a replay it returns a *HookAuthError with code 401. On a
+// nil. On a replay it returns a *HookAuthError with code 401, and for a
+// nonce already applied from the spool ErrHookDuplicate. On a
 // per-pane or global cap hit (after pruning) it returns a *HookAuthError
 // with code 429 and does NOT insert — the caller must respond and the
 // shim will retry with a fresh nonce.
@@ -192,7 +196,7 @@ func (s *NonceStore) CheckAndStore(paneID, nonce string) error {
 	s.pruneLocked(now)
 
 	if _, done := s.replayed[replayKey(paneID, nonce)]; done {
-		return &HookAuthError{Code: 200, Reason: hookAuthReasonAlreadyReplayed}
+		return ErrHookDuplicate
 	}
 	if perPane, ok := s.byPane[paneID]; ok {
 		if _, replay := perPane[nonce]; replay {

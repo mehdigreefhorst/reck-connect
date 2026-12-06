@@ -26,7 +26,8 @@ EnvironmentFile=-%h/.config/reck/.env
 # agrees with the daemon's xclip-based writer on which X server.
 Environment=DISPLAY=:99
 Restart=on-failure
-# 2 s: with pane holders (--pane-holder=on) chats keep running while the
+# 2 s: with pane holders (on by default on Linux; no flag needed here, and
+# --pane-holder=off turns them off) chats keep running while the
 # daemon is down, and come back as soon as it is up again. A crash loop
 # retries every 2 s (no start limit, see [Unit]); see why with
 #   journalctl --user -u reck-stationd -n 100

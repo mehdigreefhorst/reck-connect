@@ -200,6 +200,10 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/projects/{id}/sessions/{session_id}/transcript", s.handleTranscript)
 	r.Post("/projects/{id}/sessions/dismiss", s.handleDismissSessions)
 	r.Get("/restore-candidates", s.handleRestoreCandidates)
+	// Stop a pane holder the daemon left alone at boot (incompatible or
+	// unreachable; /health lists them). Daemon bearer only, like every
+	// route here: an orchestrator token opens nothing but its MCP endpoint.
+	r.Post("/pane-holders/{pane_id}/stop", s.handleStopPaneHolder)
 	// Chats: every Claude/Codex conversation on this daemon, live,
 	// sleeping or closed. See chats.go.
 	r.Get("/chats", s.handleChats)
@@ -519,7 +523,8 @@ func (s *Server) handleHealth(w nethttp.ResponseWriter, r *nethttp.Request) {
 		Machine:        s.machineID(),
 	}
 	if s.Manager != nil {
-		// Holders the boot scan found (nil with the pane-holder switch off).
+		// The pane holders: on or off, scopes, count and versions, the
+		// boot scan, the spool replay.
 		resp.PaneHolders = s.Manager.HolderStatus()
 	}
 	writeJSON(w, resp)
@@ -1249,7 +1254,7 @@ func (s *Server) handleAgentEvent(w nethttp.ResponseWriter, r *nethttp.Request) 
 	)
 	if hookErr != nil {
 		var hae *HookAuthError
-		if errors.As(hookErr, &hae) && hae.Code == nethttp.StatusOK {
+		if errors.Is(hookErr, ErrHookDuplicate) {
 			writeJSON(w, map[string]any{"ok": true, "duplicate": true})
 			return
 		}
@@ -1410,7 +1415,7 @@ func (s *Server) handleUsageSample(w nethttp.ResponseWriter, r *nethttp.Request)
 		r.Header.Get(HookAuthHeaderSig), r.Header.Get(HookAuthHeaderTs), r.Header.Get(HookAuthHeaderNonce),
 	); hookErr != nil {
 		var hae *HookAuthError
-		if errors.As(hookErr, &hae) && hae.Code == nethttp.StatusOK {
+		if errors.Is(hookErr, ErrHookDuplicate) {
 			writeJSON(w, map[string]any{"ok": true, "duplicate": true})
 			return
 		}

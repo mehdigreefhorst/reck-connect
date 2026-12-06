@@ -3,6 +3,7 @@ package pty
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -39,6 +40,11 @@ var (
 	holderMu         sync.Mutex
 	activeHolderHost holderHost // nil: switch off
 	holderScopeNote  string     // why new holders get no scope; "" when they do
+	// holderAdoptOnly: the host only takes back (and stops, cleans up)
+	// holders an earlier run left; new chats start on daemon-held ptys.
+	// holderDegraded says why holders could not be enabled.
+	holderAdoptOnly bool
+	holderDegraded  string
 )
 
 // ParsePaneHolderMode reads the --pane-holder flag value: "off" or "on".
@@ -93,13 +99,46 @@ func enablePaneHolders(goos string, cfg PaneHolderConfig) error {
 // PaneHolderScopes reports whether new holders start in their own systemd
 // scope (and so survive a daemon restart), and if not, why.
 func PaneHolderScopes() (bool, string) {
-	h, ok := currentHolderHost().(*execHolderHost)
-	if !ok {
-		return false, "pane holders are off"
-	}
 	holderMu.Lock()
 	defer holderMu.Unlock()
+	h, ok := activeHolderHost.(*execHolderHost)
+	switch {
+	case activeHolderHost != nil && holderAdoptOnly:
+		return false, "new chats start without a holder: " + holderDegraded
+	case !ok:
+		return false, "pane holders are off"
+	}
 	return h.scope != nil, holderScopeNote
+}
+
+// AdoptPaneHolders is the fallback when enabling holders failed (reason):
+// the holders an earlier run left are still taken back at boot (reattach
+// needs no holder binary), stopped and cleaned up as usual, but every new
+// chat starts on a daemon-held pty. Refused on macOS, like enabling.
+func AdoptPaneHolders(cfg PaneHolderConfig, reason string) error {
+	if runtime.GOOS == "darwin" {
+		return ErrPaneHolderRefusedOnDarwin
+	}
+	host := &execHolderHost{goos: runtime.GOOS, bin: cfg.Bin, dir: cfg.Dir}
+	prefix := cfg.UnitPrefix
+	if prefix == "" {
+		prefix = DefaultHolderUnitPrefix
+	}
+	// A scope handle for stopping and checking adopted holders' scopes; no
+	// probe, nothing is started in it.
+	if ctl, err := exec.LookPath("systemctl"); err == nil && checkUnitPrefix(prefix) == nil {
+		host.scope = &systemdScope{ctl: ctl, prefix: prefix}
+	}
+	setAdoptOnlyHolderHost(host, reason)
+	return nil
+}
+
+// PaneHoldersDegraded reports whether holders were asked for but only the
+// running ones are taken back (AdoptPaneHolders), and why.
+func PaneHoldersDegraded() (bool, string) {
+	holderMu.Lock()
+	defer holderMu.Unlock()
+	return activeHolderHost != nil && holderAdoptOnly, holderDegraded
 }
 
 // DisablePaneHolders turns the switch off for panes started from now on.
@@ -107,12 +146,31 @@ func PaneHolderScopes() (bool, string) {
 func DisablePaneHolders() { setPaneHolderHost(nil) }
 
 // PaneHoldersEnabled reports whether new panes start under a holder.
-func PaneHoldersEnabled() bool { return currentHolderHost() != nil }
+func PaneHoldersEnabled() bool { return holderHostForStart() != nil }
 
 func setPaneHolderHost(h holderHost) {
 	holderMu.Lock()
 	activeHolderHost = h
+	holderAdoptOnly, holderDegraded = false, ""
 	holderMu.Unlock()
+}
+
+func setAdoptOnlyHolderHost(h holderHost, reason string) {
+	holderMu.Lock()
+	activeHolderHost = h
+	holderAdoptOnly, holderDegraded = true, reason
+	holderMu.Unlock()
+}
+
+// holderHostForStart is the host new panes start under; nil when they
+// start on a daemon-held pty (switch off, or adopt only).
+func holderHostForStart() holderHost {
+	holderMu.Lock()
+	defer holderMu.Unlock()
+	if holderAdoptOnly {
+		return nil
+	}
+	return activeHolderHost
 }
 
 func currentHolderHost() holderHost {
