@@ -46,7 +46,7 @@ func (s *Store) PostInternal(inbox string, m Message) (string, error) {
 	}
 	tell, cb := s.recipientsLocked(inbox), s.onPosted
 	s.mu.Unlock()
-	tell = s.redirect(inbox, tell)
+	tell = s.redirect(inbox, m.ID, tell)
 	if cb != nil && len(tell) > 0 {
 		cb(tell)
 	}
@@ -69,6 +69,7 @@ func (s *Store) recipientsLocked(inbox string) []string {
 // everything in its personal inbox.
 func (s *Store) Pending(chatID string) []Message {
 	standing := s.standingInFor(chatID)
+	away := s.away(chatID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mine := map[string]bool{Personal(chatID): true}
@@ -79,7 +80,12 @@ func (s *Store) Pending(chatID string) []Message {
 	for _, old := range s.st.Formerly[chatID] {
 		mine[Personal(old)] = true
 	}
+	// A chat whose notices go to its stand-ins (a hidden main) does not
+	// see its named subscriptions too, or both would act on them.
 	for name, in := range s.st.Inboxes {
+		if away {
+			break
+		}
 		for _, c := range in.Subscribers {
 			if c == chatID {
 				mine[name] = true
@@ -91,7 +97,8 @@ func (s *Store) Pending(chatID string) []Message {
 		// position from an earlier subscription must not win.
 		read[name] = max(read[name], n)
 	}
-	// What its stand-ins read for it while it was hidden is not news.
+	// What was posted while its notices went to its stand-ins is not
+	// news to it when it is back.
 	for name, n := range s.st.Covered[chatID] {
 		if _, asStandIn := standing[name]; !asStandIn {
 			read[name] = max(read[name], n)
@@ -112,25 +119,12 @@ func (s *Store) MarkRead(chatID string, msgs []Message) error {
 	if len(msgs) == 0 {
 		return nil
 	}
-	standing := s.standingInFor(chatID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	read := s.readLocked(chatID)
 	for _, m := range msgs {
 		if n := seq(m.ID); n > read[m.Inbox] {
 			read[m.Inbox] = n
-		}
-		// Read by a stand-in is covered for the chat it stands in for,
-		// so that one is not told it again when it is back. Kept apart
-		// from its read position, which the other stand-ins start from.
-		if orig, ok := standing[m.Inbox]; ok {
-			if s.st.Covered == nil {
-				s.st.Covered = map[string]map[string]int{}
-			}
-			if s.st.Covered[orig] == nil {
-				s.st.Covered[orig] = map[string]int{}
-			}
-			s.st.Covered[orig][m.Inbox] = max(s.st.Covered[orig][m.Inbox], seq(m.ID))
 		}
 	}
 	return s.saveLocked()

@@ -9,7 +9,10 @@ package inbox
 // The function is called without the store's lock held: it asks the pty
 // manager, which itself calls into the store on a session switch.
 
-import "slices"
+import (
+	"log/slog"
+	"slices"
+)
 
 // SetStandIns sets the function naming the chats that get chatID's named
 // inbox notices in its place; nil (or a nil result) keeps chatID itself.
@@ -20,23 +23,66 @@ func (s *Store) SetStandIns(f func(chatID string) []string) {
 }
 
 // redirect replaces each chat in tell by its stand-ins, keeping the order
-// and dropping repeats. Personal notices are passed unchanged.
-func (s *Store) redirect(inbox string, tell []string) []string {
+// and dropping repeats. Personal notices are passed unchanged. Message id,
+// just posted in inbox, is noted as covered for each chat it went past.
+func (s *Store) redirect(inbox, id string, tell []string) []string {
 	s.mu.Lock()
 	f := s.standIns
 	s.mu.Unlock()
 	if f == nil || IsPersonal(inbox) {
 		return tell
 	}
-	var out []string
+	var out, past []string
 	for _, c := range tell {
-		for _, r := range orSelf(f(c), c) {
-			if !slices.Contains(out, r) {
-				out = append(out, r)
+		r := f(c)
+		if r != nil && !slices.Contains(r, c) {
+			past = append(past, c)
+		}
+		for _, x := range orSelf(r, c) {
+			if !slices.Contains(out, x) {
+				out = append(out, x)
 			}
 		}
 	}
+	s.cover(past, inbox, seq(id))
 	return out
+}
+
+// cover notes notice n of inbox as gone to the stand-ins of chats.
+// ponytail: the notice is in the log a moment before this; a Pending for
+// such a chat in that moment shows it once. Cover inside postLocked if
+// that ever matters.
+func (s *Store) cover(chats []string, inbox string, n int) {
+	if len(chats) == 0 || n == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.st.Covered == nil {
+		s.st.Covered = map[string]map[string]int{}
+	}
+	for _, c := range chats {
+		if s.st.Covered[c] == nil {
+			s.st.Covered[c] = map[string]int{}
+		}
+		s.st.Covered[c][inbox] = max(s.st.Covered[c][inbox], n)
+	}
+	if err := s.saveLocked(); err != nil {
+		slog.Warn("inbox: save covered positions", "inbox", inbox, "err", err)
+	}
+}
+
+// away reports whether chatID's named-inbox notices go to stand-ins that
+// do not include it (a hidden main). Called without the lock.
+func (s *Store) away(chatID string) bool {
+	s.mu.Lock()
+	f := s.standIns
+	s.mu.Unlock()
+	if f == nil {
+		return false
+	}
+	r := f(chatID)
+	return r != nil && !slices.Contains(r, chatID)
 }
 
 func orSelf(r []string, c string) []string {

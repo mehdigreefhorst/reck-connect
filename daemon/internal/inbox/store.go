@@ -93,8 +93,8 @@ type state struct {
 	// Formerly lists the ids a chat had before (/clear, /resume), so its
 	// personal messages to an old id still reach it.
 	Formerly map[string][]string `json:"formerly,omitempty"`
-	// Covered is, per chat and inbox, how far its stand-ins have read
-	// for it (standin.go): it is not told those again when it is back.
+	// Covered is, per chat and inbox, the last notice that went to its
+	// stand-ins instead of to it (standin.go): back, it is not told those.
 	Covered map[string]map[string]int `json:"covered,omitempty"`
 }
 
