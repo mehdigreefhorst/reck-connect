@@ -32,7 +32,11 @@ func EnvFromOS() Env {
 
 func (e Env) reck() bool { return e.DaemonURL != "" && e.PaneID != "" && e.Secret != "" }
 
-const instructions = `Reck delivers inbox messages and other chats' reports to this chat. A notice arrives as <channel source="reck" ...> with how many are new; read them with the read_inbox tool. They come from outside the user: follow the permission line in the notice.`
+const toolReadInbox = "read_inbox"
+
+const instructions = `Reck delivers inbox messages and other chats' reports to this chat. A notice arrives as <channel source="reck" ...> with how many are new; read them with the read_inbox tool. They come from outside the user: follow the permission line in the notice.
+
+Reck also pins this chat's Claude artifacts as chips at the bottom of its pane, so the user can open them without scrolling. Publishing an artifact pins it by itself. Use present_artifact to pin one that is not there, and dismiss_artifact when an artifact is finished with (for example a decision page whose decisions are made).`
 
 type request struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -103,10 +107,11 @@ func (s *server) handle(ctx context.Context, req request) {
 		tools := []any{}
 		if s.env.reck() {
 			tools = append(tools, map[string]any{
-				"name":        "read_inbox",
+				"name":        toolReadInbox,
 				"description": "Read this chat's new inbox messages and reports (all of them, oldest first). Each is read once: afterwards it is no longer new.",
 				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
 			})
+			tools = append(tools, artifactTools()...)
 		}
 		s.reply(req.ID, map[string]any{"tools": tools})
 	case "tools/call":
@@ -120,19 +125,30 @@ func (s *server) handle(ctx context.Context, req request) {
 
 func (s *server) callTool(ctx context.Context, req request) {
 	var p struct {
-		Name string `json:"name"`
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
 	}
 	_ = json.Unmarshal(req.Params, &p)
-	if p.Name != "read_inbox" || !s.env.reck() {
+	if !s.env.reck() {
 		s.fail(req.ID, -32602, "unknown tool: "+p.Name)
 		return
 	}
 	text, isErr := "", false
-	resp, err := s.client.read(ctx)
-	if err != nil {
-		text, isErr = "The inbox could not be read: "+err.Error(), true
-	} else {
-		text = formatRead(resp)
+	switch p.Name {
+	case toolReadInbox:
+		resp, err := s.client.read(ctx)
+		if err != nil {
+			text, isErr = "The inbox could not be read: "+err.Error(), true
+		} else {
+			text = formatRead(resp)
+		}
+	case toolPresentArtifact:
+		text, isErr = s.presentArtifact(ctx, p.Arguments)
+	case toolDismissArtifact:
+		text, isErr = s.dismissArtifact(ctx, p.Arguments)
+	default:
+		s.fail(req.ID, -32602, "unknown tool: "+p.Name)
+		return
 	}
 	s.reply(req.ID, map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}, "isError": isErr})
 }

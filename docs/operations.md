@@ -205,6 +205,46 @@ chat` before a chat starts or wakes. Many chats sleeping in the same
 second is one sweep: `picked` and `chats_mb` show how far over the limit
 the machine was.
 
+## Artifact strip
+
+A Claude chat that publishes a Claude artifact gets a chip for it along the
+bottom edge of its pane, newest on the left. A click opens the artifact in
+the browser; the cross on a chip's corner takes it off the strip (the
+artifact itself stays). The strip is not there while a chat has no
+artifacts. Design: `docs/superpowers/specs/2026-12-06-artifact-chip-strip-design.md`.
+
+**How a chip gets there.** The daemon reads the chat's own `PostToolUse`
+hook events. A finished call to one of the artifact connector's publishing
+tools (`publish_version`, `publish_files`, `edit_version`,
+`create_from_type`, `declare_capabilities` on an MCP server whose name
+contains `artifacts`, or Claude Code's `Artifact`) pins the artifact its
+result names; `delete_artifact` unpins it. The event is filed under the
+session the hook names, so a `claude` started from a pane's shell does not
+put chips on that pane's chat. Only
+`https://claude.ai/artifact/<id>` links are accepted. The chat can also call
+the Reck channel's `present_artifact` and `dismiss_artifact` tools. A chat
+started before the daemon had these keeps its old channel until it is next
+started or resumed; the automatic pickup needs no restart of the chat.
+
+**Where it is kept.** One file per chat,
+`~/.config/reck/artifacts/<project>/<session>.json`, so the strip survives a
+daemon restart, an app restart and a resume. A pane shows the strip of the
+session it is in now: `/clear` starts an empty one.
+
+**Configuration.** Settings, under Behavior, sets how many artifacts a chat
+keeps, per daemon (`GET`/`PUT /settings/artifacts` with `max_per_chat`, 1 to
+100, default 20; an out-of-range value is rejected with 400). The oldest
+drops off. The daemon logs `artifacts: recorded` for each pickup, with the
+session and whether that is the session the pane is in (`on_this_pane`).
+A list file that no longer decodes is moved aside as
+`<session>.json.corrupt-<time>` and the chat starts with an empty strip.
+
+**Checking it.** `GET /projects/<id>` lists each pane's `artifacts`. If a
+publish gave no chip, look for `artifacts: recorded` in the daemon log
+around that time: no line means the hook event did not name an artifact
+link the daemon accepts; a line with `on_this_pane=false` means the hook
+named another session than the one the pane is bound to.
+
 ## Cross-cutting concerns
 
 ### Reboot-mount not hardware-tested

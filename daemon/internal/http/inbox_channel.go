@@ -32,12 +32,19 @@ func isInboxChannelPath(p string) bool {
 // channelPane checks a channel request: from this machine, signed with the
 // pane's secret. It writes the refusal and returns false when it fails.
 func (s *Server) channelPane(w nethttp.ResponseWriter, r *nethttp.Request) (*pty.Pane, bool) {
-	if !isLoopbackAddr(r.RemoteAddr) {
-		nethttp.Error(w, "the inbox channel is for this machine only", nethttp.StatusForbidden)
-		return nil, false
-	}
 	if s.Inbox == nil || s.InboxHub == nil {
 		nethttp.Error(w, "inboxes are not available on this daemon", nethttp.StatusServiceUnavailable)
+		return nil, false
+	}
+	return s.signedPane(w, r, nil)
+}
+
+// signedPane checks a request from the Reck channel inside a pane: from
+// this machine, and signed with the pane's secret over body. It writes
+// the refusal and returns false when it fails.
+func (s *Server) signedPane(w nethttp.ResponseWriter, r *nethttp.Request, body []byte) (*pty.Pane, bool) {
+	if !isLoopbackAddr(r.RemoteAddr) {
+		nethttp.Error(w, "the Reck channel is for this machine only", nethttp.StatusForbidden)
 		return nil, false
 	}
 	pane, ok := s.Manager.PaneByID(chi.URLParam(r, "pane_id"))
@@ -50,7 +57,7 @@ func (s *Server) channelPane(w nethttp.ResponseWriter, r *nethttp.Request) (*pty
 		nethttp.Error(w, "this pane has no hook secret", nethttp.StatusForbidden)
 		return nil, false
 	}
-	err := VerifyHookSignature(s.hookNonceStore(), pane.HookSecret, r.Method, r.URL.Path, nil,
+	err := VerifyHookSignature(s.hookNonceStore(), pane.HookSecret, r.Method, r.URL.Path, body,
 		r.Header.Get(HookAuthHeaderSig), r.Header.Get(HookAuthHeaderTs), r.Header.Get(HookAuthHeaderNonce))
 	if err != nil {
 		var hae *HookAuthError

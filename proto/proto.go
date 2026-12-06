@@ -327,6 +327,10 @@ type Pane struct {
 	// ignore it. The full history lives in the usage SQLite store; this is
 	// only the live glance value.
 	Usage *PaneUsage `json:"usage,omitempty"`
+	// Artifacts are the Claude artifacts this chat published, newest
+	// first, for the chip strip at the bottom of the pane. Omitted when
+	// there are none, and for non-Claude panes. Additive on the wire.
+	Artifacts []PaneArtifact `json:"artifacts,omitempty"`
 }
 
 // PaneUsage is the live usage glance for a pane. All fields are optional:

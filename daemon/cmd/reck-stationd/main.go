@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/agent"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/channel"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/codexhooks"
@@ -631,6 +632,13 @@ func main() {
 	srv.Inbox = openInbox(logger, mgr, machine)
 	if srv.Inbox != nil {
 		srv.InboxHub = startDelivery(srv.Inbox, mgr, machine, channelsOn)
+	}
+	// Without a state directory (no HOME) the strip is off, rather than
+	// writing next to wherever the daemon was started.
+	if sessionsDir := sessions.DefaultDir(); sessionsDir != "" {
+		stateDir := filepath.Dir(sessionsDir)
+		srv.Artifacts = artifacts.NewStore(filepath.Join(stateDir, "artifacts"))
+		srv.ArtifactSettings = artifacts.NewSettingsStore(filepath.Join(stateDir, "artifacts-settings.json"))
 	}
 	srv.Reports = chats.NewReportLog()
 	reports := srv.Reports

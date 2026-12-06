@@ -99,3 +99,9 @@ export const iconGear = base(
   `<circle cx="8" cy="8" r="4"/><circle cx="8" cy="8" r="1.5"/><path d="M12 8h2.2M3.8 8H1.6M10 11.46l1.1 1.91M5.9 4.54L4.8 2.63M6 11.46l-1.1 1.91M10.1 4.54l1.1-1.91"/>`,
 );
 
+
+// A published Claude artifact: a page, with its corner folded and a
+// spark on it. Used on the chips of a pane's artifact strip.
+export const iconArtifact = base(
+  `<path d="M4 1.5h5l3 3v10H4z"/><path d="M9 1.5v3h3"/><path d="M8 7.5v4M6 9.5h4"/>`,
+);

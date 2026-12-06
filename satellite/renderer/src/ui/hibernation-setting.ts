@@ -8,6 +8,13 @@
 
 import type { HibernationSettings, HibernationSettingsUpdate } from "@proto/proto";
 import type { HostRef } from "../host";
+import {
+  SETTING_HINT_CSS,
+  SETTING_LABEL_CSS,
+  hostSuffix,
+  mountPerHost,
+  numberField,
+} from "./daemon-setting";
 
 export interface HibernationApi {
   getHibernationSettings(): Promise<HibernationSettings>;
@@ -23,9 +30,8 @@ const BUDGET_MAX_MB = 65536;
 const RULE_TEXT =
   "Chats sleep when free memory drops below the floor or chats use more than the budget, longest idle first.";
 
-const LABEL_CSS =
-  "display:flex;align-items:center;gap:0.5rem;margin-top:1rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.95rem;color:var(--app-text);font-weight:500;";
-const HINT_CSS = "margin-top:0.25rem;margin-left:1.5rem;color:var(--text-secondary);font-size:0.85rem;";
+const LABEL_CSS = SETTING_LABEL_CSS;
+const HINT_CSS = SETTING_HINT_CSS;
 // margin:0 overrides the settings card's label margins, which would
 // otherwise open a line-high gap between the two rows.
 const FIELD_LABEL_CSS =
@@ -45,18 +51,6 @@ function validBudget(n: number | null): n is number {
   return n !== null && (n === 0 || (n >= BUDGET_MIN_MB && n <= BUDGET_MAX_MB));
 }
 
-function numberField(id: string, cls: string, min: number, max: number): HTMLInputElement {
-  const input = document.createElement("input");
-  input.type = "number";
-  input.id = id;
-  input.className = cls;
-  input.min = String(min);
-  input.max = String(max);
-  input.style.width = "6rem";
-  input.disabled = true;
-  return input;
-}
-
 /**
  * Render one host's block into `root`. `getApi` may throw (no daemon
  * client yet, e.g. on the first-launch settings screen); the controls
@@ -68,7 +62,7 @@ export function mountHibernationSetting(
   hostLabel: string,
 ): void {
   root.innerHTML = "";
-  const suffix = hostLabel.replace(/[^a-z0-9]+/gi, "-");
+  const suffix = hostSuffix(hostLabel);
   const label = document.createElement("label");
   label.className = "hibernation-label";
   label.style.cssText = LABEL_CSS;
@@ -211,12 +205,7 @@ export function mountHibernationSettings(
   hosts: HostRef[],
   getApi: (host: HostRef) => HibernationApi,
 ): void {
-  root.innerHTML = "";
-  for (const host of hosts) {
-    const slot = document.createElement("div");
-    slot.className = "hibernation-host";
-    slot.dataset.host = host;
-    root.append(slot);
-    mountHibernationSetting(slot, () => getApi(host), host);
-  }
+  mountPerHost(root, hosts, "hibernation-host", (slot, host) =>
+    mountHibernationSetting(slot, () => getApi(host), host),
+  );
 }

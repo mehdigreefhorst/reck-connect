@@ -25,12 +25,16 @@ type daemon struct {
 	mu      sync.Mutex
 	notices chan proto.InboxNotice
 	badSig  int
+	// presented are the bodies the present route received.
+	presented []proto.ArtifactPresentRequest
 }
 
 func (d *daemon) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mac := hmac.New(sha256.New, []byte(secret))
 		mac.Write([]byte(r.Method + "\n" + r.URL.Path + "\n"))
+		body, _ := io.ReadAll(r.Body)
+		mac.Write(body)
 		if r.Header.Get("X-Reck-Hook-Sig") != hex.EncodeToString(mac.Sum(nil)) || r.Header.Get("X-Reck-Hook-Nonce") == "" || r.Header.Get("X-Reck-Hook-Ts") == "" {
 			d.mu.Lock()
 			d.badSig++
@@ -53,6 +57,21 @@ func (d *daemon) handler(t *testing.T) http.Handler {
 				{ID: "inb-1", Inbox: "issues", From: "git-hub", Title: "Fix login", Body: "the body", URL: "http://x/1"},
 				{ID: "inb-2", Inbox: "report", From: "web / fix", Title: "finished: tests pass", SenderChat: "station|web|s:x", Status: "finished"},
 			}})
+		case "/panes/p1/artifacts/present":
+			var req proto.ArtifactPresentRequest
+			_ = json.Unmarshal(body, &req)
+			d.mu.Lock()
+			d.presented = append(d.presented, req)
+			d.mu.Unlock()
+			if !strings.HasPrefix(req.URL, "https://claude.ai/artifact/") {
+				http.Error(w, "url must be an artifact link", 400)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(proto.ArtifactsResponse{Artifacts: []proto.PaneArtifact{{URL: req.URL, Title: req.Title}}})
+		case "/panes/p1/artifacts/dismiss":
+			var req proto.ArtifactRef
+			_ = json.Unmarshal(body, &req)
+			_ = json.NewEncoder(w).Encode(proto.ArtifactsResponse{Artifacts: []proto.PaneArtifact{}, Removed: req.Artifact == "known"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -156,6 +175,52 @@ func TestChannel_OutsideAReckPaneOffersNothing(t *testing.T) {
 	send(`{"jsonrpc":"2.0","id":3,"method":"nope"}`)
 	if got := mustJSON(next()); !strings.Contains(got, "-32601") {
 		t.Errorf("an unknown method is an error: %s", got)
+	}
+}
+
+func TestChannel_ArtifactTools(t *testing.T) {
+	d := &daemon{notices: make(chan proto.InboxNotice)}
+	srv := httptest.NewServer(d.handler(t))
+	defer srv.Close()
+	send, next := session(t, Env{DaemonURL: srv.URL, PaneID: "p1", Secret: secret})
+	initialize(send, next)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
+	if list := mustJSON(next()); !strings.Contains(list, `"present_artifact"`) || !strings.Contains(list, `"dismiss_artifact"`) || !strings.Contains(list, `"read_inbox"`) {
+		t.Fatalf("tools/list offers the artifact tools next to read_inbox: %s", list)
+	}
+	call := func(id int, name, args string) string {
+		send(`{"jsonrpc":"2.0","id":` + mustJSON(id) + `,"method":"tools/call","params":{"name":"` + name + `","arguments":` + args + `}}`)
+		return mustJSON(next())
+	}
+	got := call(3, "present_artifact", `{"url":"https://claude.ai/artifact/E31UVbqKBfY1","title":"Decision page"}`)
+	if !strings.Contains(got, "Pinned") || !strings.Contains(got, "Decision page") || strings.Contains(got, `"isError":true`) {
+		t.Errorf("present: %s", got)
+	}
+	d.mu.Lock()
+	if len(d.presented) != 1 || d.presented[0].Title != "Decision page" {
+		t.Errorf("the daemon got: %+v", d.presented)
+	}
+	d.mu.Unlock()
+	if got := call(4, "present_artifact", `{"url":"https://evil.example/x"}`); !strings.Contains(got, `"isError":true`) || !strings.Contains(got, "artifact link") {
+		t.Errorf("a refused link is an error with the daemon's reason: %s", got)
+	}
+	if got := call(5, "present_artifact", `{}`); !strings.Contains(got, `"isError":true`) || !strings.Contains(got, "url is required") {
+		t.Errorf("a missing url: %s", got)
+	}
+	if got := call(6, "dismiss_artifact", `{"artifact":"known"}`); !strings.Contains(got, "Taken off") || !strings.Contains(got, "now empty") {
+		t.Errorf("dismiss: %s", got)
+	}
+	if got := call(7, "dismiss_artifact", `{"artifact":"other"}`); !strings.Contains(got, "was not on this chat's strip") {
+		t.Errorf("dismissing an unknown one: %s", got)
+	}
+	if got := call(8, "dismiss_artifact", `{}`); !strings.Contains(got, `"isError":true`) {
+		t.Errorf("a missing artifact: %s", got)
+	}
+	if got := call(9, "nope", `{}`); !strings.Contains(got, "-32602") {
+		t.Errorf("an unknown tool: %s", got)
+	}
+	if d.badSig != 0 {
+		t.Errorf("every request is signed over its body: %d refused", d.badSig)
 	}
 }
 

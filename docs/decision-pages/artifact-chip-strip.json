@@ -1,0 +1,170 @@
+{
+  "title": "Artifact chip strip: decisions",
+  "heading": "Artifact chip strip: what I need from you",
+  "url": "https://claude.ai/artifact/E31UVbqKBfY1v9A9yiJ22w",
+  "slug": "698e950d-fade-430c-b57e-35700d0c8f4c",
+  "chat": "345f8a9d-ddb7-422f-89a8-35a960266287",
+  "asker": "the Reck Connect chat",
+  "decider": "Mehdi",
+  "language": "en",
+  "status": "Status as of 6 Dec 2026: design written, nothing built yet. The design is in docs/superpowers/specs/2026-12-06-artifact-chip-strip-design.md on branch feat/artifact-chip-strip.",
+  "questions": [
+    {
+      "id": "artstrip-design",
+      "group": "The design",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Is this the strip you want at the bottom of each chat pane?",
+      "ctx": "The picture shows a chat pane with the strip under the terminal. Each chip is one artifact that this chat published, newest on the left. A click opens it in your browser. The strip is hidden while the chat has no artifacts, so it takes no terminal rows until there is something to show. The same strip is used for docked and popped-out panes.",
+      "sug": "Yes, build it like this.",
+      "opts": [
+        "Yes, like this",
+        "Yes, but at the top of the pane",
+        "Different (note below)"
+      ],
+      "visual": [
+        {
+          "html": "<style>body{margin:0;background:#15171c}.pane{font:13px ui-monospace,Menlo,monospace;background:#0e1014;color:#c9d1d9;border:1px solid #2a2f3a;border-radius:8px;overflow:hidden;max-width:640px}.term{padding:14px 16px;min-height:120px;line-height:1.6}.dim{color:#6b7385}.strip{display:flex;gap:8px;align-items:center;padding:6px 10px;border-top:1px solid #2a2f3a;background:#161a22;font:12px system-ui}.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap;cursor:pointer}.chip:hover{background:#2c3446;border-color:#5b7cff}.chip:focus-visible{outline:2px solid #5b7cff}.new{border-color:#f5c518}.more{color:#9aa4b8}.d{color:#f5c518}</style><div class=\"pane\"><div class=\"term\"><div class=\"dim\">... earlier in the chat ...</div><div>Published the usage dashboard.</div><div class=\"dim\">(the link itself has scrolled away)</div><div>&gt; _</div></div><div class=\"strip\"><button class=\"chip new\"><span class=\"d\">&#9672;</span>Q4 usage dashboard</button><button class=\"chip\"><span class=\"d\">&#9672;</span>Deploy plan</button><button class=\"chip\"><span class=\"d\">&#9672;</span>Voice research</button><span class=\"chip more\">+2</span></div></div>",
+          "alt": "A chat pane with a strip of artifact chips under the terminal"
+        }
+      ]
+    },
+    {
+      "id": "artstrip-detect",
+      "group": "The design",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Shall the daemon pick up artifacts by itself, instead of a new present-artifact tool?",
+      "ctx": "You suggested a tool that Claude calls. That only works when Claude remembers to call it. Every pane already reports each finished tool call to the daemon, signed per pane. The diagram shows that path: the daemon sees the publish, keeps the link for that chat, and the app shows the chip. Nothing new runs, and Claude does nothing extra. One thing is not confirmed yet: the exact shape of a publish result. The first build step is to capture a real one.",
+      "sug": "Yes, let the daemon pick them up. No new tool.",
+      "opts": [
+        "Daemon picks them up, no tool",
+        "Add a tool as well",
+        "Only a tool"
+      ],
+      "visual": {
+        "mermaid": "flowchart TB\n  A[Claude publishes an artifact] --> B[Hook reports the tool call]\n  B --> C[Daemon reads link and title]\n  C --> D[Saved for this chat]\n  D --> E[Chip appears on the pane]",
+        "alt": "From a publish in the chat to a chip on the pane"
+      }
+    },
+    {
+      "id": "artstrip-scope",
+      "group": "The design",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "What should get a chip?",
+      "ctx": "The design covers Claude artifacts only: pages a chat publishes to claude.ai. Two neighbours are left out on purpose. Claude Docs are also links on claude.ai and would be cheap to add. Local HTML files a chat writes are a different thing: they open in the file viewer, not in the browser.",
+      "sug": "Claude artifacts and Claude Docs. Local files later, if you miss them.",
+      "opts": [
+        "Artifacts only",
+        "Artifacts and Claude Docs",
+        "Also local HTML files",
+        "Other (note below)"
+      ]
+    },
+    {
+      "id": "artstrip-overflow",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "What happens when there are more chips than fit on one row?",
+      "ctx": "There are three pictures, one per option. In the first, the chips that do not fit collapse into a plus-N chip that opens a small menu. In the second, the row scrolls sideways. In the third, the strip grows to a second row and takes more terminal space.",
+      "sug": "The plus-N menu: the strip stays one row and nothing is hidden without a sign.",
+      "opts": [
+        "Plus-N menu",
+        "Scroll sideways",
+        "Wrap to more rows"
+      ],
+      "visual": [
+        {
+          "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;gap:8px;padding:8px 10px;background:#161a22;border:1px solid #2a2f3a;border-radius:8px;font:12px system-ui;max-width:420px}.chip{padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap}.more{color:#f5c518;border-color:#f5c518}</style><div class=\"strip\"><span class=\"chip\">Q4 usage dashboard</span><span class=\"chip\">Deploy plan</span><span class=\"chip more\">+3</span></div>",
+          "alt": "Option 1: a plus-three chip at the end of one row"
+        },
+        {
+          "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;gap:8px;padding:8px 10px;background:#161a22;border:1px solid #2a2f3a;border-radius:8px;font:12px system-ui;max-width:420px;overflow-x:auto}.chip{padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap}</style><div class=\"strip\"><span class=\"chip\">Q4 usage dashboard</span><span class=\"chip\">Deploy plan</span><span class=\"chip\">Voice research</span><span class=\"chip\">Holder design</span><span class=\"chip\">Token report</span></div>",
+          "alt": "Option 2: one row that scrolls sideways"
+        },
+        {
+          "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;flex-wrap:wrap;gap:8px;padding:8px 10px;background:#161a22;border:1px solid #2a2f3a;border-radius:8px;font:12px system-ui;max-width:420px}.chip{padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap}</style><div class=\"strip\"><span class=\"chip\">Q4 usage dashboard</span><span class=\"chip\">Deploy plan</span><span class=\"chip\">Voice research</span><span class=\"chip\">Holder design</span><span class=\"chip\">Token report</span></div>",
+          "alt": "Option 3: chips wrap to a second row"
+        }
+      ]
+    },
+    {
+      "id": "artstrip-remove",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "How do you remove a chip you no longer want?",
+      "ctx": "Removing a chip only takes it off the strip. The artifact itself stays on claude.ai. The picture shows the small cross that appears when you hover a chip.",
+      "sug": "A small cross on hover.",
+      "opts": [
+        "Cross on hover",
+        "Right-click menu",
+        "No removing"
+      ],
+      "visual": {
+        "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;gap:8px;padding:8px 10px;background:#161a22;border:1px solid #2a2f3a;border-radius:8px;font:12px system-ui;max-width:420px}.chip{display:inline-flex;gap:8px;align-items:center;padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap}.hov{background:#2c3446;border-color:#5b7cff}.x{color:#9aa4b8;font-weight:700}small{color:#9aa4b8;font:11px system-ui;display:block;margin:6px 10px}</style><div class=\"strip\"><span class=\"chip hov\">Q4 usage dashboard <span class=\"x\">&times;</span></span><span class=\"chip\">Deploy plan</span></div><small>Left chip: hovered, with its cross.</small>",
+        "alt": "A hovered chip showing a small cross"
+      }
+    },
+    {
+      "id": "artstrip-republish",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "When a chat publishes a new version of an artifact, what happens to its chip?",
+      "ctx": "A chat often updates the same artifact several times. The design keeps one chip per artifact, updates its title, and moves it to the front as the newest.",
+      "sug": "One chip, moved to the front.",
+      "opts": [
+        "One chip, move to front",
+        "One chip, keep its place"
+      ]
+    },
+    {
+      "id": "artstrip-deleted",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "When a chat deletes an artifact, should its chip go away by itself?",
+      "ctx": "Otherwise the chip stays and opens a page that no longer exists. The daemon only sees deletes done from that chat, not ones you do on claude.ai.",
+      "sug": "Yes, remove the chip.",
+      "opts": [
+        "Yes, remove it",
+        "Keep it, greyed out"
+      ]
+    },
+    {
+      "id": "artstrip-cap",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "How many artifacts does one chat keep on its strip?",
+      "ctx": "The oldest drops off when the limit is reached. Your rule is that limits are settings, not hard-coded, so I would also make this one a setting.",
+      "sug": "20 by default, editable in settings.",
+      "opts": [
+        "20, as a setting",
+        "10, as a setting",
+        "No limit"
+      ]
+    },
+    {
+      "id": "artstrip-deploy",
+      "group": "Actions",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Once it is built and tested, how far may I take it?",
+      "ctx": "The change touches the station daemon and the Mac app. Reaching your screen needs the pull request merged, the daemon on the station restarted, and the app rebuilt on your Mac. I do not restart the daemon or install anything on your Mac unless you say so here.",
+      "sug": "Open the pull request on your fork and stop there. You deploy.",
+      "opts": [
+        "Pull request only, I deploy",
+        "Also restart the Reck daemon on the station after merge",
+        "Also rebuild and install the app on my Mac",
+        "Both the daemon restart and the Mac install"
+      ]
+    }
+  ]
+}
