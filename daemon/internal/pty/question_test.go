@@ -253,13 +253,13 @@ func TestOpenQuestion_NotWhileOtherWorkRuns(t *testing.T) {
 	}
 }
 
-// Finding 5: a prompt whose tool input changed before it ran (updatedInput,
-// a rewriting hook) is still resolved by its tool's result.
-func TestOpenPrompts_ResolvedWhenTheInputChanged(t *testing.T) {
+// Finding B of the re-review: a subagent's unrelated call of the same tool
+// does not resolve a dialog still on screen.
+func TestOpenPrompts_OnlyResolvedByTheSameCall(t *testing.T) {
 	p := &Pane{eventLog: events.NewLog(64)}
 	p.RecordEvent(hookEv(events.KindPermissionRequest, "Bash", bashIn, "", nil))
-	p.RecordEvent(hookEv(events.KindPostTool, "Bash", `{"command":"rm -rf build/tmp"}`, "toolu_b", nil))
-	if p.HasOpenPrompt() {
-		t.Fatal("the Bash prompt is resolved")
+	p.RecordEvent(hookEv(events.KindPostTool, "Bash", `{"command":"ls"}`, "toolu_sub", nil))
+	if !p.HasOpenPrompt() {
+		t.Fatal("another Bash call does not resolve the open Bash prompt")
 	}
 }

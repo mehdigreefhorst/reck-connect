@@ -2,7 +2,6 @@ package pty
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
@@ -105,7 +104,7 @@ func (p *Pane) trackPrompts(e events.Event) {
 		p.prompts = append(p.prompts, op)
 	case events.KindPostTool, events.KindPostToolFailure, events.KindPermissionDenied:
 		key := promptKey(h.ToolName, h.ToolInput)
-		i := p.findPromptLocked(key, h.ToolName)
+		i := p.findPromptLocked(key)
 		if i >= 0 {
 			op := p.prompts[i]
 			if op.question != nil {
@@ -124,16 +123,14 @@ func (p *Pane) trackPrompts(e events.Event) {
 }
 
 // findPromptLocked finds the open prompt a tool result resolves: the one
-// with the same tool and input, else the oldest of that tool (its input
-// may have been changed before it ran, by the user or a hook). -1: none.
-func (p *Pane) findPromptLocked(key, tool string) int {
+// with the same tool and input; -1 when none. Strictly by input: matching
+// by tool alone would let a subagent's unrelated call of the same tool
+// resolve a dialog still on screen. A prompt whose input was changed before
+// it ran stays open until the turn ends (stop, a new prompt): that only
+// makes send_message wait, which is the safe side.
+func (p *Pane) findPromptLocked(key string) int {
 	for i, op := range p.prompts {
 		if op.key == key {
-			return i
-		}
-	}
-	for i, op := range p.prompts {
-		if strings.HasPrefix(op.key, tool+"\x00") {
 			return i
 		}
 	}
