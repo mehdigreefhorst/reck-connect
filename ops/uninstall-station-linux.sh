@@ -5,7 +5,8 @@
 # config + history survive. Pass --purge to wipe those too.
 #
 #   --dry-run   print what would be done; stop and remove nothing
-#   --purge     also remove ~/.config/reck and ~/.local/state/reck-stationd
+#   --purge     also remove ~/.config/reck, ~/.local/state/reck-stationd and
+#               the chats' saved output ~/.reck/scrollback
 #
 # Order: the daemon stops first (with pane holders on it lets every chat run
 # on in its holder), then every holder is stopped through its socket (the
@@ -99,8 +100,8 @@ run rm -f "${BIN_DIR}/reck-stationd" "${BIN_DIR}/reck-pane-launcher" \
   "${BIN_DIR}/reck-pane-holder" "${BIN_DIR}"/reck-pane-holder-*
 
 if [[ "${PURGE}" -eq 1 ]]; then
-  echo "==> --purge: removing ~/.config/reck and ~/.local/state/reck-stationd"
-  run rm -rf "${HOME}/.config/reck" "${HOME}/.local/state/reck-stationd"
+  echo "==> --purge: removing ~/.config/reck, ~/.local/state/reck-stationd and ~/.reck/scrollback"
+  run rm -rf "${HOME}/.config/reck" "${HOME}/.local/state/reck-stationd" "${HOME}/.reck/scrollback"
 fi
 
 echo "==> done."

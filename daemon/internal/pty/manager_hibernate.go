@@ -92,6 +92,9 @@ func (m *Manager) WakePane(paneID string) error {
 // chatter (focus reports, mouse reports, query replies) is dropped
 // instead, so looking at a sleeping pane does not wake it.
 func (m *Manager) DeliverInput(pane *Pane, data []byte) error {
+	// Typing into a resumed chat answers its Continue offer, even while
+	// the input waits for a wake.
+	pane.dropContinueOnInput(data)
 	switch pane.wakeEnqueue(data) {
 	case wakeStart:
 		go m.runWake(pane)
@@ -330,19 +333,25 @@ func (m *Manager) registerDormant(projectID string, e sessions.Entry, rec *proto
 		return nil, err
 	}
 
-	pane := NewDormant(projectID, proto.PaneKindClaude)
+	// The chat's last output (and a Continue offer if it was cut off
+	// mid-turn) sits above the sleeping line.
+	seed, midTurn := m.savedScrollback(e.LastPaneID)
+	pane := newDormant(projectID, proto.PaneKindClaude, seed)
 	pane.Cwd = resolved.Cwd
 	pane.setSession(resolved.SessionID, resolved.Name)
+	m.attachScrollback(pane, midTurn)
 
 	reservation := "session:" + e.SessionID
 	m.mu.Lock()
 	if m.reservedSlots[reservation] || m.isSessionLiveLocked(e.SessionID) {
 		m.mu.Unlock()
+		pane.discardScrollback()
 		return nil, fmt.Errorf("%w: %s", ErrSessionAlreadyLive, shortSessionID(e.SessionID))
 	}
 	m.byID[pane.ID] = pane
 	m.byProj[projectID] = append(m.byProj[projectID], pane)
 	m.mu.Unlock()
+	m.handOverScrollback(pane, e.LastPaneID)
 
 	// The same exit bookkeeping CreatePaneWith wires for a spawned pane.
 	pid := pane.ID

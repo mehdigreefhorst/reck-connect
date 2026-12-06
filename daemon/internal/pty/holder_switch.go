@@ -34,6 +34,10 @@ type PaneHolderConfig struct {
 	// UnitPrefix names the scopes: <prefix><pane id>.scope. Empty means
 	// DefaultHolderUnitPrefix.
 	UnitPrefix string
+	// Slice is the systemd slice new scopes start in (DefaultHolderSlice
+	// in production); empty starts them in the user manager's default
+	// slice. A slice that can't be used is logged and skipped.
+	Slice string
 }
 
 var (
@@ -81,11 +85,15 @@ func enablePaneHolders(goos string, cfg PaneHolderConfig) error {
 		if err := checkUnitPrefix(prefix); err != nil {
 			return err
 		}
+		if err := CheckHolderSlice(cfg.Slice); err != nil {
+			return err
+		}
 		scope, err := probeScope(prefix)
 		if err != nil {
 			note = err.Error()
 			logScopeFallback(note)
 		} else {
+			scope.useSlice(cfg.Slice)
 			host.scope, note = scope, ""
 		}
 	}

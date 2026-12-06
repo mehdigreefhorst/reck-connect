@@ -78,7 +78,7 @@ type holderPlan struct {
 // every chat still running in a holder): on Linux the running holders are
 // still taken back, and only new chats start on daemon-held ptys. A bad
 // value is an error (an argv problem).
-func configurePaneHolders(mode, bin, unitPrefix string) (holderPlan, error) {
+func configurePaneHolders(mode, bin, unitPrefix, slice string) (holderPlan, error) {
 	on, err := pty.ParsePaneHolderMode(mode)
 	if err != nil {
 		return holderPlan{}, err
@@ -86,7 +86,7 @@ func configurePaneHolders(mode, bin, unitPrefix string) (holderPlan, error) {
 	if !on {
 		return holderPlan{stopLeftovers: true}, nil
 	}
-	if _, err := setupPaneHolders(mode, bin, unitPrefix); err != nil {
+	if _, err := setupPaneHolders(mode, bin, unitPrefix, slice); err != nil {
 		if aerr := pty.AdoptPaneHolders(pty.PaneHolderConfig{Bin: bin, UnitPrefix: unitPrefix}, err.Error()); aerr != nil {
 			// macOS: holders never run there; nothing to take back.
 			return holderPlan{degraded: err.Error()}, nil
@@ -102,12 +102,13 @@ func configurePaneHolders(mode, bin, unitPrefix string) (holderPlan, error) {
 // enable; the daemon then keeps today's daemon-held ptys. With "on", each
 // holder starts in its own systemd user scope when systemd is there
 // (phase 3), else as a direct child that won't survive a restart; that is
-// logged. unitPrefix names the scopes (tests use their own). It reports
+// logged. unitPrefix names the scopes and slice the slice new ones start
+// in (tests use their own; "" none). It reports
 // whether holders are on.
 //
 // With "on" the daemon also takes holders back at boot (phase 4,
 // bootPaneHolders) and lets them run on at shutdown.
-func setupPaneHolders(mode, bin, unitPrefix string) (bool, error) {
+func setupPaneHolders(mode, bin, unitPrefix, slice string) (bool, error) {
 	on, err := pty.ParsePaneHolderMode(mode)
 	if err != nil || !on {
 		return false, err
@@ -122,7 +123,7 @@ func setupPaneHolders(mode, bin, unitPrefix string) (bool, error) {
 			return false, err
 		}
 	}
-	if err := pty.EnablePaneHolders(pty.PaneHolderConfig{Bin: bin, Scopes: true, UnitPrefix: unitPrefix}); err != nil {
+	if err := pty.EnablePaneHolders(pty.PaneHolderConfig{Bin: bin, Scopes: true, UnitPrefix: unitPrefix, Slice: slice}); err != nil {
 		return false, err
 	}
 	if scoped, why := pty.PaneHolderScopes(); scoped {

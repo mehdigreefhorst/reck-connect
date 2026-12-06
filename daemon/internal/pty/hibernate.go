@@ -27,12 +27,11 @@ var ErrPaneHibernated = errors.New("pane is hibernated")
 const SleepingLine = "Sleeping to save memory. Start typing to resume."
 
 // sleepingBanner is written to the replay buffer and to subscribers when
-// a pane hibernates. The leading sequences switch off focus reporting,
-// mouse reporting and bracketed paste: the child that enabled them is
-// gone, and a terminal left in those modes would keep sending reports
-// nobody reads.
-const sleepingBanner = "\x1b[?1004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l" +
-	"\r\n\x1b[2m" + SleepingLine + "\x1b[0m\r\n"
+// a pane hibernates. It starts with the full mode reset a resumed pane
+// gets (scrollback.go): the child that turned on focus or mouse
+// reporting, bracketed paste or the alternate screen is gone, and a
+// terminal left in those modes would keep sending reports nobody reads.
+const sleepingBanner = resumeModeReset + "\r\n\x1b[2m" + SleepingLine + "\x1b[0m\r\n"
 
 const (
 	defaultCols = 80
@@ -43,9 +42,16 @@ const (
 // identity, no child. Used by the boot restore so previously-live Claude
 // panes come back without spawning a process each.
 func NewDormant(projectID string, kind proto.PaneKind) *Pane {
+	return newDormant(projectID, kind, nil)
+}
+
+// newDormant is NewDormant with earlier output (a resumed chat's saved
+// scrollback) shown above the sleeping line.
+func newDormant(projectID string, kind proto.PaneKind, seed []byte) *Pane {
 	p := New(projectID, kind)
 	p.state = proto.PaneStateHibernated
 	close(p.exited)
+	p.replay.write(seed)
 	p.replay.write([]byte(sleepingBanner))
 	return p
 }
@@ -224,6 +230,7 @@ func (p *Pane) finalizeHibernate() {
 	}
 	exited := p.exited
 	p.mu.Unlock()
+	p.persistMidTurn()
 
 	for _, s := range subs {
 		select {

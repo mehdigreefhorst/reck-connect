@@ -33,10 +33,13 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"nhooyr.io/websocket"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -93,6 +96,10 @@ type e2eStation struct {
 
 // e2eUnitPrefix keeps the scopes this test makes apart from real ones.
 const e2eUnitPrefix = "reck-test-pane-"
+
+// e2eSlice is the slice this test's scopes start in, never the real
+// reck-chats.slice (systemd nests it in reck-test.slice).
+const e2eSlice = "reck-test-chats.slice"
 
 func TestRestartE2E_chatSurvivesSIGTERMAndSIGKILL(t *testing.T) {
 	t.Run("child", func(t *testing.T) { testChatSurvivesRestarts(t, false, "on") })
@@ -486,6 +493,7 @@ func (st *e2eStation) start() {
 	args = append(args,
 		"--pane-holder-bin", st.holder,
 		"--pane-holder-unit-prefix", e2eUnitPrefix,
+		"--pane-holder-slice", e2eSlice,
 		"--no-install-hooks",
 		"--no-install-codex-hooks",
 		"--usage-poll-interval=0",
@@ -785,4 +793,211 @@ func waitUntil(t *testing.T, d time.Duration, what string, cond func() bool) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// Phase 7: a holder that dies while no daemon is up (a reboot, a crash),
+// taking its chat with it. The next boot resumes the chat by itself, in a
+// new pane. That pane shows the
+// old pane's output, then the mode reset and the "resumed after" line, then
+// the new process's output; it offers Continue because the chat was
+// mid-turn, and nothing reaches the chat until the user answers.
+func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T) {
+	st := newE2EStation(t)
+	st.installHooks()
+	st.start()
+	oldID := st.createPane()
+	bg := mustBG(t, st.waitWS(oldID, "TICK3"))
+	sid := st.panes()[0].SessionID
+	st.sendAndRead(oldID, "said-before-the-crash\r", "said-before-the-crash", 2)
+	st.fire("user_prompt")
+	waitUntil(t, 10*time.Second, "agent working", func() bool { return st.agentState(oldID) == proto.AgentStateWorking })
+	marker := filepath.Join(st.home, ".reck", "scrollback", oldID+".midturn")
+	waitUntil(t, 5*time.Second, "mid-turn marker", func() bool { _, err := os.Stat(marker); return err == nil })
+	log := filepath.Join(st.home, ".reck", "scrollback", oldID+".log")
+	waitUntil(t, 5*time.Second, "scrollback on disk", func() bool {
+		b, _ := os.ReadFile(log)
+		return strings.Contains(string(b), "said-before-the-crash")
+	})
+	if fi, err := os.Stat(log); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("scrollback file mode %v (%v), want 0600", fi.Mode().Perm(), err)
+	}
+	if fi, err := os.Stat(filepath.Dir(log)); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("scrollback dir mode %v (%v), want 0700", fi.Mode().Perm(), err)
+	}
+
+	st.stop(syscall.SIGKILL)
+	killChatAndHolder(t, bg)
+	// A real chat has a transcript; without one the session is not listed.
+	st.writeTranscript(sid)
+	st.start()
+
+	var d proto.ProjectDetail
+	st.getJSON("/projects/e2e?autospawn=false", &d)
+	if len(d.Panes) != 1 || d.Panes[0].ID == oldID || d.Panes[0].SessionID != sid {
+		t.Fatalf("panes after the boot = %+v, want the chat resumed by the boot in one new pane", d.Panes)
+	}
+	np := d.Panes[0]
+	st.paneIDs[np.ID] = true
+	if !np.ContinueOffered {
+		t.Fatalf("resumed mid-turn chat does not offer Continue: %+v", np)
+	}
+	// After the separator: the new process's output (the old output has a
+	// BG= line too), or, when the boot restored the chat asleep (a station
+	// short of memory does), the sleeping line.
+	asleep := np.State == proto.PaneStateHibernated
+	next := "BG="
+	if asleep {
+		next = pty.SleepingLine
+	}
+	var replay string
+	waitUntil(t, 10*time.Second, "what follows the separator ("+next+")", func() bool {
+		replay = st.waitWS(np.ID, "— resumed after")
+		i := strings.Index(replay, "— resumed after")
+		return i >= 0 && strings.Contains(replay[i:], next)
+	})
+	old := strings.Index(replay, "said-before-the-crash")
+	sep := strings.Index(replay, "— resumed after a restart at ")
+	newOut := strings.LastIndex(replay, next)
+	if old < 0 || sep < old || newOut < sep {
+		t.Fatalf("replay order (old=%d sep=%d new=%d):\n%q", old, sep, newOut, replay)
+	}
+	if !strings.Contains(replay[old:sep], "\x1b[?1049l") || !strings.Contains(replay[old:sep], "\x1b[?2004l") {
+		t.Fatal("no terminal mode reset between the old output and the separator")
+	}
+	// The old pane's files went to the new pane.
+	if _, err := os.Stat(log); !os.IsNotExist(err) {
+		t.Fatalf("old scrollback left: %v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if strings.Contains(st.waitWS(np.ID, next), "Continue where you left off") {
+		t.Fatal("the continue prompt was typed without a click")
+	}
+
+	// Typing drops the offer (and is the user's own input, not a Continue).
+	st.sendAndRead(np.ID, "typed-instead\r", "", 0)
+	waitUntil(t, 10*time.Second, "typing drops the Continue offer", func() bool {
+		var d proto.ProjectDetail
+		st.getJSON("/projects/e2e?autospawn=false", &d)
+		return len(d.Panes) == 1 && !d.Panes[0].ContinueOffered
+	})
+	resp, err := st.do(http.MethodPost, "/projects/e2e/panes/"+np.ID+"/continue", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("continue after typing = %d, want 409", resp.StatusCode)
+	}
+	st.deletePane(np.ID)
+	waitUntil(t, 10*time.Second, "scrollback removed on close", func() bool {
+		left, _ := filepath.Glob(filepath.Join(st.home, ".reck", "scrollback", np.ID+".*"))
+		return len(left) == 0
+	})
+}
+
+// writeTranscript writes a one-message Claude transcript for session sid
+// of the e2e project, as a chat that was used has.
+func (st *e2eStation) writeTranscript(sid string) {
+	t := st.t
+	t.Helper()
+	dir := filepath.Join(st.home, ".claude", "projects", sessions.EncodeCwd(filepath.Join(st.home, "proj")))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "hi"}})
+	if err := os.WriteFile(filepath.Join(dir, sid+".jsonl"), append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// killChatAndHolder ends a holder and its chat the hard way (a crash): the
+// chat's whole process group, found through its background job, and the
+// holder that started it.
+func killChatAndHolder(t *testing.T, bg int) {
+	t.Helper()
+	sid, err := unix.Getsid(bg)
+	if err != nil {
+		t.Fatalf("session of %d: %v", bg, err)
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", sid))
+	if err != nil {
+		t.Fatalf("stat of the chat %d: %v", sid, err)
+	}
+	// pid (comm) state ppid ...
+	f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	holderPid, _ := strconv.Atoi(f[1])
+	if holderPid <= 1 {
+		t.Fatalf("no holder above the chat (ppid %q)", f[1])
+	}
+	_ = syscall.Kill(holderPid, syscall.SIGKILL)
+	_ = syscall.Kill(-sid, syscall.SIGKILL)
+	waitUntil(t, 10*time.Second, "holder and chat gone", func() bool { return !alive(holderPid) && !alive(bg) && !alive(sid) })
+}
+
+// Phase 7: holder scopes start in the chats slice (a test one here), where
+// each scope's memory is counted, and a restart still takes them back.
+func TestRestartE2E_scopesStartInTheSlice(t *testing.T) {
+	st := newE2EStation(t)
+	st.useUserSystemd()
+	t.Cleanup(func() {
+		// Empty by now; never the real reck-chats.slice.
+		_ = exec.Command("systemctl", "--user", "stop", e2eSlice, "reck-test.slice").Run()
+	})
+	st.start()
+	if strings.Contains(st.log(), "cannot start scopes in the chats slice") {
+		t.Fatalf("the test slice could not be used; log:\n%s", st.log())
+	}
+	paneID := st.createPane()
+	bg := mustBG(t, st.waitWS(paneID, "TICK3"))
+	unit := e2eUnitPrefix + paneID + ".scope"
+	cg := cgroupPath(t, bg)
+	if !strings.HasSuffix(cg, "/"+e2eSlice+"/"+unit) {
+		t.Fatalf("chat cgroup %q, want it in %s/%s", cg, e2eSlice, unit)
+	}
+	// The scope's own memory count, where the user manager has the memory
+	// controller (Delegate=memory); elsewhere the daemon sums RSS.
+	ctl, _ := os.ReadFile(filepath.Join("/sys/fs/cgroup", filepath.Dir(cg), "cgroup.controllers"))
+	if strings.Contains(" "+string(ctl)+" ", " memory") {
+		cur, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", cg, "memory.current"))
+		if err != nil || strings.TrimSpace(string(cur)) == "0" {
+			t.Fatalf("scope memory.current = %q (%v), want a count", cur, err)
+		}
+	} else {
+		t.Logf("no memory controller in the user manager's slices (%q): chat memory is the RSS sum here", strings.TrimSpace(string(ctl)))
+	}
+
+	st.stop(syscall.SIGTERM)
+	st.start()
+	panes := st.panes()
+	if len(panes) != 1 || panes[0].ID != paneID {
+		t.Fatalf("panes after restart = %+v, want %s back", panes, paneID)
+	}
+	st.waitWS(paneID, fmt.Sprintf("BG=%d", bg))
+	if !alive(bg) || cgroupPath(t, bg) != cg {
+		t.Fatal("the chat left its scope over the restart")
+	}
+	// The reattached pane keeps saving its output (the holder's ring
+	// replaces the file).
+	waitUntil(t, 5*time.Second, "reattached pane's scrollback", func() bool {
+		b, _ := os.ReadFile(filepath.Join(st.home, ".reck", "scrollback", paneID+".log"))
+		return strings.Contains(string(b), fmt.Sprintf("BG=%d", bg))
+	})
+	st.deletePane(paneID)
+	waitUntil(t, 10*time.Second, "scope gone after close", func() bool { return !unitActive(unit) })
+}
+
+// cgroupPath is pid's cgroup v2 path.
+func cgroupPath(t *testing.T, pid int) string {
+	t.Helper()
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if strings.HasPrefix(line, "0::") {
+			return strings.TrimPrefix(line, "0::")
+		}
+	}
+	t.Fatalf("no cgroup v2 line in %q", b)
+	return ""
 }

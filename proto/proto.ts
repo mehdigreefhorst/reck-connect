@@ -252,6 +252,22 @@ export interface Pane {
    * non-Claude panes. Additive on the wire.
    */
   artifacts?: PaneArtifact[];
+  /**
+   * True when this pane resumed a chat (Claude or Codex) that was cut off
+   * mid-turn (a reboot, a restart without pane holders, a holder crash)
+   * and nobody has answered yet. Show a one-click Continue:
+   * `POST /projects/:id/panes/:pane_id/continue` sends the continue
+   * prompt, `DELETE` on the same path drops the offer. Typing into the
+   * pane drops it too. Nothing is sent without the click. Absent when
+   * false; additive on the wire.
+   */
+  continue_offered?: boolean;
+}
+
+/** Answer of `POST /projects/:id/panes/:pane_id/continue`. */
+export interface ContinueResponse {
+  /** The chat was mid-turn again and queued the prompt itself. */
+  queued: boolean;
 }
 
 /** One Claude artifact a chat published (see `Pane.artifacts`). */

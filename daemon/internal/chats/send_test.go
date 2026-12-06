@@ -368,3 +368,25 @@ func TestSend_RefusedWhileAPromptIsOpenThoughWorking(t *testing.T) {
 		t.Fatalf("want ErrChatNeedsUser, got %v", err)
 	}
 }
+
+// A send that failed before anything reached the chat says so
+// (ErrNothingSent, on top of its own error and with the same message), so
+// a resumed chat's Continue can stay on offer; one that typed does not.
+func TestSend_MarksFailuresBeforeAnythingWasTyped(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	_, err := chats.Send(e.mgr, e.lister, id, "x", chats.SendOptions{ReadyTimeout: 50 * time.Millisecond})
+	if !errors.Is(err, chats.ErrNothingSent) || !errors.Is(err, chats.ErrChatNotReady) || err.Error() != chats.ErrChatNotReady.Error() {
+		t.Fatalf("not ready: got %v", err)
+	}
+	p.RecordEvent(ev(events.KindSessionStart))
+	p.RecordEvent(ev(events.KindPermissionRequest))
+	if _, err := chats.Send(e.mgr, e.lister, id, "x", chats.SendOptions{}); !errors.Is(err, chats.ErrNothingSent) || !errors.Is(err, chats.ErrChatNeedsUser) {
+		t.Fatalf("needs user: got %v", err)
+	}
+	p.RecordEvent(ev(events.KindStop))
+	_, err = chats.Send(e.mgr, e.lister, id, "typed", chats.SendOptions{SubmitBudget: 200 * time.Millisecond})
+	if !errors.Is(err, chats.ErrNotSubmitted) || errors.Is(err, chats.ErrNothingSent) {
+		t.Fatalf("typed but not taken: got %v", err)
+	}
+}

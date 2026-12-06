@@ -721,6 +721,18 @@ describe("ApiClient", () => {
       expect(res.floor_percent).toBe(30);
     });
 
+    it("answers a Continue offer with a POST, and drops it with a DELETE", async () => {
+      const calls = capture({ queued: false }, 200);
+      const api = new ApiClient({ baseUrl: "http://x:7315" });
+      expect(await api.continuePane("p 1", "p_1")).toEqual({ queued: false });
+      expect(calls[0].url).toBe("http://x:7315/projects/p%201/panes/p_1/continue");
+      expect(calls[0].init?.method).toBe("POST");
+      // Longer than the 5 s default: the daemon waits for the agent first.
+      expect(calls[0].init?.signal).toBeDefined();
+      capture(null, 204);
+      await api.dismissContinue("p 1", "p_1");
+    });
+
     it("wakes a pane with a POST and no body", async () => {
       const calls = capture(null, 204);
       await new ApiClient({ baseUrl: "http://x:7315" }).wakePane("p 1", "p_1");

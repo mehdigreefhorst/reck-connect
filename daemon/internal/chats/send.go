@@ -45,6 +45,9 @@ type SendOptions struct {
 	// turn's report goes back to it. Set by the daemon from the orchestrator's
 	// credential (or by the bridge), never from what a model wrote.
 	Orchestrator pty.Sender
+	// ByUser: the user sent it (the Continue of a resumed chat, clicked in
+	// the pane), so the turn is not marked as an orchestrator's.
+	ByUser bool
 }
 
 // sanitize makes text safe to paste: no escape sequences (which could end
@@ -92,6 +95,13 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 	if !ok {
 		return false, ErrChatClosed
 	}
+	return SendToPane(m, pane, text, opts)
+}
+
+// SendToPane is Send for a pane already in hand (the Continue of a resumed
+// chat, which the user clicks on the pane itself). text must already be
+// clean; Send sanitizes and trims its own.
+func SendToPane(m *pty.Manager, pane *pty.Pane, text string, opts SendOptions) (queued bool, err error) {
 	timeout := opts.ReadyTimeout
 	if timeout <= 0 {
 		timeout = DefaultReadyTimeout
@@ -99,7 +109,7 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 	deadline := time.Now().Add(timeout)
 	for {
 		if err := waitForInput(m, pane, deadline); err != nil {
-			return false, err
+			return false, nothingSent{err}
 		}
 		var working bool
 		err = Submit(NewPaneTypist(m, pane), text, SubmitOptions{
@@ -134,11 +144,38 @@ func Send(m *pty.Manager, l *Lister, chatID, text string, opts SendOptions) (que
 			continue // it went to sleep or restarted meanwhile: wait again
 		}
 		if err != nil {
+			if refusedBeforeTyping(err) {
+				err = nothingSent{err}
+			}
 			return false, err
 		}
-		pane.MarkOrchestratorTurn(time.Now(), opts.Orchestrator)
+		if !opts.ByUser {
+			pane.MarkOrchestratorTurn(time.Now(), opts.Orchestrator)
+		}
 		return working, nil
 	}
+}
+
+// ErrNothingSent marks a send that failed before anything was typed into
+// the chat (it was not up in time, needed the user, was busy, or had the
+// user's draft). Matched with errors.Is; the error's own kind and message
+// are kept.
+var ErrNothingSent = errors.New("nothing was sent")
+
+type nothingSent struct{ error }
+
+func (e nothingSent) Is(target error) bool { return target == ErrNothingSent }
+func (e nothingSent) Unwrap() error        { return e.error }
+
+// refusedBeforeTyping: Submit's refusals that come before its paste (the
+// input lock, or the Ready check under it).
+func refusedBeforeTyping(err error) bool {
+	for _, e := range []error{ErrChatBusy, ErrChatNeedsUser, ErrCodexBusy, ErrChatHasDraft} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // errNotUp: between waitForInput and the input lock the pane stopped being

@@ -52,14 +52,15 @@ func main() {
 		uninstallHooks = flag.Bool("uninstall-hooks", false, "remove Claude Code hooks and exit")
 		noInstallHooks = flag.Bool("no-install-hooks", false, "skip auto-installing Claude Code hooks at startup")
 
-		installCodexHooks   = flag.Bool("install-codex-hooks", false, "install Codex CLI hooks (~/.codex/config.toml) and exit")
-		uninstallCodexHooks = flag.Bool("uninstall-codex-hooks", false, "remove Codex CLI hooks and exit")
-		noInstallCodexHooks = flag.Bool("no-install-codex-hooks", false, "skip auto-installing Codex CLI hooks at startup")
-		modeFlag            = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
-		launcherPath        = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
-		paneHolderMode      = flag.String("pane-holder", defaultPaneHolderMode, "auto|on|off: run each new chat under its own reck-pane-holder, so it (and the jobs it started) survives a daemon restart and is reattached at boot. auto (the default) is on for --mode=station on Linux and off everywhere else; on is refused on macOS. Without the flag, $RECK_PANE_HOLDER is used. Turned off, the next boot stops the holders an earlier run left and resumes their chats normally; if enabling fails, running holders are still taken back")
+		installCodexHooks    = flag.Bool("install-codex-hooks", false, "install Codex CLI hooks (~/.codex/config.toml) and exit")
+		uninstallCodexHooks  = flag.Bool("uninstall-codex-hooks", false, "remove Codex CLI hooks and exit")
+		noInstallCodexHooks  = flag.Bool("no-install-codex-hooks", false, "skip auto-installing Codex CLI hooks at startup")
+		modeFlag             = flag.String("mode", string(agent.ModeStation), "host posture: station (default; daemon runs on the always-on station Mac) or local (daemon runs on the user's laptop alongside Satellite)")
+		launcherPath         = flag.String("pane-launcher", defaultPaneLauncherPath(), "absolute path to the reck-pane-launcher helper binary; empty disables the helper and reverts to in-process pane spawn (issue #225)")
+		paneHolderMode       = flag.String("pane-holder", defaultPaneHolderMode, "auto|on|off: run each new chat under its own reck-pane-holder, so it (and the jobs it started) survives a daemon restart and is reattached at boot. auto (the default) is on for --mode=station on Linux and off everywhere else; on is refused on macOS. Without the flag, $RECK_PANE_HOLDER is used. Turned off, the next boot stops the holders an earlier run left and resumes their chats normally; if enabling fails, running holders are still taken back")
 		paneHolderUnitPrefix = flag.String("pane-holder-unit-prefix", pty.DefaultHolderUnitPrefix, "name prefix of the systemd scopes pane holders run in (<prefix><pane id>.scope); tests use their own")
-		paneHolderBin       = flag.String("pane-holder-bin", defaultPaneHolderPath(), "absolute path to the reck-pane-holder binary, used while pane holders are on")
+		paneHolderSlice      = flag.String("pane-holder-slice", pty.DefaultHolderSlice, "systemd slice new pane-holder scopes start in, so each chat's memory is read from its scope (empty: the user manager's default slice); tests use their own")
+		paneHolderBin        = flag.String("pane-holder-bin", defaultPaneHolderPath(), "absolute path to the reck-pane-holder binary, used while pane holders are on")
 
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
@@ -378,7 +379,7 @@ func main() {
 		logger.Error("pane-holder: bad env value", "err", envErr)
 	}
 	holderMode := resolvePaneHolderMode(holderSetting, runtime.GOOS, mode)
-	holders, err := configurePaneHolders(holderMode, *paneHolderBin, *paneHolderUnitPrefix)
+	holders, err := configurePaneHolders(holderMode, *paneHolderBin, *paneHolderUnitPrefix, *paneHolderSlice)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "reck-stationd: %v\n", err)
 		os.Exit(2)
@@ -499,6 +500,9 @@ func main() {
 		HibernateAfter: pty.DefaultHibernateAfter,
 		// The on/off choice lives beside projects.toml; absent means off.
 		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
+		// Each pane's recent output, replayed when its chat is resumed in
+		// a new pane (phase 7).
+		ScrollbackDir: scrollbackDir(),
 	})
 	wsH := &ws.Handler{Manager: mgr, Logger: logger}
 	srv := &httpsrv.Server{
@@ -703,6 +707,9 @@ func main() {
 			"slept_for_memory", r.MemorySlept,
 		)
 	}
+	// Saved output of chats long gone (after the restore took over what
+	// it resumed).
+	mgr.SweepScrollback()
 	// Logs of holder chats that ended on their own (no close removes them).
 	mgr.SweepHolderLogs()
 
@@ -1083,4 +1090,14 @@ func reportInbox(store *inbox.Store) func(string, proto.ChatReport) error {
 		})
 		return err
 	}
+}
+
+// scrollbackDir is where panes keep their recent output: ~/.reck/scrollback
+// (0700). Empty (none kept) when there is no home dir.
+func scrollbackDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".reck", "scrollback")
 }

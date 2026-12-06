@@ -100,6 +100,7 @@ interface Pane {
   slot_id?: string;      // Shell-only stable identity (Scope B)
   capabilities?: PaneCapabilities; // newer daemons always emit; older daemons omit (treat undefined as all-caps-off)
   usage?: PaneUsage;     // Claude-only minimal token/quota glance for a rail badge; absent until the statusline reports, and for non-Claude panes; additive on the wire
+  continue_offered?: boolean; // Claude/Codex: the pane resumed a chat cut off mid-turn; show a one-click Continue (POST .../continue sends it, DELETE drops it; typing drops it). Never sent without the click
 }
 // Why a Claude pane was last put to sleep (also on Chat.last_sleep).
 // Memory figures are MiB; absent = not known or not relevant. Persisted
@@ -157,6 +158,13 @@ interface AddProjectRequest {
 interface AddProjectResponse { project: Project }
 interface RenameRequest { display_name: string }
 interface KeepAwakeRequest { keep_awake: boolean } // POST /projects/:id/panes/:pane_id/keep-awake (body and response)
+// POST /projects/:id/panes/:pane_id/continue: answer a pane's Continue offer
+// (Pane.continue_offered): types "Continue where you left off. …" into the
+// chat, waiting for its agent to come up (a sleeping pane is woken). No body.
+// 200 ContinueResponse; 404 unknown pane; 409 no offer open (already answered,
+// or the user typed); other errors leave the offer open.
+// DELETE /projects/:id/panes/:pane_id/continue: drop the offer, send nothing. 204.
+interface ContinueResponse { queued: boolean }
 
 // --- Hybrid mode phase 8 + 9: local-daemon project-list push ---
 // Only valid against a `--mode=local` daemon; station returns 409.

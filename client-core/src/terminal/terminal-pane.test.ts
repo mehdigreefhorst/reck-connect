@@ -268,8 +268,9 @@ vi.mock("@xterm/addon-fit", () => ({
 vi.mock("@xterm/addon-webgl", () => ({
   WebglAddon: MockWebglAddon,
 }));
-vi.mock("./osc-filter", () => ({
+vi.mock("./osc-filter", async (importActual) => ({
   installOscFilter: () => {},
+  createReplayGate: (await importActual<typeof import("./osc-filter")>()).createReplayGate,
 }));
 
 // Import AFTER vi.mock so the mocks take effect. `terminal-pane.ts`
