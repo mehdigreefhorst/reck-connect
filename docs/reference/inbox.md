@@ -235,3 +235,9 @@ The file sets `channelsEnabled: true` and allows only the Reck plugin
 channel plugins on this machine. Chats started before it was installed pick it up when they are
 next started. Without it, Claude Code ignores the channel's notices: when a notice is still unread
 after 3 minutes, Reck types the messages into that chat instead, and keeps typing into it.
+
+The channel gives each chat two tools, both allowed without a prompt (`--allowedTools`):
+`read_inbox` reads the chat's new messages; `tell_orchestrator` sends a request to its
+orchestrator (see [the orchestrator's requests](../concepts/orchestrator.md#requests-from-a-chat)).
+Both call the daemon at `/panes/{id}/inbox/…`, signed with the pane's secret over the method, the
+path and the body.
