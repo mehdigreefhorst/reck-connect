@@ -17,6 +17,7 @@ import {
   hostSuffix,
   mountPerHost,
   numberField,
+  wholeNumber,
 } from "./daemon-setting";
 
 export interface HolderUpgradeApi {
@@ -28,11 +29,6 @@ export interface HolderUpgradeApi {
 const IDLE = { min: 5, max: 1440 };
 const ORCH_IDLE = { min: 30, max: 10080 }; // or 0: never
 const GAP = { min: 1, max: 240 };
-
-/** A whole number, or null. */
-function whole(raw: string): number | null {
-  return /^\s*\d+\s*$/.test(raw) ? parseInt(raw, 10) : null;
-}
 
 type Key = "idle_minutes" | "orchestrator_idle_minutes" | "gap_minutes";
 
@@ -183,7 +179,7 @@ export function mountHolderUpgradeSetting(
   for (const f of FIELDS) {
     const input = inputs.get(f.key)!;
     input.addEventListener("change", () => {
-      const n = whole(input.value);
+      const n = wholeNumber(input.value);
       if (n === null || !f.valid(n)) {
         if (current) input.value = String(current[f.key]);
         setErr(f.rule);

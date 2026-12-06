@@ -46,3 +46,9 @@ export function mountPerHost(
     mountOne(slot, host);
   }
 }
+
+/** The whole number typed into a field, or null. */
+export function wholeNumber(raw: string): number | null {
+  if (!/^\s*-?\d+\s*$/.test(raw)) return null;
+  return parseInt(raw, 10);
+}

@@ -1,10 +1,11 @@
 # Chats that survive a daemon restart
 
 Status: phases 1-6 implemented; pane holders are on by default on a Linux
-station (phase 6, #268). Phase 7 (softer resume) and 10 are open. Phase 8,
-the Mac no-prompt check, was not run because it can't be done safely, so
-phase 9 (Mac holders) is dropped and the Mac keeps today's behaviour
-(decision 4). See
+station (phase 6, #268). Phase 7 (softer resume) is merged (#296), and
+phase 10 (moving idle chats to the current holder build, #295) is
+implemented, off by default. Phase 8, the Mac no-prompt check, was not
+run because it can't be done safely, so phase 9 (Mac holders) is dropped
+and the Mac keeps today's behaviour (decision 4). See
 [the Mac no-prompt check](../reference/mac-no-prompt-check.md).
 Written against `main` at 9c41131; the notes per phase below record what
 changed on the way.
@@ -481,8 +482,8 @@ A running holder can't be swapped without ending its chat, so:
   over a live holder would end chats. Install scripts keep the last two
   versions.
 - New chats start on the new holder. Old chats move over the next time they
-  sleep and wake, which idle sleep does on its own. If needed later, the daemon
-  can sleep and wake idle chats on old holders on purpose.
+  sleep and wake, which idle sleep does on its own. Since phase 10 the daemon
+  also sleeps and wakes idle chats on old holders on purpose (below).
 
 ---
 
@@ -503,7 +504,7 @@ switch exists from phase 2 but stays off on macOS.
 | 7 | Softer resume (from T3) | For chats that still end: save scrollback and replay it with a full mode reset; a one-click "Continue" button for chats cut off mid-turn, which sends nothing until clicked (decision 5); `reck-chats.slice` with per-scope `memory.current`. Helps the Mac without holders. | Unit: mode-reset suffix and history trimming; Manager test: a pane resumed after restart shows the old scrollback and offers Continue only if it was mid-turn; no input reaches the chat until Continue is clicked. |
 | 8 | Mac no-prompt check | Manual, no user-facing change (procedure below). It decides whether phase 9 happens. **Not run: it can't be done safely** ([result](../reference/mac-no-prompt-check.md), #306). | The check itself. |
 | 9 | Mac holders on (only if phase 8 passes). **Dropped** (decision 4). | `--pane-holder=on` on darwin, the holder in the Mac install, app quit keeps chats, and the "Stop all local chats" menu item. | Go suite; `test:e2e:electron` (quit and reopen reattaches; the menu item puts chats to sleep); repeat the phase 8 check on the release build. |
-| 10 | Optional | Sleep and wake idle chats on old holders on purpose. | Unit. |
+| 10 | Optional (done, #295; off by default) | Sleep and wake idle chats on old holders on purpose. | Unit; Manager tests with real in-process holders; a station e2e across a holder install. |
 
 ### Notes for phase 4 (from phase 2, #251)
 
@@ -785,6 +786,65 @@ The check is the one moment a prompt could show up, so the user runs it
 knowingly. If the user would rather not run it at all, phase 9 is dropped.
 
 ---
+
+### Notes for phase 10 (#295)
+
+What it does: once a minute the station daemon looks for a Claude chat on
+a holder whose build (from its hello) differs from the build the daemon
+would start now (`<holder bin> --version`, cached by path, size and mtime).
+It puts at most one such chat to sleep (the usual hibernate path) and
+wakes it at once (the usual `WakePane` path); the wake lands on the
+current holder, same pane id, same session. Code: `daemon/internal/pty/
+holder_upgrade*.go`, the guard in `daemon/internal/orchestrator/
+holder_upgrade.go`, the route in `daemon/internal/http/holder_upgrade.go`.
+
+A chat is moved only when all of these hold (checked again under the
+pane lock at the moment of sleep, as for idle sleep):
+
+- agent idle or unknown; no open prompt; no unsubmitted typed text;
+- no input and no transcript write for the idle time (default 30 min),
+  and no output for 2 minutes;
+- not kept awake by the user;
+- nothing runs in the chat's scope besides the holder, Claude and its
+  helpers. A helper descends from Claude through a direct child that is
+  not a shell, with every process on the way on a pipe or socket stdin
+  (MCP servers, `npx`'s `sh -c`). The Bash tool's commands and their
+  background jobs sit on `/dev/null`, so they count as jobs; so does
+  anything whose stdin can't be read. A scoped holder whose scope can't
+  be listed is held back.
+- a dry run of the resume plan works (the chat has a session to resume).
+
+Orchestrators (hidden `__` projects, kept awake by the daemon): moved
+only after their own idle time (default 120 min; 0 = never), and never
+while the orchestrator has work in flight: a pending report, or a turn it
+started in another chat that is still working, waiting for attention or
+has a prompt open. An unclaimed orchestrator pane is held. Their flags
+and token come from the pane's launch env, as on any wake.
+
+Where it stays off: macOS; holders off or degraded (adopt-only); the
+current build unknown or the binary missing (a wake would fall back to a
+daemon-held pty). Holders held by another daemon are not panes and are
+never touched.
+
+Pacing and failures: one chat at a time, then a gap (default 5 min). A
+chat whose wake lands on another build is not tried again for that
+build. A wake that cannot start a holder at all keeps the chat asleep
+(the usual line; the next input wakes it) and pauses upgrades to that
+build until another install changes the binary.
+
+Visible: the upgrade's sleep writes only the mode reset, no "Sleeping"
+line; the sleep record says `holder_upgrade` ("moving to the updated chat
+helper"). Phase 7's "resumed" separator and Continue offer hang off new
+panes resuming a chat, not off waking the same pane, so the upgrade shows
+neither. `/health` `pane_holders` has `current`, `pending_upgrade`,
+`upgraded`, `upgrade_failed`; the log has `holder upgrade:` lines.
+
+Settings: `GET/PUT /settings/holder-upgrade` (daemon token only), saved in
+`<config dir>/holder-upgrade.json`: on/off (default on), idle minutes
+(5-1440), orchestrator idle minutes (0 or 30-10080), gap (1-240). In the
+satellite: one block per host under the sleep setting; the Mac's block
+says it has no helpers. `--holder-upgrade-minute` (default 1m, 0 = off)
+sets the check interval and the minute unit, for tests.
 
 ## 7. Risks and open questions
 
