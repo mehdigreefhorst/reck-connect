@@ -67,6 +67,8 @@ type Message struct {
 	URL        string    `json:"url,omitempty"`
 	Ref        string    `json:"ref,omitempty"`
 	At         time.Time `json:"at"`
+	// TurnAt is, for a report, when its turn started; zero when unknown.
+	TurnAt time.Time `json:"turn_at,omitzero"`
 }
 
 // PostResult is a post's outcome.

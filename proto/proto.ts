@@ -815,6 +815,8 @@ export interface ChatReport {
   summary_kind?: "summary" | "reply" | "excerpt" | "";
   /** RFC3339 */
   at: string;
+  /** RFC3339: when the reported turn started; absent when unknown. */
+  turn_at?: string;
   /**
    * The orchestrator that started the turn; the report goes to it alone,
    * on the machine `orchestrator_machine`. Absent means that machine's first.
@@ -1202,6 +1204,8 @@ export interface InboxMessage {
   status?: string;
   /** RFC3339. */
   at: string;
+  /** For a report: when its turn started (RFC3339). */
+  turn_at?: string;
 }
 
 export type InboxPermission = "ask" | "act";
