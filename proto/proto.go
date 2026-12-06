@@ -898,6 +898,17 @@ type OrchestratorList struct {
 	Orchestrators []OrchestratorInfo `json:"orchestrators"`
 }
 
+// OrchestratorFront is the response of GET /orchestrator/front: the
+// orchestrator whose tab the user last switched to in an app, and when
+// (#283). Kept in memory only.
+type OrchestratorFront struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	IsMain bool   `json:"is_main"`
+	// Since is when it came in front, RFC 3339 in UTC.
+	Since string `json:"since"`
+}
+
 // OrchestratorCreateRequest is the body of POST /orchestrator/create: a
 // name as in OrchestratorNameRequest, and optional notes (at most 8000
 // characters) that become its own notes file, notes/<id>.md (#283).

@@ -60,6 +60,7 @@ type Controller struct {
 	state  string // credentials, the list and the views; see state.go
 	peers  *Peers
 	local  Backend
+	front  frontState // see front.go
 	mcp    http.Handler
 	mu     sync.Mutex // serialises starts, restarts, resets, create and remove
 
