@@ -19,6 +19,7 @@ import type {
   PaneUploadResponse,
   RenameRequest,
   KeepAwakeRequest,
+  ContinueResponse,
   ArtifactRef,
   ArtifactSettings,
   ArtifactsResponse,
@@ -227,6 +228,9 @@ export interface UsageExportResult {
 /** Exports can span a year of raw rows, so they get a longer ceiling
  * than the small JSON reads the rest of this client makes. */
 const USAGE_EXPORT_TIMEOUT_MS = 120_000;
+// Answering a Continue waits for a resumed (or sleeping) chat's agent to come
+// up before typing, up to about 12 s on the daemon.
+const CONTINUE_TIMEOUT_MS = 20_000;
 
 /** Caller-side params for `getUsageHistogram`. `tzOffsetMin` is minutes
  * east of UTC (i.e. `-new Date().getTimezoneOffset()`), so day/month
@@ -798,6 +802,27 @@ export class ApiClient {
       method: "PUT",
       body: JSON.stringify(settings),
     });
+  }
+
+  /**
+   * Answer a resumed chat's Continue offer (`Pane.continue_offered`): the
+   * daemon types the continue prompt into the chat, waking it and waiting
+   * for its agent first, so this can take several seconds. 409 when the
+   * offer is gone (answered, or the user typed).
+   */
+  continuePane(projectId: string, paneId: string) {
+    return this.fetch<ContinueResponse>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/continue`,
+      { method: "POST", signal: AbortSignal.timeout(CONTINUE_TIMEOUT_MS) },
+    );
+  }
+
+  /** Drop a resumed chat's Continue offer without sending anything. */
+  dismissContinue(projectId: string, paneId: string) {
+    return this.fetch<void>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/continue`,
+      { method: "DELETE" },
+    );
   }
 
   /** Start a sleeping Claude pane's process without sending it input. */

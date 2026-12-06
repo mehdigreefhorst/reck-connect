@@ -111,6 +111,8 @@ import {
 import { createPaneTitleRefresher } from "./layout/title-sync";
 import { PaneSleepStore } from "./layout/pane-sleep";
 import { PaneArtifactStore } from "./layout/pane-artifacts";
+import { PaneContinueStore } from "./layout/pane-continue";
+import { continueFailureText } from "./ui/continue-offer";
 import { sessionTabTitle, tabForNewPane, type NewPaneChoice } from "./layout/new-pane-tab";
 import { SelectSequence, fetchSequenced } from "./select-project";
 import {
@@ -748,6 +750,8 @@ export async function boot(splash?: StartupSplashController) {
   const paneSleep = new PaneSleepStore();
   // Each chat's published artifacts, for the chip strip on its pane.
   const paneArtifacts = new PaneArtifactStore();
+  // Resumed chats cut off mid-reply that offer a one-click Continue.
+  const paneContinue = new PaneContinueStore();
   // Set when paneSleep or paneArtifacts changed but the panes could not be repainted
   // (the user was typing a tab name); the next poll repaints.
   let paneStateDirty = false;
@@ -2008,6 +2012,37 @@ export async function boot(splash?: StartupSplashController) {
     },
     getPaneSleep: (paneId) => paneSleep.get(paneId),
     getPaneArtifacts: (paneId) => paneArtifacts.get(paneId),
+    getContinueOffered: (paneId) => paneContinue.offered(paneId),
+    // A resumed chat's Continue: hidden at once; the click sends the
+    // daemon's continue prompt (nothing is sent before it), Dismiss drops
+    // the offer. Typing needs no call: the daemon drops the offer on the
+    // input itself. Shown again if the daemon refuses with nothing sent.
+    onContinueAnswer: (paneId, answer) => {
+      paneContinue.answer(paneId);
+      if (answer === "typed") return;
+      const projectId = paneProjectId(paneId);
+      const tree = layout.getTree();
+      if (!projectId || !tree) return;
+      const tab = allLeaves(tree)
+        .flatMap((leaf) => leaf.tabs)
+        .find((t) => t.paneId === paneId);
+      if (!tab) return;
+      const api = apiForHost(tab.host);
+      void (async () => {
+        try {
+          if (answer === "continue") await api.continuePane(projectId, paneId);
+          else await api.dismissContinue(projectId, paneId);
+        } catch (e) {
+          console.error(`${answer} on a resumed chat failed`, e);
+          if (answer !== "continue") return;
+          // Shown again if the next poll says the daemon still offers it
+          // (it puts the offer back when nothing reached the chat).
+          paneContinue.unanswer(paneId);
+          const text = continueFailureText(e);
+          if (text) showToast(document.body, text, { kind: "error", durationMs: 6000 });
+        }
+      })();
+    },
     // A chip's cross: hidden at once, shown again if the daemon refuses.
     // The artifact itself is not touched.
     onArtifactRemove: (paneId, artifact) => {
@@ -2152,6 +2187,7 @@ export async function boot(splash?: StartupSplashController) {
       if (projectId === currentProjectId) {
         if (paneSleep.update(host, panes)) paneStateDirty = true;
         if (paneArtifacts.update(host, panes)) paneStateDirty = true;
+        if (paneContinue.update(host, panes)) paneStateDirty = true;
         if (paneStateDirty && document.querySelector(".tab-title-edit") === null) {
           paneStateDirty = false;
           layout.refresh();
@@ -3083,6 +3119,7 @@ export async function boot(splash?: StartupSplashController) {
       recordPaneUsageFromHost(panes);
       paneSleep.update(h as HostRef, panes);
       paneArtifacts.update(h as HostRef, panes);
+      paneContinue.update(h as HostRef, panes);
     }
 
     const saved = savedLayouts[projectId] ?? null;

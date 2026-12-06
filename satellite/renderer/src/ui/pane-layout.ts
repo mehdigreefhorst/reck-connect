@@ -28,6 +28,7 @@ import { ensureDictationFab } from "../transcription/micOverlay";
 import { installVoiceErrorHint } from "../transcription/voiceErrorHint";
 import { computeReorder } from "./reorder";
 import { syncArtifactStrip } from "./artifact-strip";
+import { syncContinueOffer } from "./continue-offer";
 import { zoomedTerminalFontSize } from "./content-zoom";
 import { HoverFocusController } from "./hover-focus-controller";
 import { ORCHESTRATOR_NAME_MAX_CHARS } from "../orchestrate/names";
@@ -249,6 +250,17 @@ export interface PaneLayoutCallbacks {
   getPaneArtifacts?: (paneId: string) => readonly PaneArtifact[];
   /** The user clicked the cross on one of a pane's artifact chips. */
   onArtifactRemove?: (paneId: string, artifact: PaneArtifact) => void;
+  /**
+   * Whether a resumed chat cut off mid-reply offers Continue
+   * (`Pane.continue_offered`). Optional: no Continue banner without it.
+   */
+  getContinueOffered?: (paneId: string) => boolean;
+  /**
+   * The user answered a pane's Continue offer: "continue" sends the
+   * continue prompt, "dismiss" drops it, "typed" means they typed into
+   * the pane instead (the daemon drops the offer on that input itself).
+   */
+  onContinueAnswer?: (paneId: string, answer: "continue" | "dismiss" | "typed") => void;
   /**
    * The summaries corner button of a Claude tab — live, sleeping or
    * ended — was clicked. `anchor` is the pane's wrapper, where the panel
@@ -1064,6 +1076,22 @@ export class PaneLayout {
     });
   }
 
+  /**
+   * Show a resumed chat's Continue banner while the daemon offers it. An
+   * ended tab's paneId is stale, so it shows none.
+   */
+  private syncContinue(wrapper: HTMLElement, t: Tab): void {
+    const get = this.cb.getContinueOffered;
+    if (!get) return;
+    const offered = !t.ended && (t.kind === "claude" || t.kind === "codex") && get(t.paneId);
+    const answer = (a: "continue" | "dismiss" | "typed") => () => this.cb.onContinueAnswer?.(t.paneId, a);
+    syncContinueOffer(wrapper, offered, {
+      onContinue: answer("continue"),
+      onDismiss: answer("dismiss"),
+      onTyped: answer("typed"),
+    });
+  }
+
   private mountSummariesButton(wrapper: HTMLElement, t: Tab): void {
     if (!this.cb.onSummariesToggle || t.kind !== "claude") return;
     // The button's own click stops propagation, so it never resumes an
@@ -1123,6 +1151,8 @@ export class PaneLayout {
       }
       // And its artifact strip, for a sleeping or ended chat's card too.
       if (entry) this.syncArtifacts(entry.wrapper, t);
+      // And a resumed chat's Continue offer.
+      if (entry) this.syncContinue(entry.wrapper, t);
       const dotEl = document.createElement("span");
       const sl = this.cb.getStoplight(t.paneId);
       dotEl.className = `tab-dot ${sl}`;

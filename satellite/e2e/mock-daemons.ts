@@ -37,6 +37,12 @@ export interface MockDaemonOptions {
   /** Published artifacts by pane id, newest first (the pane's chip strip). */
   artifacts?: Record<string, PaneArtifact[]>;
   /**
+   * Panes whose chat was resumed cut off mid-turn (`continue_offered`).
+   * POST …/continue answers 200 and DELETE 204 while offered, 409 after;
+   * typing into the pane drops the offer, as the daemon does.
+   */
+  continueOffered?: string[];
+  /**
    * Orchestrators after the first, which every daemon has. Each one's pane
    * is `p_orch_<id>`; set, the view message lists them all.
    */
@@ -63,7 +69,17 @@ export interface MockDaemon {
   setChats(chats: Chat[]): void;
   /** Replace a pane's artifacts, as a publish in its chat would. */
   setArtifacts(paneId: string, artifacts: PaneArtifact[]): void;
+  /** Open or drop a pane's Continue offer. */
+  setContinueOffered(paneId: string, offered: boolean): void;
   close(): Promise<void>;
+}
+
+/** A plain-text answer with its own status, for routes that are not 200 JSON. */
+class Reply {
+  constructor(
+    readonly status: number,
+    readonly text: string,
+  ) {}
 }
 
 export const ORCH_PROJECT = "__reck_orchestrator__";
@@ -81,7 +97,12 @@ export function defaultPermissions(): OrchestratorPermissions {
 }
 export const ORCH_PANE = "p_orch";
 
-function panesOf(chats: Chat[], projectId: string, artifacts: Record<string, PaneArtifact[]>): Pane[] {
+function panesOf(
+  chats: Chat[],
+  projectId: string,
+  artifacts: Record<string, PaneArtifact[]>,
+  continueOffered: ReadonlySet<string> = new Set(),
+): Pane[] {
   return chats
     .filter((c) => c.project_id === projectId && c.pane_id)
     .map((c) => ({
@@ -92,6 +113,7 @@ function panesOf(chats: Chat[], projectId: string, artifacts: Record<string, Pan
       display_name: c.name,
       claude_session_id: c.session_id,
       ...(artifacts[c.pane_id!]?.length ? { artifacts: artifacts[c.pane_id!] } : {}),
+      ...(continueOffered.has(c.pane_id!) ? { continue_offered: true } : {}),
     })) as Pane[];
 }
 
@@ -99,6 +121,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
   let chats = opts.chats;
   const summaries: Record<string, ChatSummary[]> = { ...(opts.summaries ?? {}) };
   let artifacts: Record<string, PaneArtifact[]> = { ...(opts.artifacts ?? {}) };
+  const continueOffered = new Set(opts.continueOffered ?? []);
   let artifactSettings = { max_per_chat: 20 };
   // Chats asked to summarise now: the next read finishes the summary.
   const writing = new Set<string>();
@@ -262,7 +285,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         }
         const proj = opts.projects.find((x) => x.id === id);
         if (!proj) return undefined;
-        return { id, name: proj.name, cwd: proj.cwd, panes: panesOf(chats, id, artifacts) };
+        return { id, name: proj.name, cwd: proj.cwd, panes: panesOf(chats, id, artifacts, continueOffered) };
       }
       const removal = /^\/panes\/([^/]+)\/artifacts\/remove$/.exec(rest);
       if (method === "POST" && removal) {
@@ -272,6 +295,14 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         const after = before.filter((a) => a.url !== ref);
         artifacts = { ...artifacts, [paneId]: after };
         return { artifacts: after, removed: after.length !== before.length };
+      }
+      const cont = /^\/panes\/([^/]+)\/continue$/.exec(rest);
+      if (cont && (method === "POST" || method === "DELETE")) {
+        const paneId = decodeURIComponent(cont[1]);
+        if (!continueOffered.delete(paneId)) {
+          return new Reply(409, "this chat has no Continue to answer\n");
+        }
+        return method === "POST" ? { queued: false } : new Reply(204, "");
       }
       if (method === "GET" && rest === "/layout") return { layout: null };
       if (method === "PUT" && rest === "/layout") return {};
@@ -307,7 +338,9 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         return;
       }
       const send = () =>
-        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(out));
+        out instanceof Reply
+          ? res.writeHead(out.status, { "Content-Type": "text/plain" }).end(out.text)
+          : res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(out));
       if (rec.path === "/orchestrator/open" && opts.openDelayMs) setTimeout(send, opts.openDelayMs);
       else send();
     });
@@ -336,7 +369,14 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       try {
         const m = JSON.parse(String(d)) as { type?: string; data?: string };
         if (m.type === "input" && typeof m.data === "string") {
-          paneInputs.push(Buffer.from(m.data, "base64").toString("latin1"));
+          const text = Buffer.from(m.data, "base64").toString("latin1");
+          paneInputs.push(text);
+          // Typing drops a Continue offer. Roughly the daemon's IsUserInput:
+          // the client's Ctrl+L redraw nudge after attach and terminal
+          // chatter (focus reports, query replies) are not typing.
+          const pane = /^\/ws\/[^/]+\/([^/?]+)/.exec(req.url ?? "")?.[1];
+          const chatter = text === "\x0c" || text.startsWith("\x1b[") || text.startsWith("\x1b]");
+          if (pane && !chatter) continueOffered.delete(decodeURIComponent(pane));
         }
       } catch {
         // not a pane message
@@ -365,6 +405,10 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     },
     setArtifacts(paneId, next) {
       artifacts = { ...artifacts, [paneId]: next };
+    },
+    setContinueOffered(paneId, offered) {
+      if (offered) continueOffered.add(paneId);
+      else continueOffered.delete(paneId);
     },
     async close() {
       for (const ws of wss.clients) ws.terminate();
