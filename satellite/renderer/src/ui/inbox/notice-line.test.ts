@@ -61,6 +61,9 @@ describe("parseNoticeLines", () => {
     expect(i).toMatchObject({ source: "typed-inbox", ids: ["inb-1"] });
     const [r] = parseNoticeLines("[reck report] inb-2 · web / fix-login: finished: tests pass");
     expect(r).toMatchObject({ source: "typed-report", ids: ["inb-2"], rest: "web / fix-login: finished: tests pass" });
+    // #280: a chat's request to the orchestrator is typed as its own line.
+    const [q] = parseNoticeLines("[reck request] inb-3 · web / fix: request: merge #12");
+    expect(q).toMatchObject({ source: "typed-request", ids: ["inb-3"], rest: "web / fix: request: merge #12" });
     // The old typed line named its id at the end.
     const [old] = parseNoticeLines("[reck inbox] issues from git-hub: Fix login (inb-5)");
     expect(old.ids).toEqual(["inb-5"]);

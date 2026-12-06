@@ -118,3 +118,13 @@ describe("openNoticeCard", () => {
     expect(document.querySelector(".notice-card")).toBeNull();
   });
 });
+
+describe("isReport", () => {
+  it("is a chat's report or its request (#280), never a message without a chat", async () => {
+    const { isReport } = await import("./notice-card");
+    expect(isReport(report)).toBe(true);
+    expect(isReport({ ...report, inbox: "request", status: "request" })).toBe(true);
+    expect(isReport({ ...report, sender_chat: undefined })).toBe(false);
+    expect(isReport(direct)).toBe(false);
+  });
+});

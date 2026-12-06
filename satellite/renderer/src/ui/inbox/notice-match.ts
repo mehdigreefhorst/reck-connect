@@ -68,7 +68,8 @@ function shownAs(line: NoticeLine, m: InboxMessage): string {
 
 function fits(line: NoticeLine, m: InboxMessage): boolean {
   if (line.source === "typed-report" && m.inbox !== "report") return false;
-  if (line.source === "typed-inbox" && m.inbox === "report") return false;
+  if (line.source === "typed-request" && m.inbox !== "request") return false;
+  if (line.source === "typed-inbox" && (m.inbox === "report" || m.inbox === "request")) return false;
   const visible = squash(line.rest);
   const full = squash(shownAs(line, m));
   if (visible === "" || full === "") return false;
