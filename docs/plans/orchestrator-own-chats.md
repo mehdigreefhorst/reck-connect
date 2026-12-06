@@ -1,6 +1,6 @@
 # A session orchestrator with its own chats (#283)
 
-Status: design, reviewed by a fresh reviewer (findings folded in), awaiting Mehdi's answers on the decision page. Nothing is built.
+Status: round 1 of the decision page answered and built (6 Dec 2026, see "Round 1, as built" at the end); round 2 open. The sections up to there are the first design, kept as written.
 
 ## What was asked
 
@@ -83,3 +83,21 @@ These are the defaults on the decision page; an answer that changes one becomes 
 
 - `npm test` for the satellite (view-model, controller), one e2e run of `orchestrate.spec.ts`. Run alone: the station reset under memory pressure on 6 Dec, so not next to a dashboard build.
 - On the Mac after the rebuild: create *Session 6 Dec*, have it open one chat; its panel shows that chat only; the main tab shows every awake chat.
+
+## Round 1, as built (6 Dec 2026)
+
+Mehdi's answers on https://claude.ai/artifact/VY1r99zdsNZFTXYTpqiAkk changed the plan in four places:
+
+| Question | His answer | Built |
+|---|---|---|
+| Panel | A setting per orchestrator; several may list the same chat | `panel` in its permissions (`all`, `own`, default first all, others own), sent resolved as `own_chats_only`; a select in its Settings |
+| Send places | Yes | `send_message` places the chat |
+| Name | Date filled in; the main one may also create orchestrators | `Session 6 Dec` filled in. The create tool waits for round 2 (who may) |
+| Session end | Close asks, per chat: close, sleep or leave open; and all three for every chat | The close pop-up, and `POST /projects/{id}/panes/{pane_id}/sleep` |
+| Notes | Each its own notes file, filled by the main one or at creation; CLAUDE.md shared | `notes/<id>.md`, named in its prompt, optional at create |
+| Reports | To the one that started the turn, main as fallback when it is closed | Closed: to the first. Deleted: still dropped |
+| Inbox, hide | Every open orchestrator; a hidden main gets none | Round 2 (hide is new) |
+| Reach | As today | Nothing |
+| Glasses | Decide later: the open orchestrator, main when several | Into the glasses design |
+
+So the change is no longer app-only: the daemon part needs a restart, which round 2 asks for.
