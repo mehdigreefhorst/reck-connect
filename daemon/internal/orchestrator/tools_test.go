@@ -29,6 +29,9 @@ type fakeBackend struct {
 	onUnarchive func()
 	summaries   []proto.ChatSummary
 	lastOrch    string // the orchestrator the last Send was made as
+	question    *proto.ChatQuestion
+	answerErr   error
+	recorded    map[string]string
 }
 
 func (f *fakeBackend) log(format string, a ...any) {
@@ -76,7 +79,7 @@ func (f *fakeBackend) ReadChat(_ context.Context, id string, n int) (proto.ChatR
 	for _, c := range f.chats {
 		if c.ID == id {
 			return proto.ChatReadResponse{Chat: c, Messages: []proto.ChatMessage{{Role: "user", Text: "fix it"}, {Role: "assistant", Text: "Fixed."}}, Terminal: "$ done",
-				Summaries: f.summaries}, nil
+				Summaries: f.summaries, Question: f.question}, nil
 		}
 	}
 	return proto.ChatReadResponse{}, chats.ErrNotFound
@@ -120,6 +123,14 @@ func (f *fakeBackend) Send(_ context.Context, chatID, text, orch string) (bool, 
 	f.lastOrch = orch
 	f.log("send %s %q", chatID, text)
 	return f.queued, f.sendErr
+}
+func (f *fakeBackend) Answer(_ context.Context, req proto.ChatAnswerRequest) (map[string]string, error) {
+	if f.down != nil {
+		return nil, f.down
+	}
+	f.lastOrch = req.Orchestrator
+	f.log("answer %s %s %v", req.ChatID, req.QuestionID, req.Answers)
+	return f.recorded, f.answerErr
 }
 func (f *fakeBackend) UnarchiveProject(_ context.Context, projectID string) error {
 	if f.down != nil {
