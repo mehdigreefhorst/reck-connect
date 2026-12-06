@@ -220,11 +220,18 @@ func (c *Controller) Report(rep proto.ChatReport) {
 // only that machine's daemon delivers it. A report with no machine comes
 // from a daemon older than that: it is the first orchestrator's only when
 // the first was the last to send into that chat over the bridge (such a
-// daemon reports every turn as the first's, whoever sent it).
+// daemon reports every turn as the first's, whoever sent it). One for a
+// closed orchestrator here is the first's.
 func (c *Controller) recipient(rep proto.ChatReport) (string, bool) {
 	switch rep.OrchestratorMachine {
 	case c.cfg.Machine:
 		if rep.Orchestrator == "" {
+			return FirstID, true
+		}
+		// A closed orchestrator's reports and requests go to the first,
+		// so a chat is still heard after its session ends (#283). A
+		// deleted one's stay dropped: deleting is meant to end it.
+		if c.closed(rep.Orchestrator) {
 			return FirstID, true
 		}
 		return rep.Orchestrator, true
