@@ -89,7 +89,7 @@ export async function runBootProbe(
 type ProcessLike = {
   env: Record<string, string | undefined>;
   on(event: "uncaughtException" | "unhandledRejection", fn: (e: unknown) => void): unknown;
-  stdout: { write(s: string): unknown };
+  stdout: { write(s: string, cb?: () => void): unknown };
   exit(code: number): never | void;
 };
 
@@ -98,10 +98,35 @@ export function installBootCheckGuard(proc: ProcessLike): boolean {
   if (proc.env.RECK_BOOT_CHECK !== "1") return false;
   const fail = (e: unknown) => {
     const msg = e instanceof Error ? e.stack ?? e.message : String(e);
-    proc.stdout.write(BOOT_CHECK_LINE + JSON.stringify({ ok: false, reason: `main process: ${msg}` }) + "\n");
-    proc.exit(1);
+    writeVerdictThenExit(proc, { ok: false, reason: `main process: ${msg}` });
   };
   proc.on("uncaughtException", fail);
   proc.on("unhandledRejection", fail);
   return true;
+}
+
+type ExitLike = {
+  stdout: { write(s: string, cb?: () => void): unknown };
+  exit(code: number): never | void;
+};
+
+/**
+ * Print the verdict line, then exit once it has been flushed: on a pipe,
+ * exiting right after write() can lose the line. Falls back to exiting
+ * after `fallbackMs` if the flush never calls back.
+ */
+export function writeVerdictThenExit(
+  proc: ExitLike,
+  result: { ok: true } | { ok: false; reason: string },
+  opts: { fallbackMs: number } = { fallbackMs: 2_000 },
+): void {
+  const code = result.ok ? 0 : 1;
+  let done = false;
+  const exit = () => {
+    if (done) return;
+    done = true;
+    proc.exit(code);
+  };
+  setTimeout(exit, opts.fallbackMs);
+  proc.stdout.write(BOOT_CHECK_LINE + JSON.stringify(result) + "\n", exit);
 }

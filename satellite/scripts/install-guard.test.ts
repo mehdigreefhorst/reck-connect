@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { stationRootEnv } from "./station-root-env.mjs";
-import { readAsar, checkRendererBundle, checkBuiltApp } from "./built-app-check.mjs";
+import { readAsar, checkRendererBundle, checkBuiltApp, expectedRoot } from "./built-app-check.mjs";
 import { supportsBootCheck, parseBootLine, bootCheck, launchEnv } from "./boot-check.mjs";
 
 const ROOT = "/home/someone/projects";
@@ -110,6 +110,17 @@ describe("built app check (installer)", () => {
     const r = checkRendererBundle([{ name: "boot-abc.js", text: GOOD }], "/other/root");
     expect(r.ok).toBe(false);
     expect(r.reason).toMatch(/other station root|not compiled in/);
+  });
+
+  it("reads the station root from satellite.env, quotes and comments stripped", () => {
+    const env = path.join(dir, "satellite.env");
+    fs.writeFileSync(env, `# comment\nexport RECK_STATION_ROOT="${ROOT}"   # the station\nSTATION_HOST=x\n`);
+    expect(expectedRoot({ RECK_SATELLITE_ENV: env })).toBe(ROOT);
+  });
+
+  it("accepts a good build even if the error text survives somewhere", () => {
+    const both = GOOD + ';const m="x is required at build time"';
+    expect(checkRendererBundle([{ name: "boot-abc.js", text: both }], ROOT)).toEqual({ ok: true });
   });
 
   it("checks a whole .app: good and bad", () => {
@@ -212,6 +223,60 @@ describe("ops/install-mac-app.sh", () => {
     const { r, dest } = run(fakeApp(path.join(dir, "g"), GOOD), { RECK_STATION_ROOT: "", RECK_SATELLITE_ENV: path.join(dir, "none.env") });
     expect(r.status).not.toBe(0);
     expect(fs.readdirSync(dest)).toEqual(["marker"]);
+  });
+
+  it("leaves the installed app and daemon alone when the new app can't be copied in", () => {
+    const dest = path.join(dir, "Applications");
+    const old = path.join(dest, "Reck Connect Satellite.app");
+    fs.mkdirSync(old, { recursive: true });
+    fs.writeFileSync(path.join(old, "old-marker"), "old app");
+    fs.chmodSync(dest, 0o555); // nothing can be created in Applications
+    try {
+      const daemonDir = path.join(dir, "bin");
+      fs.mkdirSync(daemonDir, { recursive: true });
+      fs.writeFileSync(path.join(daemonDir, "reck-stationd"), "old daemon");
+      const newDaemon = path.join(dir, "reck-stationd.new");
+      fs.writeFileSync(newDaemon, "new daemon", { mode: 0o755 });
+      const r = spawnSync("bash", [script, fakeApp(path.join(dir, "g"), GOOD), newDaemon], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          RECK_STATION_ROOT: ROOT,
+          RECK_INSTALL_APPS_DIR: dest,
+          RECK_INSTALL_DAEMON: path.join(daemonDir, "reck-stationd"),
+          RECK_INSTALL_LOG: path.join(dir, "install.log"),
+          RECK_INSTALL_BACKUP_DIR: path.join(dir, "bk"),
+          RECK_INSTALL_SKIP_BOOT_CHECK: "1",
+          RECK_INSTALL_NO_WAIT: "1",
+          RECK_INSTALL_NO_OPEN: "1",
+        },
+      });
+      expect(r.status).not.toBe(0);
+      expect(fs.readFileSync(path.join(old, "old-marker"), "utf8")).toBe("old app");
+      expect(fs.readFileSync(path.join(daemonDir, "reck-stationd"), "utf8")).toBe("old daemon");
+      expect(fs.readdirSync(daemonDir)).toEqual(["reck-stationd"]);
+    } finally {
+      fs.chmodSync(dest, 0o755);
+    }
+  });
+
+  it("refuses a path that isn't an .app bundle", () => {
+    const notApp = path.join(dir, "folder");
+    fs.mkdirSync(notApp);
+    const { r, dest } = run(notApp);
+    expect(r.status).not.toBe(0);
+    expect(fs.readdirSync(dest)).toEqual(["marker"]);
+  });
+
+  it("replaces an installed app and leaves no staging copies behind", () => {
+    const dest = path.join(dir, "Applications");
+    fs.mkdirSync(path.join(dest, "Reck Connect Satellite.app"), { recursive: true });
+    fs.writeFileSync(path.join(dest, "Reck Connect Satellite.app", "old-marker"), "old");
+    const { r } = run(fakeApp(path.join(dir, "g"), GOOD), { RECK_INSTALL_NO_OPEN: "1", RECK_INSTALL_BACKUP_DIR: path.join(dir, "bk") });
+    expect(r.status).toBe(0);
+    expect(fs.readdirSync(dest).sort()).toEqual(["Reck Connect Satellite.app", "marker"]);
+    expect(fs.existsSync(path.join(dest, "Reck Connect Satellite.app", "old-marker"))).toBe(false);
+    expect(fs.readdirSync(path.join(dir, "bk"))).toHaveLength(1);
   });
 
   it("installs a good build and keeps the old daemon as a backup", () => {

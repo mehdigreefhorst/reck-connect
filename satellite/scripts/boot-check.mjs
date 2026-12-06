@@ -79,8 +79,7 @@ export async function bootCheck(appPath) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "reck-boot-home-"));
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "reck-boot-userdata-"));
   const env = { ...process.env, ...launchEnv(appPath), HOME: home, RECK_BOOT_CHECK: "1" };
-  delete env.VITE_DEV_SERVER_URL;
-  delete env.NODE_ENV;
+  for (const k of ["VITE_DEV_SERVER_URL", "NODE_ENV", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS"]) delete env[k];
   try {
     return await new Promise((resolve) => {
       const child = spawn(exe, [`--user-data-dir=${userData}`, "--use-mock-keychain"], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -95,7 +94,8 @@ export async function bootCheck(appPath) {
         clearTimeout(timer);
         resolve({ ok: false, reason: e.message });
       });
-      child.on("exit", (code) => {
+      // "close", not "exit": the verdict line may still be in the pipe at exit.
+      child.on("close", (code) => {
         clearTimeout(timer);
         resolve(parseBootLine(out) ?? { ok: false, reason: `the app exited (code ${code}) without a verdict` });
       });

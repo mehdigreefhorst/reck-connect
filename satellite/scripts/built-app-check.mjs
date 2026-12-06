@@ -48,6 +48,8 @@ export function readAsar(file) {
  * @returns {{ ok: true } | { ok: false, reason: string }}
  */
 export function checkRendererBundle(chunks, root) {
+  if (chunks.some((c) => c.text.includes(`VITE_RECK_STATION_ROOT:${JSON.stringify(root)}`))) return { ok: true };
+  // Not there: say why as precisely as the bundle allows.
   const missing = chunks.find((c) => c.text.includes("is required at build time"));
   if (missing) {
     return {
@@ -55,17 +57,13 @@ export function checkRendererBundle(chunks, root) {
       reason: `the renderer (${missing.name}) was built without VITE_RECK_STATION_ROOT: the app would boot to an error`,
     };
   }
-  const compiled = chunks.find((c) => c.text.includes("VITE_RECK_STATION_ROOT"));
-  if (!compiled) {
+  if (!chunks.some((c) => c.text.includes("VITE_RECK_STATION_ROOT"))) {
     return { ok: false, reason: "VITE_RECK_STATION_ROOT is not compiled into the renderer" };
   }
-  if (!chunks.some((c) => c.text.includes(`VITE_RECK_STATION_ROOT:${JSON.stringify(root)}`))) {
-    return {
-      ok: false,
-      reason: "the renderer was built for another station root than this Mac's satellite.env (or it is not compiled in)",
-    };
-  }
-  return { ok: true };
+  return {
+    ok: false,
+    reason: "the renderer was built for another station root than this Mac's satellite.env (or it is not compiled in)",
+  };
 }
 
 /**
@@ -98,7 +96,11 @@ export function expectedRoot(env = process.env) {
     .split("\n")
     .map((l) => l.replace(/^\s*export\s+/, "").trim())
     .find((l) => l.startsWith("RECK_STATION_ROOT="));
-  return line ? line.slice("RECK_STATION_ROOT=".length).replace(/^["']|["']$/g, "").trim() : "";
+  if (!line) return "";
+  let v = line.slice("RECK_STATION_ROOT=".length).trim();
+  const q = v.match(/^(["'])(.*?)\1/);
+  v = q ? q[2] : v.replace(/\s+#.*$/, "");
+  return v.trim();
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

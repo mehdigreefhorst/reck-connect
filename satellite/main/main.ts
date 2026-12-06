@@ -41,7 +41,7 @@ import {
 import {
   bootCheckMode,
   runBootProbe,
-  BOOT_CHECK_LINE,
+  writeVerdictThenExit,
   BOOT_STATE_SCRIPT,
   type BootState,
 } from "./boot-check-mode";
@@ -62,8 +62,7 @@ app.setName("reck-connect-satellite");
 // app with RECK_BOOT_CHECK=1. See ./boot-check-mode.ts.
 const bootCheck = bootCheckMode(process.env, (name) => app.commandLine.getSwitchValue(name));
 if (bootCheck.active && "refuse" in bootCheck) {
-  process.stdout.write(BOOT_CHECK_LINE + JSON.stringify({ ok: false, reason: bootCheck.refuse }) + "\n");
-  app.exit(1);
+  writeVerdictThenExit({ stdout: process.stdout, exit: (c) => app.exit(c) }, { ok: false, reason: bootCheck.refuse });
 } else if (bootCheck.userData) {
   app.setPath("userData", bootCheck.userData);
   if ("switches" in bootCheck) for (const sw of bootCheck.switches) app.commandLine.appendSwitch(sw);
@@ -680,6 +679,8 @@ function registerContentZoomPriming(): void {
 }
 
 app.whenReady().then(async () => {
+  // A refused boot check reads nothing, not even the (real) settings.
+  if (bootCheck.active && "refuse" in bootCheck) return;
   // Content zoom: restore the persisted factor and arrange for every window
   // (including popouts and file-viewer popups) to be handed it on load. Must
   // run before the first window is created so nothing opens unzoomed.
@@ -718,7 +719,6 @@ app.whenReady().then(async () => {
 
   if (bootCheck.active) {
     // A boot check never starts the local daemon or touches anything else.
-    if ("refuse" in bootCheck) return;
     createWindow();
     console.log("[boot-check] window created; waiting for the renderer");
     const wc = mainWindow!.webContents;
@@ -729,8 +729,7 @@ app.whenReady().then(async () => {
       if (now !== seen) console.log(`[boot-check] page: ${(seen = now)}`);
       return st;
     }, { limitMs: 30_000, everyMs: 250 });
-    process.stdout.write(BOOT_CHECK_LINE + JSON.stringify(result) + "\n");
-    app.exit(result.ok ? 0 : 1);
+    writeVerdictThenExit({ stdout: process.stdout, exit: (c) => app.exit(c) }, result);
     return;
   }
 

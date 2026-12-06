@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { bootCheckMode, bootVerdict, runBootProbe, BOOT_CHECK_LINE, installBootCheckGuard } from "./boot-check-mode";
+import { bootCheckMode, bootVerdict, runBootProbe, BOOT_CHECK_LINE, installBootCheckGuard, writeVerdictThenExit } from "./boot-check-mode";
 
 // #300: the installer starts a built app once before installing it. That
 // copy must never touch the real app's data: on 6 Dec a packaged build
@@ -102,7 +102,7 @@ describe("installBootCheckGuard", () => {
       proc: {
         env,
         on: (ev: string, fn: (e: unknown) => void) => { handlers[ev] = fn; },
-        stdout: { write: (s: string) => { out.push(s); } },
+        stdout: { write: (s: string, cb?: () => void) => { out.push(s); cb?.(); } },
         exit: (c: number) => { exits.push(c); },
       },
     };
@@ -119,7 +119,7 @@ describe("installBootCheckGuard", () => {
     expect(installBootCheckGuard(f.proc)).toBe(true);
     f.handlers.uncaughtException(new Error("cannot read ~/.config"));
     expect(f.out.join("")).toMatch(/^RECK_BOOT_CHECK \{"ok":false,"reason":"main process: Error: cannot read ~\/.config/);
-    expect(f.exits).toEqual([1]);
+    expect(f.exits).toEqual([1]); // exits once the line is written (the fake writes at once)
   });
 
   it("does the same for an unhandled rejection", () => {
@@ -127,5 +127,31 @@ describe("installBootCheckGuard", () => {
     installBootCheckGuard(f.proc);
     f.handlers.unhandledRejection("nope");
     expect(f.out.join("")).toContain('"reason":"main process: nope"');
+  });
+});
+
+describe("writeVerdictThenExit", () => {
+  it("exits only after the line has been flushed", () => {
+    const calls: string[] = [];
+    let flush: (() => void) | undefined;
+    writeVerdictThenExit(
+      { stdout: { write: (s: string, cb?: () => void) => { calls.push("write " + s.trim()); flush = cb; return true; } }, exit: (c: number) => { calls.push("exit " + c); } },
+      { ok: true },
+      { fallbackMs: 10_000 },
+    );
+    expect(calls).toEqual(['write RECK_BOOT_CHECK {"ok":true}']);
+    flush!();
+    expect(calls).toEqual(['write RECK_BOOT_CHECK {"ok":true}', "exit 0"]);
+  });
+
+  it("exits anyway if the flush never calls back", async () => {
+    const calls: string[] = [];
+    writeVerdictThenExit(
+      { stdout: { write: () => true }, exit: (c: number) => { calls.push("exit " + c); } },
+      { ok: false, reason: "x" },
+      { fallbackMs: 5 },
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls).toEqual(["exit 1"]);
   });
 });

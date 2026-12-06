@@ -49,6 +49,7 @@ refuse() {
 }
 
 [[ -n "$BUILT" && -d "$BUILT" ]] || refuse "no built app at '${BUILT}'"
+[[ "$BUILT" == *.app || "$BUILT" == *.app/ ]] || refuse "'$BUILT' is not an .app bundle"
 BUILT="$(cd "$BUILT" && pwd)"
 APP_BUNDLE="$(basename "$BUILT")"
 APP="${APP_BUNDLE%.app}"
@@ -78,22 +79,46 @@ if [[ "${RECK_INSTALL_NO_WAIT:-}" != "1" ]]; then
   log "app is down"
 fi
 
+# Stage everything first; nothing installed is touched until both copies exist.
+STAGED_APP="$APPS_DIR/.$APP_BUNDLE.new-$STAMP"
+OLD_APP="$APPS_DIR/.$APP_BUNDLE.old-$STAMP"
+STAGED_DAEMON="$DAEMON.new-$STAMP"
+cleanup_staging() { rm -rf "$STAGED_APP"; rm -f "$STAGED_DAEMON"; }
+ditto "$BUILT" "$STAGED_APP" 2>>"$LOG" || { cleanup_staging; refuse "could not copy the new app into $APPS_DIR (nothing changed)"; }
 if [[ -n "$DAEMON_NEW" ]]; then
-  if [[ -f "$DAEMON" ]]; then
-    cp -p "$DAEMON" "$DAEMON.bak-$STAMP" || refuse "could not back up the daemon"
-  fi
   mkdir -p "$(dirname "$DAEMON")"
-  cp "$DAEMON_NEW" "$DAEMON" && chmod +x "$DAEMON" || refuse "could not install the daemon"
-  log "daemon installed (old one kept as $(basename "$DAEMON").bak-$STAMP)"
+  cp "$DAEMON_NEW" "$STAGED_DAEMON" 2>>"$LOG" && chmod +x "$STAGED_DAEMON" \
+    || { cleanup_staging; refuse "could not stage the new daemon (nothing changed)"; }
 fi
-
 if [[ -d "$APPS_DIR/$APP_BUNDLE" ]]; then
   mkdir -p "$BACKUP_DIR"
-  tar -czf "$BACKUP_DIR/$APP.$STAMP.app.tgz" -C "$APPS_DIR" "$APP_BUNDLE" || refuse "could not back up the installed app"
+  tar -czf "$BACKUP_DIR/$APP.$STAMP.app.tgz" -C "$APPS_DIR" "$APP_BUNDLE" \
+    || { cleanup_staging; refuse "could not back up the installed app (nothing changed)"; }
   log "old app backed up to $BACKUP_DIR/$APP.$STAMP.app.tgz"
-  rm -rf "${APPS_DIR:?}/$APP_BUNDLE"
 fi
-cp -R "$BUILT" "$APPS_DIR/" || refuse "could not copy the app into $APPS_DIR"
+
+# Swap the app with renames, so it is never half there; put the old one back on failure.
+had_old=0
+if [[ -d "$APPS_DIR/$APP_BUNDLE" ]]; then
+  mv "$APPS_DIR/$APP_BUNDLE" "$OLD_APP" || { cleanup_staging; refuse "could not move the old app aside (nothing changed)"; }
+  had_old=1
+fi
+restore_app() {
+  rm -rf "${APPS_DIR:?}/$APP_BUNDLE"
+  [[ $had_old == 1 ]] && mv "$OLD_APP" "$APPS_DIR/$APP_BUNDLE"
+}
+mv "$STAGED_APP" "$APPS_DIR/$APP_BUNDLE" || { restore_app; cleanup_staging; refuse "could not move the new app in (old app restored)"; }
+
+# The daemon last, by rename, so it gets a new file (a signed binary
+# overwritten in place can be killed on launch).
+if [[ -n "$DAEMON_NEW" ]]; then
+  if [[ -f "$DAEMON" ]]; then
+    cp -p "$DAEMON" "$DAEMON.bak-$STAMP" || { restore_app; cleanup_staging; refuse "could not back up the daemon (old app restored)"; }
+  fi
+  mv -f "$STAGED_DAEMON" "$DAEMON" || { restore_app; cleanup_staging; refuse "could not install the daemon (old app restored)"; }
+  log "daemon installed (old one kept as $(basename "$DAEMON").bak-$STAMP)"
+fi
+[[ $had_old == 1 ]] && rm -rf "$OLD_APP"
 log "app installed"
 
 if [[ "${RECK_INSTALL_NO_OPEN:-}" != "1" ]]; then
