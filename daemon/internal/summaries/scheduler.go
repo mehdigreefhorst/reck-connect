@@ -67,6 +67,13 @@ type PaneView struct {
 	// already started.
 	EndedAt     time.Time
 	NextStarted bool
+	// For the hand-back: the last orchestrator to start a turn here and
+	// when, the last keystroke of unsent input (zero: none), and whether
+	// the chat is asleep.
+	LastOrchestrator pty.Sender
+	LastOrchAt       time.Time
+	TypingAt         time.Time
+	Asleep           bool
 }
 
 func (v PaneView) key() string { return v.ProjectID + "\x00" + v.SessionID }
@@ -115,9 +122,13 @@ type Scheduler struct {
 	mu       sync.Mutex
 	pending  map[string]pendingReport
 	reported map[string]time.Time // origin time of the last reported prompt
-	running  map[string]bool
-	cache    map[string]workCache
-	wg       sync.WaitGroup
+	// handBacks are the chats owed a hand-back; covered is, per chat, the
+	// time up to which its replies have reached the orchestrator.
+	handBacks map[string]handBack
+	covered   map[string]time.Time
+	running   map[string]bool
+	cache     map[string]workCache
+	wg        sync.WaitGroup
 }
 
 // pendingReport is an orchestrator turn that ended and is owed a report.
@@ -162,6 +173,8 @@ func (s *Scheduler) initLocked() {
 		s.reported = map[string]time.Time{}
 		s.running = map[string]bool{}
 		s.cache = map[string]workCache{}
+		s.handBacks = map[string]handBack{}
+		s.covered = map[string]time.Time{}
 	}
 }
 
@@ -176,6 +189,7 @@ func (s *Scheduler) TurnEnded(v PaneView, outcome string) {
 	defer s.mu.Unlock()
 	s.initLocked()
 	k := v.key()
+	s.anchorHandBackLocked(v)
 	if v.Origin != pty.OriginOrchestrator {
 		// A later turn of the user's ended: an owed report is due now.
 		if p, ok := s.pending[k]; ok {
@@ -279,6 +293,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		}
 	}
 	s.tickReports(ctx, now, cfg, byKey)
+	s.tickHandBacks(ctx, now, cfg, byKey)
 	if cfg.Enabled {
 		s.tickSettles(ctx, now, cfg, views)
 	}
@@ -307,6 +322,7 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings
 			// be mid-turn.
 			delete(s.pending, k)
 			s.reported[k] = p.originAt
+			s.coverLocked(k, p.view.EndedAt)
 			s.mu.Unlock()
 			s.reportOwed(p, cfg)
 			continue
@@ -320,6 +336,7 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings
 			s.mu.Lock()
 			delete(s.pending, k)
 			s.reported[k] = p.originAt
+			s.coverLocked(k, now)
 			s.mu.Unlock()
 			s.report(v, p.outcome, LastReplyExcerpt(v.TranscriptPath, excerptRunes), "reply")
 			continue
@@ -331,6 +348,7 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings
 		}
 		delete(s.pending, k)
 		s.reported[k] = p.originAt
+		s.coverLocked(k, now)
 		s.startLocked(ctx, v, "report", p.outcome)
 		s.mu.Unlock()
 	}

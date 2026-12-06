@@ -105,6 +105,20 @@ func LastReplyExcerptAt(transcriptPath string, ended time.Time, max int) string 
 	return excerpt(last, max)
 }
 
+// LastReplyAt is when the last assistant text was written; zero if none.
+func LastReplyAt(transcriptPath string) time.Time {
+	var last time.Time
+	_ = scan(transcriptPath, func(ln line) bool {
+		if ln.Type == "assistant" && strings.TrimSpace(ln.text()) != "" {
+			if at, err := time.Parse(time.RFC3339Nano, ln.Timestamp); err == nil {
+				last = at
+			}
+		}
+		return true
+	})
+	return last
+}
+
 // LastReplyStart is the first n runes of the last assistant reply, on
 // one line.
 func LastReplyStart(transcriptPath string, n int) string {

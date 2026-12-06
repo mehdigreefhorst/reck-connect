@@ -82,6 +82,11 @@ func summaryView(m *pty.Manager, machine string, proj proto.Project, info proto.
 	v.Activity.Working = state == proto.AgentStateWorking || state == proto.AgentStateAttention
 	v.Activity.LastInput = pane.LastInputAt()
 	v.Activity.LastOutput = pane.LastOutputAt()
+	v.LastOrchestrator, v.LastOrchAt = pane.LastOrchestrator()
+	if at, typing := pane.UnsubmittedInputAt(); typing {
+		v.TypingAt = at
+	}
+	v.Asleep = pane.IsHibernated()
 	v.Argv = pane.LaunchArgv()
 	v.Env = pty.ForkEnv()
 	return v

@@ -757,7 +757,7 @@ type ChatReport struct {
 	ChatID   string `json:"chat_id"`
 	Project  string `json:"project"`
 	ChatName string `json:"chat_name"`
-	Outcome  string `json:"outcome"` // "finished" | "needs you" | "failed"
+	Outcome  string `json:"outcome"` // "finished" | "needs you" | "failed" | "handed back" | "request" (#280)
 	// Summary is what the chat did: its own summary of the turn
 	// (SummaryKind "summary"), its last reply when the turn was short
 	// ("reply"), an excerpt of its last reply when the summary could not
