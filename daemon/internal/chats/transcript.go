@@ -37,6 +37,7 @@ type transcriptLine struct {
 	IsMeta      bool   `json:"isMeta"`
 	IsSidechain bool   `json:"isSidechain"`
 	Timestamp   string `json:"timestamp"`
+	GitBranch   string `json:"gitBranch"`
 	Message     struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
@@ -70,7 +71,7 @@ func messageText(raw []byte) (m proto.ChatMessage) {
 		if json.Unmarshal(c, &s) != nil {
 			return proto.ChatMessage{}
 		}
-		return proto.ChatMessage{ID: ln.UUID, Role: ln.Type, Text: strings.TrimSpace(s), At: ln.Timestamp}
+		return proto.ChatMessage{ID: ln.UUID, Role: ln.Type, Text: strings.TrimSpace(s), At: ln.Timestamp, Branch: ln.GitBranch}
 	}
 	var blocks []struct {
 		Type string `json:"type"`
@@ -85,7 +86,7 @@ func messageText(raw []byte) (m proto.ChatMessage) {
 			parts = append(parts, strings.TrimSpace(b.Text))
 		}
 	}
-	return proto.ChatMessage{ID: ln.UUID, Role: ln.Type, Text: strings.Join(parts, "\n"), At: ln.Timestamp}
+	return proto.ChatMessage{ID: ln.UUID, Role: ln.Type, Text: strings.Join(parts, "\n"), At: ln.Timestamp, Branch: ln.GitBranch}
 }
 
 // scanMessages calls fn for each real message in the transcript, in order.

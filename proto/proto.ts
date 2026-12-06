@@ -725,6 +725,8 @@ export interface ChatMessage {
   text: string;
   /** RFC3339 */
   at?: string;
+  /** The git branch of the chat's folder when the line was written (#308). */
+  branch?: string;
 }
 
 /** One message of GET /chats/messages (#289). */

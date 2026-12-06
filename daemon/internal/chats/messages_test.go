@@ -194,3 +194,22 @@ func TestMessagesBetween_LongTextIsCut(t *testing.T) {
 		t.Fatalf("cut to %d runes and marked: %d", maxMessageRunes, len([]rune(got[0].Text)))
 	}
 }
+
+// #308: each message carries the branch its transcript line was written on.
+func TestMessagesBetween_GivesEachMessagesBranch(t *testing.T) {
+	src := messagesSource(t)
+	body := `{"type":"user","uuid":"c1","timestamp":"` + t0.Add(-2*time.Minute).Format(time.RFC3339) + `","gitBranch":"feat/login-308","message":{"role":"user","content":"on a branch"}}` + "\n" +
+		`{"type":"assistant","uuid":"c3","timestamp":"` + t0.Add(-90*time.Second).Format(time.RFC3339) + `","gitBranch":"main","message":{"role":"assistant","content":[{"type":"text","text":"a reply in blocks"}]}}` + "\n" +
+		msgLine("c2", "assistant", "no branch recorded", t0.Add(-time.Minute))
+	if err := os.WriteFile(src.transcripts["p2/c"], []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(src.transcripts["p2/c"], t0, t0)
+	got, _, err := listerWith(src, true).MessagesBetween(context.Background(), MessagesQuery{From: t0.Add(-time.Hour), To: t0, ProjectID: "p2"})
+	if err != nil || len(got) != 3 {
+		t.Fatalf("got %q err=%v", entryTexts(got), err)
+	}
+	if got[0].Branch != "feat/login-308" || got[1].Branch != "main" || got[2].Branch != "" {
+		t.Fatalf("branches: %q, %q, %q", got[0].Branch, got[1].Branch, got[2].Branch)
+	}
+}
