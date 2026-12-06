@@ -258,4 +258,5 @@
 | `ops/README.md` | Full ops manual |
 | `proto/proto.md` | Wire protocol — authoritative source of truth |
 | `docs/README.md` | This wiki's index |
+| `docs/reference/mac-no-prompt-check.md` | Phase 8 (Mac no-prompt check for pane holders): why it was not run, the TCC measurements, and a results table |
 | `INSTALL.md` | End-to-end Claude-driven install runbook |

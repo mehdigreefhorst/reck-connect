@@ -104,6 +104,8 @@ To grant:
 
 To revoke: remove the entry from System Settings → Privacy & Security → Accessibility. The helper continues running but its AX-gated children will fail until you re-grant.
 
+A Mac in local mode (the Satellite app starts `~/.local/bin/reck-stationd`) normally has no launcher: `install-local.sh` installs none, and the daemon only uses `/usr/local/bin/reck-pane-launcher` or one next to `reck-stationd` if it is there. Without one, the daemon starts chats itself, so their Accessibility calls are attributed to the Satellite app. For this reason pane holders stay off on macOS: see [the Mac no-prompt check](../docs/reference/mac-no-prompt-check.md).
+
 ### Image paste in Aqua-only sessions
 
 A later release retired the per-user `reck-clipboard` LaunchAgent. The daemon now writes images to `NSPasteboard.general` directly via cgo (`internal/macclipboard`) since it runs as a LaunchAgent in the user's Aqua session itself. The pasteboard write only works while the user is actually logged in graphically — a fresh-boot box that hasn't seen a graphical login yet has no Aqua session, no daemon, and therefore no image-paste path. The same FileVault / cold-boot recovery options above (auto-login or manual login) bring everything online together.

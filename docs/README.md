@@ -40,6 +40,7 @@ Reck Connect is a station/satellite dev environment: a powerful Mac runs `reck-s
 | [concepts/behaviors.md](./concepts/behaviors.md) | Intentional design behaviors and known quirks |
 | [concepts/dictation.md](./concepts/dictation.md) | Daemon-side speech providers using Claude/Codex subscription credentials |
 | [reference/agent-cli-dictation.md](./reference/agent-cli-dictation.md) | How Codex and Claude Code implement audio→text, and what our dictation borrows from them |
+| [reference/mac-no-prompt-check.md](./reference/mac-no-prompt-check.md) | Why pane holders stay off on macOS: the phase 8 TCC findings and results table |
 
 ### DevOps & support
 

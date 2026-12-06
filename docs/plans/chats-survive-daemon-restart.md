@@ -1,7 +1,11 @@
 # Chats that survive a daemon restart
 
 Status: phases 1-6 implemented; pane holders are on by default on a Linux
-station (phase 6, #268). Phases 7-10 (softer resume, the Mac) are open.
+station (phase 6, #268). Phase 7 (softer resume) and 10 are open. Phase 8,
+the Mac no-prompt check, was not run because it can't be done safely, so
+phase 9 (Mac holders) is dropped and the Mac keeps today's behaviour
+(decision 4). See
+[the Mac no-prompt check](../reference/mac-no-prompt-check.md).
 Written against `main` at 9c41131; the notes per phase below record what
 changed on the way.
 
@@ -13,6 +17,8 @@ The user answered the open questions:
    background. A new menu item, "Stop all local chats", stops them on purpose,
    and reopening the app reconnects to them. This needs holders on the Mac, so
    it arrives with phase 9. Until then, quitting behaves as it does today.
+   **Phase 9 was dropped (#306)**, so quitting the app keeps ending local
+   chats.
 2. **Station restart delay**: `RestartSec` goes from 30 s to 2 s. systemd's
    start limit (`StartLimitBurst=3`, `StartLimitIntervalSec=120`) stays.
 3. **First deploy**: one last restart that ends current chats is fine, at a
@@ -356,7 +362,11 @@ The launcher already runs any argv we send it. The daemon sends it a normal
   warning and reports in `/health` that this chat won't survive a restart.
 - **macOS** (only after phase 8): `reck-pane-holder-v<N> …`, exec'd by the
   launcher with no disclaim. It inherits the launcher as its TCC responsible
-  process, exactly as `claude` does today. **On macOS the daemon never starts a
+  process, exactly as `claude` does today. (Phase 8 found that this holds
+  only while the launcher runs, and that a local-mode Mac normally has no
+  launcher (`install-local.sh` installs none): its chats are then attributed
+  to the Satellite app. See
+  [the Mac no-prompt check](../reference/mac-no-prompt-check.md).) **On macOS the daemon never starts a
   holder itself**: that would make `reck-stationd` the responsible process and
   could prompt. If the launcher is unavailable, the Mac uses today's path.
 
@@ -404,6 +414,9 @@ not yet on a holder, down for good after a few seconds of failed starts.
 
 ### Mac app quit (decision 1, phase 9)
 
+**Dropped with phase 9 (#306)**: quitting the app keeps ending local chats.
+What follows was the plan.
+
 The app's `will-quit` sends SIGTERM to the local daemon. With Mac holders on,
 that is a planned restart: the daemon detaches and the chats keep running.
 Opening the app again starts the daemon, which reattaches. The new
@@ -421,8 +434,8 @@ as it does today.
 - Closing the chat, removing its project, uninstalling.
 - `systemctl --user stop 'reck-pane-*.scope'`, or killing processes by hand.
 - "Stop all local chats" on the Mac.
-- **On the Mac, a daemon restart, until phase 9 ships** (and for good if the
-  phase 8 check fails). Phase 7 makes this softer.
+- **On the Mac, a daemon restart**, for good: phase 9 was dropped (#306).
+  Phase 7 makes this softer.
 
 ---
 
@@ -488,8 +501,8 @@ switch exists from phase 2 but stays off on macOS.
 | 5 | Missed events | Hook and statusline scripts spool to `<holder dir>/spool/<pane>.jsonl` when the POST fails. The daemon replays the spool on reattach; it can trust it because the dir is 0700. | Unit: spool parse and replay order. Integration: the POST fails, the spool is written, reattach applies the `Stop` event, and the stoplight goes green. |
 | 6 | Station on | `--pane-holder=on` by default on Linux. Docs; `/health` shows the holder count and versions; uninstall stops holders. **First deploy happens here** (decision 3). | Full Go suite, both satellite e2e suites (`test:e2e` and `test:e2e:electron`), the manual station check below. |
 | 7 | Softer resume (from T3) | For chats that still end: save scrollback and replay it with a full mode reset; a one-click "Continue" button for chats cut off mid-turn, which sends nothing until clicked (decision 5); `reck-chats.slice` with per-scope `memory.current`. Helps the Mac without holders. | Unit: mode-reset suffix and history trimming; Manager test: a pane resumed after restart shows the old scrollback and offers Continue only if it was mid-turn; no input reaches the chat until Continue is clicked. |
-| 8 | Mac no-prompt check | Manual, no user-facing change (procedure below). It decides whether phase 9 happens. | The check itself. |
-| 9 | Mac holders on (only if phase 8 passes) | `--pane-holder=on` on darwin, the holder in the Mac install, app quit keeps chats, and the "Stop all local chats" menu item. | Go suite; `test:e2e:electron` (quit and reopen reattaches; the menu item puts chats to sleep); repeat the phase 8 check on the release build. |
+| 8 | Mac no-prompt check | Manual, no user-facing change (procedure below). It decides whether phase 9 happens. **Not run: it can't be done safely** ([result](../reference/mac-no-prompt-check.md), #306). | The check itself. |
+| 9 | Mac holders on (only if phase 8 passes). **Dropped** (decision 4). | `--pane-holder=on` on darwin, the holder in the Mac install, app quit keeps chats, and the "Stop all local chats" menu item. | Go suite; `test:e2e:electron` (quit and reopen reattaches; the menu item puts chats to sleep); repeat the phase 8 check on the release build. |
 | 10 | Optional | Sleep and wake idle chats on old holders on purpose. | Unit. |
 
 ### Notes for phase 4 (from phase 2, #251)
@@ -691,6 +704,24 @@ pgrep -af reck-pane-holder   # that chat's holder is gone
 
 ### Phase 8: the Mac no-prompt check
 
+**Result (2026-12-06, #306): not run, because it can't be done safely.**
+Details and the measurements are in
+[docs/reference/mac-no-prompt-check.md](../reference/mac-no-prompt-check.md).
+In short:
+
+- The launcher could start a holder without any change. But on the Mac in
+  use, no launcher is installed. The local daemon, which the Satellite app
+  starts, starts chats itself, so their TCC responsible process is the
+  Satellite app. Starting holders through a launcher would bring in a new
+  identity without a grant, which prompts by construction.
+- A process whose responsible process exits becomes its own responsible
+  process (measured). The launcher exits at every daemon stop, and phase 9
+  exists to let chats outlive the app. So a chat that survives the restart
+  loses the process its grant comes from.
+
+So phase 9 is dropped, and the Mac keeps daemon-held ptys (decision 4). The
+procedure below is kept for reference only.
+
 **Goal.** Prove that chats running under a holder keep working under the
 launcher's **existing** Accessibility grant, with no prompt and no new entry,
 including after the daemon and the launcher restart.
@@ -761,7 +792,7 @@ knowingly. If the user would rather not run it at all, phase 9 is dropped.
 
 | Risk | Mitigation |
 |---|---|
-| macOS TCC: a holder may not keep the launcher as its responsible process once the launcher exits, and Accessibility could prompt or fail. | Mac holders stay off until the phase 8 check passes; if it fails, the Mac keeps today's behaviour. The launcher binary is never changed for this work. |
+| macOS TCC: a holder may not keep the launcher as its responsible process once the launcher exits, and Accessibility could prompt or fail. | **Kernel side confirmed during the phase 8 investigation** (an orphan becomes its own responsible process; tccd's decision was not observed, because that needs the step that could prompt): Mac holders stay off for good, and the Mac keeps today's behaviour. The launcher binary is never changed for this work. |
 | Replacing a running holder binary in place kills it on macOS. | Versioned paths, rename-only installs (phases 3 and 9). |
 | `systemd-run --user` needs the user bus, and the user manager must outlive logins (linger). | Fallback spawn with a warning; `/health` lists chats that won't survive a restart; the install script checks linger. |
 | `RestartSec=2` reaches the start limit fast in a crash loop. | Chats keep running in holders; restart the unit by hand once fixed (section 4). |
