@@ -399,7 +399,17 @@ func main() {
 	}
 	paneHoldersOn := holders.reattach
 
-	reg, warns, err := config.Load(*configPath)
+	// The machine id names this daemon in chat ids, and is the key of its
+	// rows in reck.db, so it is known before storage opens.
+	machine, err := orchestrator.MachineID(mode == agent.ModeStation, filepath.Dir(*configPath))
+	if err != nil {
+		logger.Warn("machine id unavailable; using a fixed name", "err", err)
+		machine = "local:00000000"
+	}
+	// Projects and the session index: projects.toml and JSON files on the
+	// Mac, reck.db on the station (imported from the files once).
+	st := openStorage(logger, mode == agent.ModeStation, machine, *configPath, sessions.DefaultDir())
+	reg, warns, err := st.Projects.Load()
 	if err != nil {
 		logger.Error("config load failed", "err", err, "path", *configPath)
 		os.Exit(1)
@@ -441,18 +451,9 @@ func main() {
 	}
 
 	// Session index: lets us surface a "Resume…" picker after a pane
-	// exits / daemon restarts. Opening the store is best-effort — if
-	// $HOME is unset or the dir isn't writable we continue without it
-	// and claude panes run exactly as before.
-	var sessStore *sessions.Store
-	if sessDir := sessions.DefaultDir(); sessDir != "" {
-		if s, err := sessions.NewStore(sessDir); err != nil {
-			logger.Warn("session index unavailable; resume flows disabled", "err", err, "dir", sessDir)
-		} else {
-			sessStore = s
-			logger.Info("session index ready", "dir", sessDir)
-		}
-	}
+	// exits / daemon restarts. nil when unavailable — claude panes then run
+	// exactly as before, without resume.
+	sessStore := st.Sessions
 
 	// Token/quota telemetry store. Best-effort like the session index —
 	// if the DB can't open we run exactly as before, just without usage
@@ -491,14 +492,18 @@ func main() {
 		logger.Info("claude chats start with the reck channel", "plugin", channel.PluginID)
 	}
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
-		Projects:       reg.Projects,
-		ClaudeCmd:      claudeCmd,
-		CodexCmd:       codexCmd,
-		DefaultShell:   defaultShellArgv,
-		ConfigPath:     *configPath,
-		Sessions:       sessStore,
-		Mode:           mode,
-		HibernateAfter: pty.DefaultHibernateAfter,
+		Projects:     reg.Projects,
+		ClaudeCmd:    claudeCmd,
+		CodexCmd:     codexCmd,
+		DefaultShell: defaultShellArgv,
+		ConfigPath:   *configPath,
+		ProjectStore: st.Projects,
+		// On a degraded project list, "unknown project" may only mean the
+		// copy is old: leave such held chats running.
+		KeepUnclaimedHolders: st.Degraded,
+		Sessions:             sessStore,
+		Mode:                 mode,
+		HibernateAfter:       pty.DefaultHibernateAfter,
 		// The on/off choice lives beside projects.toml; absent means off.
 		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
 		// Each pane's recent output, replayed when its chat is resumed in
@@ -628,11 +633,6 @@ func main() {
 	// Chats and the orchestrator. The machine id names this daemon in chat
 	// ids; the orchestrator controller exists on every daemon. Its Run
 	// keeps the orchestrator running once a satellite has opened it here.
-	machine, err := orchestrator.MachineID(mode == agent.ModeStation, filepath.Dir(*configPath))
-	if err != nil {
-		logger.Warn("machine id unavailable; using a fixed name", "err", err)
-		machine = "local:00000000"
-	}
 	srv.Machine = machine
 	srv.Inbox = openInbox(logger, mgr, machine)
 	if srv.Inbox != nil {
@@ -871,6 +871,10 @@ func main() {
 	if paneLauncher != nil {
 		paneLauncher.Stop()
 		logger.Info("pane-launcher stopped")
+	}
+	// Last: shutting panes down still records their sessions.
+	if st.DB != nil {
+		_ = st.DB.Close()
 	}
 	logger.Info("bye")
 }

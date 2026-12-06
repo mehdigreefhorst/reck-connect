@@ -1,0 +1,169 @@
+package main
+
+import (
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+)
+
+func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+// stationDir builds ~/.config/reck as the station has it before the move:
+// projects.toml with two projects and a session file for one of them.
+func stationDir(t *testing.T) (cfgDir, configPath, sessDir string) {
+	t.Helper()
+	cfgDir = t.TempDir()
+	configPath = filepath.Join(cfgDir, "projects.toml")
+	os.WriteFile(configPath, nil, 0o600)
+	for _, id := range []string{"one", "two"} {
+		if err := config.AppendProject(configPath, config.Project{ID: id, Name: id, Cwd: t.TempDir(), Shell: []string{"/bin/sh"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessDir = filepath.Join(cfgDir, "sessions")
+	os.MkdirAll(sessDir, 0o700)
+	os.WriteFile(filepath.Join(sessDir, "one.json"),
+		[]byte(`{"entries":[{"session_id":"sid-1","name":"a","cwd":"/w","kind":"shell","slot_id":"s1"}]}`), 0o600)
+	return
+}
+
+func projectIDs(t *testing.T, s config.ProjectStore) []string {
+	t.Helper()
+	r, _, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, p := range r.Projects {
+		out = append(out, p.ID)
+	}
+	return out
+}
+
+func TestOpenStorage_LocalModeTouchesNoDatabase(t *testing.T) {
+	cfgDir, configPath, sessDir := stationDir(t)
+	st := openStorage(quietLogger(), false, "local:abcd1234", configPath, sessDir)
+	if st.DB != nil {
+		t.Fatal("local mode opened a database")
+	}
+	if _, err := os.Stat(filepath.Join(cfgDir, "reck.db")); !os.IsNotExist(err) {
+		t.Fatal("reck.db created in local mode")
+	}
+	if _, err := os.Stat(configPath); err != nil {
+		t.Fatal("projects.toml moved in local mode")
+	}
+	if len(projectIDs(t, st.Projects)) != 2 || st.Sessions == nil || st.Sessions.Dir() != sessDir {
+		t.Fatal("local mode should use the files")
+	}
+}
+
+func TestOpenStorage_StationImportsThenUsesTables(t *testing.T) {
+	cfgDir, configPath, sessDir := stationDir(t)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	if st.DB == nil {
+		t.Fatal("no database on the station")
+	}
+	defer st.DB.Close()
+	if _, err := os.Stat(filepath.Join(cfgDir, "reck.db")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(configPath); !os.IsNotExist(err) {
+		t.Fatal("projects.toml not renamed")
+	}
+	if got := projectIDs(t, st.Projects); len(got) != 2 {
+		t.Fatalf("projects = %v", got)
+	}
+	if st.Sessions.Dir() != "" {
+		t.Fatal("station sessions should be the database store")
+	}
+	if _, ok, _ := st.Sessions.Get("one", "s1"); !ok {
+		t.Fatal("imported session missing")
+	}
+}
+
+func TestOpenStorage_StationSecondStartImportsNothing(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	st.Projects.Append(config.Project{ID: "three", Name: "three", Cwd: t.TempDir(), Shell: []string{"/bin/sh"}})
+	st.DB.Close()
+	// An install script writes a fresh starter projects.toml.
+	os.WriteFile(configPath, []byte("[[project]]\nid = \"starter\"\nname = \"s\"\ncwd = \"/tmp\"\n"), 0o600)
+	st2 := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st2.DB.Close()
+	if got := projectIDs(t, st2.Projects); len(got) != 3 || got[2] != "three" {
+		t.Fatalf("projects = %v", got)
+	}
+}
+
+func TestOpenStorage_UnopenableDatabaseFallsBack(t *testing.T) {
+	cfgDir, configPath, sessDir := stationDir(t)
+	os.Mkdir(filepath.Join(cfgDir, "reck.db"), 0o700)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	if st.DB != nil {
+		t.Fatal("DB should be nil")
+	}
+	if st.Sessions != nil {
+		t.Fatal("sessions should be off without the database")
+	}
+	if !st.Degraded {
+		t.Fatal("fallback not marked degraded")
+	}
+	if got := projectIDs(t, st.Projects); len(got) != 2 {
+		t.Fatalf("projects = %v", got)
+	}
+	if err := st.Projects.Append(config.Project{ID: "x", Name: "x", Cwd: t.TempDir()}); err != nil {
+		t.Fatalf("projects.toml is still there, so it stays writable: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sessDir, "one.json")); err != nil {
+		t.Fatal("session file touched")
+	}
+}
+
+func TestOpenStorage_FallbackReadsTheImportedFileReadOnly(t *testing.T) {
+	cfgDir, configPath, sessDir := stationDir(t)
+	os.Rename(configPath, configPath+".imported-20261206")
+	os.Mkdir(filepath.Join(cfgDir, "reck.db"), 0o700)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	if got := projectIDs(t, st.Projects); len(got) != 2 {
+		t.Fatalf("projects = %v", got)
+	}
+	if err := st.Projects.Append(config.Project{ID: "x", Name: "x", Cwd: t.TempDir()}); err == nil {
+		t.Fatal("writes to the imported copy must be refused")
+	}
+}
+
+// After an import, projects.toml may be back (an installer's starter file,
+// or a crash before the rename): it is not the list. The fallback reads
+// the imported copy, read-only, and says it is degraded.
+func TestOpenStorage_FallbackPrefersTheImportedCopyOverAStarterFile(t *testing.T) {
+	cfgDir, configPath, sessDir := stationDir(t)
+	os.Rename(configPath, configPath+".imported-20261206")
+	os.WriteFile(configPath, []byte("[[project]]\nid = \"scratch\"\nname = \"s\"\ncwd = \"/tmp\"\n"), 0o600)
+	os.Mkdir(filepath.Join(cfgDir, "reck.db"), 0o700)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	if got := projectIDs(t, st.Projects); len(got) != 2 || got[0] != "one" {
+		t.Fatalf("projects = %v, want the imported copy", got)
+	}
+	if err := st.Projects.Append(config.Project{ID: "x", Name: "x", Cwd: t.TempDir()}); err == nil {
+		t.Fatal("writes must be refused")
+	}
+	if !st.Degraded {
+		t.Fatal("fallback not marked degraded")
+	}
+}
+
+func TestOpenStorage_HealthyStationIsNotDegraded(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	if st.Degraded {
+		t.Fatal("healthy station marked degraded")
+	}
+	if openStorage(quietLogger(), false, "local:x", configPath, sessDir).Degraded {
+		t.Fatal("local mode marked degraded")
+	}
+}

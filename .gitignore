@@ -40,3 +40,6 @@ mini-satellite/
 *.test
 *.out
 *.prof
+
+# go build output inside the command directory
+daemon/cmd/reck-stationd/reck-stationd

@@ -20,7 +20,6 @@ package sessions
 
 import (
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -132,16 +131,27 @@ func (e Entry) Identity() string {
 	return e.SessionID
 }
 
-// Store owns the on-disk index directory. All mutating operations
-// are serialized through mu — writes are rare (once per pane create /
-// exit) so a single mutex is cheaper than per-file locking.
+// Store owns the session index: one list of entries per project, kept in
+// a backend (JSON files on the Mac, reck.db's chats table on the station).
+// All mutating operations are serialized through mu — writes are rare
+// (once per pane create / exit) so a single mutex is cheaper than
+// per-project locking. The merge rules of every write live here, above
+// the backend, so both backends behave the same.
 type Store struct {
-	dir string
+	dir     string
+	backend entryBackend
 
 	mu sync.Mutex
 }
 
-// NewStore opens (or creates) a Store rooted at dir.
+// entryBackend stores a project's entries. load returns them in the order
+// they were first saved; save replaces the project's whole list.
+type entryBackend interface {
+	load(projectID string) ([]Entry, error)
+	save(projectID string, entries []Entry) error
+}
+
+// NewStore opens (or creates) a Store of JSON files rooted at dir.
 func NewStore(dir string) (*Store, error) {
 	if dir == "" {
 		return nil, errors.New("sessions: dir required")
@@ -149,64 +159,20 @@ func NewStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("mkdir %s: %w", dir, err)
 	}
-	return &Store{dir: dir}, nil
+	return &Store{dir: dir, backend: fileBackend{dir: dir}}, nil
 }
 
-// Dir returns the directory backing this store. Useful for tests.
+// Dir returns the directory backing a file store, "" for a database one.
 func (s *Store) Dir() string { return s.dir }
 
-func (s *Store) pathFor(projectID string) string {
-	return filepath.Join(s.dir, projectID+".json")
-}
-
-type fileFormat struct {
-	Entries []Entry `json:"entries"`
-}
-
-// loadLocked reads the project's index file. Missing file → empty slice.
-// Caller must hold s.mu.
-//
-// Migration: rows missing the "kind" field (pre-Scope-B on-disk format)
-// are promoted to Kind=="claude" in memory. The file is NOT rewritten
-// here — migrated rows get persisted naturally the next time any write
-// path (Upsert, Touch, SetLive, SetDisplayName) fires for that project.
-// This keeps load cheap and loss-free: a read-only daemon observer
-// doesn't mutate disk.
+// loadLocked reads the project's entries. Caller must hold s.mu.
 func (s *Store) loadLocked(projectID string) ([]Entry, error) {
-	raw, err := os.ReadFile(s.pathFor(projectID))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var f fileFormat
-	if err := json.Unmarshal(raw, &f); err != nil {
-		return nil, fmt.Errorf("parse session index for %s: %w", projectID, err)
-	}
-	for i := range f.Entries {
-		if f.Entries[i].Kind == "" {
-			f.Entries[i].Kind = proto.PaneKindClaude
-		}
-	}
-	return f.Entries, nil
+	return s.backend.load(projectID)
 }
 
-// saveLocked atomically writes the project's index file. Caller must hold s.mu.
+// saveLocked replaces the project's entries. Caller must hold s.mu.
 func (s *Store) saveLocked(projectID string, entries []Entry) error {
-	path := s.pathFor(projectID)
-	tmp := path + ".tmp"
-	raw, err := json.MarshalIndent(fileFormat{Entries: entries}, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return s.backend.save(projectID, entries)
 }
 
 // Upsert inserts or replaces an entry by its identity (SessionID for

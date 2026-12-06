@@ -40,12 +40,7 @@ func TestNewUUID_shape(t *testing.T) {
 
 func newStore(t *testing.T) (*Store, string) {
 	t.Helper()
-	dir := t.TempDir()
-	s, err := NewStore(filepath.Join(dir, "sessions"))
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	return s, dir
+	return newTestStore(t), t.TempDir()
 }
 
 func TestUpsertThenList_returnsEntryWhenTranscriptExists(t *testing.T) {
@@ -279,13 +274,13 @@ func TestTouch_updatesLastActiveAndPaneID(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Get: ok=%v err=%v", ok, err)
 	}
-	if !e.LastActiveAt.Equal(t1) {
+	if !sameMs(e.LastActiveAt, t1) {
 		t.Errorf("LastActiveAt = %v, want %v", e.LastActiveAt, t1)
 	}
 	if e.LastPaneID != "new" {
 		t.Errorf("LastPaneID = %q, want new", e.LastPaneID)
 	}
-	if !e.CreatedAt.Equal(t0) {
+	if !sameMs(e.CreatedAt, t0) {
 		t.Errorf("Touch clobbered CreatedAt: got %v, want %v", e.CreatedAt, t0)
 	}
 }
@@ -319,7 +314,7 @@ func TestUpsert_preservesCreatedAtOnResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _, _ := s.Get("p1", sid)
-	if !e.CreatedAt.Equal(t0) {
+	if !sameMs(e.CreatedAt, t0) {
 		t.Errorf("CreatedAt = %v, want %v", e.CreatedAt, t0)
 	}
 	if e.LastPaneID != "p2" {
@@ -354,7 +349,7 @@ func TestSetLive_togglesFlagWithoutTouchingTimestamps(t *testing.T) {
 	if e.WasLive {
 		t.Errorf("WasLive should be false after SetLive(false)")
 	}
-	if !e.LastActiveAt.Equal(t0) {
+	if !sameMs(e.LastActiveAt, t0) {
 		t.Errorf("SetLive clobbered LastActiveAt: got %v, want %v", e.LastActiveAt, t0)
 	}
 
@@ -463,7 +458,7 @@ func TestSetKeepAwake_RoundTrips(t *testing.T) {
 	if e, _, _ := store.Get("p1", sid); e.KeepAwake {
 		t.Fatal("KeepAwake not cleared")
 	}
-	raw, err := os.ReadFile(store.pathFor("p1"))
+	raw, err := os.ReadFile(fileBackend{store.Dir()}.pathFor("p1"))
 	if err != nil {
 		t.Fatal(err)
 	}

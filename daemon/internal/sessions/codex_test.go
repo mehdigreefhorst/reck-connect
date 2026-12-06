@@ -10,11 +10,7 @@ import (
 
 func newCodexTestStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := NewStore(filepath.Join(t.TempDir(), "sessions"))
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	return s
+	return newTestStore(t)
 }
 
 // codexRow writes the placeholder row the Manager creates before starting a

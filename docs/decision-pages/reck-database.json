@@ -1,0 +1,504 @@
+{
+  "title": "Reck database: decisions",
+  "heading": "Reck's database tables: what I need from you",
+  "url": "https://claude.ai/artifact/MAJ6uDbSnCUaVfYEnYism7",
+  "slug": "a34301a6-5f52-4928-b9e1-f2ae7b4d4e3e",
+  "chat": "345f8a9d-ddb7-422f-89a8-35a960266287",
+  "asker": "the Reck Connect chat",
+  "decider": "Mehdi",
+  "language": "en",
+  "status": "Design settled on 6 Dec 2026. Being built in steps, deployed together at the end; this page is updated as it lands.",
+  "questions": [
+    {
+      "id": "db-schema-core",
+      "group": "The tables",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Is this the right core of four tables: chats, artifacts, chat artifacts, and orchestrator chats?",
+      "ctx": "Chats has one row per conversation, keyed by the chat id Reck already uses. Artifacts has one row per artifact. Chat artifacts links them, many to many, so one artifact can belong to several chats, with this chat's first and last publish and when it was removed. Orchestrator chats lists the chats in each orchestrator's side panel. The orchestrator's strip is then one query: its panel's chats, joined to their artifacts that are not removed, newest last publish first, at most fifty. Whether a chat is running or asleep is not stored: it comes from the live process. The picture is detailed; it opens full screen.",
+      "sug": "Yes, these four.",
+      "opts": [
+        "Yes, these four",
+        "Yes, and add a table I name in the note",
+        "Change something, see my note"
+      ],
+      "visual": [
+        {
+          "mermaid": "erDiagram\n  CHATS ||--o{ CHAT_ARTIFACTS : holds\n  ARTIFACTS ||--o{ CHAT_ARTIFACTS : \"is in\"\n  CHATS ||--o{ ORCHESTRATOR_CHATS : \"sits in\"\n  CHATS {\n    text id PK\n    text machine\n    text project_id\n    text session_id\n    text name\n    text kind\n    time created_at\n    time last_active_at\n    time closed_at\n  }\n  ARTIFACTS {\n    int id PK\n    text artifact_key UK\n    text url\n    text title\n    time created_at\n    time updated_at\n  }\n  CHAT_ARTIFACTS {\n    text chat_id FK\n    int artifact_id FK\n    time first_at\n    time updated_at\n    time removed_at\n  }\n  ORCHESTRATOR_CHATS {\n    text orchestrator_id\n    text chat_id FK\n  }",
+          "alt": "The four tables and how they link"
+        }
+      ],
+      "settled": "Decided: chats, artifacts, chat artifacts and orchestrator chats are the core."
+    },
+    {
+      "id": "db-where",
+      "group": "Where the data lives",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Where should the database live?",
+      "ctx": "One query over all chats needs every row in one database. The proposal: the central database is on the station, the orchestrator's home. The Mac daemon keeps its own copy for its own chats, so their strips work when the station is away, and sends its new rows to the station. The alternative keeps a database on each machine and lets the app combine two answers, which is simpler but is never one query over everything. Good to know: today the two daemons never talk directly. Everything between the machines goes through the app, over the bridge it opens to the station, and only while the app is open. How the Mac's rows travel is the next question.",
+      "sug": "Central on the station, with a Mac copy that sends its rows there.",
+      "opts": [
+        "Central on the station, Mac sends its rows",
+        "One per machine, the app combines",
+        "Only on the station, the Mac writes straight to it"
+      ],
+      "visual": [
+        {
+          "mermaid": "flowchart LR\n  M[Mac daemon\nown copy] -->|new and removed rows| S[(Station\ncentral database)]\n  A[App] -->|strip query| S\n  A -->|Mac chat strip| M",
+          "alt": "The Mac sends its rows to the central database on the station"
+        }
+      ],
+      "settled": "Decided: only on the station; the Mac writes to it through the app's bridge, queued while away."
+    },
+    {
+      "id": "db-mac-offline",
+      "group": "Where the data lives",
+      "for": "Reck Connect",
+      "q": "When the Mac cannot reach the station, what happens to its new artifacts?",
+      "ctx": "The Mac is often on another network or asleep, and the bridge between the machines exists only while the app is open. If the Mac queues its changes, the station catches up as soon as they meet again and nothing is lost. Without a queue, a Mac chat's artifacts published while away never reach the orchestrator's strip.",
+      "sug": "Queue them and send when the station is back.",
+      "opts": [
+        "Queue and send later",
+        "Skip them"
+      ],
+      "settled": "Decided: the Mac queues its changes and sends them when the station is reachable."
+    },
+    {
+      "id": "db-panel-writer",
+      "group": "The tables",
+      "for": "Reck Connect",
+      "q": "Who fills the orchestrator chats table: the app, or the daemon?",
+      "ctx": "What sits in an orchestrator's side panel is decided by the app today: the chats it placed, the awake chats unless it is set to only its own chats, minus the ones you hid. If the app writes the list it shows, the table always matches what you see. If the daemon works it out itself, the table also exists while no app is open, but the rules for hiding live in the app and would have to move to the daemon.",
+      "sug": "The app writes the list it shows, whenever it changes.",
+      "opts": [
+        "The app writes what it shows",
+        "The daemon works it out"
+      ],
+      "settled": "Decided: the app writes the side panel it shows."
+    },
+    {
+      "id": "db-artifact-key",
+      "group": "The tables",
+      "for": "Reck Connect",
+      "q": "What makes two artifacts the same one?",
+      "ctx": "The same artifact can come with different links: claude.ai slash artifact slash an id, the public form with artifacts plural, or only its slug. The proposal keys an artifact on the id at the end of its link, so all those forms are one row, and keeps the last link seen to open it.",
+      "sug": "The id at the end of the link.",
+      "opts": [
+        "The id at the end of the link",
+        "The full link as it was published"
+      ],
+      "settled": "Decided: the full link as it was published."
+    },
+    {
+      "id": "db-removed-history",
+      "group": "The tables",
+      "for": "Reck Connect",
+      "q": "Should removed chips stay in the database?",
+      "ctx": "A cross or a dismiss can mark the row as removed instead of deleting it. You then keep the history of every artifact a chat ever published, and can search it later. The rows are small: thousands take well under a megabyte.",
+      "sug": "Keep them, marked removed.",
+      "opts": [
+        "Keep them, marked removed",
+        "Delete them"
+      ],
+      "settled": "Decided: removed rows stay, marked removed."
+    },
+    {
+      "id": "db-sessions-move",
+      "group": "Moving over",
+      "for": "Reck Connect",
+      "q": "Should the session files move into the chats table now, or later?",
+      "ctx": "Today each project has a JSON file of its sessions, which resume, naming and summaries read. Writing the chats table next to those files this round, and filling it from them on first start, leaves resume untouched. Moving sessions entirely into the table is cleaner but touches resume in the same change.",
+      "sug": "Write both this round; move sessions fully in a later step.",
+      "opts": [
+        "Both this round, move fully later",
+        "Move sessions fully now"
+      ],
+      "settled": "Decided: sessions move fully into the tables now."
+    },
+    {
+      "id": "db-migrations",
+      "group": "Moving over",
+      "for": "Reck Connect",
+      "q": "How should changes to the tables be rolled out?",
+      "ctx": "The proposal: numbered migration steps built into the daemon, applied at start, each in a transaction, with a copy of the database file taken before any step runs, so a bad step can be rolled back by putting the copy back. The existing JSON files are imported once and kept, renamed, as a backup.",
+      "sug": "Numbered steps in the daemon, with a backup copy before each upgrade.",
+      "opts": [
+        "Numbered steps with a backup copy",
+        "Something else, see my note"
+      ],
+      "settled": "Decided: numbered steps in the daemon, with a backup copy before each upgrade."
+    },
+    {
+      "id": "db-query-access",
+      "group": "Using it",
+      "for": "Reck Connect",
+      "q": "Should the orchestrator chat be able to query the database itself?",
+      "ctx": "The app needs only fixed queries, such as the strip. The orchestrator chat could also get a read-only query tool, so it can answer things like which artifacts did my chats publish this week, or which chat made this page. Read-only means it can look but not change anything.",
+      "sug": "Fixed queries only for now; a read-only tool for the orchestrator as a next step.",
+      "opts": [
+        "Fixed queries only for now",
+        "Also a read-only query tool now",
+        "Not at all"
+      ],
+      "settled": "Decided: a read-only query tool for the orchestrator, now."
+    },
+    {
+      "id": "db-sync-path",
+      "group": "Where the data lives",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "How should the Mac's rows reach the station?",
+      "ctx": "Option one rides the bridge that already exists: the app carries the Mac's new rows to the station while it is open, and catches up when it opens again. Nothing new to secure, but nothing syncs while the app is closed. Option two is a new direct link: the Mac daemon talks to the station daemon itself over Tailscale with the station's token, so it syncs even with the app closed. That is a new connection to build and secure.",
+      "sug": "Ride the app's bridge first; a direct link later if the gaps bother you.",
+      "opts": [
+        "Through the app's bridge",
+        "A direct link from the Mac daemon to the station"
+      ],
+      "visual": [
+        {
+          "mermaid": "flowchart LR\n  M[Mac daemon] -- today and option one --> A[App] --> S[Station daemon]\n  M -. option two .-> S",
+          "alt": "Option one goes through the app, option two is a direct link"
+        }
+      ],
+      "settled": "Decided: through the app's bridge."
+    },
+    {
+      "id": "db-placed-merge",
+      "group": "The tables",
+      "for": "Reck Connect",
+      "q": "Should the orchestrator's placed chats move into the orchestrator chats table too?",
+      "ctx": "Each orchestrator already keeps a JSON file of the chats it placed in its view. Those are a subset of its side panel. One table with a column saying whether the orchestrator placed the chat, or it is there because it is awake, replaces that file and keeps one truth for the panel.",
+      "sug": "Yes, one table with a placed column.",
+      "opts": [
+        "Yes, one table with a placed column",
+        "Keep the placed file separate"
+      ],
+      "settled": "Decided: one orchestrator chats table with a placed column."
+    },
+    {
+      "id": "db-more-orchestrators",
+      "group": "More tables",
+      "for": "Reck Connect",
+      "q": "Should the orchestrators themselves, with their permissions, become tables?",
+      "ctx": "Today the list of orchestrators, with names, sessions, closed and hidden flags and their permissions (which projects and tools each may use), is one JSON file with the permissions nested inside. As tables: orchestrators, plus orchestrator permissions. The orchestrator chats table could then point at a real orchestrator row. Their secret tokens stay files, outside the database.",
+      "sug": "Yes, in this round, since the orchestrator chats table points at them.",
+      "opts": [
+        "Yes, this round",
+        "Later",
+        "Keep it a file"
+      ],
+      "settled": "Decided: orchestrators and their permissions become tables this round."
+    },
+    {
+      "id": "db-more-inbox",
+      "group": "More tables",
+      "for": "Reck Connect",
+      "q": "Should the inbox become tables?",
+      "ctx": "The inbox keeps every message in one log that is never trimmed and is held entirely in memory, searched line by line; and its inboxes, subscribers, permissions and read marks are packed into one state file. As tables: messages, inboxes, subscriptions, read marks and senders, with indexes, it gets fast lookups and can be trimmed. It is the biggest pain point found, but also a big change.",
+      "sug": "Yes, as the next step after the core tables.",
+      "opts": [
+        "Yes, this round",
+        "Yes, as the next step",
+        "Keep it as it is"
+      ],
+      "settled": "Decided: the inbox becomes tables this round."
+    },
+    {
+      "id": "db-more-summaries",
+      "group": "More tables",
+      "for": "Reck Connect",
+      "q": "Should chat summaries become a table?",
+      "ctx": "Each chat's summaries are a file that is read whole and filtered in code for every page of results. As one summaries table linked to chats, the orchestrator could also search what all its chats did.",
+      "sug": "Yes, a later step.",
+      "opts": [
+        "Yes, this round",
+        "Yes, a later step",
+        "Keep the files"
+      ],
+      "settled": "Decided: summaries become a table this round."
+    },
+    {
+      "id": "db-more-reports",
+      "group": "More tables",
+      "for": "Reck Connect",
+      "q": "Should chat reports be kept in a table?",
+      "ctx": "Reports from chats to the orchestrator are now held in memory only, the last 256, and are lost when the daemon restarts. A reports table keeps them, linked to the chat and the orchestrator.",
+      "sug": "Yes, a later step.",
+      "opts": [
+        "Yes, this round",
+        "Yes, a later step",
+        "Memory is fine"
+      ],
+      "settled": "Decided: chat reports are kept in a table this round."
+    },
+    {
+      "id": "db-more-settings",
+      "group": "More tables",
+      "for": "Reck Connect",
+      "q": "Should the settings files become one settings table?",
+      "ctx": "There are more than five separate settings files: artifacts, summaries, hibernation, orchestrator and others. The usage database already has a key and value settings table. One settings table gives one place and one way to save, with the time of each change.",
+      "sug": "Yes, a later step.",
+      "opts": [
+        "Yes, this round",
+        "Yes, a later step",
+        "Keep the files"
+      ],
+      "settled": "Decided: one settings table this round."
+    },
+    {
+      "id": "db-one-file",
+      "group": "More tables",
+      "for": "Reck Connect",
+      "q": "One database file for everything, including the usage tracking?",
+      "ctx": "Usage tracking already has its own SQLite file, written on every status line update. One file, reck.db, means one backup and queries across everything, such as tokens spent per chat next to its artifacts. A separate file keeps the busy usage writes apart. SQLite handles both in one file well with its write-ahead log.",
+      "sug": "One file, reck.db; usage moves in when its own step comes.",
+      "opts": [
+        "One file for everything",
+        "Usage stays separate"
+      ],
+      "settled": "Decided: one database file for everything, usage included."
+    },
+    {
+      "id": "db-stay-files",
+      "group": "More tables",
+      "for": "Reck Connect",
+      "q": "Do these stay files: the projects list, secret tokens, pane scrollback and the hook configs of other programs?",
+      "ctx": "The projects list is a file people may edit by hand. Tokens are secrets, better kept out of a database that gets copied and synced. Scrollback is raw terminal output, a stream rather than rows. The hook configs belong to Claude Code and Codex, which read them as files.",
+      "sug": "Yes, they stay files.",
+      "opts": [
+        "Yes, they stay files",
+        "Move one, see my note"
+      ],
+      "settled": "Decided: the projects list becomes a table too; tokens, scrollback and other programs' hook configs stay files."
+    },
+    {
+      "id": "db-scope",
+      "group": "Actions",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Once the design is settled, may I build the first step, merge it, and deploy it to the station and your Mac?",
+      "ctx": "The first step is the core tables with what you choose here for this round, and the orchestrator's strip running on the query. Before deploying I copy the existing files and the new database, so it can be rolled back. The station restart keeps chats running, as today. The later steps each get their own round.",
+      "sug": "Yes, build, merge and deploy the first step.",
+      "opts": [
+        "Build, merge and deploy",
+        "Build and open a pull request only",
+        "Wait for another round first"
+      ],
+      "settled": "Decided: build, merge and deploy once the design is settled."
+    },
+    {
+      "id": "db2-local-vs-central",
+      "group": "Round 2: where it lives",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "If the database is only on the station, how does the Mac resume its own chats when the station is away?",
+      "ctx": "Two of your answers pull against each other. You chose only on the station, with the Mac writing straight to it, and you chose to move sessions fully into the tables now. Sessions are what a daemon reads to resume its chats after a restart. With no copy on the Mac, a Mac chat could not be resumed, named or summarised while the station or the app is away, because the Mac's writes go through the app's bridge. The way out: the Mac keeps its own database for what it needs to run itself, and copies every change to the station, which holds the central database that every query reads. Writes still go to the station; the Mac just keeps a working copy.",
+      "sug": "The Mac keeps a working copy of its own rows and copies every change to the station; all queries read the station.",
+      "opts": [
+        "Mac working copy, station central",
+        "Station only: the Mac cannot resume while away",
+        "Something else, see my note"
+      ],
+      "visual": [
+        {
+          "mermaid": "flowchart LR\n  M[(Mac working copy)] -->|every change, queued| A[App bridge] --> S[(Station central)]\n  Q[Strips, query tool, daily review] --> S",
+          "alt": "The Mac keeps a working copy and copies every change to the central database on the station"
+        }
+      ],
+      "settled": "Decided: station only. A Mac chat cannot be resumed while the station or the app is away."
+    },
+    {
+      "id": "db2-artifact-key",
+      "group": "Round 2: the tables",
+      "for": "Reck Connect",
+      "q": "What makes two artifacts the same one?",
+      "ctx": "Left open in round 1. The same artifact can come with different links: claude.ai slash artifact slash an id, the public form with artifacts plural, or only its slug. Keyed on the id at the end of its link, all those forms are one row, and the last link seen is kept to open it.",
+      "sug": "The id at the end of the link.",
+      "opts": [
+        "The id at the end of the link",
+        "The full link as it was published"
+      ],
+      "settled": "Decided: the full link as it was published."
+    },
+    {
+      "id": "db2-messages-what",
+      "group": "Round 2: chat messages",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "What should the messages table keep of each exchange with a chat?",
+      "ctx": "Your note: keep track of every message sent to which chat, so a daily review can read them, next to the summaries. One row per message, with the chat, who sent it (you, an orchestrator, another chat, a scheduled task), when, and its text. Claude Code already keeps the full conversation on disk, including every tool call, so the table does not need to copy that. The choices: the messages you and the orchestrators send plus the chat's final reply to each, which reads like a conversation; or everything including tool calls, which is large; or only who and when, without the text.",
+      "sug": "What was sent to the chat and its final reply, with who and when; no tool calls.",
+      "opts": [
+        "Sent messages and final replies",
+        "Everything, tool calls included",
+        "Only who and when, no text"
+      ],
+      "settled": "Decided: sent messages and the chat's final replies, with who and when; no tool calls."
+    },
+    {
+      "id": "db2-turn-times",
+      "group": "Round 2: chat messages",
+      "for": "Reck Connect",
+      "q": "Is this the right way to measure the times you mentioned?",
+      "ctx": "Your note asked how long a chat was busy before it was done, and how long it then waited for an answer. The proposal: a turns table, one row per turn. A turn starts when a message is submitted and ends when the chat stops and waits. Busy time is the end minus the start. Waiting time is the gap until the next message, and who answered it, you or an orchestrator, so you can see your own response times. Time a chat spent waiting for a permission prompt is recorded separately, so it does not count as busy.",
+      "sug": "Yes: a turns table with busy time, waiting time and who answered, permission waits apart.",
+      "opts": [
+        "Yes, like this",
+        "Also split the busy time per tool",
+        "Change something, see my note"
+      ],
+      "visual": [
+        {
+          "mermaid": "sequenceDiagram\n  participant Y as You or orchestrator\n  participant C as Chat\n  Y->>C: message, turn starts\n  Note over C: busy time\n  C-->>Y: stops and waits, turn ends\n  Note over Y: waiting time\n  Y->>C: next message, next turn",
+          "alt": "Busy time runs from a message to the chat stopping; waiting time runs from there to the next message"
+        }
+      ],
+      "settled": "Decided: a turns table with busy time, waiting time and who answered; permission waits apart."
+    },
+    {
+      "id": "db2-review-reader",
+      "group": "Round 2: chat messages",
+      "for": "Reck Connect",
+      "q": "Who should run the daily review over these tables?",
+      "ctx": "The read-only query tool is going to the orchestrator chat, as you chose. A daily review can then be the orchestrator answering on request, or a chat started each day at a set time that reads yesterday's messages, turns and summaries and writes a review, for example as a page. The first comes with the query tool; the second is a scheduled job on top.",
+      "sug": "The orchestrator on request now; a scheduled daily review as its own next step.",
+      "opts": [
+        "The orchestrator on request",
+        "Also a scheduled daily review this round",
+        "Something else, see my note"
+      ],
+      "settled": "Decided: the queries are an MCP route, for the orchestrator and for your claude.ai chats through the CyborgStudio connector. Details in round 3."
+    },
+    {
+      "id": "db2-retention",
+      "group": "Round 2: chat messages",
+      "for": "Reck Connect",
+      "q": "How long should messages, turns and usage samples be kept?",
+      "ctx": "Message text is the part that grows: busy days could add a few megabytes. Usage samples today are never deleted either. Keeping everything is simplest and lets you search all history. A limit, say a year, keeps the file small. Note that message text may hold anything you pasted into a chat, including secrets, and the database file is copied for backups.",
+      "sug": "Keep everything for now; add a limit later if the file grows.",
+      "opts": [
+        "Keep everything",
+        "One year",
+        "Ninety days"
+      ],
+      "settled": "Decided: keep everything."
+    },
+    {
+      "id": "db2-projects-file",
+      "group": "Round 2: the tables",
+      "for": "Reck Connect",
+      "q": "Once projects are a table, what happens to the projects file?",
+      "ctx": "Today the projects list is a TOML file the daemon manages and people sometimes edit by hand. If the table becomes the only truth, the file is imported once and kept as a backup, and every change goes through the app. If the file stays editable, the daemon has to read it back into the table on every start, and two places can disagree.",
+      "sug": "The table is the truth; the file is imported once and kept as a backup.",
+      "opts": [
+        "Table only, file kept as backup",
+        "Keep the file editable and read it back"
+      ],
+      "settled": "Decided: the projects table is the truth; the file is imported once and kept as a backup."
+    },
+    {
+      "id": "db2-phasing",
+      "group": "Round 2: how to ship it",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Everything is in this round now. Should it ship as one change, or in steps that each go live?",
+      "ctx": "This round now holds: chats with sessions fully moved, artifacts, orchestrators and permissions, the side panel, projects, inbox, summaries, reports, settings, usage, messages, turns, and the query tool. As one change it is one very large deploy, hard to review, and anything wrong rolls all of it back. In steps, each area is its own pull request, tested, merged and deployed in this order: the database and its sync with chats, projects and artifacts first, so the strip works; then orchestrators and the side panel; then sessions fully; then inbox and reports; then summaries, messages and turns; then settings and usage; then the query tool. Each step keeps everything working, and you see progress every step.",
+      "sug": "In steps, each merged and deployed as it is ready, in that order.",
+      "opts": [
+        "In steps, each deployed",
+        "In steps, deployed all together at the end",
+        "One change"
+      ],
+      "settled": "Decided: built in steps, deployed all together at the end."
+    },
+    {
+      "id": "db3-connector-reads",
+      "group": "Round 3: the query route",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect",
+        "CyborgStudio"
+      ],
+      "q": "What may your claude.ai chats read through the connector?",
+      "ctx": "The connector your claude.ai chats use, schedule tasks CyborgStudio, is the task manager MCP service in the CyborgStudio repository, running on the station next to the Reck daemon. It gets read-only Reck tools that ask the station daemon. Any claude.ai chat with the connector, also on your phone, could then read what you allow here. Message text can hold anything pasted into a chat, including secrets. Read-only means nothing can be changed through it.",
+      "sug": "Everything, read-only.",
+      "opts": [
+        "Everything, read-only",
+        "Everything except message text",
+        "Only the daily review and artifacts"
+      ],
+      "settled": "Decided: everything, read-only, through the CyborgStudio connector."
+    },
+    {
+      "id": "db3-tool-shape",
+      "group": "Round 3: the query route",
+      "for": "Reck Connect",
+      "q": "What should the query tools look like?",
+      "ctx": "Two kinds. Named tools ask fixed questions with clear answers: the review of a day, a chat's messages and turns, artifacts by chat or project. A free query tool takes a SQL select statement, on a connection that cannot write, with a row limit, so a chat can ask anything the named tools do not cover. Named tools are easier for a chat to use right; the free one is the most flexible.",
+      "sug": "Both: a few named tools and one free read-only query tool.",
+      "opts": [
+        "Both",
+        "Named tools only",
+        "Free query tool only"
+      ],
+      "settled": "Decided: a few named tools plus one free read-only query tool."
+    },
+    {
+      "id": "db3-same-for-orchestrator",
+      "group": "Round 3: the query route",
+      "for": "Reck Connect",
+      "q": "Should the orchestrator chat get the same tools through its Reck channel?",
+      "ctx": "Both doors would call the same read-only route on the station daemon, so the answers are the same whichever chat asks. The orchestrator needs no claude.ai connector for it.",
+      "sug": "Yes, the same tools.",
+      "opts": [
+        "Yes, the same tools",
+        "Only the connector"
+      ],
+      "settled": "Decided: the orchestrator gets the same tools through its Reck channel."
+    },
+    {
+      "id": "db3-mac-without-station",
+      "group": "Round 3: the Mac",
+      "for": "Reck Connect",
+      "q": "Without the station, may the Mac still start new chats?",
+      "ctx": "With the database only on the station, the Mac reads and writes through the app's bridge. When the station or the app is away, existing Mac chats cannot be resumed, as you accepted. A new chat could still start: its rows wait in the queue and reach the station later. Or the Mac refuses new chats until it is connected, so nothing is ever held only on the Mac.",
+      "sug": "Yes: new chats start, and their rows are queued.",
+      "opts": [
+        "Yes, start and queue",
+        "No, wait for the station"
+      ],
+      "settled": "Decided: the Mac still starts new chats; their rows are queued."
+    },
+    {
+      "id": "db3-shared-understanding",
+      "group": "Round 3: the check",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Is this the design, as you see it?",
+      "ctx": "One SQLite database, reck dot db, only on the station, with numbered upgrade steps and a backup first. Tables: projects; chats, with sessions moved in fully; artifacts keyed on their full link; chat artifacts, many to many, removed rows kept; orchestrators and their permissions; orchestrator chats, the side panel written by the app, with a placed column; inbox messages, inboxes, subscriptions, read marks and senders; summaries; reports; messages, sent and final replies; turns, with busy and waiting time; settings; and usage. The Mac writes through the app's bridge and queues while away. History is kept. Read-only queries go to the orchestrator and to your claude.ai chats through the CyborgStudio connector. Tokens, scrollback and other programs' configs stay files. Built in steps, deployed together at the end, with a backup to roll back.",
+      "sug": "Yes, build it.",
+      "opts": [
+        "Yes, build it",
+        "Not yet, see my note"
+      ],
+      "settled": "Confirmed: build it. Design doc: docs/superpowers/specs/2026-12-06-reck-database-design.md."
+    }
+  ]
+}

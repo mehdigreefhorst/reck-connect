@@ -132,6 +132,17 @@ func Load(path string) (*Registry, []error, error) {
 	if err := toml.Unmarshal(raw, &r); err != nil {
 		return nil, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	reg, warnings := normalize(r.Projects)
+	return reg, warnings, nil
+}
+
+// normalize applies the registry rules to projects as stored (in the file
+// or in reck.db): invalid or duplicate ids, an empty cwd, a bad default
+// pane or an unresolvable shell drop the project with a warning; a missing
+// cwd keeps it with Available=false. Every ProjectStore's Load goes
+// through here so the rules cannot drift between them.
+func normalize(projects []Project) (*Registry, []error) {
+	r := Registry{Projects: projects}
 	var warnings []error
 	seen := make(map[string]bool)
 	clean := r.Projects[:0]
@@ -207,7 +218,7 @@ func Load(path string) (*Registry, []error, error) {
 		clean = append(clean, *p)
 	}
 	r.Projects = clean
-	return &r, warnings, nil
+	return &r, warnings
 }
 
 // writerMu guards concurrent writes to the registry file. Does not protect

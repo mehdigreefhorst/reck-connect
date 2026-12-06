@@ -11,10 +11,7 @@ import (
 )
 
 func TestUpsert_persistsLaunchSpec(t *testing.T) {
-	s, err := NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newTestStore(t)
 	id := NewUUID()
 	want := &LaunchSpec{ExtraArgs: []string{"--chrome", "--effort", "high"}, GlobalPreamble: "be brief"}
 	if err := s.Upsert("p1", Entry{SessionID: id, Name: "n", Cwd: "/x", Launch: want}); err != nil {
@@ -30,10 +27,7 @@ func TestUpsert_persistsLaunchSpec(t *testing.T) {
 }
 
 func TestUpsert_preservesLaunchWhenCallerOmitsIt(t *testing.T) {
-	s, err := NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newTestStore(t)
 	id := NewUUID()
 	if err := s.Upsert("p1", Entry{SessionID: id, Cwd: "/x", Launch: &LaunchSpec{ExtraArgs: []string{"--chrome"}}}); err != nil {
 		t.Fatal(err)
@@ -52,10 +46,7 @@ func TestUpsert_preservesLaunchWhenCallerOmitsIt(t *testing.T) {
 func TestUpsert_recordsEmptyLaunchAsRecorded(t *testing.T) {
 	// A pane deliberately launched with no flags must round-trip as a
 	// non-nil (recorded) spec, distinct from a legacy row with no record.
-	s, err := NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newTestStore(t)
 	id := NewUUID()
 	if err := s.Upsert("p1", Entry{SessionID: id, Cwd: "/x", Launch: &LaunchSpec{}}); err != nil {
 		t.Fatal(err)
@@ -67,10 +58,7 @@ func TestUpsert_recordsEmptyLaunchAsRecorded(t *testing.T) {
 }
 
 func TestLatestLaunch_picksMostRecentRecordedSameKind(t *testing.T) {
-	s, err := NewStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newTestStore(t)
 	base := time.Now().UTC()
 	rows := []Entry{
 		{SessionID: NewUUID(), Cwd: "/x", LastActiveAt: base.Add(-3 * time.Hour), Launch: &LaunchSpec{ExtraArgs: []string{"--old"}}},
