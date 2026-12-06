@@ -2,6 +2,7 @@
 // DOM so it can be tested: which chats are shown, in what order and
 // layout, and what happens when the orchestrator asks to show one.
 
+import { applyChatFates, chatsToSettle, type ChatFate, type ChatFateApi, type CloseRow } from "./close-chats";
 import type { ApiClient } from "@client-core/api/client";
 import type { Chat, OrchViewMessage, Stoplight } from "@proto/proto";
 import type { HostRef } from "../host";
@@ -208,6 +209,16 @@ export class OrchestrateController {
   /** Orchestrator `id` as last known, or null. */
   entry(id: string): OrchEntry | null {
     return this.orchs.find((o) => o.id === id) ?? null;
+  }
+
+  /** Orchestrator `id`'s chats that are open or asleep, for its close pop-up (#283). */
+  chatsToSettle(id: string): CloseRow[] {
+    return chatsToSettle(this.entry(id)?.placed ?? [], this.chats);
+  }
+
+  /** Close, sleep or leave each chat, on its own machine; the failures, as text. */
+  applyChatFates(rows: CloseRow[], fates: Map<string, ChatFate>): Promise<string[]> {
+    return applyChatFates(rows, fates, (h) => this.deps.api(h) as unknown as ChatFateApi);
   }
 
   /** The orchestrators the user closed, for "Open …" items. */

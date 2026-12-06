@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ContextMenuAction, ContextMenuItem } from "../ui/context-menu";
 import { OrchTabActions, type OrchTabActionsDeps } from "./tab-actions";
 import { ORCH_TAB_ID, orchestratorTabId } from "./tree";
+import type { ChatFate, CloseRow } from "./close-chats";
 
 const OB = "o-0000000b";
 
@@ -21,6 +22,8 @@ function setup(over: Partial<OrchTabActionsDeps> = {}) {
     entry: vi.fn((id: string) => (entries[id] ? { ...entries[id], closed: false, paneId: "p", stoplight: "gray" as const, placed: [], ownChatsOnly: false } : null)),
     closedOrchestrators: vi.fn(() => [{ id: "o-0000000d", name: "Old" }]),
     refreshList: vi.fn(async () => {}),
+    chatsToSettle: vi.fn((): CloseRow[] => []),
+    applyChatFates: vi.fn(async (): Promise<string[]> => []),
   };
   let shown: ContextMenuItem[] = [];
   const deps: OrchTabActionsDeps = {
@@ -31,6 +34,7 @@ function setup(over: Partial<OrchTabActionsDeps> = {}) {
     openSettings: vi.fn(async () => {}),
     showMenu: vi.fn((_x: number, _y: number, items: ContextMenuItem[]) => { shown = items; }),
     report: vi.fn(),
+    askChatFates: vi.fn(async () => new Map<string, ChatFate>([["a", "close"]])),
     ...over,
   };
   const a = new OrchTabActions(deps);
@@ -88,6 +92,48 @@ describe("OrchTabActions", () => {
     await s.pick("Close orchestrator");
     expect(s.api.closeOrchestrator).toHaveBeenCalledWith(OB);
     expect(s.view.refreshList).toHaveBeenCalled();
+  });
+
+  // #283: closing an orchestrator with chats asks what happens to them.
+  describe("closing an orchestrator that has chats", () => {
+    const row: CloseRow = { chatId: "a", host: "station", projectId: "web", projectName: "Web", paneId: "p_a", title: "a", sleeping: false };
+
+    it("asks per chat, applies the choices, then closes it", async () => {
+      const s = setup();
+      s.view.chatsToSettle.mockReturnValue([row]);
+      s.a.onContextMenu(orchestratorTabId(OB), 0, 0);
+      await s.pick("Close orchestrator");
+      expect(s.deps.askChatFates).toHaveBeenCalledWith("Research", [row]);
+      expect(s.view.applyChatFates).toHaveBeenCalledWith([row], new Map([["a", "close"]]));
+      expect(s.api.closeOrchestrator).toHaveBeenCalledWith(OB);
+    });
+
+    it("cancelling closes nothing and touches no chat", async () => {
+      const s = setup({ askChatFates: vi.fn(async () => null) });
+      s.view.chatsToSettle.mockReturnValue([row]);
+      s.a.onContextMenu(orchestratorTabId(OB), 0, 0);
+      await s.pick("Close orchestrator");
+      expect(s.view.applyChatFates).not.toHaveBeenCalled();
+      expect(s.api.closeOrchestrator).not.toHaveBeenCalled();
+    });
+
+    it("a chat that could not be changed is reported, and the orchestrator still closes", async () => {
+      const s = setup();
+      s.view.chatsToSettle.mockReturnValue([row]);
+      s.view.applyChatFates.mockResolvedValue(["a: 409 working"]);
+      s.a.onContextMenu(orchestratorTabId(OB), 0, 0);
+      await s.pick("Close orchestrator");
+      expect(s.deps.report).toHaveBeenCalledWith(expect.stringContaining("a: 409 working"));
+      expect(s.api.closeOrchestrator).toHaveBeenCalledWith(OB);
+    });
+
+    it("with no chats it closes at once, without asking", async () => {
+      const s = setup();
+      s.a.onContextMenu(orchestratorTabId(OB), 0, 0);
+      await s.pick("Close orchestrator");
+      expect(s.deps.askChatFates).not.toHaveBeenCalled();
+      expect(s.api.closeOrchestrator).toHaveBeenCalledWith(OB);
+    });
   });
 
   it("the empty bar offers Open for each closed orchestrator, which reopens and starts it", async () => {

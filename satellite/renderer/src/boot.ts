@@ -152,6 +152,7 @@ import { OrchestrateController } from "./orchestrate/controller";
 import { OrchTabActions } from "./orchestrate/tab-actions";
 import { orchestratorSettingsOpener } from "./ui/orchestrator-dialog";
 import { promptForNameAndNotes } from "./ui/name-prompt-dialog";
+import { askChatFates } from "./ui/close-orchestrator-dialog";
 import { showContextMenu } from "./ui/context-menu";
 import { OrchChannel } from "./orchestrate/channel";
 import { handleBridge, ReportRelay } from "./orchestrate/bridge";
@@ -3729,6 +3730,7 @@ export async function boot(splash?: StartupSplashController) {
     api: () => apiForHost(primaryHost),
     view: orchController,
     promptNew: promptForNameAndNotes,
+    askChatFates,
     openSettings: orchestratorSettingsOpener({ api: () => apiForHost(primaryHost) }),
     showMenu: (x, y, items) => void showContextMenu(x, y, items),
     report: (msg) => showToast(document.body, msg, { kind: "error", durationMs: 6000 }),
