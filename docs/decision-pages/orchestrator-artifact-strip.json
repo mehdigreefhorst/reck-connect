@@ -7,7 +7,7 @@
   "asker": "the Reck Connect chat",
   "decider": "Mehdi",
   "language": "en",
-  "status": "Status as of 6 Dec 2026: nothing built yet. The chat artifact strip (pull request 290) is live on the station and the Mac; this page is about also collecting those artifacts on the orchestrator's strip.",
+  "status": "All settled: built in PR #304, merged and deployed on 6 Dec 2026.",
   "questions": [
     {
       "id": "orchstrip-feeds",
@@ -27,7 +27,8 @@
       "visual": {
         "mermaid": "flowchart TB\n  O[Orchestrator opens or messages a chat] --> L[The chat remembers that orchestrator]\n  L --> P[The chat publishes an artifact]\n  P --> C[Chip on the chat's strip]\n  P --> S[Chip on the orchestrator's strip]",
         "alt": "From an orchestrator's message to a chip on both strips"
-      }
+      },
+      "settled": "The orchestrator's strip shows the strips of the chats in its view, plus its own (#304)."
     },
     {
       "id": "orchstrip-machine",
@@ -43,7 +44,8 @@
         "Same machine first, then the other",
         "Both machines in the first version",
         "Same machine only"
-      ]
+      ],
+      "settled": "Both machines, from the first version (#304)."
     },
     {
       "id": "orchstrip-source",
@@ -65,7 +67,8 @@
           "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;gap:8px;align-items:center;padding:6px 10px;border-top:1px solid #2a2f3a;background:#1b1d22;font:13px Georgia,serif;max-width:620px}.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid #3a3f4a;color:#e8e2d8;white-space:nowrap}.chip:hover{border-color:#d9773f}.ico{color:#d9773f}</style><div class=\"strip\"><span class=\"chip\"><span class=\"ico\">&#9638;</span>Deploy plan</span><span class=\"chip\"><span class=\"ico\">&#9638;</span>Q4 usage dashboard</span><span class=\"chip\"><span class=\"ico\">&#9638;</span>Weekly review</span></div>",
           "alt": "Option 2: the same chips as on a chat's strip"
         }
-      ]
+      ],
+      "settled": "Each chip carries the project's mini-rail initials (#304)."
     },
     {
       "id": "orchstrip-remove",
@@ -77,7 +80,8 @@
       "opts": [
         "Only from the orchestrator's strip",
         "From both strips"
-      ]
+      ],
+      "settled": "Removed from every chat strip that holds it (#304)."
     },
     {
       "id": "orchstrip-dismiss",
@@ -89,7 +93,8 @@
       "opts": [
         "Stays on the orchestrator's strip",
         "Goes from both"
-      ]
+      ],
+      "settled": "A dismiss leaves both strips (#304)."
     },
     {
       "id": "orchstrip-backfill",
@@ -101,7 +106,8 @@
       "opts": [
         "From now on only",
         "Also copy the chat's existing chips"
-      ]
+      ],
+      "settled": "Earlier artifacts show too (#304)."
     },
     {
       "id": "orchstrip-cap",
@@ -114,7 +120,8 @@
         "50, as a setting",
         "Same setting as a chat (20)",
         "100, as a setting"
-      ]
+      ],
+      "settled": "50, a setting under Orchestrator (#304)."
     },
     {
       "id": "orchstrip-deploy",
@@ -130,7 +137,8 @@
         "Merge and deploy both",
         "Merge only, I deploy",
         "Pull request only"
-      ]
+      ],
+      "settled": "Merged, station and Mac deployed on 6 Dec."
     }
   ]
 }
