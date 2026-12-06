@@ -74,6 +74,12 @@ type sendArgs struct {
 	Text string `json:"text" jsonschema:"the message, exactly as it should be sent"`
 }
 
+type answerArgs struct {
+	Chat       string             `json:"chat" jsonschema:"the chat id"`
+	QuestionID string             `json:"question_id" jsonschema:"the question_id read_chat showed for the open question"`
+	Answers    []proto.ChatAnswer `json:"answers" jsonschema:"one answer per question, in order: options (labels or numbers; several only where the question takes several answers) or other (free text, one-answer questions only)"`
+}
+
 type projectArgs struct {
 	Project string `json:"project" jsonschema:"the project id or name"`
 	Machine string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both; usually left out"`
@@ -138,6 +144,10 @@ func newMCPServer(t *Tools, acts proto.OrchestratorActions) *mcp.Server {
 		func(ctx context.Context, a chatArg) (string, error) { return t.CloseChat(ctx, a.Chat) })
 	addTool(s, allowed, "send_message", "Type a message into a chat and submit it, as the user would. A sleeping chat is woken. A chat that is mid-turn gets the message at its next pause.",
 		func(ctx context.Context, a sendArgs) (string, error) { return t.SendMessage(ctx, a.Chat, a.Text) })
+	addTool(s, allowed, "answer_question", "Answer a chat's open question (the kind read_chat shows under 'Open question'), with the option the user named. Call read_chat first and answer only with what the user said. A permission prompt is never answered: only the user answers those, in the pane. If the user added notes, send them afterwards with send_message.",
+		func(ctx context.Context, a answerArgs) (string, error) {
+			return t.AnswerQuestion(ctx, a.Chat, a.QuestionID, a.Answers)
+		})
 	addTool(s, allowed, "place_chat", "Add a chat to the Orchestrate view so it stays there as a tab, without bringing it to the front.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.PlaceChat(ctx, a.Chat) })
 	addTool(s, allowed, "remove_chat", "Take a chat out of the Orchestrate view. The chat itself keeps running.",

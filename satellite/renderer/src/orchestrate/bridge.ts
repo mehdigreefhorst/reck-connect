@@ -7,6 +7,7 @@
 import { HttpError, type ApiClient } from "@client-core/api/client";
 import {
   ORCH_BRIDGE_OPS,
+  type ChatAnswer,
   type ChatReport,
   type ChatStart,
   type ChatState,
@@ -26,6 +27,7 @@ export type BridgeApi = Pick<
   | "deletePane"
   | "sendChat"
   | "unarchiveProject"
+  | "answerQuestion"
 >;
 
 /**
@@ -87,6 +89,35 @@ function states(a: Args): ChatState[] | undefined {
   return v as ChatState[];
 }
 
+/** A question's answers: one per question, options as strings or free text. */
+function answerList(a: Args): ChatAnswer[] {
+  const v = a.answers;
+  if (!Array.isArray(v) || v.length === 0) throw new InvalidArgs("answers");
+  return v.map((x): ChatAnswer => {
+    if (typeof x !== "object" || x === null || Array.isArray(x)) throw new InvalidArgs("answers");
+    const { options, other } = x as { options?: unknown; other?: unknown };
+    const out: ChatAnswer = {};
+    if (options !== undefined) {
+      if (!Array.isArray(options) || !options.every((o) => typeof o === "string")) throw new InvalidArgs("answers");
+      out.options = options as string[];
+    }
+    if (other !== undefined) {
+      if (typeof other !== "string") throw new InvalidArgs("answers");
+      out.other = other;
+    }
+    return out;
+  });
+}
+
+/** Who answers or sends, checked against the daemon's id formats. */
+function sender(a: Args): { orchestrator?: string; orchestrator_machine?: string } {
+  const orchestrator = optStr(a, "orchestrator");
+  if (orchestrator !== undefined && !ORCH_ID.test(orchestrator)) throw new InvalidArgs("orchestrator");
+  const machine = optStr(a, "orchestrator_machine");
+  if (machine !== undefined && !MACHINE_ID.test(machine)) throw new InvalidArgs("orchestrator_machine");
+  return { ...(orchestrator ? { orchestrator } : {}), ...(machine ? { orchestrator_machine: machine } : {}) };
+}
+
 /** The projects a search is narrowed to: absent, or a list of ids. */
 function projectList(a: Args): string[] | undefined {
   const v = a.projects;
@@ -138,6 +169,11 @@ const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> 
     await api.unarchiveProject(str(a, "project_id"));
     return {};
   },
+  "question.answer": (api, a) =>
+    api.answerQuestion(
+      { chat_id: str(a, "chat_id"), question_id: str(a, "question_id"), answers: answerList(a), ...sender(a) },
+      SLOW,
+    ),
 };
 
 const ALLOWED: ReadonlySet<string> = new Set(ORCH_BRIDGE_OPS);

@@ -607,6 +607,47 @@ export interface ChatReadResponse {
   terminal?: string;
   /** The chat's newest summaries, newest first (at most 3). */
   summaries?: ChatSummary[];
+  /** The chat's open AskUserQuestion, when the orchestrator may answer it. Written by the chat. */
+  question?: ChatQuestion;
+}
+
+/** A chat's open AskUserQuestion; question_id changes with every new question. */
+export interface ChatQuestion {
+  question_id: string;
+  questions: ChatQuestionItem[];
+}
+
+export interface ChatQuestionItem {
+  question: string;
+  header: string;
+  multi_select: boolean;
+  options: ChatQuestionOption[];
+}
+
+export interface ChatQuestionOption {
+  label: string;
+  description: string;
+}
+
+/** Body of POST /chats/question/answer; argument of bridge op "question.answer". */
+export interface ChatAnswerRequest {
+  chat_id: string;
+  question_id: string;
+  /** One per question, in order. */
+  answers: ChatAnswer[];
+  orchestrator?: string;
+  orchestrator_machine?: string;
+}
+
+/** Options by label or number, or free text (one-answer questions only). */
+export interface ChatAnswer {
+  options?: string[];
+  other?: string;
+}
+
+/** The answers Claude Code recorded, keyed by question text. */
+export interface ChatAnswerResponse {
+  answers: Record<string, string>;
 }
 
 /** One chat matching a search. `snippet` is empty when only the name matched. */
@@ -988,6 +1029,7 @@ export const ORCH_BRIDGE_OPS = [
   "pane.close",
   "pane.input",
   "project.unarchive",
+  "question.answer",
 ] as const;
 export type OrchBridgeOp = (typeof ORCH_BRIDGE_OPS)[number];
 

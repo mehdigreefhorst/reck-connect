@@ -29,6 +29,8 @@ import type {
   ChatReportsResponse,
   ChatSendRequest,
   ChatSendResponse,
+  ChatAnswerRequest,
+  ChatAnswerResponse,
   ChatOpenRequest,
   ChatStart,
   ChatResumeRequest,
@@ -1010,6 +1012,15 @@ export class ApiClient {
       ...this.within(opts),
       method: "POST",
       body: JSON.stringify(body),
+    });
+  }
+
+  /** Answer a chat's open AskUserQuestion (never a permission prompt; the daemon refuses those). */
+  answerQuestion(req: ChatAnswerRequest, opts: CallOptions = {}) {
+    return this.fetch<ChatAnswerResponse>("/chats/question/answer", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(req),
     });
   }
 

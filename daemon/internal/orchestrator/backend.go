@@ -73,6 +73,15 @@ func (b *localBackend) Send(_ context.Context, chatID, text, orch string) (bool,
 	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: pty.Sender{ID: orch, Machine: b.l.Machine}})
 }
 
+func (b *localBackend) Answer(_ context.Context, req proto.ChatAnswerRequest) (map[string]string, error) {
+	answers := make([]chats.Answer, len(req.Answers))
+	for i, a := range req.Answers {
+		answers[i] = chats.Answer{Options: a.Options, Other: a.Other}
+	}
+	return chats.AnswerQuestion(b.m, b.l, req.ChatID, req.QuestionID, answers,
+		pty.Sender{ID: req.Orchestrator, Machine: req.OrchestratorMachine})
+}
+
 func (b *localBackend) UnarchiveProject(_ context.Context, projectID string) error {
 	if pty.IsHiddenProjectID(projectID) {
 		return errors.New("internal project")
@@ -151,6 +160,13 @@ func (b *peerBackend) Send(ctx context.Context, chatID, text, orch string) (bool
 	req := proto.ChatSendRequest{ChatID: chatID, Text: text, Orchestrator: orch, OrchestratorMachine: b.home}
 	err := b.call(ctx, proto.OrchOpPaneInput, req, &out)
 	return out.Queued, err
+}
+
+func (b *peerBackend) Answer(ctx context.Context, req proto.ChatAnswerRequest) (map[string]string, error) {
+	var out proto.ChatAnswerResponse
+	req.OrchestratorMachine = b.home
+	err := b.call(ctx, proto.OrchOpQuestionAnswer, req, &out)
+	return out.Answers, err
 }
 
 func (b *peerBackend) UnarchiveProject(ctx context.Context, projectID string) error {
