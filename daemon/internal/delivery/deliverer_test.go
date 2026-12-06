@@ -78,6 +78,10 @@ type world struct {
 	timers    []func()
 	delays    []time.Duration
 	now       time.Time
+	// waits: a message's wait by id; unset means inbox.DefaultWait.
+	waits map[string]time.Duration
+	// onPending runs once after Pending has read the messages.
+	onPending func()
 }
 
 func newWorld() *world {
@@ -87,8 +91,14 @@ func newWorld() *world {
 
 func (w *world) Pending(chat string) []inbox.Message {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	return append([]inbox.Message(nil), w.pending[chat]...)
+	out := append([]inbox.Message(nil), w.pending[chat]...)
+	f := w.onPending
+	w.onPending = nil
+	w.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return out
 }
 func (w *world) MarkRead(chat string, ms []inbox.Message) error {
 	w.mu.Lock()
@@ -100,6 +110,32 @@ func (w *world) MarkRead(chat string, ms []inbox.Message) error {
 	return nil
 }
 func (w *world) Permission(string) inbox.Permission { return w.perm }
+
+// GatherDeadline as the store computes it; a message with no time arrived
+// at the world's now.
+func (w *world) GatherDeadline(chat string, after int) (time.Time, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var dl time.Time
+	ok := false
+	for _, m := range w.pending[chat] {
+		if maxSeq([]inbox.Message{m}) <= after {
+			continue
+		}
+		at := m.At
+		if at.IsZero() {
+			at = w.now
+		}
+		wait, set := w.waits[m.ID]
+		if !set {
+			wait = inbox.DefaultWait
+		}
+		if d := at.Add(wait); !ok || d.Before(dl) {
+			dl, ok = d, true
+		}
+	}
+	return dl, ok
+}
 func (w *world) Locate(chat string) (Target, string, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -173,8 +209,8 @@ func TestGather_OneNoticeAfterTheWindow(t *testing.T) {
 	w.pending[chatA] = append(w.pending[chatA], issue("inb-2", "two"), report("inb-3", "station|web|s:x", "finished"))
 	d.Tell([]string{chatA})
 	d.Tell([]string{chatA})
-	if len(w.timers) != 1 || w.delays[0] != GatherWindow {
-		t.Fatalf("one gather timer of %s, got %d %v", GatherWindow, len(w.timers), w.delays)
+	if len(w.timers) != 1 || w.delays[0] != inbox.DefaultWait {
+		t.Fatalf("one gather timer of %s, got %d %v", inbox.DefaultWait, len(w.timers), w.delays)
 	}
 	if len(w.notices) != 0 {
 		t.Fatal("nothing is sent before the window ends")
@@ -439,8 +475,145 @@ func TestTypedFallback_HeaderFieldsCannotForgeMarkers(t *testing.T) {
 
 // A hand-over by drag must show up fast (#273): forge bursts arrive within
 // about 0.1 s, so 10 s still gathers them into one notice.
-func TestGatherWindow_TenSeconds(t *testing.T) {
-	if GatherWindow != 10*time.Second {
-		t.Fatalf("GatherWindow = %s, want 10s", GatherWindow)
+func TestGather_ShortWaitAlone(t *testing.T) {
+	w := newWorld()
+	w.panes[chatA] = newPane()
+	w.connected = true
+	w.waits = map[string]time.Duration{"inb-1": time.Second}
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "done")}
+	d.Tell([]string{chatA})
+	if len(w.delays) != 1 || w.delays[0] != time.Second {
+		t.Fatalf("one timer of 1s, got %v", w.delays)
+	}
+}
+
+func TestGather_ShorterWaitPullsTheNoticeForward(t *testing.T) {
+	w := newWorld()
+	w.panes[chatA] = newPane()
+	w.connected = true
+	w.waits = map[string]time.Duration{"inb-2": time.Second}
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "forge")}
+	d.Tell([]string{chatA})
+	w.now = w.now.Add(2 * time.Second)
+	w.pending[chatA] = append(w.pending[chatA], issue("inb-2", "done"))
+	d.Tell([]string{chatA})
+	if len(w.delays) != 2 || w.delays[1] != time.Second {
+		t.Fatalf("a second, earlier timer: %v", w.delays)
+	}
+	w.fire() // both timers: the superseded one does nothing
+	if len(w.notices) != 1 || w.notices[0].Meta["ids"] != "inb-1,inb-2" {
+		t.Fatalf("one notice with both, got %d: %v", len(w.notices), w.notices)
+	}
+}
+
+func TestGather_LongerWaitNeverPushesItBack(t *testing.T) {
+	w := newWorld()
+	w.panes[chatA] = newPane()
+	w.connected = true
+	w.waits = map[string]time.Duration{"inb-1": time.Second}
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "done")}
+	d.Tell([]string{chatA})
+	w.pending[chatA] = append(w.pending[chatA], issue("inb-2", "forge"))
+	d.Tell([]string{chatA})
+	if len(w.delays) != 1 {
+		t.Fatalf("no new timer for a later deadline: %v", w.delays)
+	}
+}
+
+func TestGather_ShortWaitDuringAFlush_UsesItsOwnWait(t *testing.T) {
+	w := newWorld()
+	w.panes[chatA] = newPane()
+	w.connected = true
+	w.waits = map[string]time.Duration{"inb-2": time.Second}
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "forge")}
+	d.Tell([]string{chatA})
+	w.onNotify = func() {
+		w.onNotify = nil
+		w.mu.Lock()
+		w.pending[chatA] = append(w.pending[chatA], issue("inb-2", "done"))
+		w.mu.Unlock()
+		d.Tell([]string{chatA})
+	}
+	w.fire()
+	// The re-arm for inb-2 (before the notice's read check).
+	if len(w.delays) < 2 || w.delays[1] != time.Second {
+		t.Fatalf("the re-arm uses inb-2's own 1s wait: %v", w.delays)
+	}
+}
+
+func TestGather_ShortWaitDuringAHeldFlush_NoSecondFlush(t *testing.T) {
+	w := newWorld()
+	p := newPane()
+	p.agent = proto.AgentStateWorking // typed fallback holds
+	w.panes[chatA] = p
+	w.waits = map[string]time.Duration{"inb-2": time.Second}
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "forge")}
+	d.Tell([]string{chatA})
+	w.fire() // held: one Recheck timer
+	n := len(w.delays)
+	w.pending[chatA] = append(w.pending[chatA], issue("inb-2", "done"))
+	d.Tell([]string{chatA})
+	if len(w.delays) != n {
+		t.Fatalf("a Tell during a held flush starts nothing: %v", w.delays)
+	}
+}
+
+// Review H1: a timer from an earlier gather must not start a later one.
+func TestGather_StaleTimerFromAnEarlierGatherDoesNothing(t *testing.T) {
+	w := newWorld()
+	w.panes[chatA] = newPane()
+	w.connected = true
+	w.waits = map[string]time.Duration{"inb-2": time.Second}
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "forge")}
+	d.Tell([]string{chatA}) // timer 0: 10 s
+	w.pending[chatA] = append(w.pending[chatA], issue("inb-2", "done"))
+	d.Tell([]string{chatA}) // timer 1: 1 s, takes over
+	w.mu.Lock()
+	stale, pulled := w.timers[0], w.timers[1]
+	w.timers = nil
+	w.mu.Unlock()
+	pulled() // the notice for inb-1 and inb-2
+	if len(w.notices) != 1 {
+		t.Fatalf("first notice: %d", len(w.notices))
+	}
+	w.pending[chatA] = append(w.pending[chatA], issue("inb-3", "forge"))
+	d.Tell([]string{chatA}) // a new gather, 10 s
+	stale()                 // the old 10 s timer of the first gather
+	if len(w.notices) != 1 {
+		t.Fatalf("an old timer flushed the new gather early: %d notices", len(w.notices))
+	}
+}
+
+// Review H2: a Tell while a flush finds nothing fresh is not lost.
+func TestTellWhileAFlushFindsNothing_IsNotLost(t *testing.T) {
+	w := newWorld()
+	w.panes[chatA] = newPane()
+	w.connected = true
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "one")}
+	d.Tell([]string{chatA})
+	w.pending[chatA] = nil // the chat read it before the window ended
+	w.onPending = func() {
+		w.mu.Lock()
+		w.pending[chatA] = []inbox.Message{issue("inb-2", "two")}
+		w.mu.Unlock()
+		d.Tell([]string{chatA})
+	}
+	w.fire() // finds nothing, settles
+	w.fire()
+	if len(w.notices) != 1 || w.notices[0].Meta["ids"] != "inb-2" {
+		t.Fatalf("inb-2 must still be noticed: %v", w.notices)
+	}
+}
+
+func TestDefaultWait_TenSeconds(t *testing.T) {
+	if inbox.DefaultWait != 10*time.Second {
+		t.Fatalf("DefaultWait = %s, want 10s", inbox.DefaultWait)
 	}
 }

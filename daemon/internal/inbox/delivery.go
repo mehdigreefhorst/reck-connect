@@ -222,6 +222,7 @@ type InboxOverview struct {
 	Personal    bool
 	Paused      bool
 	Owner       string
+	Wait        *int // seconds; nil is the default
 	Count       int
 	Last        *Message
 	Subscribers []SubscriberState
@@ -257,7 +258,7 @@ func (s *Store) Overview() []InboxOverview {
 			ov.Last = &m
 		}
 		if in, ok := s.st.Inboxes[name]; ok {
-			ov.Paused, ov.Owner = in.Paused, in.Owner
+			ov.Paused, ov.Owner, ov.Wait = in.Paused, in.Owner, cloneInt(in.Wait)
 		}
 		for _, c := range subs {
 			read := s.st.Read[c][name]

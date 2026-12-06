@@ -9,7 +9,7 @@
 
 import type { ApiClient } from "@client-core/api/client";
 import { HttpError } from "@client-core/api/client";
-import type { Chat, InboxInfo, InboxLogEntry, InboxPermission } from "@proto/proto";
+import type { Chat, InboxInfo, InboxLogEntry, InboxPermission, InboxSenderInfo } from "@proto/proto";
 import { iconClose } from "../icons";
 import { renderChatPicker } from "./chat-picker";
 import { el } from "./dom";
@@ -18,6 +18,7 @@ import { renderInboxList } from "./inbox-list";
 import { createMarkdownRenderer } from "../../viewer/MarkdownRenderer";
 import { fitLongBodies, focusKey, renderMessages, restoreFocus, showMessages } from "./message-list";
 import { renderSubscribers } from "./subscriber-table";
+import { renderSenderWaits, waitSelect } from "./wait-select";
 
 const REFRESH_MS = 10_000;
 
@@ -29,6 +30,8 @@ let openOverlay: HTMLElement | null = null;
 
 interface State {
   inboxes: InboxInfo[];
+  senders: InboxSenderInfo[];
+  defaultWait: number;
   chats: Chat[];
   entries: InboxLogEntry[];
   selected: string;
@@ -46,7 +49,7 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     return;
   }
   const { api } = opts;
-  const state: State = { inboxes: [], chats: [], entries: [], selected: "", status: "Loading…" };
+  const state: State = { inboxes: [], senders: [], defaultWait: 10, chats: [], entries: [], selected: "", status: "Loading…" };
 
   const overlay = el("div", "usage-overlay");
   const card = el("div", "usage-card inbox-card");
@@ -95,12 +98,19 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
         .join(" · ");
       main.append(title);
       if (facts) main.append(el("p", "inbox-facts", facts));
+      if (!current.personal) {
+        const wait = el("p", "inbox-facts", "Wait before telling a chat ");
+        wait.append(waitSelect(current.wait_seconds, state.defaultWait, setInboxWait));
+        main.append(wait);
+      }
       main.append(el("h4", "inbox-section", "Chats that get it"));
       main.append(renderSubscribers(current, { onRemove: unsubscribe, onPermission: setPermission }));
       if (!current.personal) main.append(renderChatPicker(state.chats, current, subscribe));
       main.append(el("h4", "inbox-section", "Recent messages"));
       main.append(renderMessages(state.entries, names(), { md, expanded }));
     }
+    main.append(el("h4", "inbox-section", "Sender keys: wait for what each posts to a chat's own inbox"));
+    main.append(renderSenderWaits(state.senders, state.defaultWait, setSenderWait));
     body.replaceChildren(side, main);
     const messages = main.querySelector<HTMLElement>(".inbox-messages");
     if (messages) {
@@ -118,12 +128,15 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
   async function refresh(): Promise<void> {
     const mine = ++latest;
     const selected = state.selected;
-    let next: Pick<State, "inboxes" | "chats" | "entries" | "selected" | "status">;
+    let next: Pick<State, "inboxes" | "senders" | "defaultWait" | "chats" | "entries" | "selected" | "status">;
     try {
-      const [{ inboxes }, { chats }] = await Promise.all([api.listInboxes(), api.listChats()]);
+      const [list, { chats }] = await Promise.all([api.listInboxes(), api.listChats()]);
+      const { inboxes } = list;
+      const senders = list.senders ?? [];
+      const defaultWait = list.default_wait_seconds ?? 10;
       const pick = inboxes.some((i) => i.name === selected) ? selected : defaultInbox(inboxes);
       const entries = pick ? (await api.inboxMessages(pick)).entries : [];
-      next = { inboxes, chats, entries, selected: pick, status: "" };
+      next = { inboxes, senders, defaultWait, chats, entries, selected: pick, status: "" };
     } catch (err) {
       next = { ...state, status: `Could not load the inboxes: ${errorText(err)}` };
     }
@@ -163,6 +176,10 @@ export function openInboxOverlay(opts: InboxOverlayOpts): void {
     void act(api.setInboxSubscription(state.selected, chatId, false), "Could not remove that chat");
   const setPermission = (chatId: string, mode: InboxPermission) =>
     void act(api.setInboxPermission(chatId, mode), "Could not change that setting");
+  const setInboxWait = (secs: number) =>
+    void act(api.setInboxWait({ inbox: state.selected }, secs), "Could not change the wait");
+  const setSenderWait = (sender: string, secs: number) =>
+    void act(api.setInboxWait({ sender }, secs), "Could not change the wait");
 
   // A wider or narrower window wraps bodies differently: fit them again.
   let refit = 0;

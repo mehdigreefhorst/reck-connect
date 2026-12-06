@@ -216,6 +216,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/inboxes/subscribe", s.handleInboxSubscription(true))
 	r.Post("/inboxes/unsubscribe", s.handleInboxSubscription(false))
 	r.Post("/inboxes/permission", s.handleInboxPermission)
+	r.Post("/inboxes/wait", s.handleInboxSetWait)
 	r.Post("/inboxes/senders", s.handleInboxSenderCreate)
 	r.Post("/inboxes/senders/revoke", s.handleInboxSenderRevoke)
 	r.Post("/orchestrator/open", s.handleOrchestratorOpen)

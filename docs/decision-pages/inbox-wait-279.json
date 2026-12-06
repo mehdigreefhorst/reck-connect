@@ -1,0 +1,184 @@
+{
+  "title": "Inbox wait (#279) and chat requests (#280)",
+  "heading": "Six decisions: the inbox notice wait, and requests from chats",
+  "asker": "the reck-connect chat",
+  "decider": "Mehdi",
+  "language": "en",
+  "chat": "072e0bf8-5245-4823-b1ea-af9dea12bf2b",
+  "url": "https://claude.ai/artifact/CLeeaAVEDBCLcCtDHfWYXE",
+  "slug": "5bd2dbb0-aa72-41ce-814d-f808a2a69e9d",
+  "status": "Status as of 6 Dec 2026, 12:20. Round 2: one new question about handing a chat back to the orchestrator. Round 1 is settled below.",
+  "questions": [
+    {
+      "id": "wait279-design",
+      "group": "Inbox notice wait (#279)",
+      "for": "Reck inbox",
+      "concerns": [
+        "Reck Connect",
+        "MySkills"
+      ],
+      "q": "How should the wait before a chat is told about new inbox messages work?",
+      "ctx": "Today every message waits forty five seconds before the chat is told, so that a burst of messages becomes one notice. The decision page chat measured that this wait is forty five of the fifty seconds between pressing I'm done and the chat reacting. The first diagram shows today and the three options. Option one, the setting per inbox you asked for: each named inbox has its own wait, for example decision pages one second and git-hub ten. Messages to a chat's own inbox take the wait of the key that posted them, because that is where I'm done notices go, posted with the direct key. When one chat has messages with different waits, the earliest wins and everything waiting goes in one notice. About half a day of work. Option two, one flat two second wait for everything: forge bursts arrive within a tenth of a second, so two seconds still groups them. Nothing to set or explain, but nothing to tune later either. Option three, from the decision page chat, no wait at all for a chat's own inbox: I'm done becomes instant, but reports to the orchestrator also arrive one at a time.",
+      "sug": "Option one, the setting per inbox",
+      "opts": [
+        "Setting per inbox",
+        "One flat two seconds",
+        "No wait for a chat's own inbox",
+        "Mix (note below)"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/279",
+        "label": "Issue #279"
+      },
+      "visual": {
+        "mermaid": "flowchart TB\n subgraph today[\"Today\"]\n  direction LR\n  A1[\"I'm done\"] --> A2[\"forge posts\"] --> A3[\"wait 45 s\"] --> A4[\"chat told\"]\n end\n subgraph opt1[\"Option 1: setting per inbox\"]\n  direction TB\n  B1[\"message\"] --> B2{\"which inbox\"}\n  B2 -->|\"named\"| B3[\"inbox wait: decision-pages 1 s, git-hub 10 s\"]\n  B2 -->|\"own inbox\"| B4[\"key wait: direct key 1 s\"]\n  B2 -->|\"report\"| B5[\"default 10 s\"]\n  B3 --> B6[\"earliest wins, one notice\"]\n  B4 --> B6\n  B5 --> B6\n end\n subgraph opt2[\"Option 2: flat\"]\n  direction LR\n  C1[\"any message\"] --> C2[\"wait 2 s\"] --> C3[\"chat told\"]\n end\n subgraph opt3[\"Option 3: no wait for own inbox\"]\n  direction LR\n  D1[\"own inbox\"] --> D2[\"told at once, reports too\"]\n  D3[\"named inbox\"] --> D4[\"wait 10 s\"]\n end\n today ~~~ opt1 ~~~ opt2 ~~~ opt3"
+      },
+      "settled": "Setting per inbox, settable in the Reck Connect app and by the orchestrator. Being built under #279."
+    },
+    {
+      "id": "wait279-reports",
+      "group": "Inbox notice wait (#279)",
+      "for": "Reck inbox",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Should the reports that chats send to the orchestrator when they finish keep the ten second default wait?",
+      "ctx": "Only matters with option one. Reports land in the orchestrator's own inbox, posted by the daemon itself, not by a key, so they would not get a setting of their own. Chats often finish within seconds of each other. With ten seconds, three chats finishing close together reach the orchestrator as one notice and one interruption. With a short wait, each one interrupts it separately. The diagram shows both. A request from a chat, from the second group below, would not wait like a report.",
+      "sug": "Yes, keep reports on ten seconds",
+      "opts": [
+        "Yes, ten seconds",
+        "Shorter (note the seconds)",
+        "Make them settable too"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/279",
+        "label": "Issue #279"
+      },
+      "visual": {
+        "mermaid": "flowchart TB\n subgraph ten[\"Reports on 10 s\"]\n  direction LR\n  R1[\"chat A finishes\"] --> W[\"gather 10 s\"]\n  R2[\"chat B finishes 3 s later\"] --> W\n  R3[\"chat C finishes 6 s later\"] --> W\n  W --> O1[\"orchestrator: one notice with three reports\"]\n end\n subgraph short[\"Reports on 1 s\"]\n  direction LR\n  S1[\"chat A\"] --> N1[\"notice 1\"]\n  S2[\"chat B\"] --> N2[\"notice 2\"]\n  S3[\"chat C\"] --> N3[\"notice 3\"]\n end\n ten ~~~ short"
+      },
+      "settled": "Reports get 1 s; they still never interrupt the orchestrator mid-turn. Being built under #279."
+    },
+    {
+      "id": "wait279-zero",
+      "group": "Inbox notice wait (#279)",
+      "for": "Reck inbox",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "May a wait be set to zero seconds, meaning the chat is told as soon as possible?",
+      "ctx": "Zero does not mean one notice per message: whatever is already waiting still goes in one notice. A double press of I'm done is already caught as a duplicate by its reference, so zero does not cause double notices. The only difference from a floor of one second is that one second still catches two separate messages sent within the same second, as the diagram shows. Either is fine for decision pages.",
+      "sug": "Yes, allow zero",
+      "opts": [
+        "Allow zero",
+        "Floor of one second"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/279",
+        "label": "Issue #279"
+      },
+      "visual": {
+        "mermaid": "flowchart TB\n subgraph z[\"Zero allowed\"]\n  direction LR\n  Z1[\"message 1\"] --> Z2[\"told at once\"]\n  Z3[\"message 2, half a second later\"] --> Z4[\"second notice\"]\n end\n subgraph f[\"Floor of 1 s\"]\n  direction LR\n  F1[\"message 1\"] --> F2[\"gather 1 s\"]\n  F3[\"message 2, half a second later\"] --> F2\n  F2 --> F4[\"one notice\"]\n end\n X[\"double press of I'm done\"] --> Y[\"same reference, dropped as a duplicate in both\"]\n z ~~~ f"
+      },
+      "settled": "Floor of one second: waits run from 1 to 300 s."
+    },
+    {
+      "id": "wait279-restart",
+      "group": "Inbox notice wait (#279)",
+      "for": "Station daemon",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "When should the station daemon be restarted to deploy this work?",
+      "ctx": "A restart stops every open chat, the orchestrator included, and they have to be brought back. It deploys everything merged so far. Merged now are #274, which cuts the wait from forty five to ten seconds, and #278, with which the orchestrator can answer a chat's open question for you. #279 and #280 can be built and merged within about a day of your answers. Restarting once when they are in costs one interruption. Restarting now gets ten seconds and question answering today, but costs a second interruption later. The diagram shows both.",
+      "sug": "One restart once #279 and #280 are merged, at a moment you name",
+      "opts": [
+        "Once #279 and #280 are merged (one restart)",
+        "Now, and again later",
+        "At a time I note below"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/279",
+        "label": "Issue #279"
+      },
+      "visual": {
+        "mermaid": "flowchart TB\n subgraph one[\"One restart\"]\n  direction LR\n  O1[\"now: 45 s wait stays\"] --> O2[\"build 279 and 280\"] --> O3[\"restart: 274, 278, 279, 280 live\"]\n end\n subgraph two[\"Two restarts\"]\n  direction LR\n  T1[\"restart now: 274 and 278 live, 10 s wait\"] --> T2[\"build 279 and 280\"] --> T3[\"second restart: 279 and 280 live\"]\n end\n one ~~~ two"
+      },
+      "settled": "Restarted now for #274 and #278; again when #279 and #280 are merged."
+    },
+    {
+      "id": "req280-how",
+      "group": "Requests from chats to the orchestrator (#280)",
+      "for": "Reports",
+      "concerns": [
+        "Reck Connect",
+        "MySkills"
+      ],
+      "q": "How should a chat's request to the orchestrator reach it, apart from the summary?",
+      "ctx": "Today a chat's report is a summary or the last reply, squeezed onto one line, and only for turns the orchestrator started. Twice today the decision page chat asked the orchestrator for something and it never arrived. Once the turn had been started by a task notification, so no report was sent. Once the report quoted the wrong reply, a timing bug that will be fixed regardless. Option one: every chat gets a tool, tell orchestrator, that posts its request as a request, marked and never summarized, whoever started the turn. The chat decides what is a request, and the daemon does not guess. Option two: the summary also extracts requests from the reply. No new tool, but it guesses, and only runs where a report is made. Option three: the daemon looks for sentences that address the orchestrator. Cheap, but it misses and misfires.",
+      "sug": "Option one, a tell orchestrator tool for every chat",
+      "opts": [
+        "A tool for every chat",
+        "The summary extracts requests",
+        "The daemon spots them in text",
+        "Mix (note below)"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/280",
+        "label": "Issue #280"
+      },
+      "visual": {
+        "mermaid": "flowchart TB\n subgraph today[\"Today\"]\n  direction TB\n  T1[\"turn ends\"] --> T2{\"orchestrator started it?\"}\n  T2 -->|\"no: you, a notice, a task\"| T3[\"nothing sent\"]\n  T2 -->|\"yes\"| T4[\"1 min quiet, then summary or last reply\"]\n  T4 --> T5[\"request buried in one line\"]\n end\n subgraph opt1[\"Option 1: tool\"]\n  direction TB\n  P1[\"chat calls tell orchestrator\"] --> P2[\"marked request in its inbox\"]\n  P4[\"turn ends\"] --> P5[\"summary as today, separate\"]\n end\n today ~~~ opt1"
+      },
+      "settled": "Needed more information: answered by the hand-back question below."
+    },
+    {
+      "id": "req280-turns",
+      "group": "Requests from chats to the orchestrator (#280)",
+      "for": "Reports",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Should the orchestrator also get reports of turns it did not start, such as ones you start by typing in a chat?",
+      "ctx": "Today only turns the orchestrator started produce a report. That is why your own turns in the decision page chat, including the one with the summary and decisions at eleven fifty four, sent it nothing. With the tool from the previous question, requests arrive whoever started the turn, so this question is only about summaries. Reporting every turn keeps the orchestrator fully informed, but it gets far more reports, and each summary costs a small model call. Reporting only its own turns keeps it quiet, and it can still read any chat when it needs to.",
+      "sug": "Only its own turns, plus requests through the tool",
+      "opts": [
+        "Only its own turns, plus requests",
+        "Every turn of every chat",
+        "Only chats it opened"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/280",
+        "label": "Issue #280"
+      },
+      "visual": {
+        "mermaid": "flowchart LR\n A[\"turn started by the orchestrator\"] --> R[\"summary report\"]\n B[\"turn started by you or a notice\"] --> Q{\"choice\"}\n Q -->|\"suggested\"| N[\"no summary report\"]\n Q -->|\"every turn\"| R\n C[\"tell orchestrator called in any turn\"] --> REQ[\"request, always delivered\"]"
+      },
+      "settled": "Folded into the hand-back question below."
+    },
+    {
+      "id": "req280-handback",
+      "group": "Requests from chats to the orchestrator (#280)",
+      "for": "Reports",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "When you step into a chat the orchestrator opened and then stop replying, should the orchestrator take it back after a few minutes of quiet?",
+      "ctx": "This answers your note. Today, once you type in a chat yourself, the orchestrator never hears about that chat's turns again. The proposal has two parts. First, the tell orchestrator tool stays, for when a chat explicitly needs something. Second, a hand-back: for chats the orchestrator opened, when a turn that you started ends and you do not type in that chat again for five minutes, the orchestrator gets a hand-back report. It holds a summary of everything since its last report, including any open question or request, so it can pick up where you left off. If you reply in the chat within the five minutes, the clock starts again, so a chat you are still working in stays yours. The summary is asked to list open requests separately, which covers your choice that the summary extracts requests. The diagram shows the flow. The options are how long the quiet must last.",
+      "sug": "Yes, after five minutes of quiet",
+      "opts": [
+        "Yes, after 2 minutes",
+        "Yes, after 5 minutes",
+        "Yes, after 15 minutes",
+        "No hand-back, only the tool"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/280",
+        "label": "Issue #280"
+      },
+      "visual": {
+        "mermaid": "flowchart TB\n A[\"orchestrator opens chat X\"] --> B[\"you type in chat X yourself\"]\n B --> C[\"chat X ends its turn\"]\n C --> D{\"you type again in X within 5 min\"}\n D -->|\"yes\"| B\n D -->|\"no\"| E[\"hand-back report to the orchestrator\"]\n E --> F[\"summary since its last report, open requests listed apart\"]\n F --> G[\"orchestrator picks chat X back up\"]\n H[\"chat calls tell orchestrator, any time\"] --> I[\"request delivered at once\"]"
+      }
+    }
+  ]
+}

@@ -1098,11 +1098,31 @@ export interface InboxInfo {
   subscribers: InboxSubscriber[];
   messages: number;
   last?: InboxMessage;
+  /** Seconds a chat waits after a message here before it is told; absent is the default. Named inboxes only. */
+  wait_seconds?: number;
+}
+
+/** One sender key in GET /inboxes (never the key). wait_seconds: for what it posts to chats' own inboxes. */
+export interface InboxSenderInfo {
+  id: string;
+  label: string;
+  scopes: string[];
+  owner: string;
+  wait_seconds?: number;
 }
 
 /** GET /inboxes */
 export interface InboxesResponse {
   inboxes: InboxInfo[];
+  senders?: InboxSenderInfo[];
+  default_wait_seconds?: number;
+}
+
+/** POST /inboxes/wait: one inbox or one sender; seconds 1-300, or 0 for the default. */
+export interface InboxWaitRequest {
+  inbox?: string;
+  sender?: string;
+  seconds: number;
 }
 
 export interface InboxLogEntry {

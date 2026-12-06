@@ -1,5 +1,7 @@
 // Package delivery tells chats about their inbox messages: it gathers
-// what arrives for a chat for GatherWindow, then sends one notice, as a
+// what arrives for a chat until the earliest of its messages' deadlines
+// (inbox.Store.GatherDeadline: a wait per inbox or sender, #279), then
+// sends one notice, as a
 // Claude Code channel event where the chat's Reck channel is connected,
 // or typed into the chat otherwise. See docs/plans/reck-inbox.md.
 package delivery
@@ -16,11 +18,6 @@ import (
 )
 
 const (
-	// GatherWindow: after the first message for a chat, wait this long so
-	// what arrives close together reaches it as one notice. Short, because
-	// a drag hand-over must show up while the user watches (#273); a forge
-	// burst arrives within ~0.1 s.
-	GatherWindow = 10 * time.Second
 	// Recheck: how soon a held delivery is tried again.
 	Recheck = 2 * time.Second
 	// RetryClosed: how soon a chat that could not be resumed is tried
@@ -54,6 +51,9 @@ type Store interface {
 	Pending(chatID string) []inbox.Message
 	MarkRead(chatID string, msgs []inbox.Message) error
 	Permission(chatID string) inbox.Permission
+	// GatherDeadline: when the chat should be told of its pending
+	// messages numbered above after; ok is false when there are none.
+	GatherDeadline(chatID string, after int) (time.Time, bool)
 }
 
 // Chats finds and starts chats.
@@ -83,17 +83,21 @@ type Config struct {
 	Now       func() time.Time
 	AfterFunc func(time.Duration, func())
 	Pause     func(time.Duration)
-	Gather    time.Duration
 }
 
 // Deliverer runs one gather-then-notice cycle per chat.
 type Deliverer struct {
 	cfg Config
 	mu  sync.Mutex
-	// armed: a flush is scheduled for the chat. noticed: the newest
-	// message number it has been told about since the daemon started.
-	armed   map[string]bool
+	// phase per chat: absent (idle), gathering (a timer until deadline)
+	// or flushing (a notice is being sent, with its retries). noticed:
+	// the newest message number it has been told about since the daemon
+	// started.
+	phase   map[string]*gather
 	noticed map[string]int
+	// gen numbers every gather timer across all chats and gathers, so a
+	// timer from an earlier gather never matches a later one.
+	gen int
 	// typeOnly: chats whose channel notice went unread.
 	// ponytail: for the daemon's run; a chat whose channel starts working
 	// later is still typed into until the next restart.
@@ -110,28 +114,60 @@ func New(cfg Config) *Deliverer {
 	if cfg.Pause == nil {
 		cfg.Pause = time.Sleep
 	}
-	if cfg.Gather <= 0 {
-		cfg.Gather = GatherWindow
-	}
-	return &Deliverer{cfg: cfg, armed: map[string]bool{}, noticed: map[string]int{}, typeOnly: map[string]bool{}}
+	return &Deliverer{cfg: cfg, phase: map[string]*gather{}, noticed: map[string]int{}, typeOnly: map[string]bool{}}
 }
 
-// Tell says chats have new messages. Each chat's first Tell starts its
-// gather window; the ones during it change nothing.
+// gather is one chat's state between its first new message and the end
+// of the flush that tells it.
+type gather struct {
+	flushing bool
+	deadline time.Time
+	gen      int // the timer that may start the flush (Deliverer.gen)
+}
+
+// Tell says chats have new messages. A chat is told at the earliest of
+// its new messages' deadlines: a message with a shorter wait pulls the
+// notice forward, a longer one never pushes it back. A Tell during a
+// flush changes nothing; done looks again when the flush ends.
 func (d *Deliverer) Tell(chatIDs []string) {
 	for _, c := range chatIDs {
-		d.arm(c, d.cfg.Gather)
+		d.mu.Lock()
+		dl, ok := d.cfg.Store.GatherDeadline(c, d.noticed[c])
+		if ok {
+			d.armLocked(c, dl)
+		}
+		d.mu.Unlock()
 	}
 }
 
-func (d *Deliverer) arm(chatID string, after time.Duration) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.armed[chatID] {
+// armLocked starts or pulls forward the chat's gather timer. Callers
+// hold d.mu.
+func (d *Deliverer) armLocked(chatID string, deadline time.Time) {
+	g := d.phase[chatID]
+	if g == nil {
+		g = &gather{}
+		d.phase[chatID] = g
+	} else if g.flushing || !deadline.Before(g.deadline) {
 		return
 	}
-	d.armed[chatID] = true
-	d.cfg.AfterFunc(after, func() { d.flush(chatID) })
+	g.deadline = deadline
+	d.gen++
+	g.gen = d.gen
+	gen := g.gen
+	d.cfg.AfterFunc(max(0, deadline.Sub(d.cfg.Now())), func() { d.start(chatID, gen) })
+}
+
+// start begins the flush, unless a newer timer has taken over.
+func (d *Deliverer) start(chatID string, gen int) {
+	d.mu.Lock()
+	g := d.phase[chatID]
+	if g == nil || g.flushing || g.gen != gen {
+		d.mu.Unlock()
+		return
+	}
+	g.flushing = true
+	d.mu.Unlock()
+	d.flush(chatID)
 }
 
 // again schedules another try of a chat whose flush is running.
@@ -139,10 +175,21 @@ func (d *Deliverer) again(chatID string, after time.Duration) {
 	d.cfg.AfterFunc(after, func() { d.flush(chatID) })
 }
 
+// settle ends a flush that sent nothing. A Tell during it did nothing, so
+// it looks again, as done does.
 func (d *Deliverer) settle(chatID string) {
 	d.mu.Lock()
-	d.armed[chatID] = false
-	d.mu.Unlock()
+	defer d.mu.Unlock()
+	d.rearmLocked(chatID)
+}
+
+// rearmLocked ends the chat's flush and starts a new gather for anything
+// newer than what it was told. Callers hold d.mu.
+func (d *Deliverer) rearmLocked(chatID string) {
+	delete(d.phase, chatID)
+	if dl, ok := d.cfg.Store.GatherDeadline(chatID, d.noticed[chatID]); ok {
+		d.armLocked(chatID, dl)
+	}
 }
 
 func (d *Deliverer) flush(chatID string) {
@@ -185,7 +232,10 @@ func (d *Deliverer) resume(chatID string) {
 		d.again(chatID, Recheck)
 	case errors.Is(err, ErrGone):
 		slog.Info("inbox: chat is gone; its messages stay unread", "chat", chatID)
-		d.settle(chatID)
+		// Not settle: that would gather again and retry forever.
+		d.mu.Lock()
+		delete(d.phase, chatID)
+		d.mu.Unlock()
 	default:
 		d.again(chatID, RetryClosed)
 	}
@@ -215,20 +265,17 @@ func (d *Deliverer) checkRead(chatID string, upTo int) {
 	d.mu.Lock()
 	d.typeOnly[chatID] = true
 	d.noticed[chatID] = 0
+	d.armLocked(chatID, d.cfg.Now())
 	d.mu.Unlock()
-	d.arm(chatID, 0)
 }
 
-// done ends a flush. A Tell that came during it found the chat armed and
-// did nothing, so anything newer than what was sent starts a new gather.
+// done ends a flush. A Tell that came during it did nothing, so anything
+// newer than what was sent starts a new gather, with its own deadline.
 func (d *Deliverer) done(chatID string, pending []inbox.Message) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.noticed[chatID] = maxSeq(pending)
-	d.armed[chatID] = false
-	d.mu.Unlock()
-	if maxSeq(d.cfg.Store.Pending(chatID)) > maxSeq(pending) {
-		d.arm(chatID, d.cfg.Gather)
-	}
+	d.rearmLocked(chatID)
 }
 
 // errHeld: the chat cannot be typed into after all.

@@ -6,11 +6,13 @@ package http
 // name holds a chat id, which contains "|".
 
 import (
+	"fmt"
 	"log/slog"
 	nethttp "net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
@@ -69,10 +71,15 @@ func (s *Server) handleInboxesList(w nethttp.ResponseWriter, _ *nethttp.Request)
 		return
 	}
 	names := s.chatNames()
-	out := proto.InboxesResponse{Inboxes: []proto.InboxInfo{}}
+	out := proto.InboxesResponse{Inboxes: []proto.InboxInfo{}, Senders: []proto.InboxSenderInfo{},
+		DefaultWaitSeconds: int(inbox.DefaultWait / time.Second)}
+	for _, snd := range st.Senders() {
+		out.Senders = append(out.Senders, proto.InboxSenderInfo{ID: snd.ID, Label: snd.Label, Scopes: snd.Scopes,
+			Owner: snd.Owner, WaitSeconds: snd.Wait})
+	}
 	for _, ov := range st.Overview() {
 		info := proto.InboxInfo{Name: ov.Name, Personal: ov.Personal, Paused: ov.Paused, Owner: ov.Owner,
-			Messages: ov.Count, Subscribers: []proto.InboxSubscriber{}}
+			Messages: ov.Count, Subscribers: []proto.InboxSubscriber{}, WaitSeconds: ov.Wait}
 		if ov.Last != nil {
 			last := wireMessage(*ov.Last)
 			info.Last = &last
@@ -181,5 +188,56 @@ func (s *Server) handleInboxPermission(w nethttp.ResponseWriter, r *nethttp.Requ
 		nethttp.Error(w, err.Error(), status)
 		return
 	}
+	w.WriteHeader(nethttp.StatusNoContent)
+}
+
+// handleInboxSetWait serves POST /inboxes/wait: the user sets how long a chat
+// waits after a message before it is told, for a named inbox or a sender
+// key (#279). Unlike the orchestrator, the user may set any key's.
+func (s *Server) handleInboxSetWait(w nethttp.ResponseWriter, r *nethttp.Request) {
+	st, ok := s.inboxStore(w)
+	if !ok {
+		return
+	}
+	var req proto.InboxWaitRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if (req.Inbox == "") == (req.Sender == "") {
+		nethttp.Error(w, "name an inbox or a sender, not both", nethttp.StatusBadRequest)
+		return
+	}
+	if req.Seconds != 0 && (req.Seconds < inbox.MinWaitSeconds || req.Seconds > inbox.MaxWaitSeconds) {
+		nethttp.Error(w, fmt.Sprintf("a wait is %d to %d seconds, or 0 for the default", inbox.MinWaitSeconds, inbox.MaxWaitSeconds),
+			nethttp.StatusBadRequest)
+		return
+	}
+	var secs *int
+	if req.Seconds != 0 {
+		secs = &req.Seconds
+	}
+	var err error
+	if req.Inbox != "" {
+		if st.Inbox(req.Inbox) == nil {
+			nethttp.Error(w, "no such inbox", nethttp.StatusNotFound)
+			return
+		}
+		err = st.SetInboxWait(req.Inbox, secs)
+	} else {
+		known := false
+		for _, snd := range st.Senders() {
+			known = known || snd.ID == req.Sender
+		}
+		if !known {
+			nethttp.Error(w, "no such sender", nethttp.StatusNotFound)
+			return
+		}
+		err = st.SetSenderWait(req.Sender, secs)
+	}
+	if err != nil {
+		nethttp.Error(w, err.Error(), nethttp.StatusInternalServerError)
+		return
+	}
+	slog.Info("inbox: wait set", "inbox", req.Inbox, "sender", req.Sender, "seconds", req.Seconds)
 	w.WriteHeader(nethttp.StatusNoContent)
 }
