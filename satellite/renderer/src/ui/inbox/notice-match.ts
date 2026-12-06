@@ -107,3 +107,11 @@ export function pickHostForChat(chatId: string, machines: Partial<Record<HostRef
   }
   return home;
 }
+
+/** Whether a chat runs on a machine none of these hosts is: every host's
+ *  machine is known and none is the one its id names. */
+export function chatIsElsewhere(chatId: string, machines: Partial<Record<HostRef, string | null>>): boolean {
+  const names = Object.values(machines);
+  if (names.length === 0 || names.some((n) => !n)) return false;
+  return !names.includes(chatId.split("|")[0]);
+}

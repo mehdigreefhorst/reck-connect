@@ -135,6 +135,14 @@ describe("installNoticeLinkProvider", () => {
     expect(onActivate.mock.calls[0][0]).toMatchObject({ ids: ["inb-412"], cut: true });
   });
 
+  it("a typed request line (#280) is a link too", () => {
+    const { links, onActivate } = setup(["[reck request] inb-5 · web / fix: request: merge #12"]);
+    const [l] = links(1);
+    expect(l).toBeDefined();
+    l.activate(click(true), l.text);
+    expect(onActivate.mock.calls[0][0]).toMatchObject({ source: "typed-request", ids: ["inb-5"] });
+  });
+
   it("ordinary text gets no link", () => {
     const { links } = setup(["just some output", "the ← reck line"]);
     expect(links(1)).toEqual([]);
