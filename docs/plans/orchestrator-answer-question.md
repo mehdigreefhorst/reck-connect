@@ -197,3 +197,26 @@ closes M6: a subagent's tool event used to make a chat with a dialog on screen l
 - **Station:** the daemon restart, together with #274.
 - **Mac:** the app rebuild, which carries the Mac daemon and `bridge.ts`.
 - **Live check:** a throwaway chat asks a question, and the orchestrator answers "option 2".
+
+## Code review of #278, and what changed
+
+1. **High: a permission prompt can reach the screen before its hook reaches the daemon.** Three guards
+   now cover it.
+   - **Other work in the chat:** any other tool's hook (a subagent) moves the chat out of `attention`,
+     so the question is no longer answerable.
+   - **A dialog on screen:** typing stops if "Do you want to" shows in the output while answering.
+   - **Waiting for the redraw:** every key waits for the chat to redraw after the last one.
+   - **What remains:** a prompt can still show up within one key's redraw, before its hook arrives.
+     Claude Code only raises a prompt from tool activity, and that activity already blocks answering.
+     This is accepted.
+2. **`isKeyPress` was inverted.** Every escape sequence a person can send now counts as a key. Only
+   terminal reports (focus, cursor, device, mouse, OSC/DCS) don't.
+3. **A key less than 1 s before the question's hook arrived** makes the question the user's.
+4. **The redraw wait.** Raw output can't show which question is on screen: Claude Code redraws only
+   the characters that change (probed). So instead of looking for the next question's text, the daemon
+   waits for the redraw that follows each key. No redraw within 1.5 s means it stops.
+5. **A tool result whose input changed** (updatedInput, a rewriting hook) resolves the oldest open
+   prompt for that tool. Without this, a `send_message` could be blocked for the rest of the turn.
+6. **The review screen's words.** A question whose own text holds "Submit answers" is refused. The
+   marker must also show after the key before the review screen.
+7. **Free text made only of control characters** is refused.
