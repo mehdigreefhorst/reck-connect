@@ -123,3 +123,59 @@ Stop hook fires. The next turn's text comes after a new prompt, so it is later t
   bridge, which already relays reports.
 - **A UI for hand-back timing:** YAGNI. The 2, 5 and 15 minutes are constants, set by Mehdi's
   decision.
+
+## Review (independent, before code) and what changed
+
+The independent review blocked the plan on two points (C1, C2) and found three more High ones.
+They change the design as follows; where this section and the sections above differ, this one
+holds.
+
+- **C1. A request is not a report.**
+  - The orchestrator runs with permissions skipped, and a request is an ask from a chat whose
+    text that chat controls. It therefore always carries the "comes from outside, ask the user
+    before acting" line, in the channel notice and in typed delivery alike. A report's
+    "everything is a report, no line" rule does not apply to it.
+  - `[reck request]` joins the markers a body cannot forge.
+  - There are two caps: 10 requests a minute per chat and 30 a minute per orchestrator.
+- **C2. A turn with no submit belongs to nobody.**
+  - A turn that an inbox notice or a task's notification starts has no keystrokes.
+    `FinishTurn` now says whether the Stop matched a submitted turn. If it did not, the turn's
+    origin is "none": it is not the orchestrator's, so it anchors a hand-back and never cancels
+    one.
+  - This also fixes today's misattribution of such turns to the last orchestrator turn.
+  - The pane's last orchestrator is a separate field. `MarkOrchestratorTurn` sets it, and a user
+    submit never clears it.
+- **H1. The chat hears what became of its request.**
+  - For an orchestrator on this machine, the request is delivered directly, not through the
+    report log, so the result can come back to the chat. It is one of: delivered, no
+    orchestrator here may see this project, or the orchestrator is not running.
+  - For an orchestrator on the other machine, it goes into the report log, which the bridge
+    relays. The tool then says "sent to the orchestrator on <machine>".
+  - A chat no orchestrator has worked in, or whose last orchestrator is unknown after a
+    restart, goes to the first orchestrator, subject to its own permissions.
+- **H2. No endless hand-backs.**
+  - A hand-back is sent only within 12 hours of the orchestrator's last turn in that chat.
+  - "New" means an assistant reply after the last report or hand-back for that chat, so a
+    hand-back never repeats what a report already said.
+  - The orchestrator answering with `send_message` starts an orchestrator turn, which cancels
+    the hand-back. That is the intended way to stop it.
+- **H3. The excerpt fix, checked against the real case.**
+  - In inb-173 the final text has the timestamp 10:50:13.795, before the Stop. Yet it was not
+    in the file when the daemon measured the file at the Stop.
+  - So the timestamp records when Claude Code made the line, not when it reached the file, and
+    choosing by time (`<= EndedAt`) picks it.
+  - The next turn's text needs a new prompt and a model call, so it is always seconds later.
+  - The fix is committed with that case as its test.
+- **Medium.**
+  - The request body is signed with the pane's secret: the HMAC already covers the body, and
+    the channel client now passes it.
+  - The route is added to the paths that use pane auth.
+  - The body is capped at 4 KiB.
+  - The request's title is its first line, cut to the title limit.
+  - `wireMessage` and `read_inbox` label requests too.
+  - `PaneView` gains `TypingAt`, the last keystroke of unsent input.
+  - A chat that closes or sleeps drops its pending hand-back.
+- **Dropped: the summary prompt change.** Every summary would have carried a "Requests: none".
+  The tool and the hand-back cover Mehdi's case.
+- **Rollout.** Chats get the tool and its permission when they next start. A daemon restart
+  restarts them all.
