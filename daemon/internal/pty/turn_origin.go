@@ -41,6 +41,11 @@ type turnOriginState struct {
 	// the user's. queuedOrch is which orchestrator it was.
 	queuedSubmit bool
 	queuedOrch   Sender
+	// lastOrch is the last orchestrator that submitted a prompt here, and
+	// when; a user's prompt does not clear it (#280: the hand-back goes
+	// to it, and so do the chat's requests).
+	lastOrch   Sender
+	lastOrchAt time.Time
 	// turns are the prompts submitted and not yet ended by a Stop, oldest
 	// first. Claude Code queues text typed during a turn and runs it as
 	// the next turn, so a Stop ends the oldest one.
@@ -106,15 +111,25 @@ func (p *Pane) EndTurn() (origin TurnOrigin, at time.Time, next bool) {
 }
 
 // FinishTurn is EndTurn with the orchestrator that submitted the turn.
+// A Stop with no open turn ended a turn no submit started (an inbox
+// notice, a task's notification): it is nobody's, OriginNone (#280).
 func (p *Pane) FinishTurn() (turn Turn, next bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.turn.turns) == 0 {
-		return p.turn.last(), false
+		return Turn{Origin: OriginNone}, false
 	}
 	head := p.turn.turns[0]
 	p.turn.turns = append(p.turn.turns[:0], p.turn.turns[1:]...)
 	return head.public(), len(p.turn.turns) > 0
+}
+
+// LastOrchestrator is the last orchestrator that submitted a prompt in
+// this pane, and when; zero if none has.
+func (p *Pane) LastOrchestrator() (Sender, time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.turn.lastOrch, p.turn.lastOrchAt
 }
 
 // TurnOrigin reports who submitted the last prompt and when.
@@ -138,6 +153,7 @@ func (p *Pane) MarkOrchestratorTurn(at time.Time, orch Sender) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.turn.origin, p.turn.at, p.turn.orch = OriginOrchestrator, at, orch
+	p.turn.lastOrch, p.turn.lastOrchAt = orch, at
 	p.turn.queuedSubmit = p.wake.inFlight && len(p.wake.queue) > 0
 	if p.turn.queuedSubmit {
 		p.turn.queuedOrch = orch
