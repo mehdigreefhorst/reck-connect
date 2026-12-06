@@ -442,6 +442,19 @@ conversation, token, view and permissions stay, and neither the daemon nor
 closed (400). Closed orchestrators carry `closed` in the channel's view
 entries too.
 
+`POST /orchestrator/{id}/hide` and `/show` → `OrchestratorList` (#283).
+A hidden orchestrator has no tab but keeps running, and carries `hidden:
+true` in the list and the view entries; the first can be hidden too.
+Hiding the last open orchestrator that is visible is 400. Reopening a
+closed one shows it. While the first is hidden, the notices of the named
+inboxes it subscribes to go to the visible orchestrators instead.
+
+`GET /orchestrator/front` → `OrchestratorFront` `{id, name, is_main,
+since}` (`since` RFC 3339 UTC), or 204 while no app has said which is in
+front: an app sends `POST /orchestrator/{id}/front` (204; unknown id 404)
+when the user switches orchestrator tabs. Kept in memory only, so it is
+204 again after a daemon restart; a reader treats that as unknown.
+
 `GET /orchestrator/{id}/permissions` → `OrchestratorPermissions`; `PUT`
 with one stores it and answers what was stored. Fields:
 `projects` (`mode` `all` or `list`; `list` of `{machine: "station"|"mac",

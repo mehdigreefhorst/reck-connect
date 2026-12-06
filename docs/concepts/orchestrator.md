@@ -21,14 +21,21 @@ The use this is built for: one orchestrator per work session, next to the first,
 - **Its chats are still heard after it closes.** Reports, requests and hand-backs for a closed orchestrator go to the first. A deleted one's stay dropped.
 - **No walls.** Every orchestrator can still reach every chat its permissions allow; the panel is about focus.
 
+Round 2, decided the same day:
+
+- **Hide, main too.** *Hide orchestrator* takes its tab away and keeps it running; *Show <name>* on the empty bar brings it back. It asks about its chats first, as *Close* does. The daemon refuses to hide the last visible open one, so there is always a tab, and the notices below always have somewhere to go. Why not just allow closing main: a hidden main keeps running and keeps its reports; only its tab and its outside notices move.
+- **Outside notices follow what is visible.** A notice in a named inbox the main orchestrator subscribes to goes to every visible orchestrator (main included while it is visible). While main is hidden only the visible sessions get it; if none is visible, main keeps it. Each stand-in reads from where main had read, so it does not get the inbox's whole history. Reports and requests (personal inboxes) are never moved: they follow the orchestrator that started the turn. How: the inbox store asks the daemon "who stands in for this chat?" (`inbox/standin.go`); it does not know orchestrators itself.
+- **The main orchestrator can add a session.** `create_orchestrator` (name and notes) is offered to main only, because an orchestrator is a Claude process that runs with permission prompts skipped. `list_orchestrators` shows every orchestrator as open, hidden or closed, to any orchestrator allowed to read.
+- **Which one is in front.** The app tells the daemon when the user switches orchestrator tabs, and `GET /orchestrator/front` answers which and since when. Reck keeps no log and no timers; the day review in CyborgStudio polls it and keeps its own log (CyborgStudio #1750).
+
 Every orchestrator launches like a regular Claude chat (including `--remote-control`, so each shows in the Claude app under its name), is started again by the daemon whenever its process is gone, and is keep-awake.
 
 **Closing** an orchestrator stops its process and hides its tab, and keeps everything else: its conversation, credential, view and permissions stay in the list, marked closed, and neither the daemon (at boot or later) nor the app starts it until you open it again, which resumes its conversation. **Deleting** one takes it off the list: its pane closes, its credential stops working at once, and its view and permissions are gone; its conversation stays on disk but it no longer continues it, and the chats it started are untouched. Deleting is deliberately hard to do by accident: it is only in the orchestrator's settings pop-up, behind a confirm that names what is lost and does not accept Enter. The first orchestrator can be neither closed nor deleted; the daemon refuses both.
 
 ### Menus
 
-- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *New orchestrator…* (asks for a name, then starts it), *Close orchestrator* (greyed out on the first).
-- **Right-click the empty part of the bar that holds the orchestrator tabs:** *New orchestrator…*, and *Open <name>* for each closed orchestrator.
+- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *New orchestrator…* (asks for a name, then starts it), *Hide orchestrator*, *Close orchestrator* (greyed out on the first).
+- **Right-click the empty part of the bar that holds the orchestrator tabs:** *New orchestrator…*, *Show <name>* for each hidden orchestrator, and *Open <name>* for each closed one.
 - **Double-click an orchestrator's name** on its tab to rename it in place: Enter or clicking away saves, Escape cancels; an empty name is ignored.
 - In **Settings → Orchestrator → Orchestrators**, each row has *Change…* (the same pop-up) and, for a closed one, *Open*.
 
@@ -39,7 +46,7 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 | Setting | Effect | Applies |
 |---|---|---|
 | Projects | All projects, or only those you tick, per machine (the station's and this Mac's projects are listed) | next tool call |
-| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `create_inbox`, `pause_inbox`, `set_inbox_wait`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`, `list_orchestrators`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `create_inbox`, `pause_inbox`, `set_inbox_wait`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`; for main also `create_orchestrator`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
 | Side panel | Which chats its side panel shows: the default (first: every awake chat; others: its own), every awake chat, or only its own | at once |
 | Reports | Whether it receives the reports of the chats it started | next report |
 | Launch | Its own model, effort and remote control (*as the shared settings say*, on, off), over the shared launch settings | next start |
