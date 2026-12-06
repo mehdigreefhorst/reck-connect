@@ -355,6 +355,22 @@ chat, name matches first, then newest activity first. `limit` defaults to
 Stored chat summaries are searched too; a hit whose snippet comes from a
 summary carries `source: "summary"`.
 
+`GET /chats/messages?from=<RFC3339>[&to=…][&project=<id>][&chat=<id>][&role=user|assistant][&limit=<n>]`
+→ `ChatMessagesResponse` (#289). The user and assistant text messages of every Claude chat on
+this daemon written in `[from, to)`, oldest first, with each one's chat, project and pane.
+Messages are as in `/chats/read`; each carries its transcript `id`. The orchestrator's own
+chats are never listed.
+
+- `to` defaults to now. The range is at most 31 days. `limit` defaults to 500 and is at most
+  2000.
+- `truncated` means there were more. Ask again with `from=next_from`. A page holds everything
+  before `next_from` and nothing at or after it, so pages neither overlap nor leave gaps.
+- One read is limited to 30 s.
+- Errors: 400 for a bad or missing parameter, a hidden project, or another machine's chat id.
+  503 when reading took too long (ask for a shorter range).
+- Read-only, daemon token only. It is for a caller such as CyborgStudio's MCP server: Reck
+  exposes the data, and the caller holds the logic. Keep the token in that server's process.
+
 ### Chat summaries
 
 A Claude chat writes its own summary in a throwaway fork (see

@@ -651,10 +651,28 @@ export interface ChatsListResponse {
 
 /** One user or assistant text message; tool calls and thinking are left out. */
 export interface ChatMessage {
+  /** The transcript line's uuid. */
+  id?: string;
   role: "user" | "assistant";
   text: string;
   /** RFC3339 */
   at?: string;
+}
+
+/** One message of GET /chats/messages (#289). */
+export interface ChatMessageEntry extends ChatMessage {
+  chat_id: string;
+  project_id: string;
+  project_name: string;
+  chat_name: string;
+  pane_id?: string;
+}
+
+/** GET /chats/messages: oldest first; when truncated, the next page is from=next_from. */
+export interface ChatMessagesResponse {
+  messages: ChatMessageEntry[];
+  truncated: boolean;
+  next_from?: string;
 }
 
 /** Body of GET /chats/read. */
