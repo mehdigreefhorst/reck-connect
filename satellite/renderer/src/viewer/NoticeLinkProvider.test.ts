@@ -79,6 +79,15 @@ describe("installNoticeLinkProvider", () => {
     links(1)[0].leave!();
   });
 
+  it("a ⌘-click takes the tooltip away: the card opens there", () => {
+    const { links } = setup(["← reck: inb-1 · a: b. 1 new: 1 direct."]);
+    const [l] = links(1);
+    l.hover!(new MouseEvent("mousemove", { clientX: 10, clientY: 10 }), "");
+    expect((document.querySelector(".reck-link-tooltip") as HTMLElement).style.display).toBe("block");
+    l.activate(click(true), l.text);
+    expect((document.querySelector(".reck-link-tooltip") as HTMLElement).style.display).toBe("none");
+  });
+
   it("a soft-wrapped line is one link over both rows", () => {
     const { links, onActivate } = setup([
       "← reck: inb-412 · decision-page: Decision pa",

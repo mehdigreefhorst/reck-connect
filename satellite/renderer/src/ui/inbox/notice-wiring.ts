@@ -64,6 +64,15 @@ function machineNames(env: NoticeEnv): () => Promise<Partial<Record<HostRef, str
   };
 }
 
+/** How a summary came to be, as the Summaries panel says it. */
+const SUMMARY_LABEL: Record<string, string> = {
+  finished: "finished",
+  failed: "failed",
+  report: "reported",
+  settle: "settled",
+  now: "asked for",
+};
+
 export interface NoticeOpener {
   open(pane: NoticePane, line: NoticeLine, mode: NoticeOpens, ev?: MouseEvent): void;
   openSummary(pane: NoticePane, chatName: string, s: ChatSummary): void;
@@ -123,10 +132,10 @@ export function createNoticeOpener(env: NoticeEnv): NoticeOpener {
     openSummary(pane, chatName, s) {
       const chat: ChatRef = pane.sessionId ? { session: pane.sessionId } : { pane: pane.paneId };
       const message: InboxMessage = {
-        id: `summary ${s.at}`,
+        id: "summary",
         inbox: "report",
         from: chatName,
-        title: `${s.outcome || s.trigger}: ${s.text.split("\n")[0].slice(0, 200)}`,
+        title: `Summary, ${SUMMARY_LABEL[s.outcome || s.trigger] ?? s.trigger}`,
         body: s.text,
         at: s.at,
       };

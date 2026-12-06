@@ -117,7 +117,10 @@ export function installNoticeLinkProvider(
             range,
             activate(ev) {
               const mode = noticeAction(ev, deps.preferred());
-              if (mode) deps.onActivate(notice, mode, ev);
+              if (!mode) return;
+              // The card opens where the tooltip is: take it away.
+              hideLinkTooltip();
+              deps.onActivate(notice, mode, ev);
             },
             hover(ev) {
               showLinkTooltip(noticeTooltip(deps.preferred()), ev);
