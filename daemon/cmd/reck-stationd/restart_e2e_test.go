@@ -38,6 +38,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/holder/client"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -793,9 +794,9 @@ func waitUntil(t *testing.T, d time.Duration, what string, cond func() bool) {
 	}
 }
 
-// Phase 7: a holder that dies (here while no daemon is up, taking its chat
-// with it) ends its chat; the boot does not resume a chat that ended, the
-// user resumes it from its ended tab, in a new pane. That pane shows the
+// Phase 7: a holder that dies while no daemon is up (a reboot, a crash),
+// taking its chat with it. The next boot resumes the chat by itself, in a
+// new pane. That pane shows the
 // old pane's output, then the mode reset and the "resumed after" line, then
 // the new process's output; it offers Continue because the chat was
 // mid-turn, and nothing reaches the chat until the user answers.
@@ -825,28 +826,16 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 
 	st.stop(syscall.SIGKILL)
 	killChatAndHolder(t, bg)
+	// A real chat has a transcript; without one the session is not listed.
+	st.writeTranscript(sid)
 	st.start()
 
 	var d proto.ProjectDetail
 	st.getJSON("/projects/e2e?autospawn=false", &d)
-	if len(d.Panes) != 0 {
-		t.Fatalf("panes after the holder died = %+v, want none (the chat ended)", d.Panes)
+	if len(d.Panes) != 1 || d.Panes[0].ID == oldID || d.Panes[0].SessionID != sid {
+		t.Fatalf("panes after the boot = %+v, want the chat resumed by the boot in one new pane", d.Panes)
 	}
-	// The satellite's resume of an ended tab.
-	resp, err := st.do(http.MethodPost, "/projects/e2e/panes", proto.CreatePaneRequest{Kind: proto.PaneKindClaude, ResumeSessionID: sid})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		t.Fatalf("resume: %d %s", resp.StatusCode, b)
-	}
-	panes := st.panes()
-	if len(panes) != 1 || panes[0].ID == oldID {
-		t.Fatalf("panes = %+v, want the chat resumed in one new pane", panes)
-	}
-	np := panes[0]
+	np := d.Panes[0]
 	st.paneIDs[np.ID] = true
 	if !np.ContinueOffered {
 		t.Fatalf("resumed mid-turn chat does not offer Continue: %+v", np)
@@ -875,7 +864,7 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 	if st.panes()[0].ContinueOffered {
 		t.Fatal("typing did not drop the Continue offer")
 	}
-	resp, err = st.do(http.MethodPost, "/projects/e2e/panes/"+np.ID+"/continue", nil)
+	resp, err := st.do(http.MethodPost, "/projects/e2e/panes/"+np.ID+"/continue", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -888,6 +877,21 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 		left, _ := filepath.Glob(filepath.Join(st.home, ".reck", "scrollback", np.ID+".*"))
 		return len(left) == 0
 	})
+}
+
+// writeTranscript writes a one-message Claude transcript for session sid
+// of the e2e project, as a chat that was used has.
+func (st *e2eStation) writeTranscript(sid string) {
+	t := st.t
+	t.Helper()
+	dir := filepath.Join(st.home, ".claude", "projects", sessions.EncodeCwd(filepath.Join(st.home, "proj")))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": "hi"}})
+	if err := os.WriteFile(filepath.Join(dir, sid+".jsonl"), append(line, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // killChatAndHolder ends a holder and its chat the hard way (a crash): the

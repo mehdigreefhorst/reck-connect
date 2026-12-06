@@ -6,8 +6,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// systemBootTime is when the machine booted (kern.boottime).
-func systemBootTime() (time.Time, bool) {
+// systemBootTime is when the machine booted (kern.boottime). A var for tests.
+var systemBootTime = func() (time.Time, bool) {
 	tv, err := unix.SysctlTimeval("kern.boottime")
 	if err != nil {
 		return time.Time{}, false
