@@ -188,6 +188,7 @@ func (c *Controller) Remove(id string) error {
 		return ErrUnknownOrchestrator
 	}
 	pane, running := c.PaneFor(id)
+	gone := c.leavingOf(id)
 	c.regMu.Lock()
 	next := withoutEntry(c.entries, id)
 	if err := c.storeList(next); err != nil {
@@ -197,7 +198,7 @@ func (c *Controller) Remove(id string) error {
 	c.entries = next
 	delete(c.insts, id)
 	c.regMu.Unlock()
-	c.showFirstIfNoneVisible()
+	c.showFirstIfNoneVisible(gone)
 	inst.starts.clear()
 	if running {
 		if err := c.closePane(pane); err != nil {
