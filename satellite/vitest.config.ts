@@ -19,6 +19,7 @@ export default defineConfig({
     include: [
       "renderer/**/*.test.ts",
       "main/**/*.test.ts",
+      "scripts/**/*.test.ts",
       "../client-core/src/**/*.test.ts",
     ],
     exclude: ["e2e/**", "node_modules/**", "dist/**", "release/**"],
