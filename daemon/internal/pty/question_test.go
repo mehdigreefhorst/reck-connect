@@ -214,3 +214,52 @@ func (nopBackend) Wait() int                        { return 0 }
 func (nopBackend) Pid() int                         { return 0 }
 func (nopBackend) prepareStop(bool) (func(), error) { return func() {}, nil }
 func (nopBackend) forceKill()                       {}
+
+// Review of #278, finding 2: every escape sequence a person can send
+// counts as a key; only terminal chatter does not.
+func TestIsKeyPress(t *testing.T) {
+	for in, want := range map[string]bool{
+		"\x1bOA": true, "\x1bx": true, "\x1b[3~": true, "\x1b[1;5A": true, "\x1b[5~": true,
+		"\x1b[200~hi\x1b[201~": true,
+		"\x1b[I":               false, "\x1b[O": false, "\x1b[12;40R": false, "\x1b[?62;22c": false,
+		"\x1b[<0;10;5M": false, "\x1b]11;rgb:0000/0000/0000\x07": false, "\x1b]10;rgb:ffff/ffff/ffff\x1b\\": false,
+	} {
+		if got := isKeyPress([]byte(in)); got != want {
+			t.Errorf("isKeyPress(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// Finding 3: a key pressed just before the question's hook arrived makes
+// it the user's too.
+func TestOpenQuestion_KeyJustBeforeTheHook(t *testing.T) {
+	p := &Pane{eventLog: events.NewLog(64), backend: nopBackend{}, state: proto.PaneStateRunning}
+	if err := p.Write([]byte("\x1b")); err != nil {
+		t.Fatal(err)
+	}
+	p.RecordEvent(hookEv(events.KindPermissionRequest, "AskUserQuestion", fruitQ, "", nil))
+	if _, ok := p.OpenQuestion(); ok {
+		t.Fatal("a key a moment before the question showed: not answerable")
+	}
+}
+
+// Finding 1: other tool activity after the question showed (a subagent)
+// may put a permission prompt on screen before its hook arrives.
+func TestOpenQuestion_NotWhileOtherWorkRuns(t *testing.T) {
+	p, _ := askedPane(t)
+	p.RecordEvent(hookEv(events.KindPreTool, "Bash", bashIn, "toolu_sub", nil))
+	if _, ok := p.OpenQuestion(); ok {
+		t.Fatal("other work runs in the chat: not answerable")
+	}
+}
+
+// Finding 5: a prompt whose tool input changed before it ran (updatedInput,
+// a rewriting hook) is still resolved by its tool's result.
+func TestOpenPrompts_ResolvedWhenTheInputChanged(t *testing.T) {
+	p := &Pane{eventLog: events.NewLog(64)}
+	p.RecordEvent(hookEv(events.KindPermissionRequest, "Bash", bashIn, "", nil))
+	p.RecordEvent(hookEv(events.KindPostTool, "Bash", `{"command":"rm -rf build/tmp"}`, "toolu_b", nil))
+	if p.HasOpenPrompt() {
+		t.Fatal("the Bash prompt is resolved")
+	}
+}

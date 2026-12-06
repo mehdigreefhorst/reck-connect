@@ -218,6 +218,7 @@ type Pane struct {
 	prompts         []openPrompt
 	askPre          map[string]string
 	questionTouched bool
+	lastUserKey     time.Time
 	outcome         *QuestionOutcome
 	// metaMu serialises holder meta pushes (pushHolderMeta).
 	metaMu sync.Mutex

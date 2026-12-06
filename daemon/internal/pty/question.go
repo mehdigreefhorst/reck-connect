@@ -2,6 +2,7 @@ package pty
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
@@ -96,15 +97,17 @@ func (p *Pane) trackPrompts(e events.Event) {
 			}
 			if json.Unmarshal(h.ToolInput, &in) == nil && len(in.Questions) > 0 {
 				op.question = &Question{ID: e.ID, ToolUseID: p.askPre[key], Questions: in.Questions}
+				if time.Since(p.lastUserKey) < touchedWindow {
+					p.questionTouched = true
+				}
 			}
 		}
 		p.prompts = append(p.prompts, op)
 	case events.KindPostTool, events.KindPostToolFailure, events.KindPermissionDenied:
 		key := promptKey(h.ToolName, h.ToolInput)
-		for i, op := range p.prompts {
-			if op.key != key {
-				continue
-			}
+		i := p.findPromptLocked(key, h.ToolName)
+		if i >= 0 {
+			op := p.prompts[i]
 			if op.question != nil {
 				p.outcome = &QuestionOutcome{
 					QuestionID: op.question.ID,
@@ -113,12 +116,28 @@ func (p *Pane) trackPrompts(e events.Event) {
 				}
 			}
 			p.prompts = append(p.prompts[:i:i], p.prompts[i+1:]...)
-			break
 		}
 	case events.KindUserPrompt, events.KindStop, events.KindStopFailure, events.KindUserInterrupt,
 		events.KindSessionStart, events.KindSessionEnd:
 		p.clearPromptsLocked()
 	}
+}
+
+// findPromptLocked finds the open prompt a tool result resolves: the one
+// with the same tool and input, else the oldest of that tool (its input
+// may have been changed before it ran, by the user or a hook). -1: none.
+func (p *Pane) findPromptLocked(key, tool string) int {
+	for i, op := range p.prompts {
+		if op.key == key {
+			return i
+		}
+	}
+	for i, op := range p.prompts {
+		if strings.HasPrefix(op.key, tool+"\x00") {
+			return i
+		}
+	}
+	return -1
 }
 
 // clearPromptsLocked forgets every open prompt. Caller holds p.mu.
@@ -166,35 +185,73 @@ func (p *Pane) QuestionOutcome(questionID string) (QuestionOutcome, bool) {
 // noteUserKeyLocked: a key the user pressed in the pane makes an open
 // question theirs. Caller holds p.mu.
 func (p *Pane) noteUserKeyLocked(data []byte) {
-	if len(p.prompts) > 0 && isKeyPress(data) {
+	if !isKeyPress(data) {
+		return
+	}
+	p.lastUserKey = time.Now()
+	if len(p.prompts) > 0 {
 		p.questionTouched = true
 	}
 }
 
+// touchedWindow: a key pressed this shortly before a question's hook
+// arrived may have been meant for that question (Esc fires no hook).
+const touchedWindow = time.Second
+
 // isKeyPress reports whether input holds a key a person pressed, as
-// opposed to terminal chatter (focus reports, replies to queries).
+// opposed to terminal chatter: focus reports, cursor-position and device
+// replies, mouse reports, and OSC/DCS strings (colour queries). Any other
+// escape sequence (arrows in either mode, Alt-keys, Home, Delete, a paste)
+// counts as a key.
 func isKeyPress(data []byte) bool {
-	if len(data) == 1 && data[0] == 0x1b {
-		return true // a lone Esc
-	}
 	for i := 0; i < len(data); i++ {
 		b := data[i]
-		if b == 0x1b {
-			end := skipEscape(data, i)
-			if end > i+1 && data[i+1] == '[' {
-				switch data[end] {
-				case 'A', 'B', 'C', 'D', 'Z': // arrows, shift-tab
-					if end == i+2 {
-						return true
-					}
-				}
-			}
-			i = end
-			continue
+		if b != 0x1b {
+			return true // text, Enter, Tab, Ctrl-keys, Backspace
 		}
-		if b >= 0x20 || b == '\r' || b == '\n' || b == '\t' || b == 0x03 {
+		if i+1 >= len(data) {
+			return true // a lone Esc
+		}
+		switch data[i+1] {
+		case ']', 'P': // OSC, DCS: a string ending in BEL or ST
+			j := i + 2
+			for j < len(data) && data[j] != 0x07 && !(data[j] == 0x1b && j+1 < len(data) && data[j+1] == '\\') {
+				j++
+			}
+			if j < len(data) && data[j] == 0x1b {
+				j++
+			}
+			i = j
+			continue
+		case '[':
+			end := skipEscape(data, i)
+			if isChatterCSI(data[i+2 : end+1]) {
+				i = end
+				continue
+			}
 			return true
 		}
+		return true // SS3 arrows, Alt-keys
+	}
+	return false
+}
+
+// isChatterCSI: the body of a CSI sequence (after "ESC [", final byte
+// included) is a terminal's report, not a key.
+func isChatterCSI(body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	final := body[len(body)-1]
+	switch {
+	case len(body) == 1 && (final == 'I' || final == 'O'): // focus in/out
+		return true
+	case final == 'R', final == 'c', final == 't': // cursor, device, window reports
+		return true
+	case body[0] == '<' && (final == 'M' || final == 'm'): // SGR mouse
+		return true
+	case len(body) >= 2 && body[0] == '?' && final == 'y': // mode reports
+		return true
 	}
 	return false
 }
