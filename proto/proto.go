@@ -1288,3 +1288,16 @@ type InboxReadResponse struct {
 	Messages   []InboxMessage `json:"messages"`
 	Permission string         `json:"permission"`
 }
+
+// InboxRequestRequest is the body of POST /panes/{id}/inbox/request: a
+// chat's request for its orchestrator (the tell_orchestrator tool, #280).
+type InboxRequestRequest struct {
+	Text string `json:"text"`
+}
+
+// InboxRequestResponse says what became of a request: Delivered, and in
+// Result a sentence for the chat (where it went, or why it did not).
+type InboxRequestResponse struct {
+	Delivered bool   `json:"delivered"`
+	Result    string `json:"result"`
+}

@@ -3,6 +3,7 @@ package channel
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -21,5 +22,12 @@ func TestPluginInstalled(t *testing.T) {
 	write(`{"version":2,"plugins":{"reck@reck":[{"scope":"user"}]}}`)
 	if !PluginInstalled(home) {
 		t.Error("installed")
+	}
+}
+
+func TestChannelsFlag_AllowsBothTools(t *testing.T) {
+	got := strings.Join(ChannelsFlag, " ")
+	if !strings.Contains(got, ReadInboxTool) || !strings.Contains(got, TellOrchestratorTool) {
+		t.Fatalf("both tools are allowed up front: %s", got)
 	}
 }
