@@ -61,6 +61,7 @@ var toolActions = map[string]Action{
 	"inbox_log":            ActionRead,
 	"create_inbox":         ActionSend,
 	"pause_inbox":          ActionSend,
+	"set_inbox_wait":       ActionSend,
 	"subscribe_chat":       ActionSend,
 	"unsubscribe_chat":     ActionSend,
 	"set_inbox_permission": ActionSend,

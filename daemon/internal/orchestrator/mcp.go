@@ -110,6 +110,11 @@ type addSenderArgs struct {
 	Chats   []string `json:"chats,omitempty" jsonschema:"chats whose personal inbox it may post to, by chat id or 'me'"`
 }
 
+type waitArgs struct {
+	Inbox   string `json:"inbox" jsonschema:"a named inbox, or a sender id (snd-...) for what that key posts to chats' own inboxes"`
+	Seconds int    `json:"seconds" jsonschema:"1 to 300 seconds, or 0 for the default (10 s)"`
+}
+
 type senderArg struct {
 	Sender string `json:"sender" jsonschema:"the sender id (snd-...) from list_inboxes"`
 }
@@ -169,6 +174,8 @@ func addInboxTools(s *mcp.Server, allowed func(string) bool, t *Tools) {
 		func(ctx context.Context, a inboxArg) (string, error) { return t.CreateInbox(ctx, a.Inbox) })
 	addTool(s, allowed, "pause_inbox", "Pause an inbox (posts are refused) or take posts again.",
 		func(ctx context.Context, a pauseArgs) (string, error) { return t.PauseInbox(ctx, a.Inbox, a.Paused) })
+	addTool(s, allowed, "set_inbox_wait", "Set how long a chat waits after a message before it is told, so a burst arrives as one notice: per named inbox, or per sender key for what it posts to chats' own inboxes. Only your own keys. Only when the user asked for it.",
+		func(ctx context.Context, a waitArgs) (string, error) { return t.SetInboxWait(ctx, a.Inbox, a.Seconds) })
 	addTool(s, allowed, "subscribe_chat", "Subscribe a chat on this machine, or yourself ('me'), to an inbox: it is told about what is posted from now on.",
 		func(ctx context.Context, a inboxChatArgs) (string, error) {
 			return t.SubscribeChat(ctx, a.Inbox, a.Chat)
