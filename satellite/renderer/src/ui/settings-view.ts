@@ -26,6 +26,7 @@ import {
   setExtensionlessAllowlist,
 } from "../viewer/LinkDetector";
 import { loadTtsSettings, saveTtsSettings } from "../tts/ttsSettings";
+import { loadNoticeOpens, saveNoticeOpens } from "./inbox/notice-setting";
 import {
   EMBEDDED_MODELS,
   loadDeepgramKey,
@@ -141,6 +142,7 @@ export async function renderSettings(
   // preserve whatever they had.
   const savedLocalAutoStart = existing?.local?.autoStart ?? true;
   const savedHoverToFocus = await loadHoverToFocus();
+  const savedNoticeOpens = await loadNoticeOpens();
   const savedRailWiggle = await loadRailWiggle();
   const savedReckPrompt =
     (await loadReckConnectPrompt()) ?? DEFAULT_RECK_CONNECT_PROMPT;
@@ -205,6 +207,14 @@ export async function renderSettings(
         </label>
         <p style="margin-top:0.25rem;margin-left:1.5rem;color:var(--text-secondary);font-size:0.85rem;">
           Move the cursor over a pane to focus it, no click needed. Suppresses during text selection, drags, and right after typing.
+        </p>
+        <label for="s-notice-opens">A notice opens</label>
+        <select id="s-notice-opens" class="form-input">
+          <option value="popup" ${savedNoticeOpens === "popup" ? "selected" : ""}>Pop-up</option>
+          <option value="inbox" ${savedNoticeOpens === "inbox" ? "selected" : ""}>Inbox view</option>
+        </select>
+        <p style="margin-top:0.25rem;color:var(--text-secondary);font-size:0.85rem;">
+          ⌘-click a <code>← reck:</code> notice line in a chat to open its message this way; ⇧⌘-click opens it the other way.
         </p>
         <div id="s-hibernation-slot"></div>
         <label style="display:flex;align-items:center;gap:0.5rem;margin-top:1rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.95rem;color:var(--app-text);font-weight:500;">
@@ -487,6 +497,7 @@ export async function renderSettings(
     const localPortRaw = (root.querySelector("#s-local-port") as HTMLInputElement).value;
     const localAutoStart = (root.querySelector("#s-local-autostart") as HTMLInputElement).checked;
     const hoverToFocus = (root.querySelector("#s-hover-to-focus") as HTMLInputElement).checked;
+    const noticeOpens = (root.querySelector("#s-notice-opens") as HTMLSelectElement).value === "inbox" ? "inbox" : "popup";
     const railWiggleEnabled = (root.querySelector("#s-rail-wiggle") as HTMLInputElement).checked;
     const railWigglePxRaw = (root.querySelector("#s-rail-wiggle-px") as HTMLInputElement).value;
     const railWiggleMsRaw = (root.querySelector("#s-rail-wiggle-ms") as HTMLInputElement).value;
@@ -548,6 +559,7 @@ export async function renderSettings(
       },
     });
     await saveHoverToFocus(hoverToFocus);
+    await saveNoticeOpens(noticeOpens);
     await saveRailWiggle({
       enabled: railWiggleEnabled,
       pixels: railWigglePx,
