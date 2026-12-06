@@ -92,8 +92,9 @@ textarea{display:block;width:100%;min-height:64px;font:inherit;font-size:16px;pa
 /* Every picture can open full screen: its box becomes an overlay in place. Nothing is moved, so a
    frame doesn't reload and a diagram still being drawn lands where it belongs. */
 .vis-box{position:relative}
-.vis-full{position:absolute;right:6px;bottom:6px;z-index:2;min-width:36px;height:36px;padding:0 9px;border-radius:8px;border:1px solid var(--line);background:color-mix(in srgb,var(--card) 88%,transparent);color:var(--ink);font:600 14px/1 Manrope,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.15)}
+.vis-full{position:absolute;right:6px;bottom:6px;z-index:2;display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:color-mix(in srgb,var(--card) 88%,transparent);color:var(--ink);font:600 14px/1 Manrope,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.15)}
 .vis-full:hover{border-color:var(--tint)}
+.vis-icon{width:24px;height:24px;display:block}
 .vis-flag{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--err)}
 .vis-box.full{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;align-items:center;justify-content:center;overflow:hidden;overscroll-behavior:contain;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .vis-box.full.dragging{cursor:grabbing}
@@ -3822,7 +3823,7 @@ const SPEC=/*SPEC*/{
  "asker": "the Reck Connect chat",
  "decider": "Mehdi",
  "language": "en",
- "status": "Status as of 6 Dec 2026: built and tested, in pull request 290 on the fork. Not merged and not deployed yet: this chat was not allowed to merge, so the daemon restart and the Mac install wait for the merge.",
+ "status": "Status as of 6 Dec 2026: merged (pull request 290) and deployed on the station and the Mac.",
  "questions": [
   {
    "id": "artstrip-design",
@@ -4023,7 +4024,8 @@ const SPEC=/*SPEC*/{
    "link": {
     "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
     "label": "Pull request 290"
-   }
+   },
+   "settled": "Merged and deployed on 6 Dec: station daemon restarted (chats kept), Mac app installed."
   }
  ],
  "notify": {
@@ -4032,7 +4034,7 @@ const SPEC=/*SPEC*/{
  },
  "built": {
   "skill": "decision-page",
-  "version": "5dbb371",
+  "version": "b492c38",
   "checked": "current"
  }
 }/*END*/||{title:"Decisions",questions:[]};
@@ -4063,11 +4065,13 @@ function oneVisual(v){
   if(v.image)return `<img class="vis" src="${esc(v.image)}" alt="${esc(v.alt||"")}" loading="lazy">`;
   return "";
 }
+/* Two arrows out to the corners, drawn to fill the button (Mehdi, #58: the glyph was too tiny). */
+const EXPAND_ICON=`<svg class="vis-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7M21 3l-7 7M10 21H3v-7M3 21l7-7"/></svg>`;
 /* A visual, a list of them, and a flowchart made of separate subgraphs all become one row per diagram. */
 function visual(v){
   const list=(Array.isArray(v)?v:v?[v]:[]).flatMap(x=>x&&x.mermaid?splitDiagram(x.mermaid).map(m=>({...x,mermaid:m})):[x]);
   const rows=list.map(x=>[oneVisual(x),x]).filter(r=>r[0]);
-  const open=x=>`<button type="button" class="vis-full" aria-label="${esc(x.alt?"Full screen: "+x.alt:"Full screen")}">⤢</button>`;
+  const open=x=>`<button type="button" class="vis-full" aria-label="${esc(x.alt?"Full screen: "+x.alt:"Full screen")}">${EXPAND_ICON}</button>`;
   return rows.length?`<div class="vis-rows">${rows.map(([r,x])=>`<div class="vis-row"><div class="vis-box">${r}${open(x)}</div></div>`).join("")}</div>`:"";
 }
 
@@ -4697,7 +4701,7 @@ function closeFull(){
   box.style.top=box.style.height="";box.querySelector(".board-bar")?.remove();
   pic.style.transform="";pic.style.width=kept.width;pic.style.height=kept.height;
   inert.forEach(el=>el.inert=false);document.documentElement.classList.remove("has-full");
-  btn.textContent="⤢";btn.setAttribute("aria-label",label);btn.focus();
+  btn.innerHTML=EXPAND_ICON;btn.setAttribute("aria-label",label);btn.focus();
   if(followBroken)box.scrollIntoView({block:"nearest"});
 }
 function paintBoard(){full.pic.style.transform=`translate(${full.t.x}px,${full.t.y}px) scale(${full.s})`}

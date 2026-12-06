@@ -7,7 +7,7 @@
   "asker": "the Reck Connect chat",
   "decider": "Mehdi",
   "language": "en",
-  "status": "Status as of 6 Dec 2026: built and tested, in pull request 290 on the fork. Not merged and not deployed yet: this chat was not allowed to merge, so the daemon restart and the Mac install wait for the merge.",
+  "status": "Status as of 6 Dec 2026: merged (pull request 290) and deployed on the station and the Mac.",
   "questions": [
     {
       "id": "artstrip-design",
@@ -208,7 +208,8 @@
       "link": {
         "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
         "label": "Pull request 290"
-      }
+      },
+      "settled": "Merged and deployed on 6 Dec: station daemon restarted (chats kept), Mac app installed."
     }
   ]
 }
