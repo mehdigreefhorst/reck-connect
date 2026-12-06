@@ -263,7 +263,7 @@ func TestTypedFallback_TypesTheMessagesAndMarksThemRead(t *testing.T) {
 	d.Tell([]string{chatA})
 	w.fire()
 	got := p.text()
-	for _, want := range []string{"[reck inbox] 2 new", "issues from git-hub: Fix login", "(inb-1)", "body of Fix login", "[reck report] web / fix-login: finished: tests pass", "ask the user before acting"} {
+	for _, want := range []string{"[reck inbox] inb-1,2 · 2 new", "issues from git-hub: Fix login", "(inb-1)", "body of Fix login", "[reck report] inb-2 · web / fix-login: finished: tests pass", "ask the user before acting"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("typed text lacks %q:\n%s", want, got)
 		}
