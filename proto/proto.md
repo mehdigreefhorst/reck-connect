@@ -363,8 +363,9 @@ chats are never listed.
 
 - `to` defaults to now. The range is at most 31 days. `limit` defaults to 500 and is at most
   2000.
-- `truncated` means there were more. Ask again with `from=next_from` and drop the ids already
-  seen, because `from` is inclusive.
+- `truncated` means there were more. Ask again with `from=next_from`. A page holds everything
+  before `next_from` and nothing at or after it, so pages neither overlap nor leave gaps.
+- One read is limited to 30 s.
 - Errors: 400 for a bad or missing parameter, a hidden project, or another machine's chat id.
   503 when reading took too long (ask for a shorter range).
 - Read-only, daemon token only. It is for a caller such as CyborgStudio's MCP server: Reck

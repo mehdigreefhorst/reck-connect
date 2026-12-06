@@ -141,3 +141,26 @@ Where this section and the sections above differ, this one holds.
   `/chats/read`: one shared definition. Filtering them is a separate change if it matters.
 - **LOW 9:** `chat` goes through `chats.ParseID`, and must be this machine's. `project` goes
   through `config.ValidateProjectID`. Both are tested.
+
+## Code review (independent, after code) and what changed
+
+- **HIGH: the 503 could never happen.** The server's write timeout does not cancel the request's
+  context. The handler now sets its own 30 s deadline, and a test drives the 503.
+- **MEDIUM: paging could stall or repeat** when messages shared the boundary instant. A page now
+  ends before the first instant it cannot hold whole, and `next_from` is that instant. The next
+  page starts there with no overlap, so a caller needs no dedupe and cannot loop. Only more than
+  `limit` messages at one instant would lose some, and then paging moves past that instant.
+- **MEDIUM: memory and CPU.**
+  - The merge keeps the earliest `limit+1` overall.
+  - `cutRunes` copies only text that is too long.
+  - A `chat=` query lists only that chat's project.
+- **Tests added:**
+  - paging with no gaps or overlap;
+  - ties at the limit;
+  - a hidden chat id;
+  - slightly out-of-order lines.
+- **LOWs fixed:**
+  - a scan stops 2 minutes past `to`, because a prompt queued mid-turn is written after its
+    timestamp;
+  - a `stat` error other than "missing" is an error, not an empty chat;
+  - `proto.ts` mirrors the new types.

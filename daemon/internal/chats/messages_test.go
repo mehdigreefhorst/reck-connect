@@ -63,9 +63,9 @@ func entryTexts(ms []proto.ChatMessageEntry) string {
 
 func TestMessagesBetween_MergedInTimeOrderWithoutHiddenChats(t *testing.T) {
 	l := listerWith(messagesSource(t), true)
-	got, truncated, err := l.MessagesBetween(context.Background(), MessagesQuery{From: t0.Add(-time.Hour), To: t0})
-	if err != nil || truncated {
-		t.Fatalf("err=%v truncated=%v", err, truncated)
+	got, next, err := l.MessagesBetween(context.Background(), MessagesQuery{From: t0.Add(-time.Hour), To: t0})
+	if err != nil || !next.IsZero() {
+		t.Fatalf("err=%v next=%v", err, next)
 	}
 	if want := "a early, b first, a reply, c only, b second, a late"; entryTexts(got) != want {
 		t.Fatalf("got %q, want %q", entryTexts(got), want)
@@ -105,17 +105,62 @@ func TestMessagesBetween_Filters(t *testing.T) {
 	}
 }
 
-func TestMessagesBetween_LimitTruncatesTheEarliest(t *testing.T) {
+func TestMessagesBetween_LimitPagesWithoutGapsOrOverlap(t *testing.T) {
 	l := listerWith(messagesSource(t), true)
-	got, truncated, _ := l.MessagesBetween(context.Background(), MessagesQuery{From: t0.Add(-time.Hour), To: t0, Limit: 3})
-	if !truncated || entryTexts(got) != "a early, b first, a reply" {
-		t.Fatalf("got %q truncated=%v", entryTexts(got), truncated)
+	q := MessagesQuery{From: t0.Add(-time.Hour), To: t0, Limit: 3}
+	got, next, _ := l.MessagesBetween(context.Background(), q)
+	if entryTexts(got) != "a early, b first, a reply" || !next.Equal(t0.Add(-45*time.Minute)) {
+		t.Fatalf("page 1: %q next=%v", entryTexts(got), next)
 	}
-	// Paging from the last at, dropping ids already seen, misses nothing.
-	from, _ := time.Parse(time.RFC3339Nano, got[2].At)
-	next, _, _ := l.MessagesBetween(context.Background(), MessagesQuery{From: from, To: t0, Limit: 3})
-	if entryTexts(next) != "a reply, c only, b second" {
-		t.Fatalf("next page: %q", entryTexts(next))
+	q.From = next
+	got, next, _ = l.MessagesBetween(context.Background(), q)
+	if entryTexts(got) != "c only, b second, a late" || !next.IsZero() {
+		t.Fatalf("page 2 starts at next, with nothing repeated: %q next=%v", entryTexts(got), next)
+	}
+}
+
+// Messages that share the page's last instant all go to the next page,
+// so a caller paging from next never loops and never needs to dedupe.
+func TestMessagesBetween_TiesAtTheLimitMoveToTheNextPage(t *testing.T) {
+	src := messagesSource(t)
+	tie := t0.Add(-50 * time.Minute) // a reply is at minute 10 too
+	if err := os.WriteFile(src.transcripts["p2/c"], []byte(msgLine("c1", "user", "c tie", tie)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(src.transcripts["p2/c"], t0, t0)
+	l := listerWith(src, true)
+	got, next, _ := l.MessagesBetween(context.Background(), MessagesQuery{From: t0.Add(-time.Hour), To: t0, Limit: 3})
+	if entryTexts(got) != "a early, b first" || !next.Equal(tie) {
+		t.Fatalf("the tied pair waits for page 2: %q next=%v", entryTexts(got), next)
+	}
+	got, _, _ = l.MessagesBetween(context.Background(), MessagesQuery{From: next, To: t0, Limit: 3})
+	if !strings.HasPrefix(entryTexts(got), "a reply, c tie") && !strings.HasPrefix(entryTexts(got), "c tie, a reply") {
+		t.Fatalf("page 2: %q", entryTexts(got))
+	}
+}
+
+func TestMessagesBetween_AHiddenChatIdFindsNothing(t *testing.T) {
+	l := listerWith(messagesSource(t), true)
+	got, _, err := l.MessagesBetween(context.Background(), MessagesQuery{From: t0.Add(-time.Hour), To: t0,
+		ChatID: MakeID("station", "__reck_orchestrator__", "", "o")})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("the orchestrator's chat: %q %v", entryTexts(got), err)
+	}
+}
+
+// A transcript is nearly, not strictly, in time order (a prompt queued
+// mid-turn): a line just before to that follows one past it still counts.
+func TestMessagesBetween_ToleratesSlightlyOutOfOrderLines(t *testing.T) {
+	src := messagesSource(t)
+	to := t0.Add(-10 * time.Minute)
+	body := msgLine("c1", "user", "past to", to.Add(time.Second)) + msgLine("c2", "user", "just before to", to.Add(-time.Second))
+	if err := os.WriteFile(src.transcripts["p2/c"], []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Chtimes(src.transcripts["p2/c"], t0, t0)
+	got, _, _ := listerWith(src, true).MessagesBetween(context.Background(), MessagesQuery{From: t0.Add(-time.Hour), To: to, ProjectID: "p2"})
+	if entryTexts(got) != "just before to" {
+		t.Fatalf("got %q", entryTexts(got))
 	}
 }
 

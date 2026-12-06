@@ -693,9 +693,9 @@ type ChatMessageEntry struct {
 }
 
 // ChatMessagesResponse is the body of GET /chats/messages (#289): the
-// messages in the range, oldest first. Truncated: the limit was reached;
-// ask again with from=NextFrom and drop ids already seen (from is
-// inclusive).
+// messages in the range, oldest first. Truncated: there were more; the
+// next page is from=NextFrom. The page holds everything before NextFrom
+// and nothing at or after it, so pages neither overlap nor leave gaps.
 type ChatMessagesResponse struct {
 	Messages  []ChatMessageEntry `json:"messages"`
 	Truncated bool               `json:"truncated"`

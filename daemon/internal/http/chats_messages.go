@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"errors"
 	nethttp "net/http"
 	"strconv"
@@ -25,21 +26,28 @@ func (s *Server) handleChatMessages(w nethttp.ResponseWriter, r *nethttp.Request
 		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 		return
 	}
-	msgs, truncated, err := s.chatLister().MessagesBetween(r.Context(), q)
+	// The server's write timeout does not cancel the request's context:
+	// this does, so a long read ends instead of running on unseen.
+	ctx, cancel := context.WithTimeout(r.Context(), messagesTimeout)
+	defer cancel()
+	msgs, next, err := s.chatLister().MessagesBetween(ctx, q)
 	if err != nil {
-		if r.Context().Err() != nil {
+		if ctx.Err() != nil {
 			nethttp.Error(w, "reading the chats took too long; ask for a shorter range", nethttp.StatusServiceUnavailable)
 			return
 		}
 		writeChatError(w, err)
 		return
 	}
-	out := proto.ChatMessagesResponse{Messages: msgs, Truncated: truncated}
-	if truncated && len(msgs) > 0 {
-		out.NextFrom = msgs[len(msgs)-1].At
+	out := proto.ChatMessagesResponse{Messages: msgs, Truncated: !next.IsZero()}
+	if out.Truncated {
+		out.NextFrom = next.UTC().Format(time.RFC3339Nano)
 	}
 	writeJSON(w, out)
 }
+
+// messagesTimeout bounds one read, below the server's 45 s write timeout.
+var messagesTimeout = 30 * time.Second
 
 func (s *Server) parseMessagesQuery(r *nethttp.Request) (chats.MessagesQuery, error) {
 	v := r.URL.Query()

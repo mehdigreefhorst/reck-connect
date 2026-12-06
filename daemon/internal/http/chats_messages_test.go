@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -25,7 +26,7 @@ func TestChatsMessages(t *testing.T) {
 	}
 
 	getJSON(t, srv.URL+"/chats/messages?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z&limit=1&role=assistant&project=p1&chat="+url.QueryEscape(chatID), &got)
-	if len(got.Messages) != 1 || got.Messages[0].Role != "assistant" || !got.Truncated || got.NextFrom != got.Messages[0].At {
+	if len(got.Messages) != 1 || got.Messages[0].Role != "assistant" || !got.Truncated || got.NextFrom <= got.Messages[0].At {
 		t.Fatalf("filtered and limited: %+v", got)
 	}
 
@@ -47,6 +48,21 @@ func TestChatsMessages(t *testing.T) {
 			t.Errorf("messages?%s: want %d, got %d", query, want, resp.StatusCode)
 		}
 		resp.Body.Close()
+	}
+}
+
+// A read that runs out of time is a 503, never a partial list.
+func TestChatsMessages_TimeoutIs503(t *testing.T) {
+	old := messagesTimeout
+	messagesTimeout = time.Nanosecond
+	defer func() { messagesTimeout = old }()
+	s, _ := newServerWithClosedChat(t)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	resp := mustGet(t, srv.URL+"/chats/messages?from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z")
+	resp.Body.Close()
+	if resp.StatusCode != nethttp.StatusServiceUnavailable {
+		t.Fatalf("want 503, got %d", resp.StatusCode)
 	}
 }
 
