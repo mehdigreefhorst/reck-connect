@@ -297,6 +297,7 @@ export class OrchestrateController {
   onView(v: OrchViewMessage, first: boolean): void {
     this.homeMachine = v.machine;
     const next = entriesFromView(v);
+    this.unhideNewlyPlaced(next);
     const missing = next.filter((n) => n.paneId === null && !n.closed).map((n) => n.id);
     this.orchs = mergeView(this.orchs, next);
     const stoplight = combinedStoplight(this.orchs);
@@ -310,6 +311,18 @@ export class OrchestrateController {
       this.render();
     }
     if (stoplightChanged || first) this.emit();
+  }
+
+  /**
+   * A chat an orchestrator places again after the user closed its tab
+   * here comes back: with its own chats only, placing is the one way
+   * into that panel (#283).
+   */
+  private unhideNewlyPlaced(next: OrchEntry[]): void {
+    for (const n of next) {
+      const was = this.orchs.find((o) => o.id === n.id)?.placed ?? [];
+      for (const id of n.placed) if (!was.includes(id)) this.hidden.get(n.id)?.delete(id);
+    }
   }
 
   /**
@@ -456,7 +469,12 @@ export class OrchestrateController {
     const pinned = pinnedOf(this.orchs);
     if (!this.opened || pinned.length === 0) return;
     const cur = this.current();
-    const built = buildOrchTabs({ chats: this.chats, placed: cur.placed, hidden: this.hiddenIn(cur.id) });
+    const built = buildOrchTabs({
+      chats: this.chats,
+      placed: cur.placed,
+      hidden: this.hiddenIn(cur.id),
+      ownChatsOnly: cur.ownChatsOnly,
+    });
     this.tabs = applyFrozenOrder(
       built,
       this.tabs.map((t) => t.chatId),

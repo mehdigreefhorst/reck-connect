@@ -18,7 +18,7 @@ function setup(over: Partial<OrchTabActionsDeps> = {}) {
     [OB]: { id: OB, name: "Research", first: false },
   } as Record<string, { id: string; name: string; first: boolean }>;
   const view = {
-    entry: vi.fn((id: string) => (entries[id] ? { ...entries[id], closed: false, paneId: "p", stoplight: "gray" as const, placed: [] } : null)),
+    entry: vi.fn((id: string) => (entries[id] ? { ...entries[id], closed: false, paneId: "p", stoplight: "gray" as const, placed: [], ownChatsOnly: false } : null)),
     closedOrchestrators: vi.fn(() => [{ id: "o-0000000d", name: "Old" }]),
     refreshList: vi.fn(async () => {}),
   };
