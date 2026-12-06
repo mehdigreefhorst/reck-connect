@@ -10,12 +10,16 @@ import (
 )
 
 // The trees below are the shapes seen on a station: holder → claude →
-// MCP servers on socket stdio, Bash tool commands on /dev/null.
+// MCP servers on socket stdio (started 33-53 s after claude), Bash tool
+// commands on /dev/null. Start times are in clock ticks since boot.
 func TestChatJobs(t *testing.T) {
 	const holder, claude = 100, 101
+	const claudeStart = 100000
+	soon := uint64(claudeStart + 40*clockTicksPerSecond) // an MCP server's start
+	late := uint64(claudeStart + 300*clockTicksPerSecond)
 	base := map[int]chatProc{
-		holder: {Pid: holder, Ppid: 1, Comm: "reck-pane-holde"},
-		claude: {Pid: claude, Ppid: holder, Comm: "claude", Stdin: "/dev/pts/4"},
+		holder: {Pid: holder, Ppid: 1, Comm: "reck-pane-holde", Start: claudeStart - 10},
+		claude: {Pid: claude, Ppid: holder, Comm: "claude", Stdin: "/dev/pts/4", Start: claudeStart},
 	}
 	with := func(extra ...chatProc) chatProcSnapshot {
 		procs := map[int]chatProc{}
@@ -24,6 +28,9 @@ func TestChatJobs(t *testing.T) {
 		}
 		members := []int{holder, claude}
 		for _, e := range extra {
+			if e.Start == 0 {
+				e.Start = soon
+			}
 			procs[e.Pid] = e
 			members = append(members, e.Pid)
 		}
@@ -46,6 +53,12 @@ func TestChatJobs(t *testing.T) {
 	// An MCP server that started a long-lived process of its own.
 	mcpJob := chatProc{Pid: 202, Ppid: 200, Comm: "node", Stdin: "/dev/null"}
 	noStdin := chatProc{Pid: 203, Ppid: 200, Comm: "node"}
+	// Review H1: what an MCP tool starts inherits a pipe or socket stdin
+	// (Node's child_process 'pipe', Python's subprocess); it starts later
+	// than the server, so its start time gives it away.
+	mcpDevServer := chatProc{Pid: 204, Ppid: 200, Comm: "node", Stdin: "socket:[31]", Start: late}
+	mcpBrowser := chatProc{Pid: 205, Ppid: 204, Comm: "chrome", Stdin: "pipe:[32]", Start: late}
+	lateMCP := chatProc{Pid: 220, Ppid: claude, Comm: "node", Stdin: "pipe:[40]", Start: late} // /mcp reconnect, lazy LSP
 
 	cases := []struct {
 		name string
@@ -64,6 +77,8 @@ func TestChatJobs(t *testing.T) {
 		{"shell on /dev/null below a non-shell wrapper", with(wrapper, wrapped), []int{701}},
 		{"process an MCP server started off its stdio", with(mcp, mcpJob), []int{202}},
 		{"unreadable stdin counts as a job", with(mcp, noStdin), []int{203}},
+		{"process an MCP tool started later on a pipe", with(mcp, mcpDevServer, mcpBrowser), []int{204, 205}},
+		{"helper started long after claude", with(lateMCP), []int{220}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,6 +98,21 @@ func TestChatJobs(t *testing.T) {
 	if jobs := chatJobs(unknown, holder, claude); len(jobs) != 1 || jobs[0].Pid != 777 {
 		t.Fatalf("unknown member: jobs = %+v", jobs)
 	}
+	// Claude's start unknown: no helper can be told from a job.
+	noStart := with(mcp)
+	c := noStart.Procs[claude]
+	c.Start = 0
+	noStart.Procs[claude] = c
+	if jobs := chatJobs(noStart, holder, claude); len(jobs) != 1 {
+		t.Fatalf("claude's start unknown: jobs = %+v", jobs)
+	}
+	// Review M4: a process of the chat outside its scope (Claude Code can
+	// move tools and MCP servers to cgroups of their own) is a job.
+	outside := with(mcp)
+	outside.Outside = map[int]bool{200: true}
+	if jobs := chatJobs(outside, holder, claude); len(jobs) != 1 || jobs[0].Pid != 200 {
+		t.Fatalf("outside the scope: jobs = %+v", jobs)
+	}
 	// A cycle in the ppid chain ends the walk (as a job).
 	loop := with(chatProc{Pid: 800, Ppid: 801, Comm: "a"}, chatProc{Pid: 801, Ppid: 800, Comm: "b"})
 	if jobs := chatJobs(loop, holder, claude); len(jobs) != 2 {
@@ -91,9 +121,14 @@ func TestChatJobs(t *testing.T) {
 }
 
 func TestParseProcStat(t *testing.T) {
-	pr, ok := parseProcStat(42, []byte("42 (my (odd) name) S 7 42 42 0 -1 4194560 ..."))
-	if !ok || pr.Ppid != 7 || pr.Comm != "my (odd) name" {
+	line := "42 (my (odd) name) S 7 42 42 0 -1 4194560 1 0 0 0 5 3 0 0 20 0 1 0 987654 1000 200"
+	pr, ok := parseProcStat(42, []byte(line))
+	if !ok || pr.Ppid != 7 || pr.Comm != "my (odd) name" || pr.Start != 987654 {
 		t.Fatalf("parse = %+v %v", pr, ok)
+	}
+	// Short line: no start time, still a process.
+	if pr, ok := parseProcStat(42, []byte("42 (x) S 7 42")); !ok || pr.Start != 0 {
+		t.Fatalf("short = %+v %v", pr, ok)
 	}
 	if _, ok := parseProcStat(1, []byte("garbage")); ok {
 		t.Fatal("garbage parsed")
@@ -113,11 +148,18 @@ func TestParseHolderVersionLine(t *testing.T) {
 // fakeProc writes one process into a fake /proc.
 func fakeProc(t *testing.T, root string, pid, ppid int, comm, stdin, cgroup string) {
 	t.Helper()
+	fakeProcAt(t, root, pid, ppid, comm, stdin, cgroup, 5000)
+}
+
+// fakeProcAt is fakeProc with a start time (clock ticks since boot).
+func fakeProcAt(t *testing.T, root string, pid, ppid int, comm, stdin, cgroup string, start uint64) {
+	t.Helper()
 	dir := filepath.Join(root, strconv.Itoa(pid))
 	if err := os.MkdirAll(filepath.Join(dir, "fd"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	stat := strconv.Itoa(pid) + " (" + comm + ") S " + strconv.Itoa(ppid) + " 1 1 0"
+	stat := strconv.Itoa(pid) + " (" + comm + ") S " + strconv.Itoa(ppid) +
+		" 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 " + strconv.FormatUint(start, 10) + " 1000 200"
 	if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -222,5 +264,39 @@ func TestReadChatProcs_failsWhenItCannotTell(t *testing.T) {
 	fakeProc(t, proc, 100, 1, "reck-pane-holde", "", "/x/reck-pane-p.scope")
 	if _, err := readChatProcs(100, true); err == nil {
 		t.Fatal("unreadable scope: want an error")
+	}
+}
+
+// Review M4: members of sub-cgroups of the scope count; a descendant of
+// the holder outside the scope is marked as outside.
+func TestReadChatProcs_subCgroupsAndOutside(t *testing.T) {
+	proc, cg := useFakeProc(t)
+	scope := "/user.slice/reck-chats.slice/reck-pane-p_x.scope"
+	fakeProc(t, proc, 1, 0, "systemd", "", "")
+	fakeProc(t, proc, 100, 1, "reck-pane-holde", "/dev/null", scope)
+	fakeProc(t, proc, 101, 100, "claude", "/dev/pts/3", scope)
+	fakeProc(t, proc, 200, 101, "node", "socket:[1]", scope+"/tools")
+	fakeProc(t, proc, 210, 101, "node", "socket:[2]", "/user.slice/mcp.slice")
+	for dir, procs := range map[string]string{scope: "100\n101\n", scope + "/tools": "200\n", scope + "/empty": ""} {
+		if err := os.MkdirAll(filepath.Join(cg, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cg, dir, "cgroup.procs"), []byte(procs), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := readChatProcs(100, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Ints(snap.Members)
+	if !reflect.DeepEqual(snap.Members, []int{100, 101, 200, 210}) {
+		t.Fatalf("members = %v", snap.Members)
+	}
+	if !snap.Outside[210] || snap.Outside[200] {
+		t.Fatalf("outside = %v, want only 210", snap.Outside)
+	}
+	if jobs := chatJobs(snap, 100, 101); len(jobs) != 1 || jobs[0].Pid != 210 {
+		t.Fatalf("jobs = %+v, want the MCP server outside the scope", jobs)
 	}
 }

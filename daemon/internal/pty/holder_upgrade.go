@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -59,6 +60,11 @@ const HolderUpgradeCheckInterval = time.Minute
 // that is drawing something (a long tool's progress the hooks don't show)
 // is left alone.
 const holderUpgradeQuietMinutes = 2
+
+// holderUpgradeTouchMinutes: no input for this long (in the upgrade's
+// minutes), whatever the idle setting. Focus and mouse reports a window
+// sends are input too, so this also means nobody looked at it lately.
+const holderUpgradeTouchMinutes = 10
 
 // holderUpgradeSettleTimeout bounds the wait for a chat whose sleep went
 // past its kill timeout to land asleep, so it can still be woken.
@@ -376,8 +382,16 @@ func (m *Manager) upgradeCheck(p *Pane, current string, cfg holderUpgradeConfig,
 	} else {
 		return c, true, "no process"
 	}
-	if a := p.AgentState(); a != proto.AgentStateIdle && a != proto.AgentStateUnknown {
+	// Only an idle its hooks reported: "unknown" may be a turn whose
+	// events were lost.
+	if a := p.AgentState(); a != proto.AgentStateIdle {
+		if a == proto.AgentStateUnknown {
+			return c, true, "agent is unknown (no idle reported)"
+		}
 		return c, true, "agent is " + string(a)
+	}
+	if n := p.viewerCount(); n > 0 {
+		return c, true, fmt.Sprintf("open in a window (%d)", n)
 	}
 	if p.HasOpenPrompt() {
 		return c, true, "a permission prompt or question is open"
@@ -411,6 +425,9 @@ func (m *Manager) upgradeCheck(p *Pane, current string, cfg holderUpgradeConfig,
 	if out := now.Sub(p.LastOutputAt()); out < holderUpgradeQuietMinutes*minute {
 		return c, true, fmt.Sprintf("wrote output %s ago", out.Round(time.Second))
 	}
+	if in := p.LastInputAt(); !in.IsZero() && now.Sub(in) < holderUpgradeTouchMinutes*minute {
+		return c, true, fmt.Sprintf("input %s ago (typing, focus or mouse)", now.Sub(in).Round(time.Second))
+	}
 	if guard != nil {
 		if why := guard(p); why != "" {
 			return c, true, why
@@ -441,10 +458,49 @@ func (m *Manager) upgradeDeepCheck(c upgradeCandidate) string {
 		sort.Strings(names)
 		return "something besides Claude runs in it: " + strings.Join(names, ", ")
 	}
+	if why := m.upgradeSessionCheck(c); why != "" {
+		return why
+	}
 	if _, _, err := m.ResumeArgv(c.pane.ProjectID, c.session); err != nil {
 		return "its session would not resume: " + err.Error()
 	}
 	return ""
+}
+
+// upgradeSessionCheck reads what this run of Claude wrote to its
+// transcript for state a sleep would lose (holder_upgrade_transcript.go).
+func (m *Manager) upgradeSessionCheck(c upgradeCandidate) string {
+	p := c.pane
+	p.mu.Lock()
+	cwd := p.Cwd
+	p.mu.Unlock()
+	path, ok := sessions.FindTranscript(m.claudeProjectsDirOrDefault(), cwd, c.session)
+	if !ok {
+		return "its transcript was not found"
+	}
+	return sessionStateHold(path, p.StartedAt(), time.Now())
+}
+
+// viewerCount is how many clients have the pane open.
+func (p *Pane) viewerCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.subs)
+}
+
+// holderUpgradesPaused says why upgrades are paused: a wake could not
+// start a holder of the build installed now. "" when not paused.
+func (m *Manager) holderUpgradesPaused() string {
+	m.holderUp.mu.Lock()
+	broken := m.holderUp.broken
+	m.holderUp.mu.Unlock()
+	if broken == "" {
+		return ""
+	}
+	if cur, ok := knownHolderBuild(); !ok || cur != broken {
+		return ""
+	}
+	return "a wake could not start a holder of build " + broken + "; paused until another holder build is installed"
 }
 
 // noteHeld logs why a pending chat is held back, once per change of
@@ -457,7 +513,7 @@ func (m *Manager) noteHeld(paneID, why string) {
 	prev := m.holderUp.held[paneID]
 	m.holderUp.held[paneID] = why
 	m.holderUp.mu.Unlock()
-	if prev == why || strings.HasPrefix(why, "used ") || strings.HasPrefix(why, "wrote output ") {
+	if prev == why || strings.HasPrefix(why, "used ") || strings.HasPrefix(why, "wrote output ") || strings.HasPrefix(why, "input ") {
 		// Idle time changes every check; it is not news.
 		return
 	}
@@ -485,12 +541,9 @@ func (m *Manager) upgradeHolderChat(c upgradeCandidate, current string, measured
 		case <-p.exitedChan():
 		case <-time.After(holderUpgradeSettleTimeout):
 		}
-		if !p.IsHibernated() {
+		if !p.giveUpQuietSleep() {
 			// Still not down: when it lands, it shows the usual line and
 			// waits for input like any sleeping chat.
-			p.mu.Lock()
-			p.quietSleep = false
-			p.mu.Unlock()
 			m.markUpgradeFailed(p.ID, current, "")
 			slog.Warn("holder upgrade: chat did not stop in time; left to sleep normally", "pane", p.ID, "err", err)
 			return true
@@ -635,4 +688,19 @@ func (m *Manager) addHolderUpgradeStatus(st *proto.PaneHolderStatus) {
 	m.holderUp.mu.Lock()
 	st.Upgraded, st.UpgradeFailed = m.holderUp.upgraded, m.holderUp.nFailed
 	m.holderUp.mu.Unlock()
+	st.UpgradesPaused = m.holderUpgradesPaused()
+}
+
+// giveUpQuietSleep decides, under the pane's lock, a slow upgrade sleep:
+// asleep already (true: wake it now), or not yet, and then its sleep is
+// no longer quiet, so when it lands it shows the usual line. One lock, so
+// it can't land quiet in between.
+func (p *Pane) giveUpQuietSleep() (asleep bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.state == proto.PaneStateHibernated {
+		return true
+	}
+	p.quietSleep = false
+	return false
 }

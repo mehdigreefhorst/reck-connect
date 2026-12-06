@@ -3,6 +3,8 @@ package pty
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
@@ -52,8 +54,10 @@ func (m *Manager) hibernateSweep(_ time.Time) int {
 }
 
 // lastActivity is the latest moment a pane was demonstrably in use: its
-// transcript was written (every model response does that), the user sent
-// it input, or its process was started or woken.
+// transcript was written (every model response does that), or one of its
+// subagents' (a background subagent writes only its own, under
+// <session>/subagents/), the user sent it input, or its process was
+// started or woken.
 func (m *Manager) lastActivity(p *Pane) time.Time {
 	latest := p.StartedAt()
 	if t := p.LastInputAt(); t.After(latest) {
@@ -67,6 +71,30 @@ func (m *Manager) lastActivity(p *Pane) time.Time {
 			if st, err := os.Stat(path); err == nil && st.ModTime().After(latest) {
 				latest = st.ModTime()
 			}
+			if t := newestSubagentWrite(path); t.After(latest) {
+				latest = t
+			}
+		}
+	}
+	return latest
+}
+
+// newestSubagentWrite is the latest write to a subagent transcript of the
+// session whose transcript is path (<dir>/<session>.jsonl, subagents in
+// <dir>/<session>/subagents/); zero when there are none.
+func newestSubagentWrite(path string) time.Time {
+	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return time.Time{}
+	}
+	var latest time.Time
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		if info, err := e.Info(); err == nil && info.ModTime().After(latest) {
+			latest = info.ModTime()
 		}
 	}
 	return latest

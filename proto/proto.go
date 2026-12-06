@@ -176,11 +176,14 @@ type PaneHolderStatus struct {
 	// by putting them to sleep and waking them once they are idle (see
 	// GET /settings/holder-upgrade). Upgraded counts the chats moved
 	// over since this daemon started, UpgradeFailed the cycles that did
-	// not land on Current.
+	// not land on Current. UpgradesPaused, when set, says why no chat is
+	// moved now (a wake could not start a holder of Current; it waits for
+	// another install).
 	Current        string `json:"current,omitempty"`
 	PendingUpgrade int    `json:"pending_upgrade"`
 	Upgraded       int    `json:"upgraded"`
 	UpgradeFailed  int    `json:"upgrade_failed,omitempty"`
+	UpgradesPaused string `json:"upgrades_paused,omitempty"`
 }
 
 // PaneHolderSpoolStats counts replayed spool lines (phase 5).
@@ -413,11 +416,14 @@ type HibernationSettingsUpdate struct {
 // sleep and waking them, one at a time, at most one every GapMinutes, and
 // only a chat that has been idle for IdleMinutes (an orchestrator's chat:
 // OrchestratorIdleMinutes; 0 = never) with nothing running but Claude and
-// its MCP servers. Available is false where chats don't run in pane
-// holders (macOS, holders off or degraded); Note then says why.
+// its MCP servers. Off by default. Available is false where chats don't
+// run in pane holders (macOS, holders off or degraded); Note then says
+// why. Paused, when set, says why upgrades are paused (see
+// PaneHolderStatus.UpgradesPaused).
 type HolderUpgradeSettings struct {
 	Available               bool   `json:"available"`
 	Note                    string `json:"note,omitempty"`
+	Paused                  string `json:"paused,omitempty"`
 	Enabled                 bool   `json:"enabled"`
 	IdleMinutes             int    `json:"idle_minutes"`
 	OrchestratorIdleMinutes int    `json:"orchestrator_idle_minutes"`

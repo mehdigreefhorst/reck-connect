@@ -25,9 +25,12 @@ import (
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
-// idleClaude does nothing on its own: no job, no output after READY.
+// idleClaude reports idle through the real Stop hook (the upgrade needs
+// an idle its hooks reported), then does nothing: no job, no output after
+// READY.
 const idleClaude = `#!/bin/sh
 case " $* " in *" -p "*|*" --print "*) exit 0;; esac
+echo '{"session_id":"e2e"}' | bash "$HOME/.claude/hooks/reck-claude-hook.sh" stop >/dev/null 2>&1
 echo READY
 exec cat
 `
@@ -35,6 +38,7 @@ exec cat
 func TestRestartE2E_idleChatUpgraded(t *testing.T) {
 	st := newE2EStation(t)
 	st.useUserSystemd()
+	st.installHooks()
 	if err := os.WriteFile(st.claude, []byte(idleClaude), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -66,12 +70,13 @@ func TestRestartE2E_idleChatUpgraded(t *testing.T) {
 	// One "minute" of the setting is a second; idle 5 of them.
 	st.extra = []string{"--holder-upgrade-minute=1s"}
 	st.start()
-	if resp, err := st.do(http.MethodPut, "/settings/holder-upgrade", map[string]any{"idle_minutes": 5}); err != nil || resp.StatusCode != 200 {
+	if resp, err := st.do(http.MethodPut, "/settings/holder-upgrade", map[string]any{"enabled": true, "idle_minutes": 5}); err != nil || resp.StatusCode != 200 {
 		t.Fatalf("PUT settings: %v %v", resp, err)
 	}
 
 	paneID := st.createPane()
 	st.waitWS(paneID, "READY")
+	waitUntil(t, 15*time.Second, "agent idle (Stop hook)", func() bool { return st.agentState(paneID) == proto.AgentStateIdle })
 	sid := st.pane(paneID).SessionID
 	if sid == "" {
 		t.Fatal("pane has no session id")
@@ -94,6 +99,9 @@ func TestRestartE2E_idleChatUpgraded(t *testing.T) {
 	st.start()
 	if h := st.holders(); h.Current != "v2" || h.Versions["v1"] != 1 || h.Reattached != 1 {
 		t.Fatalf("/health after restart = %+v, want the chat reattached on v1, current v2", h)
+	}
+	if got := st.agentState(paneID); got != proto.AgentStateIdle {
+		t.Fatalf("agent state after the restart = %q, want idle (kept by the holder)", got)
 	}
 
 	waitUntil(t, 60*time.Second, "chat moved to v2", func() bool {

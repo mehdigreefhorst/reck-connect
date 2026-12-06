@@ -51,8 +51,10 @@ type holderUpgradeConfig struct {
 }
 
 func defaultHolderUpgradeConfig() holderUpgradeConfig {
+	// Off until the owner turns it on: a sleep ends what runs in a chat,
+	// and some of what runs can't be seen from here (holder_upgrade.go).
 	return holderUpgradeConfig{
-		Enabled:                 true,
+		Enabled:                 false,
 		IdleMinutes:             DefaultHolderUpgradeIdleMinutes,
 		OrchestratorIdleMinutes: DefaultHolderUpgradeOrchestratorIdleMinutes,
 		GapMinutes:              DefaultHolderUpgradeGapMinutes,
@@ -145,6 +147,7 @@ func (m *Manager) HolderUpgradeSettings() proto.HolderUpgradeSettings {
 	return proto.HolderUpgradeSettings{
 		Available:               note == "",
 		Note:                    note,
+		Paused:                  m.holderUpgradesPaused(),
 		Enabled:                 c.Enabled,
 		IdleMinutes:             c.IdleMinutes,
 		OrchestratorIdleMinutes: c.OrchestratorIdleMinutes,

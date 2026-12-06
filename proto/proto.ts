@@ -113,6 +113,8 @@ export interface PaneHolderStatus {
   /** Chats moved to `current` since the daemon started. */
   upgraded?: number;
   upgrade_failed?: number;
+  /** Why no chat is moved now (a wake could not start the new build). */
+  upgrades_paused?: string;
 }
 
 export interface Project {
@@ -427,6 +429,8 @@ export interface HibernationSettingsUpdate {
 export interface HolderUpgradeSettings {
   available: boolean;
   note?: string;
+  /** Why upgrades are paused (a wake could not start the new build). */
+  paused?: string;
   enabled: boolean;
   idle_minutes: number;
   orchestrator_idle_minutes: number;

@@ -45,15 +45,15 @@ func TestHolderUpgradeSettingsRoute(t *testing.T) {
 	defer srv.Close()
 
 	code, got := holderUpgradeCall(t, srv.URL, "GET", "", nil)
-	if code != 200 || !got.Enabled || got.IdleMinutes != 30 || got.OrchestratorIdleMinutes != 120 || got.GapMinutes != 5 {
+	if code != 200 || got.Enabled || got.IdleMinutes != 30 || got.OrchestratorIdleMinutes != 120 || got.GapMinutes != 5 {
 		t.Fatalf("GET = %d %+v", code, got)
 	}
 	// No holders in this test daemon: not available, and it says why.
 	if got.Available || got.Note == "" {
 		t.Fatalf("GET availability = %+v", got)
 	}
-	code, got = holderUpgradeCall(t, srv.URL, "PUT", "", map[string]any{"enabled": false, "idle_minutes": 60})
-	if code != 200 || got.Enabled || got.IdleMinutes != 60 {
+	code, got = holderUpgradeCall(t, srv.URL, "PUT", "", map[string]any{"enabled": true, "idle_minutes": 60})
+	if code != 200 || !got.Enabled || got.IdleMinutes != 60 {
 		t.Fatalf("PUT = %d %+v", code, got)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -67,7 +67,7 @@ func TestHolderUpgradeSettingsRoute(t *testing.T) {
 			t.Errorf("PUT %v = %d, want 400", bad, code)
 		}
 	}
-	if _, got := holderUpgradeCall(t, srv.URL, "GET", "", nil); got.Enabled || got.IdleMinutes != 60 {
+	if _, got := holderUpgradeCall(t, srv.URL, "GET", "", nil); !got.Enabled || got.IdleMinutes != 60 {
 		t.Fatalf("after rejected PUTs = %+v", got)
 	}
 }

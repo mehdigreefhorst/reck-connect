@@ -14,7 +14,8 @@ func TestHolderUpgradeSettings_defaultsPersistAndValidate(t *testing.T) {
 	m := NewManager(nil, nil, "", nil)
 	m.LoadHolderUpgradeSettings(path) // missing file: defaults
 	s := m.HolderUpgradeSettings()
-	if !s.Enabled || s.IdleMinutes != 30 || s.OrchestratorIdleMinutes != 120 || s.GapMinutes != 5 {
+	// Off until the owner turns it on (review).
+	if s.Enabled || s.IdleMinutes != 30 || s.OrchestratorIdleMinutes != 120 || s.GapMinutes != 5 {
 		t.Fatalf("defaults = %+v", s)
 	}
 
@@ -64,14 +65,14 @@ func TestHolderUpgradeSettings_badFile(t *testing.T) {
 	}
 	m := NewManager(nil, nil, "", nil)
 	m.LoadHolderUpgradeSettings(path)
-	if s := m.HolderUpgradeSettings(); !s.Enabled || s.IdleMinutes != 30 || s.GapMinutes != 5 || s.OrchestratorIdleMinutes != 120 {
+	if s := m.HolderUpgradeSettings(); s.Enabled || s.IdleMinutes != 30 || s.GapMinutes != 5 || s.OrchestratorIdleMinutes != 120 {
 		t.Fatalf("out of range = %+v", s)
 	}
 	if err := os.WriteFile(path, []byte(`{nope`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	m.LoadHolderUpgradeSettings(path)
-	if s := m.HolderUpgradeSettings(); !s.Enabled || s.IdleMinutes != 30 {
+	if s := m.HolderUpgradeSettings(); s.Enabled || s.IdleMinutes != 30 {
 		t.Fatalf("malformed = %+v", s)
 	}
 }

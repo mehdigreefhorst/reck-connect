@@ -40,10 +40,15 @@ func newUpgradeEnv(t *testing.T) *upgradeEnv {
 	e.m = e.env.manager()
 	// One "minute" of the setting is a millisecond: idle 30 ms, gap 5 ms.
 	e.m.SetHolderUpgradeMinute(time.Millisecond)
+	// Off by default (review); these tests turn it on.
+	on := true
+	if _, err := e.m.UpdateHolderUpgradeSettings(rproto.HolderUpgradeSettingsUpdate{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
 	e.m.holderUp.procs = func(holderPid int, _ bool) (chatProcSnapshot, error) {
 		procs := map[int]chatProc{
-			holderPid:     {Pid: holderPid, Ppid: 1, Comm: "reck-pane-holde"},
-			holderPid + 1: {Pid: holderPid + 1, Ppid: holderPid, Comm: "claude"},
+			holderPid:     {Pid: holderPid, Ppid: 1, Comm: "reck-pane-holde", Start: 1000},
+			holderPid + 1: {Pid: holderPid + 1, Ppid: holderPid, Comm: "claude", Start: 1000},
 		}
 		members := []int{holderPid, holderPid + 1}
 		for _, j := range e.jobs {
@@ -77,18 +82,54 @@ func (e *upgradeEnv) chat(projectID string) *Pane {
 }
 
 // idle backdates everything that counts as use, the transcript's last
-// write included.
+// write included, and has the agent report idle (as its Stop hook does).
 func idle(p *Pane) {
 	old := time.Now().Add(-time.Hour)
+	p.RecordEvent(events.Event{Kind: events.KindStop, At: old})
 	p.mu.Lock()
 	p.startedAt, p.lastOutputAt, p.lastInputAt = old, old, time.Time{}
-	cwd := p.Cwd
 	p.mu.Unlock()
-	if sid, _ := p.CurrentSession(); sid != "" {
-		home, _ := os.UserHomeDir()
-		path := filepath.Join(home, ".claude", "projects", sessions.EncodeCwd(cwd), sid+".jsonl")
+	if path := transcriptOf(p); path != "" {
 		_ = os.Chtimes(path, old, old)
 	}
+}
+
+func transcriptOf(p *Pane) string {
+	sid, _ := p.CurrentSession()
+	if sid == "" {
+		return ""
+	}
+	p.mu.Lock()
+	cwd := p.Cwd
+	p.mu.Unlock()
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude", "projects", sessions.EncodeCwd(cwd), sid+".jsonl")
+}
+
+// appendTranscript adds lines to the chat's transcript without counting
+// as use (its mtime stays an hour back).
+func appendTranscript(t *testing.T, p *Pane, lines ...string) {
+	t.Helper()
+	path := transcriptOf(p)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lines {
+		if _, err := f.WriteString(l + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = f.Close()
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(path, old, old)
+}
+
+// tsLine is a transcript line at "since the chat started" (half an hour
+// ago; idle() puts the start an hour back).
+func tsLine(body string) string {
+	at := time.Now().Add(-30 * time.Minute).UTC().Format(time.RFC3339Nano)
+	return `{"timestamp":"` + at + `",` + body + `}`
 }
 
 func versionOf(t *testing.T, p *Pane) string {
@@ -156,8 +197,57 @@ func TestHolderUpgrade_skipsUnsafeChats(t *testing.T) {
 	}{
 		{"agent working", func(_ *upgradeEnv, p *Pane) {
 			p.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
-			idle(p)
 		}, "agent is working"},
+		// Review M1: only a reported idle counts, not "unknown".
+		{"agent state unknown", func(_ *upgradeEnv, p *Pane) {
+			p.mu.Lock()
+			p.agentState = rproto.AgentStateUnknown
+			p.mu.Unlock()
+		}, "agent is unknown"},
+		// Review M2: someone has it open, or touched it lately (focus and
+		// mouse reports are input too).
+		{"open in a window", func(_ *upgradeEnv, p *Pane) {
+			id, _, _, _, _ := p.Subscribe(make(chan []byte, 8), make(chan rproto.Stoplight, 8), make(chan int, 1), make(chan string, 1))
+			_ = id
+		}, "open in a window"},
+		{"input or a focus report within 10 minutes", func(e *upgradeEnv, p *Pane) {
+			five := 5
+			if _, err := e.m.UpdateHolderUpgradeSettings(rproto.HolderUpgradeSettingsUpdate{IdleMinutes: &five}); err != nil {
+				panic(err)
+			}
+			p.mu.Lock()
+			p.lastInputAt = time.Now().Add(-7 * time.Millisecond) // 7 "minutes"
+			p.mu.Unlock()
+		}, "input "},
+		// Review H3: a background subagent writes its own transcript.
+		{"a subagent wrote lately", func(_ *upgradeEnv, p *Pane) {
+			dir := strings.TrimSuffix(transcriptOf(p), ".jsonl") + "/subagents"
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				panic(err)
+			}
+			if err := os.WriteFile(dir+"/agent-a1.jsonl", []byte("{}\n"), 0o600); err != nil {
+				panic(err)
+			}
+		}, "used "},
+		// Review H2: scheduled work that lives only in Claude's memory.
+		{"a session-only cron", func(e *upgradeEnv, p *Pane) {
+			appendTranscript(e.t, p, tsLine(`"type":"assistant","message":{"content":[{"type":"tool_use","name":"CronCreate","input":{"cron":"*/5 * * * *","prompt":"check","recurring":true}}]}`))
+		}, "scheduled"},
+		{"a recent ScheduleWakeup (/loop)", func(e *upgradeEnv, p *Pane) {
+			appendTranscript(e.t, p, tsLine(`"type":"assistant","message":{"content":[{"type":"tool_use","name":"ScheduleWakeup","input":{"delaySeconds":1200}}]}`))
+		}, "scheduled"},
+		// Review M3: what a resume would not bring back.
+		{"permission mode changed", func(e *upgradeEnv, p *Pane) {
+			appendTranscript(e.t, p, tsLine(`"type":"user","message":{"content":"hi"}`),
+				`{"type":"permission-mode","permissionMode":"default"}`,
+				`{"type":"permission-mode","permissionMode":"plan"}`)
+		}, "permission mode"},
+		{"/model used", func(e *upgradeEnv, p *Pane) {
+			appendTranscript(e.t, p, tsLine(`"type":"user","message":{"content":"<command-name>/model</command-name>\n<command-args>opus</command-args>"}`))
+		}, "/model"},
+		{"/add-dir used", func(e *upgradeEnv, p *Pane) {
+			appendTranscript(e.t, p, tsLine(`"type":"user","message":{"content":"<command-name>/add-dir</command-name>\n<command-args>/x</command-args>"}`))
+		}, "/add-dir"},
 		{"permission prompt open", func(_ *upgradeEnv, p *Pane) {
 			p.mu.Lock()
 			p.prompts = append(p.prompts, openPrompt{key: "Bash {}"})
@@ -195,6 +285,7 @@ func TestHolderUpgrade_skipsUnsafeChats(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newUpgradeEnv(t)
+			e.t = t
 			p := e.chat("p1")
 			e.setCurrent("v2")
 			idle(p)
@@ -262,7 +353,7 @@ type noBuildHost struct{ holderHost }
 
 func TestHolderUpgrade_settingsAvailability(t *testing.T) {
 	e := newUpgradeEnv(t)
-	if s := e.m.HolderUpgradeSettings(); !s.Available || !s.Enabled || s.IdleMinutes != DefaultHolderUpgradeIdleMinutes {
+	if s := e.m.HolderUpgradeSettings(); !s.Available || !s.Enabled || s.IdleMinutes != DefaultHolderUpgradeIdleMinutes || s.Paused != "" {
 		t.Fatalf("station settings = %+v", s)
 	}
 	holderUpgradeGOOS = "darwin"
@@ -460,6 +551,10 @@ func TestHolderUpgrade_realHoldersAcrossARestart(t *testing.T) {
 	m2 := env.manager()
 	m2.scrollback = newScrollbackStore(scrollDir)
 	m2.SetHolderUpgradeMinute(time.Millisecond)
+	on := true
+	if _, err := m2.UpdateHolderUpgradeSettings(rproto.HolderUpgradeSettingsUpdate{Enabled: &on}); err != nil {
+		t.Fatal(err)
+	}
 	if res := m2.ReattachHolders(); res.Reattached != 1 {
 		t.Fatalf("ReattachHolders = %+v", res)
 	}
@@ -479,10 +574,20 @@ func TestHolderUpgrade_realHoldersAcrossARestart(t *testing.T) {
 	}
 	// The reattach's redraw may still be arriving; once it has, the chat
 	// is idle and the tick upgrades it.
-	waitFor(t, 5*time.Second, "an upgrade once the reattach output settled", func() bool {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
 		idle(p2)
-		return m2.holderUpgradeTick(time.Now())
-	})
+		if m2.holderUpgradeTick(time.Now()) {
+			break
+		}
+		if time.Now().After(deadline) {
+			m2.holderUp.mu.Lock()
+			held := m2.holderUp.held
+			m2.holderUp.mu.Unlock()
+			t.Fatalf("no upgrade once the reattach output settled; held: %v", held)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if v := versionOf(t, p2); v != "v2" {
 		t.Fatalf("after upgrade on %q, want v2", v)
 	}
@@ -568,8 +673,11 @@ func TestHolderUpgrade_wakeFailureKeepsTheChatAndPausesUpgrades(t *testing.T) {
 	if !strings.Contains(string(a.ReplayTail(64<<10)), SleepingLine) {
 		t.Fatal("a chat kept asleep after a failed wake must show the sleeping line")
 	}
-	if st := e.m.HolderStatus(); st.UpgradeFailed != 1 {
+	if st := e.m.HolderStatus(); st.UpgradeFailed != 1 || !strings.Contains(st.UpgradesPaused, "v2") {
 		t.Fatalf("status = %+v", st)
+	}
+	if s := e.m.HolderUpgradeSettings(); !strings.Contains(s.Paused, "v2") {
+		t.Fatalf("settings = %+v, want the pause explained", s)
 	}
 	// Paused for v2: b is left alone, even after the gap.
 	if e.m.holderUpgradeTick(time.Now().Add(time.Hour)) {
@@ -593,5 +701,40 @@ func TestHolderUpgrade_wakeFailureKeepsTheChatAndPausesUpgrades(t *testing.T) {
 	}
 	if versionOf(t, b) != "v3" && versionOf(t, a) != "v3" {
 		t.Fatal("no chat moved to the new build")
+	}
+}
+
+// Session state that a resume keeps, or that is not since this start,
+// does not hold a chat back.
+func TestHolderUpgrade_harmlessTranscriptDoesNotHold(t *testing.T) {
+	cases := map[string][]string{
+		"a durable cron": {tsLine(`"type":"assistant","message":{"content":[{"type":"tool_use","name":"CronCreate","input":{"cron":"0 9 * * *","prompt":"x","durable":true}}]}`)},
+		"a cron before this start": {`{"timestamp":"` + time.Now().Add(-2*time.Hour).UTC().Format(time.RFC3339Nano) +
+			`","type":"assistant","message":{"content":[{"type":"tool_use","name":"CronCreate","input":{"cron":"* * * * *","prompt":"x"}}]}}`},
+		"one permission mode since start": {tsLine(`"type":"user","message":{"content":"hi"}`),
+			`{"type":"permission-mode","permissionMode":"auto"}`, `{"type":"permission-mode","permissionMode":"auto"}`},
+		"a ScheduleWakeup over a day ago": {`{"timestamp":"` + time.Now().Add(-26*time.Hour).UTC().Format(time.RFC3339Nano) +
+			`","type":"assistant","message":{"content":[{"type":"tool_use","name":"ScheduleWakeup","input":{}}]}}`},
+	}
+	for name, lines := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newUpgradeEnv(t)
+			p := e.chat("p1")
+			e.setCurrent("v2")
+			idle(p)
+			if name == "a ScheduleWakeup over a day ago" {
+				p.mu.Lock()
+				p.startedAt = time.Now().Add(-48 * time.Hour)
+				p.mu.Unlock()
+			}
+			appendTranscript(t, p, lines...)
+			c, _, why := e.m.upgradeCheck(p, "v2", e.m.holderUpgradeCfg(), time.Now(), time.Millisecond)
+			if why == "" {
+				why = e.m.upgradeDeepCheck(c)
+			}
+			if why != "" {
+				t.Fatalf("held: %s", why)
+			}
+		})
 	}
 }
