@@ -3823,7 +3823,7 @@ const SPEC=/*SPEC*/{
  "chat": "6df0729a-af28-48f9-ac17-1eae76fe13aa",
  "url": "https://claude.ai/artifact/VY1r99zdsNZFTXYTpqiAkk",
  "slug": "e7147624-05e4-4099-b6f6-61b662caadf5",
- "status": "Status as of 6 Dec 2026, 16:25. Round 2: four questions from your notes. Round 1 is being built on branch feat/orchestrator-own-chats.",
+ "status": "Status as of 6 Dec 2026, 16:55. Round 1 is built in PR #294; round 2 (Hide, inbox notices, the create tool) is being built. No questions are open.",
  "questions": [
   {
    "id": "orch283-panel",
@@ -3853,7 +3853,8 @@ const SPEC=/*SPEC*/{
      "mermaid": "flowchart LR\n  M[Main orchestrator] --> PM[Main panel]\n  A[Every awake chat] --> PM\n  S[Session orchestrator] --> PS[Session panel]\n  O[Chats it opened or placed] --> PS",
      "alt": "Proposed: the main panel shows every awake chat, the session panel only its own chats"
     }
-   ]
+   ],
+   "settled": "A Side panel setting per orchestrator (default: first every awake chat, others their own). Built in PR #294."
   },
   {
    "id": "orch283-send-places",
@@ -3868,7 +3869,8 @@ const SPEC=/*SPEC*/{
    "opts": [
     "Yes, at the next restart I agree to",
     "No, only open, resume, place and show add it"
-   ]
+   ],
+   "settled": "Yes: sending into a chat places it. Built in PR #294."
   },
   {
    "id": "orch283-name",
@@ -3888,7 +3890,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "html": "\u003cstyle>.b{font:14px system-ui;background:#fbf8f1;color:#222;border:1px solid #ccc;border-radius:10px;padding:16px;width:320px} .b h4{margin:0 0 10px} .b input{font:14px system-ui;width:100%;box-sizing:border-box;padding:8px;border:1px solid #999;border-radius:6px} .b input:focus-visible{outline:2px solid #f5a623} .r{display:flex;gap:8px;justify-content:flex-end;margin-top:12px} .r button{font:600 13px system-ui;padding:6px 14px;border-radius:6px;border:1px solid #999;background:#fff;cursor:pointer} .r .go{background:#f5a623;border-color:#f5a623} .r button:hover{filter:brightness(0.95)} .r button:active{transform:translateY(1px)}\u003c/style>\u003cdiv class=\"b\">\u003ch4>New orchestrator\u003c/h4>\u003cinput value=\"Session 6 Dec\">\u003cdiv class=\"r\">\u003cbutton>Cancel\u003c/button>\u003cbutton class=\"go\">Create\u003c/button>\u003c/div>\u003c/div>",
     "alt": "Proposal: the New orchestrator prompt with the name filled in as Session 6 Dec"
-   }
+   },
+   "settled": "Name filled in as Session plus the day, with a notes box (PR #294). The main orchestrator's create tool comes in round 2."
   },
   {
    "id": "orch283-end",
@@ -3908,7 +3911,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "mermaid": "stateDiagram-v2\n  [*] --> Open: New orchestrator\n  Open --> Closed: Close\n  Closed --> Open: Open again, resumes\n  Closed --> [*]: Delete",
     "alt": "A session orchestrator's life: open, closed and reopened, or deleted"
-   }
+   },
+   "settled": "Close asks per chat: close, sleep or leave open, and all three for every chat. Built in PR #294."
   },
   {
    "id": "orch283-notes",
@@ -3923,7 +3927,8 @@ const SPEC=/*SPEC*/{
    "opts": [
     "Share one notes file",
     "Each its own notes file (daemon change)"
-   ]
+   ],
+   "settled": "Each its own notes file, notes/\u003cid>.md; CLAUDE.md stays shared. Built in PR #294."
   },
   {
    "id": "orch283-reports",
@@ -3943,7 +3948,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "mermaid": "sequenceDiagram\n  participant M as Main\n  participant S as Session\n  participant C as Chat\n  S->>C: open_chat with a first message\n  C-->>S: report when the turn ends\n  C-->>S: tell_orchestrator request\n  M->>C: send_message\n  C-->>M: report of that turn",
     "alt": "Reports go back to whichever orchestrator started the turn"
-   }
+   },
+   "settled": "To the one that started the turn; a closed one's go to the main one. Built in PR #294."
   },
   {
    "id": "orch283-inbox",
@@ -3960,7 +3966,8 @@ const SPEC=/*SPEC*/{
     "The main one only",
     "Every open orchestrator",
     "The main one, and a session one when I ask"
-   ]
+   ],
+   "settled": "Every visible orchestrator; see round 2. Being built on a follow-up branch."
   },
   {
    "id": "orch283-reach",
@@ -3976,7 +3983,8 @@ const SPEC=/*SPEC*/{
     "Yes, as today",
     "Only its own chats (daemon change)",
     "Main may reach all, sessions only their own"
-   ]
+   ],
+   "settled": "Yes, as today. Nothing to build."
   },
   {
    "id": "orch283-glasses",
@@ -3993,7 +4001,8 @@ const SPEC=/*SPEC*/{
     "The main one",
     "The one I last selected in the Mac app",
     "Decide later"
-   ]
+   ],
+   "settled": "Decided later, with your note for the glasses design: the open orchestrator, main when several."
   },
   {
    "id": "orch283-hide",
@@ -4013,7 +4022,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "mermaid": "stateDiagram-v2\n  [*] --> Visible: New orchestrator\n  Visible --> Hidden: Hide, keeps running\n  Hidden --> Visible: Show\n  Visible --> Closed: Close, stops\n  Closed --> Visible: Open, resumes",
     "alt": "Proposed states: visible, hidden and still running, or closed and stopped"
-   }
+   },
+   "settled": "Add Hide, main too; the chats pop-up on hide as on close; hidden state visible to the tools. Being built on a follow-up branch."
   },
   {
    "id": "orch283-inbox-hidden",
@@ -4034,7 +4044,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "mermaid": "flowchart TB\n  N[Outside notice] --> Q{Main visible?}\n  Q -- yes --> A[Main and every visible session]\n  Q -- no --> R{Any session visible?}\n  R -- yes --> B[The visible sessions]\n  R -- no --> C[Main anyway]",
     "alt": "Where an outside notice goes depending on which orchestrators are visible"
-   }
+   },
+   "settled": "As proposed. Being built on a follow-up branch."
   },
   {
    "id": "orch283-create-who",
@@ -4050,7 +4061,8 @@ const SPEC=/*SPEC*/{
     "Only the main one",
     "A permission per orchestrator, off for new ones",
     "Every orchestrator"
-   ]
+   ],
+   "settled": "Only the main one. Being built on a follow-up branch."
   },
   {
    "id": "orch283-deploy-restart",
@@ -4066,7 +4078,8 @@ const SPEC=/*SPEC*/{
     "Yes, right after the merge",
     "Tell me, I restart it myself",
     "Tonight only"
-   ]
+   ],
+   "settled": "Yes, right after the merge of PR #294."
   }
  ],
  "notify": {
@@ -4075,7 +4088,7 @@ const SPEC=/*SPEC*/{
  },
  "built": {
   "skill": "decision-page",
-  "version": "b492c38",
+  "version": "6b66ad3",
   "checked": "current"
  }
 }/*END*/||{title:"Decisions",questions:[]};
@@ -4164,6 +4177,18 @@ function doneTone(via){return via==="told"?"ok":via==="approval"||via==="timeout
 /* The board: zooming from scale s to s2 keeps the screen point P where it is. C is the picture's
    untransformed centre, t its translation; the transform is translate(t) scale(s) about its centre. */
 function zoomAt(t,s,s2,P,C){const k=s2/s;return{x:(P.x-C.x)-k*(P.x-C.x-t.x),y:(P.y-C.y)-k*(P.y-C.y-t.y)}}
+/* "I'm done" rests a minute after "Sent": forge makes two presses within a minute one notice anyway.
+   An amber or red result older than DONE_SHOW_MS isn't shown again after a reload. */
+const SENT_REST_MS=60000,DONE_SHOW_MS=600000;
+/* The state to show from the log: the newest done-result. A sent press keeps what is left of its rest. */
+function doneStateFrom(rows,now){
+  const last=rows.filter(r=>r&&r.kind==="done-result"&&typeof r.at==="number").sort((a,b)=>b.at-a.at)[0];
+  if(!last)return null;
+  const age=now-last.at,tone=doneTone(last.via);
+  if(tone==="ok")return age<SENT_REST_MS?{tone,text:doneText({via:"told"},true),rest:SENT_REST_MS-age,id:last.id}
+    :{tone:"",text:"Last sent at "+new Date(last.at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+". Reports to "+target+".",rest:0,id:last.id};
+  return age<DONE_SHOW_MS?{tone,text:doneText({via:last.via,code:last.code,text:"The chat was not told."},true),rest:0,id:last.id}:null;
+}
 const ZOOM_MIN=.2,ZOOM_MAX=8;  /* times the fitted size */
 function clampScale(s){return Math.min(ZOOM_MAX,Math.max(ZOOM_MIN,s))}
 function builtLine(b){if(!b||!b.version)return"Built by decision-page, version not recorded.";
@@ -4257,7 +4282,7 @@ function needsNew(mine,st,choice){
   return !!(choiceChange&&mine.choice!=null);
 }
 
-const api={items,card,sentences,lines,words,wordAt,clampRate,fold,needsNew,doneAfter,splitDiagram,builtLine,doneTone,zoomAt,clampScale,target};
+const api={items,card,sentences,lines,words,wordAt,clampRate,fold,needsNew,doneAfter,splitDiagram,builtLine,doneTone,zoomAt,clampScale,target,doneStateFrom};
 globalThis.DP=api;
 if(typeof document==="undefined")return;
 
@@ -4656,21 +4681,27 @@ DP.done=async()=>(await done()).text;
 /* Two buttons, one action: the one at the bottom, and the one under the last answer. */
 /* The button shows what happened in its colour; the message stands to its right. After "Sent" it rests
    for a minute: forge makes two presses within a minute one notice anyway. */
-const SENT_REST_MS=60000;
 function showTone(b,tone,text){const btn=$(b),st=$(b+"-state");
   btn.classList.remove("busy","ok","wait","err");st.className="";
   if(tone){btn.classList.add(tone);st.className=tone}
   btn.textContent=tone==="ok"?"✓ Sent":tone==="busy"?"Sending…":"I'm done";st.textContent=text}
-["tell","tell2"].filter($).forEach(b=>{
-  showTone(b,"","Reports to "+target+".");
-  $(b).addEventListener("click",async()=>{
-    const btn=$(b);btn.disabled=true;showTone(b,"busy","");
-    let r;try{r=await done()}catch(e){r={tone:"err",text:"Something went wrong. Press again, or tell "+target+" you're done."}}
-    showTone(b,r.tone,r.text);
-    if(r.tone==="ok")setTimeout(()=>{btn.disabled=false;showTone(b,"","Reports to "+target+".")},SENT_REST_MS);
-    else btn.disabled=false;
-  });
-});
+/* Every "I'm done" on the page is one button shown twice (Mehdi, #60): a press on either paints both,
+   and a reload or another device shows the last press from the log. */
+const TELLS=["tell","tell2"].filter($);
+let pressing=false,restTimer=0,shownId="";
+const READY=()=>"Reports to "+target+".";
+function showAll(tone,text,rest){
+  clearTimeout(restTimer);
+  TELLS.forEach(b=>{showTone(b,tone,text);$(b).disabled=tone==="busy"||(tone==="ok"&&rest>0)});
+  if(tone==="ok"&&rest>0)restTimer=setTimeout(()=>showAll("",READY(),0),rest);
+}
+function mirrorDone(rows){if(pressing)return;const s=doneStateFrom(rows,Date.now());if(!s||s.id===shownId)return;shownId=s.id;showAll(s.tone,s.text,s.rest)}
+showAll("",READY(),0);
+TELLS.forEach(b=>$(b).addEventListener("click",async()=>{
+  if(pressing)return;pressing=true;showAll("busy","",0);
+  let r;try{r=await done()}catch(e){r={tone:"err",text:"Something went wrong. Press again, or tell "+target+" you're done."}}
+  pressing=false;showAll(r.tone,r.text,r.tone==="ok"?SENT_REST_MS:0);
+}));
 
 /* A diagram that can't be drawn keeps its source, under a flag that says so. */
 function flagBroken(pre){if(pre.previousElementSibling&&pre.previousElementSibling.classList.contains("vis-flag"))return;
@@ -4846,6 +4877,7 @@ items.forEach(i=>paint(i.id));count();
       if(st&&st.cur&&!writing[id]&&!timers[id]&&!dirty[id])work[id]={choice:st.cur.choice,note:st.cur.note};
       paint(id)});
     count();
+    mirrorDone(snap.docs.filter(x=>x.exists!==false).map(x=>({...(x.data()||{}),id:x.id})));
   },err=>{clearTimeout(slow);warn("Saved answers couldn't be loaded ("+(err&&err.code||"error")+").")});
 })();
 })();
