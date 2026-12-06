@@ -120,6 +120,10 @@ Each inbox takes at most **10 messages a minute and 200 a day**, counted from it
 restart does not reset them. Duplicates are not counted. If you have more to say, say it in fewer
 messages: a body can carry a list.
 
+The limits count outside senders only. Reck's own messages (reports, requests and hand-backs in
+an orchestrator's personal inbox) are not counted. A busy orchestrator gets more than 200 reports a
+day, and those must not shut out a decision page's "I'm done" (#310).
+
 ## Retries
 
 The daemon restarts now and then, and a restart takes a few seconds. So a sender keeps its own
