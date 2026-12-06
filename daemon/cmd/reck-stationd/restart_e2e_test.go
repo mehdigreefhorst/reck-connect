@@ -794,7 +794,8 @@ func waitUntil(t *testing.T, d time.Duration, what string, cond func() bool) {
 }
 
 // Phase 7: a holder that dies (here while no daemon is up, taking its chat
-// with it) leaves a chat that is resumed in a new pane. That pane shows the
+// with it) ends its chat; the boot does not resume a chat that ended, the
+// user resumes it from its ended tab, in a new pane. That pane shows the
 // old pane's output, then the mode reset and the "resumed after" line, then
 // the new process's output; it offers Continue because the chat was
 // mid-turn, and nothing reaches the chat until the user answers.
@@ -804,6 +805,7 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 	st.start()
 	oldID := st.createPane()
 	bg := mustBG(t, st.waitWS(oldID, "TICK3"))
+	sid := st.panes()[0].SessionID
 	st.sendAndRead(oldID, "said-before-the-crash\r", "said-before-the-crash", 2)
 	st.fire("user_prompt")
 	waitUntil(t, 10*time.Second, "agent working", func() bool { return st.agentState(oldID) == proto.AgentStateWorking })
@@ -825,6 +827,21 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 	killChatAndHolder(t, bg)
 	st.start()
 
+	var d proto.ProjectDetail
+	st.getJSON("/projects/e2e?autospawn=false", &d)
+	if len(d.Panes) != 0 {
+		t.Fatalf("panes after the holder died = %+v, want none (the chat ended)", d.Panes)
+	}
+	// The satellite's resume of an ended tab.
+	resp, err := st.do(http.MethodPost, "/projects/e2e/panes", proto.CreatePaneRequest{Kind: proto.PaneKindClaude, ResumeSessionID: sid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("resume: %d %s", resp.StatusCode, b)
+	}
 	panes := st.panes()
 	if len(panes) != 1 || panes[0].ID == oldID {
 		t.Fatalf("panes = %+v, want the chat resumed in one new pane", panes)
@@ -858,7 +875,7 @@ func TestRestartE2E_holderDiesChatResumedWithScrollbackAndContinue(t *testing.T)
 	if st.panes()[0].ContinueOffered {
 		t.Fatal("typing did not drop the Continue offer")
 	}
-	resp, err := st.do(http.MethodPost, "/projects/e2e/panes/"+np.ID+"/continue", nil)
+	resp, err = st.do(http.MethodPost, "/projects/e2e/panes/"+np.ID+"/continue", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -917,9 +934,16 @@ func TestRestartE2E_scopesStartInTheSlice(t *testing.T) {
 	if !strings.HasSuffix(cg, "/"+e2eSlice+"/"+unit) {
 		t.Fatalf("chat cgroup %q, want it in %s/%s", cg, e2eSlice, unit)
 	}
-	cur, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", cg, "memory.current"))
-	if err != nil || strings.TrimSpace(string(cur)) == "0" {
-		t.Fatalf("scope memory.current = %q (%v), want a count", cur, err)
+	// The scope's own memory count, where the user manager has the memory
+	// controller (Delegate=memory); elsewhere the daemon sums RSS.
+	ctl, _ := os.ReadFile(filepath.Join("/sys/fs/cgroup", filepath.Dir(cg), "cgroup.controllers"))
+	if strings.Contains(" "+string(ctl)+" ", " memory") {
+		cur, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", cg, "memory.current"))
+		if err != nil || strings.TrimSpace(string(cur)) == "0" {
+			t.Fatalf("scope memory.current = %q (%v), want a count", cur, err)
+		}
+	} else {
+		t.Logf("no memory controller in the user manager's slices (%q): chat memory is the RSS sum here", strings.TrimSpace(string(ctl)))
 	}
 
 	st.stop(syscall.SIGTERM)
