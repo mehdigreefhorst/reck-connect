@@ -82,6 +82,16 @@ describe("matchNotice", () => {
     expect(typedInbox.kind === "found" && typedInbox.messages[0].message.id).toBe("inb-411");
   });
 
+  it("without an id: a typed request line matches only a request, a report line only a report", () => {
+    const withReq = [...mine, at(`@${ME}`, msg("inb-413", { inbox: "request", from: "web / fix-login", title: "finished: tests pass", at: "2026-12-06T10:03:00Z" }))];
+    const q = matchNotice(line("[reck request] web / fix-login: finished: tests pass"), withReq);
+    expect(q.kind === "found" && q.messages.map((m) => m.message.id)).toEqual(["inb-413"]);
+    const r = matchNotice(line("[reck report] web / fix-login: finished: tests pass"), withReq);
+    expect(r.kind === "found" && r.messages.map((m) => m.message.id)).toEqual(["inb-412"]);
+    const i = matchNotice(line("[reck inbox] request from web / fix-login: finished"), withReq);
+    expect(i).toEqual({ kind: "none" });
+  });
+
   it("without an id: an N-new line guesses the newest N", () => {
     const r = matchNotice(line("← reck: 2 new: 1 in issues, 1 report."), mine);
     expect(r.kind === "found" && r.guess && r.messages.map((m) => m.message.id)).toEqual(["inb-412", "inb-411"]);

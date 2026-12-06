@@ -1,6 +1,6 @@
 // Reading a notice line in a pane's terminal (issue #281): the `← reck:`
 // line Claude Code draws for a Reck channel event, and the `[reck inbox]` /
-// `[reck report]` lines typed in when the channel is off.
+// `[reck report]` / `[reck request]` lines typed in when the channel is off.
 //
 // A current daemon starts the text with the message ids:
 //   ← reck: inb-412 · decision-page: Decision page done. 1 new: 1 direct. …
@@ -10,7 +10,7 @@
 // has. Only ids right after the marker count, so a sender's title cannot
 // add any. Any program can print such a line: the matcher checks the ids.
 
-export type NoticeSource = "channel" | "typed-inbox" | "typed-report";
+export type NoticeSource = "channel" | "typed-inbox" | "typed-report" | "typed-request";
 
 export interface NoticeLine {
   source: NoticeSource;
@@ -29,7 +29,7 @@ export interface NoticeLine {
 }
 
 // "←" then optional space then "reck:" at a word start; or a typed marker.
-const MARKER = /(←\s*reck:)|(\[reck (inbox|report)\])/g;
+const MARKER = /(←\s*reck:)|(\[reck (inbox|report|request)\])/g;
 const IDS = /^\s*inb-(\d+(?:,\d+)*)\s+·\s+/;
 const COUNT = /^(\d+) new:/;
 const TRAILING_ID = /\(inb-(\d+)\)\s*$/;
@@ -37,7 +37,7 @@ const CUT = /…\s*$/;
 
 function sourceOf(m: RegExpExecArray): NoticeSource {
   if (m[1]) return "channel";
-  return m[3] === "report" ? "typed-report" : "typed-inbox";
+  return m[3] === "report" ? "typed-report" : m[3] === "request" ? "typed-request" : "typed-inbox";
 }
 
 /** The notice lines in `text`, each running from its marker to the end of

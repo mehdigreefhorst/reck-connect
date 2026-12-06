@@ -48,7 +48,7 @@ let current: NoticeCard | null = null;
 const EDGE = 8;
 
 export function isReport(m: InboxMessage): boolean {
-  return m.inbox === "report" && !!m.sender_chat;
+  return (m.inbox === "report" || m.inbox === "request") && !!m.sender_chat;
 }
 
 export function openNoticeCard(opts: NoticeCardOpts): NoticeCard {
