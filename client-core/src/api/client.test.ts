@@ -852,6 +852,15 @@ describe("ApiClient", () => {
       expect(res).toEqual({ queued: true });
     });
 
+    it("answers a chat's open question", async () => {
+      const calls = capture({ answers: { "Q?": "A" } });
+      const req = { chat_id: CHAT, question_id: "ev_1", answers: [{ options: ["2"] }] };
+      expect(await client().answerQuestion(req)).toEqual({ answers: { "Q?": "A" } });
+      expect(calls[0].url).toBe("http://x:7315/chats/question/answer");
+      expect(calls[0].init?.method).toBe("POST");
+      expect(bodyOf(calls[0])).toEqual(req);
+    });
+
     it("opens a new chat and resumes a closed one", async () => {
       const calls = capture({ pane_id: "pp" });
       expect(await client().openChat("web")).toEqual({ pane_id: "pp" });

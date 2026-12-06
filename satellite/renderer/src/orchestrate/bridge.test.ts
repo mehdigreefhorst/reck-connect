@@ -14,6 +14,7 @@ function fakeApi() {
     deletePane: vi.fn(async () => ({ ok: true })),
     sendChat: vi.fn(async () => ({ queued: true })),
     unarchiveProject: vi.fn(async () => ({ archived: false })),
+    answerQuestion: vi.fn(async () => ({ answers: { "Q?": "A" } })),
   };
 }
 const req = (op: string, args?: unknown) => ({ type: "bridge_request" as const, id: "1", op, args });
@@ -39,6 +40,11 @@ const CASES: Record<OrchBridgeOp, { args: unknown; call: [keyof ReturnType<typeo
   "pane.close": { args: { project_id: "notes", pane_id: "p1" }, call: ["deletePane", ["notes", "p1"]], result: {} },
   "pane.input": { args: { chat_id: CHAT, text: "hello" }, call: ["sendChat", [CHAT, "hello", SLOW]], result: { queued: true } },
   "project.unarchive": { args: { project_id: "notes" }, call: ["unarchiveProject", ["notes"]], result: {} },
+  "question.answer": {
+    args: { chat_id: CHAT, question_id: "ev_1", answers: [{ options: ["2"] }, { other: "mango" }], orchestrator: "main", orchestrator_machine: "station" },
+    call: ["answerQuestion", [{ chat_id: CHAT, question_id: "ev_1", answers: [{ options: ["2"] }, { other: "mango" }], orchestrator: "main", orchestrator_machine: "station" }, SLOW]],
+    result: { answers: { "Q?": "A" } },
+  },
 };
 
 describe("handleBridge", () => {
@@ -78,6 +84,23 @@ describe("handleBridge", () => {
       api as unknown as BridgeApi,
     );
     expect(api.sendChat).toHaveBeenCalledWith(CHAT, "go", { ...SLOW, orchestrator: "main", orchestratorMachine: "station" });
+  });
+
+  it("refuses a malformed answer before calling the daemon", async () => {
+    const api = fakeApi();
+    for (const args of [
+      { chat_id: CHAT, answers: [{ options: ["1"] }] },
+      { chat_id: CHAT, question_id: "ev_1", answers: "1" },
+      { chat_id: CHAT, question_id: "ev_1", answers: [{ options: [1] }] },
+      { chat_id: CHAT, question_id: "ev_1", answers: [{ other: 3 }] },
+      { chat_id: CHAT, question_id: "ev_1", answers: [null] },
+      { chat_id: CHAT, question_id: "ev_1", answers: [{ options: ["1"] }], orchestrator: "evil" },
+      { chat_id: CHAT, question_id: "ev_1", answers: [{ options: ["1"] }], orchestrator_machine: "mars" },
+    ]) {
+      const res = await handleBridge(req("question.answer", args), api as unknown as BridgeApi);
+      expect(res.ok).toBe(false);
+    }
+    expect(api.answerQuestion).not.toHaveBeenCalled();
   });
 
   it("refuses when the other daemon is not enabled", async () => {
