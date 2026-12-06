@@ -1221,12 +1221,37 @@ type InboxInfo struct {
 	Subscribers []InboxSubscriber `json:"subscribers"`
 	Messages    int               `json:"messages"`
 	Last        *InboxMessage     `json:"last,omitempty"`
+	// WaitSeconds: how long a chat waits after a message here before it
+	// is told; nil for the default. Named inboxes only: in a personal
+	// inbox the wait is the posting key's (InboxSenderInfo).
+	WaitSeconds *int `json:"wait_seconds,omitempty"`
+}
+
+// InboxSenderInfo is one sender key in GET /inboxes (never the key).
+// WaitSeconds is the wait for what it posts to chats' own inboxes.
+type InboxSenderInfo struct {
+	ID          string   `json:"id"`
+	Label       string   `json:"label"`
+	Scopes      []string `json:"scopes"`
+	Owner       string   `json:"owner"`
+	WaitSeconds *int     `json:"wait_seconds,omitempty"`
 }
 
 // InboxesResponse answers GET /inboxes: named inboxes by name, then
-// personal ones.
+// personal ones, the sender keys, and the wait used when none is set.
 type InboxesResponse struct {
-	Inboxes []InboxInfo `json:"inboxes"`
+	Inboxes            []InboxInfo       `json:"inboxes"`
+	Senders            []InboxSenderInfo `json:"senders"`
+	DefaultWaitSeconds int               `json:"default_wait_seconds"`
+}
+
+// InboxWaitRequest is the body of POST /inboxes/wait: the wait of one
+// named inbox or one sender key (exactly one of the two), in seconds
+// from 1 to 300, or 0 for the default.
+type InboxWaitRequest struct {
+	Inbox   string `json:"inbox,omitempty"`
+	Sender  string `json:"sender,omitempty"`
+	Seconds int    `json:"seconds"`
 }
 
 // InboxLogEntry is one message with the subscribers that have and have
