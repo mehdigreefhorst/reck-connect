@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { installOscFilter, type OscParserLike } from "./osc-filter";
+import { createReplayGate, installOscFilter, type OscParserLike } from "./osc-filter";
 
 // Lightweight mock of xterm's parser — captures every registerOscHandler
 // call so tests can inspect the installed handlers and invoke the
@@ -121,5 +121,40 @@ describe("installOscFilter", () => {
     installOscFilter(parser);
     const idents = spy.mock.calls.map((c) => c[0] as number).sort((a, b) => a - b);
     expect(idents).toEqual([9, 52]);
+  });
+});
+
+describe("createReplayGate", () => {
+  it("is active while a replay is being parsed, and not after", () => {
+    const gate = createReplayGate();
+    let done: (() => void) | undefined;
+    gate.write({ write: (_d, cb) => (done = cb) }, "x");
+    expect(gate.active()).toBe(true);
+    done!();
+    expect(gate.active()).toBe(false);
+  });
+
+  it("is taken back down when the write throws, and a callback run twice counts once", () => {
+    const gate = createReplayGate();
+    expect(() =>
+      gate.write(
+        {
+          write: () => {
+            throw new Error("boom");
+          },
+        },
+        "x",
+      ),
+    ).toThrow("boom");
+    expect(gate.active()).toBe(false);
+    let done: (() => void) | undefined;
+    gate.write({ write: (_d, cb) => (done = cb) }, "a");
+    gate.write({ write: (_d, cb) => cb?.() }, "b");
+    done!();
+    done!();
+    expect(gate.active()).toBe(false);
+    // The counter did not go below zero: a new replay still blocks.
+    gate.write({ write: () => undefined }, "c");
+    expect(gate.active()).toBe(true);
   });
 });

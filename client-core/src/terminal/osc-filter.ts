@@ -109,3 +109,35 @@ export function installOscFilter(
 
   return disposables;
 }
+
+/** The part of an xterm Terminal a replay is written through. */
+export interface ReplayTarget<T> {
+  write(data: T, callback?: () => void): void;
+}
+
+/**
+ * Counts replays still being parsed, for `blockClipboard`. The count is
+ * always taken back down: once per write, when xterm has parsed it, or at
+ * once if the write throws.
+ */
+export function createReplayGate() {
+  let pending = 0;
+  return {
+    active: () => pending > 0,
+    write<T>(target: ReplayTarget<T>, data: T): void {
+      pending++;
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        pending--;
+      };
+      try {
+        target.write(data, release);
+      } catch (e) {
+        release();
+        throw e;
+      }
+    },
+  };
+}

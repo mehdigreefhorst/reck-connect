@@ -9,7 +9,7 @@ import {
   type PaneWSCloseInfo,
   type PaneWSState,
 } from "../api/ws";
-import { installOscFilter } from "./osc-filter";
+import { createReplayGate, installOscFilter } from "./osc-filter";
 import type { Stoplight } from "@proto/proto";
 import { createOscLinkHandler } from "./web-link";
 import { sharedWebglBudget, type WebglBudget, type WebglBudgetHolder } from "./webgl-budget";
@@ -341,7 +341,7 @@ export class TerminalPane implements WebglBudgetHolder {
   // frame). Without this, xterm throws on the disposed instance.
   private disposed = false;
   // Hello replays still being parsed: their OSC 52 writes are dropped.
-  private replaying = 0;
+  private readonly replay = createReplayGate();
 
   // WebGL renderer state (issue #252). A pane holds a WebglAddon only
   // while it is shown and the budget has given it a slot; otherwise xterm
@@ -501,7 +501,7 @@ export class TerminalPane implements WebglBudgetHolder {
     installOscFilter(this.term.parser, {
       // Replayed output (the hello replay) must not copy to the clipboard
       // again; the parser runs the write callback once it is through.
-      blockClipboard: () => this.replaying > 0,
+      blockClipboard: () => this.replay.active(),
       // Route OSC 52 copy-on-select through Electron's main-process clipboard
       // (via the preload bridge) when available — it isn't focus-gated like
       // the renderer's navigator.clipboard. Falls back to navigator.clipboard
@@ -696,11 +696,9 @@ export class TerminalPane implements WebglBudgetHolder {
 
   /** Writes a hello replay; clipboard writes in it are not done again. */
   private writeReplay(replay: string): void {
-    this.replaying++;
-    this.term.write(decodeBytes(replay), () => {
-      this.replaying--;
-    });
+    this.replay.write(this.term, decodeBytes(replay));
   }
+
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
