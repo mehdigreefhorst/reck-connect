@@ -351,3 +351,20 @@ func TestSend_SecondSendDoesNotTypeOntoAStuckMessage(t *testing.T) {
 		t.Fatal("the second message must not be typed onto the stuck one")
 	}
 }
+
+// A subagent's tool event makes a chat look working while a dialog is
+// still on screen: Send must not type into it (#277).
+func TestSend_RefusedWhileAPromptIsOpenThoughWorking(t *testing.T) {
+	e := newSendEnv(t)
+	p, id := e.pane(t, proto.PaneKindClaude)
+	p.RecordEvent(ev(events.KindSessionStart))
+	p.RecordEvent(events.Event{Kind: events.KindPermissionRequest, At: time.Now(), Data: []byte(`{"tool_name":"Bash","tool_input":{"command":"ls"}}`)})
+	p.RecordEvent(events.Event{Kind: events.KindPreTool, At: time.Now(), Data: []byte(`{"tool_name":"Read","tool_input":{"file_path":"/x"}}`)})
+	if p.AgentState() != proto.AgentStateWorking {
+		t.Fatalf("state %v", p.AgentState())
+	}
+	_, err := chats.Send(e.mgr, e.lister, id, "yes", chats.SendOptions{})
+	if !errors.Is(err, chats.ErrChatNeedsUser) {
+		t.Fatalf("want ErrChatNeedsUser, got %v", err)
+	}
+}

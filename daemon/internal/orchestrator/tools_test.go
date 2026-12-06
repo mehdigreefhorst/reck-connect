@@ -408,7 +408,7 @@ func TestSendMessage_AttentionRefused(t *testing.T) {
 	e := newToolEnv(t)
 	e.station.sendErr = chats.ErrChatNeedsUser
 	_, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "yes")
-	if err == nil || err.Error() != "That chat is waiting on a question or permission prompt. Answer it there, or tell me exactly what to reply." {
+	if err == nil || !errors.Is(err, chats.ErrChatNeedsUser) {
 		t.Fatalf("got %v", err)
 	}
 }
