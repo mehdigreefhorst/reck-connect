@@ -21,8 +21,9 @@ const (
 	handBackWindow = 12 * time.Hour
 )
 
-// handBackChecks are the checks after the chat's latest such turn. The
-// first always sends; the later ones only when there is a newer reply.
+// handBackChecks are the checks after the chat's latest such turn. Each
+// sends only when there is a reply newer than the last report or
+// hand-back; the first normally has one, the turn that anchored it.
 var handBackChecks = []time.Duration{2 * time.Minute, 5 * time.Minute, 15 * time.Minute}
 
 type handBack struct {
@@ -76,8 +77,9 @@ func (s *Scheduler) tickHandBacks(ctx context.Context, now time.Time, cfg Settin
 		case !ok:
 			s.mu.Unlock()
 			continue
-		case !open || v.Asleep || v.LastOrchAt.After(hb.anchor):
-			// Closed, asleep, or the orchestrator is back.
+		case !open || v.Asleep || v.LastOrchAt.After(hb.anchor) || now.Sub(v.LastOrchAt) > handBackWindow:
+			// Closed, asleep, the orchestrator is back, or its last turn
+			// here is too long ago.
 			delete(s.handBacks, k)
 			s.mu.Unlock()
 			continue

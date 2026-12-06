@@ -127,8 +127,8 @@ func TestInboxRequest_Refusals(t *testing.T) {
 	if code, _ := postRequest(t, srv, paneID, pane.HookSecret, requestBody(strings.Repeat("é", MaxRequestRunes+1))); code != 400 {
 		t.Errorf("too long: want 400, got %d", code)
 	}
-	if code, _ := postRequest(t, srv, paneID, pane.HookSecret, []byte(`{"text":"`+strings.Repeat("x", 5<<10)+`"}`)); code != 413 {
-		t.Errorf("a body over 4 KiB: want 413, got %d", code)
+	if code, _ := postRequest(t, srv, paneID, pane.HookSecret, []byte(`{"text":"`+strings.Repeat("x", 17<<10)+`"}`)); code != 413 {
+		t.Errorf("a body over 16 KiB: want 413, got %d", code)
 	}
 	s.TellOrchestrator = nil
 	if code, resp := postRequest(t, srv, paneID, pane.HookSecret, body); code != 200 || resp.Delivered {
@@ -177,5 +177,17 @@ func TestWireMessage_LabelsARequest(t *testing.T) {
 	got := wireMessage(s.Inbox.Pending(chatID)[0])
 	if got.Inbox != "request" {
 		t.Fatalf("a request reads as one: %+v", got)
+	}
+}
+
+// 2000 characters that JSON escapes (< is <, 6 bytes) still fit.
+func TestInboxRequest_FullLengthEscapedTextFits(t *testing.T) {
+	s, srv, paneID, _ := channelServer(t)
+	pane, _ := s.Manager.PaneByID(paneID)
+	s.TellOrchestrator = func(proto.ChatReport) (string, error) { return "ok", nil }
+	for _, text := range []string{strings.Repeat("<", MaxRequestRunes), strings.Repeat("😀", MaxRequestRunes)} {
+		if code, _ := postRequest(t, srv, paneID, pane.HookSecret, requestBody(text)); code != 200 {
+			t.Fatalf("a full-length request is accepted: %d", code)
+		}
 	}
 }

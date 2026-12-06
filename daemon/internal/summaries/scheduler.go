@@ -191,8 +191,9 @@ func (s *Scheduler) TurnEnded(v PaneView, outcome string) {
 	k := v.key()
 	s.anchorHandBackLocked(v)
 	if v.Origin != pty.OriginOrchestrator {
-		// A later turn of the user's ended: an owed report is due now.
-		if p, ok := s.pending[k]; ok {
+		// A later turn of the user's ended: an owed report is due now. A
+		// turn nobody started (a notice's, a task's) leaves it waiting.
+		if p, ok := s.pending[k]; ok && v.Origin == pty.OriginUser {
 			p.due = true
 			s.pending[k] = p
 		}

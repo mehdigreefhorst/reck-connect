@@ -166,3 +166,32 @@ func TestHandBack_AfterAReportOnlyWhatIsNew(t *testing.T) {
 		t.Fatalf("then the hand-back: %v", got)
 	}
 }
+
+// A turn nobody started (a notice's, a task's) ending right after an
+// orchestrator turn does not hurry its report past the quiet minute.
+func TestTurnEnded_ANobodysTurnLeavesTheOwedReportWaiting(t *testing.T) {
+	e := newSchedEnv(t)
+	e.view("c", pty.OriginOrchestrator)
+	e.work("c", schedBase, false)
+	e.sched.TurnEnded(e.get("c"), "finished")
+	// The pane's last submitted turn is still the orchestrator's; only the
+	// ended turn is nobody's.
+	nobodys := e.get("c")
+	nobodys.Origin = pty.OriginNone
+	e.sched.TurnEnded(nobodys, "finished")
+	e.tickAt(schedBase.Add(5 * time.Second))
+	if r := e.reportList(); len(r) != 0 {
+		t.Fatalf("reported before the quiet minute: %+v", r)
+	}
+}
+
+func TestHandBack_NotAfterTheTwelveHourWindow(t *testing.T) {
+	e := newSchedEnv(t)
+	e.orchChat("c")
+	e.update("c", func(v *PaneView) { v.LastOrchAt = schedBase.Add(-12*time.Hour + time.Minute) })
+	e.userTurn("c", schedBase, "x")
+	e.tickAt(schedBase.Add(3 * time.Minute))
+	if got := e.handbacks(); len(got) != 0 {
+		t.Fatalf("the window closed before the check: %v", got)
+	}
+}

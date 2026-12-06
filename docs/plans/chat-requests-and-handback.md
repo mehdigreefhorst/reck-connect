@@ -179,3 +179,17 @@ holds.
   The tool and the hand-back cover Mehdi's case.
 - **Rollout.** Chats get the tool and its permission when they next start. A daemon restart
   restarts them all.
+
+## Code review (independent, after code) and what changed
+
+- **M1:** the body cap is 16 KiB, not 4 KiB. 2000 characters that JSON escapes (`<` is 6 bytes) or that take 4 bytes each still fit, and the 2000-character check remains the real limit.
+- **M2:** only a user's turn makes an owed report due. A turn nobody started (a notice's, a task's) anchors a hand-back but leaves the report waiting for its quiet minute.
+- **Lows fixed:**
+  - a request for the other machine's orchestrator is ignored by the local report subscriber;
+  - "no id" and the first orchestrator share one rate bucket;
+  - the 12 h window is also checked when a hand-back would be sent;
+  - the orchestrator's prompt says what a `[reck request]` is.
+- **Changed in the text, not the code:** every check, the first included, sends only when there is a reply newer than the last report or hand-back. The first normally has one.
+- **Left as is:**
+  - a retry after a timeout can deliver a request twice; this is rare, and the orchestrator sees both;
+  - `covered` grows by one entry per chat.

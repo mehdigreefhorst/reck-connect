@@ -72,3 +72,18 @@ func TestReport_ARelayedRequestFollowsRequestRules(t *testing.T) {
 		t.Fatalf("the request is delivered with reports off, the report is not: %d", posted)
 	}
 }
+
+// A request for another machine's orchestrator is not this daemon's: the
+// local subscriber ignores it quietly.
+func TestReport_ARequestForAnotherMachineIsIgnored(t *testing.T) {
+	e := newEnv(t)
+	var posted int
+	e.ctl.cfg.ReportInbox = func(string, proto.ChatReport) error { posted++; return nil }
+	if _, err := e.ctl.Ensure(80, 24); err != nil {
+		t.Fatal(err)
+	}
+	e.ctl.Report(proto.ChatReport{ChatID: "station|p1|s:x", Outcome: "request", OrchestratorMachine: "mac"})
+	if posted != 0 {
+		t.Fatal("not for an orchestrator here")
+	}
+}

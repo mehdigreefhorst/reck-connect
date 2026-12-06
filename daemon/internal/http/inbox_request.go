@@ -11,6 +11,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -18,8 +19,9 @@ import (
 const (
 	// MaxRequestRunes bounds a request's text; a longer one is refused.
 	MaxRequestRunes = 2000
-	// maxRequestBody bounds the body before it is read further.
-	maxRequestBody = 4 << 10
+	// maxRequestBody bounds the body before it is read further: room for
+	// 2000 runes of 4 bytes, or of characters JSON escapes in 6.
+	maxRequestBody = 16 << 10
 	// requestsPerChat and requestsPerOrchestrator are per minute: a chat
 	// cannot flood its orchestrator, nor many chats one orchestrator.
 	requestsPerChat         = 10
@@ -39,7 +41,7 @@ func (s *Server) handleInboxRequest(w nethttp.ResponseWriter, r *nethttp.Request
 		return
 	}
 	if len(body) > maxRequestBody {
-		nethttp.Error(w, "a request is at most 4 KiB", nethttp.StatusRequestEntityTooLarge)
+		nethttp.Error(w, "a request is at most 16 KiB", nethttp.StatusRequestEntityTooLarge)
 		return
 	}
 	pane, ok := s.channelPaneBody(w, r, body)
@@ -68,7 +70,11 @@ func (s *Server) handleInboxRequest(w nethttp.ResponseWriter, r *nethttp.Request
 	if rep.OrchestratorMachine == "" {
 		rep.OrchestratorMachine = s.Machine
 	}
-	if !s.requestLimits().allow(rep.ChatID, rep.OrchestratorMachine+"/"+rep.Orchestrator) {
+	limitKey := rep.OrchestratorMachine + "/" + rep.Orchestrator
+	if rep.Orchestrator == "" {
+		limitKey += orchestrator.FirstID // no id means the first: one bucket
+	}
+	if !s.requestLimits().allow(rep.ChatID, limitKey) {
 		nethttp.Error(w, "too many requests; at most 10 a minute from a chat", nethttp.StatusTooManyRequests)
 		return
 	}
