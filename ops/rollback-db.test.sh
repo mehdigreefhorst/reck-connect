@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Tests ops/rollback-db.sh in a throwaway HOME with a stubbed systemctl.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+fail() { echo "FAIL: $*"; exit 1; }
+
+setup() {
+  T="$(mktemp -d)"
+  export HOME="$T/home"
+  mkdir -p "$HOME/.config/reck/sessions" "$HOME/.local/bin" "$T/bin"
+  echo old > "$HOME/.config/reck/projects.toml.imported-20261206"
+  echo older > "$HOME/.config/reck/projects.toml.imported-20261201"
+  echo a > "$HOME/.config/reck/sessions/a.json.imported-20261206"
+  echo kept > "$HOME/.config/reck/sessions/b.json"
+  echo newer > "$HOME/.config/reck/sessions/b.json.imported-20261206"
+  echo db > "$HOME/.config/reck/reck.db"
+  echo wal > "$HOME/.config/reck/reck.db-wal"
+  echo new > "$HOME/.local/bin/reck-stationd"
+  echo prev > "$HOME/.local/bin/reck-stationd.bak-pre-db-1206"
+  printf '#!/bin/sh\n[ "$2" = is-active ] && { echo %s; [ %s = active ]; exit $?; }\nexit 0\n' "$1" "$1" > "$T/bin/systemctl"
+  chmod +x "$T/bin/systemctl"
+  export PATH="$T/bin:$PATH"
+}
+
+# Refuses while the daemon runs, and changes nothing.
+setup active
+if bash "$here/rollback-db.sh" >/dev/null 2>&1; then fail "ran while the daemon was active"; fi
+[ -f "$HOME/.config/reck/reck.db" ] || fail "changed files while refusing"
+[ -f "$HOME/.config/reck/projects.toml.imported-20261206" ] || fail "renamed while refusing"
+
+# Dry run changes nothing.
+setup inactive
+bash "$here/rollback-db.sh" --dry-run >/dev/null
+[ -f "$HOME/.config/reck/reck.db" ] || fail "dry run moved reck.db"
+[ ! -f "$HOME/.config/reck/projects.toml" ] || fail "dry run restored a file"
+
+# The real run.
+setup inactive
+bash "$here/rollback-db.sh" >/dev/null
+[ "$(cat "$HOME/.config/reck/projects.toml")" = old ] || fail "projects.toml not restored from the newest copy"
+[ "$(cat "$HOME/.config/reck/sessions/a.json")" = a ] || fail "a.json not restored"
+[ "$(cat "$HOME/.config/reck/sessions/b.json")" = kept ] || fail "an existing b.json was overwritten"
+[ -f "$HOME/.config/reck/sessions/b.json.imported-20261206" ] || fail "the copy that could not be restored was removed"
+[ ! -e "$HOME/.config/reck/reck.db" ] || fail "reck.db still in place"
+[ ! -e "$HOME/.config/reck/reck.db-wal" ] || fail "reck.db-wal still in place"
+ls "$HOME/.config/reck/" | grep -q '^reck.db.rolledback-' || fail "reck.db not kept aside"
+[ "$(cat "$HOME/.local/bin/reck-stationd")" = prev ] || fail "binary not restored"
+echo PASS
