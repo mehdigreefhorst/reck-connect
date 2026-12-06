@@ -275,14 +275,23 @@ func (m *Manager) readMemory() (MemInfo, error) {
 	return readMemInfo()
 }
 
-// paneRSS is the resident memory of the pane's process tree, from a
-// processTable listing. 0 when it cannot be read.
+// paneRSS is the memory of the pane's chat: its systemd scope's working
+// set for a holder pane in a scope, else the resident memory of its
+// process tree from a processTable listing. 0 when it cannot be read.
 func (m *Manager) paneRSS(p *Pane, table []byte) uint64 {
 	if m.memSleep.rssOf != nil {
 		return m.memSleep.rssOf(p, table)
 	}
 	pid, ok := p.Pid()
-	if !ok || table == nil {
+	if !ok {
+		return 0
+	}
+	// A holder pane in its own scope: the kernel's count for the scope
+	// (memory_scope.go), which includes jobs that left the process tree.
+	if n, ok := scopeMemory(pid, p.ID); ok {
+		return n
+	}
+	if table == nil {
 		return 0
 	}
 	n, err := descendantRSS(table, pid)

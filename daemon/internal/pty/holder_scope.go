@@ -47,11 +47,34 @@ var holderScopeEndTimeout = 5 * time.Second
 // unitPrefixRe keeps unit names valid and free of glob or path characters.
 var unitPrefixRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$`)
 
+// DefaultHolderSlice is the slice new holder scopes are started in (phase
+// 7, after T3 Code's app-t3code-agents.slice): every chat under one node of
+// the user manager's cgroup tree, where each scope's memory is read from
+// its memory.current. Holders started before (in the user manager's
+// default slice) are reattached and read the same way: a scope is found
+// through its process's cgroup, wherever it sits. Tests use their own.
+const DefaultHolderSlice = "reck-chats.slice"
+
+// sliceRe keeps slice names valid: a unit name ending in .slice (a dash in
+// it nests the slice, as systemd does: reck-chats.slice sits in
+// reck.slice).
+var sliceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,57}\.slice$`)
+
+// CheckHolderSlice reports whether s can name the holders' slice ("" is
+// none).
+func CheckHolderSlice(s string) error {
+	if s == "" || sliceRe.MatchString(s) {
+		return nil
+	}
+	return fmt.Errorf("pane holder slice must match %s, got %q", sliceRe.String(), s)
+}
+
 // systemdScope wraps holder starts in systemd-run.
 type systemdScope struct {
 	run    string // absolute path of systemd-run
 	ctl    string // absolute path of systemctl
 	prefix string // unit name prefix
+	slice  string // slice the scopes start in; "" the user manager's default
 }
 
 // unit is the scope unit name for a pane.
@@ -64,9 +87,38 @@ func (s *systemdScope) wrap(paneID string, argv []string) []string {
 		"--user", "--scope", "--quiet", "--collect",
 		"--unit=" + s.unit(paneID),
 		"--property=TimeoutStopSec=" + holderScopeStopTimeout,
-		"--",
 	}
+	if s.slice != "" {
+		out = append(out, "--slice="+s.slice)
+	}
+	out = append(out, "--")
 	return append(out, argv...)
+}
+
+// probeSlice creates a throw-away scope in slice, the way a holder start
+// will. Replaceable in tests.
+var probeSlice = func(s *systemdScope, slice string) error {
+	var nonce [4]byte
+	_, _ = rand.Read(nonce[:])
+	unit := s.prefix + "probe-" + hex.EncodeToString(nonce[:]) + ".scope"
+	return tryScopeArgv([]string{s.run, "--user", "--scope", "--quiet", "--collect",
+		"--unit=" + unit, "--slice=" + slice, "--", "true"})
+}
+
+// useSlice makes new scopes start in slice when one can be made there.
+// Otherwise they start where they always did, and a log line says why:
+// the slice only groups chats for memory accounting, it never decides
+// whether a chat survives a restart.
+func (s *systemdScope) useSlice(slice string) {
+	if slice == "" {
+		return
+	}
+	if err := probeSlice(s, slice); err != nil {
+		slog.Warn("pane-holder: cannot start scopes in the chats slice; holders start in the user manager's default slice instead",
+			"slice", slice, "err", err)
+		return
+	}
+	s.slice = slice
 }
 
 // clearStale stops a scope left under the pane's unit name, so the new
@@ -166,9 +218,13 @@ func scopeProbeArgv(run, unit string) []string {
 // tryScope runs `true` in a new scope, with the pane environment
 // (systemd-run finds the bus through XDG_RUNTIME_DIR, which it carries).
 func tryScope(run, unit string) error {
+	return tryScopeArgv(scopeProbeArgv(run, unit))
+}
+
+// tryScopeArgv runs a probe argv (systemd-run … -- true).
+func tryScopeArgv(argv []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), holderScopeCtlTimeout)
 	defer cancel()
-	argv := scopeProbeArgv(run, unit)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = paneBaseEnv()
 	cmd.Dir = "/"

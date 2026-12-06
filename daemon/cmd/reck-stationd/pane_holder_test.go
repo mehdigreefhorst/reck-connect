@@ -49,7 +49,7 @@ func TestResolvePaneHolderMode(t *testing.T) {
 func TestSetupPaneHolders_defaultPerGOOS(t *testing.T) {
 	t.Cleanup(pty.DisablePaneHolders)
 	mode := resolvePaneHolderMode(defaultPaneHolderMode, runtime.GOOS, agent.ModeStation)
-	on, err := setupPaneHolders(mode, fakeHolderBin(t), testUnitPrefix)
+	on, err := setupPaneHolders(mode, fakeHolderBin(t), testUnitPrefix, "")
 	switch runtime.GOOS {
 	case "linux":
 		if err != nil || !on || !pty.PaneHoldersEnabled() {
@@ -66,7 +66,7 @@ func TestSetupPaneHolders_defaultPerGOOS(t *testing.T) {
 func TestSetupPaneHolders_explicitOff(t *testing.T) {
 	t.Cleanup(pty.DisablePaneHolders)
 	mode := resolvePaneHolderMode("off", runtime.GOOS, agent.ModeStation)
-	on, err := setupPaneHolders(mode, fakeHolderBin(t), testUnitPrefix)
+	on, err := setupPaneHolders(mode, fakeHolderBin(t), testUnitPrefix, "")
 	if err != nil || on || pty.PaneHoldersEnabled() {
 		t.Fatalf("off: on=%v err=%v enabled=%v; want off", on, err, pty.PaneHoldersEnabled())
 	}
@@ -80,7 +80,7 @@ func TestSetupPaneHolders_missingBinaryRefused(t *testing.T) {
 	}
 	t.Cleanup(pty.DisablePaneHolders)
 	missing := filepath.Join(t.TempDir(), "reck-pane-holder")
-	on, err := setupPaneHolders("on", missing, testUnitPrefix)
+	on, err := setupPaneHolders("on", missing, testUnitPrefix, "")
 	if err == nil || on || pty.PaneHoldersEnabled() {
 		t.Fatalf("missing binary: on=%v err=%v enabled=%v; want refused", on, err, pty.PaneHoldersEnabled())
 	}
@@ -88,7 +88,7 @@ func TestSetupPaneHolders_missingBinaryRefused(t *testing.T) {
 	if err := os.WriteFile(notExec, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if on, err := setupPaneHolders("on", notExec, testUnitPrefix); err == nil || on {
+	if on, err := setupPaneHolders("on", notExec, testUnitPrefix, ""); err == nil || on {
 		t.Fatalf("non-executable binary: on=%v err=%v; want refused", on, err)
 	}
 }
@@ -106,7 +106,7 @@ func fakeHolderBin(t *testing.T) string {
 
 func TestSetupPaneHolders_badValue(t *testing.T) {
 	t.Cleanup(pty.DisablePaneHolders)
-	if _, err := setupPaneHolders("yes", "/x", testUnitPrefix); err == nil {
+	if _, err := setupPaneHolders("yes", "/x", testUnitPrefix, ""); err == nil {
 		t.Fatal("accepted --pane-holder=yes")
 	}
 	if pty.PaneHoldersEnabled() {
@@ -121,7 +121,7 @@ func TestSetupPaneHolders_onRefusedOnDarwin(t *testing.T) {
 		t.Skip("darwin only")
 	}
 	t.Cleanup(pty.DisablePaneHolders)
-	on, err := setupPaneHolders("on", "/usr/local/bin/reck-pane-holder", testUnitPrefix)
+	on, err := setupPaneHolders("on", "/usr/local/bin/reck-pane-holder", testUnitPrefix, "")
 	if err == nil || on || pty.PaneHoldersEnabled() {
 		t.Fatalf("on=%v err=%v enabled=%v; want refused", on, err, pty.PaneHoldersEnabled())
 	}
@@ -132,7 +132,7 @@ func TestSetupPaneHolders_onLinux(t *testing.T) {
 		t.Skip("linux only")
 	}
 	t.Cleanup(pty.DisablePaneHolders)
-	on, err := setupPaneHolders("on", fakeHolderBin(t), testUnitPrefix)
+	on, err := setupPaneHolders("on", fakeHolderBin(t), testUnitPrefix, "")
 	if err != nil || !on || !pty.PaneHoldersEnabled() {
 		t.Fatalf("on=%v err=%v enabled=%v; want on", on, err, pty.PaneHoldersEnabled())
 	}
@@ -207,7 +207,7 @@ func TestPaneHolderSetting(t *testing.T) {
 func TestConfigurePaneHolders_failedEnableAdoptsOnLinux(t *testing.T) {
 	t.Cleanup(pty.DisablePaneHolders)
 	missing := filepath.Join(t.TempDir(), "reck-pane-holder")
-	plan, err := configurePaneHolders("on", missing, testUnitPrefix)
+	plan, err := configurePaneHolders("on", missing, testUnitPrefix, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,11 +229,11 @@ func TestConfigurePaneHolders_failedEnableAdoptsOnLinux(t *testing.T) {
 
 func TestConfigurePaneHolders_explicitOffStopsLeftovers(t *testing.T) {
 	t.Cleanup(pty.DisablePaneHolders)
-	plan, err := configurePaneHolders("off", fakeHolderBin(t), testUnitPrefix)
+	plan, err := configurePaneHolders("off", fakeHolderBin(t), testUnitPrefix, "")
 	if err != nil || !plan.stopLeftovers || plan.reattach || plan.startsNew {
 		t.Fatalf("plan = %+v, err %v; want stop leftovers", plan, err)
 	}
-	if _, err := configurePaneHolders("yes", fakeHolderBin(t), testUnitPrefix); err == nil {
+	if _, err := configurePaneHolders("yes", fakeHolderBin(t), testUnitPrefix, ""); err == nil {
 		t.Fatal("bad value accepted")
 	}
 }
@@ -243,7 +243,7 @@ func TestConfigurePaneHolders_onLinuxStartsNew(t *testing.T) {
 		t.Skip("linux only")
 	}
 	t.Cleanup(pty.DisablePaneHolders)
-	plan, err := configurePaneHolders("on", fakeHolderBin(t), testUnitPrefix)
+	plan, err := configurePaneHolders("on", fakeHolderBin(t), testUnitPrefix, "")
 	if err != nil || !plan.reattach || !plan.startsNew || plan.degraded != "" || plan.stopLeftovers {
 		t.Fatalf("plan = %+v, err %v", plan, err)
 	}
