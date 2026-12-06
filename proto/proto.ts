@@ -843,9 +843,16 @@ export interface OrchestratorList {
   orchestrators: OrchestratorInfo[];
 }
 
-/** Body of POST /orchestrator/create and PATCH /orchestrator/{id}: 1 to 40 characters. */
+/** Body of PATCH /orchestrator/{id}: 1 to 40 characters. */
 export interface OrchestratorNameRequest {
   name: string;
+}
+
+/** Body of POST /orchestrator/create: a name, and optional notes (at most
+ *  8000 characters) that become its own notes file, notes/<id>.md. */
+export interface OrchestratorCreateRequest {
+  name: string;
+  notes?: string;
 }
 
 /** Body of PUT /orchestrator/settings. An empty prompt means the built-in one. */

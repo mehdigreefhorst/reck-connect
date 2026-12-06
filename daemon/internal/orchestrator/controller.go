@@ -458,7 +458,7 @@ func (c *Controller) launchOptions(id, token string, appExtras []string, useUser
 	return pty.CreatePaneOptions{
 		ExtraArgs:      append(args, user...),
 		ExtraEnv:       []string{TokenEnv + "=" + token},
-		GlobalPreamble: extraInstructionsPreamble(name, perms.ExtraInstructions),
+		GlobalPreamble: ownPreamble(id, name, perms.ExtraInstructions),
 		PinnedFlags:    pinnedLaunchFlags(perms.Launch, useUserFlags),
 	}, user
 }

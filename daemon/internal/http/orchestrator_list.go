@@ -4,7 +4,9 @@ package http
 // /orchestrator/create, PATCH and DELETE /orchestrator/{id}.
 
 import (
+	"log/slog"
 	nethttp "net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -35,21 +37,34 @@ func (s *Server) handleOrchestratorList(w nethttp.ResponseWriter, r *nethttp.Req
 	writeJSON(w, orchestratorListWire(c))
 }
 
-// handleOrchestratorCreate serves POST /orchestrator/create {name}. The
-// new orchestrator starts on the daemon's next round, or when opened.
+// handleOrchestratorCreate serves POST /orchestrator/create {name, notes}.
+// The new orchestrator starts on the daemon's next round, or when opened.
+// Notes, when given, become its own notes file (#283); they are checked
+// before anything is created.
 func (s *Server) handleOrchestratorCreate(w nethttp.ResponseWriter, r *nethttp.Request) {
 	c, ok := s.orchestratorOr503(w)
 	if !ok {
 		return
 	}
-	var req proto.OrchestratorNameRequest
+	var req proto.OrchestratorCreateRequest
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if err := orchestrator.ValidateNotes(req.Notes); err != nil {
+		writeOrchestratorError(w, err)
 		return
 	}
 	info, err := c.Create(req.Name)
 	if err != nil {
 		writeOrchestratorError(w, err)
 		return
+	}
+	if strings.TrimSpace(req.Notes) != "" {
+		if err := c.WriteNotes(info.ID, req.Notes); err != nil {
+			slog.Warn("orchestrator: notes of a new orchestrator not written", "orchestrator", info.ID, "err", err)
+			writeOrchestratorError(w, err)
+			return
+		}
 	}
 	writeJSON(w, orchestratorInfoWire(info))
 }

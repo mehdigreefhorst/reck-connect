@@ -44,6 +44,7 @@ import type {
   OrchestratorTarget,
   OrchestratorInfo,
   OrchestratorList,
+  OrchestratorCreateRequest,
   OrchestratorNameRequest,
   OrchestratorPermissions,
   OrchViewRemoveRequest,
@@ -1071,9 +1072,9 @@ export class ApiClient {
     return this.fetch<OrchestratorList>("/orchestrator/list");
   }
 
-  /** Add an orchestrator; the daemon starts it. */
-  createOrchestrator(name: string) {
-    const body: OrchestratorNameRequest = { name };
+  /** Add an orchestrator, with optional notes of its own; the daemon starts it. */
+  createOrchestrator(name: string, notes?: string) {
+    const body: OrchestratorCreateRequest = notes?.trim() ? { name, notes } : { name };
     return this.fetch<OrchestratorInfo>("/orchestrator/create", { method: "POST", body: JSON.stringify(body) });
   }
 

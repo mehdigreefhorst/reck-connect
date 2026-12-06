@@ -868,8 +868,16 @@ type OrchestratorList struct {
 	Orchestrators []OrchestratorInfo `json:"orchestrators"`
 }
 
-// OrchestratorNameRequest is the body of POST /orchestrator/create and
-// PATCH /orchestrator/{id}: 1 to 40 characters, no control characters.
+// OrchestratorCreateRequest is the body of POST /orchestrator/create: a
+// name as in OrchestratorNameRequest, and optional notes (at most 8000
+// characters) that become its own notes file, notes/<id>.md (#283).
+type OrchestratorCreateRequest struct {
+	Name  string `json:"name"`
+	Notes string `json:"notes,omitempty"`
+}
+
+// OrchestratorNameRequest is the body of PATCH /orchestrator/{id}: 1 to
+// 40 characters, no control characters.
 type OrchestratorNameRequest struct {
 	Name string `json:"name"`
 }

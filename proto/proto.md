@@ -407,9 +407,11 @@ body takes `orchestrator`, leaving it out means the first.
 (`id`, `name`, `first`, `pane_id`, `stoplight`, `last_start_error`), the
 first one first.
 
-`POST /orchestrator/create` with `{"name"}` → `OrchestratorInfo`. Adds an
+`POST /orchestrator/create` with `{"name", "notes"}` → `OrchestratorInfo`. Adds an
 orchestrator (name: 1 to 40 characters, none of them control, format
 (bidi, zero-width) or line/paragraph separator characters; else 400).
+`notes` is optional: at most 8000 characters (else 400, and nothing is
+created), written to its own notes file `notes/<id>.md`.
 The daemon starts it within a second. `PATCH /orchestrator/{id}` with
 `{"name"}` renames one and `DELETE /orchestrator/{id}` removes one (its
 pane closes, its token stops working, its conversation stays on disk);

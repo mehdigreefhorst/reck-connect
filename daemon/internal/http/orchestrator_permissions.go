@@ -136,5 +136,5 @@ func (s *Server) orchestratorListAction(w nethttp.ResponseWriter, r *nethttp.Req
 // isOrchestratorClientError reports errors that are the request's fault.
 func isOrchestratorClientError(err error) bool {
 	return errors.Is(err, orchestrator.ErrFirstOrchestrator) || errors.Is(err, orchestrator.ErrInvalidName) ||
-		errors.Is(err, orchestrator.ErrInvalidPermissions)
+		errors.Is(err, orchestrator.ErrInvalidPermissions) || errors.Is(err, orchestrator.ErrInvalidNotes)
 }
