@@ -1,0 +1,183 @@
+{
+  "title": "Session orchestrators (#283)",
+  "heading": "A second orchestrator per work session: your calls",
+  "asker": "the reck-connect chat",
+  "decider": "Mehdi",
+  "language": "en",
+  "chat": "6df0729a-af28-48f9-ac17-1eae76fe13aa",
+  "url": "https://claude.ai/artifact/VY1r99zdsNZFTXYTpqiAkk",
+  "slug": "e7147624-05e4-4099-b6f6-61b662caadf5",
+  "status": "Status as of 6 Dec 2026, evening. You can already add orchestrators (since 4 Dec). The gap is the side panel. The default plan is a Mac app change only, with no daemon restart.",
+  "questions": [
+    {
+      "id": "orch283-panel",
+      "group": "The side panel",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Which chats should a session orchestrator's side panel show?",
+      "ctx": "You can already add a second orchestrator: right-click an orchestrator tab and choose New orchestrator. What is missing is your point from the Rudie call: today every orchestrator's side panel shows every awake chat, so a session orchestrator sees the same chats as the main one. The daemon already keeps, per orchestrator, the chats it opened, resumed, placed or showed. The first diagram is today, the second the proposal: the main orchestrator keeps every awake chat as your home view, and every other orchestrator shows only its own chats. That is a Mac app change only. A setting per orchestrator would need a daemon change and a restart.",
+      "sug": "Main shows every awake chat, every other orchestrator only its own.",
+      "opts": [
+        "Main all, the others only their own",
+        "Every orchestrator only its own, main too",
+        "A setting per orchestrator (daemon restart)"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/283",
+        "label": "Issue #283"
+      },
+      "visual": [
+        {
+          "mermaid": "flowchart LR\n  M[Main orchestrator] --> P[One side panel]\n  S[Session orchestrator] --> P\n  A[Every awake chat] --> P",
+          "alt": "Today: both orchestrators show the same panel with every awake chat"
+        },
+        {
+          "mermaid": "flowchart LR\n  M[Main orchestrator] --> PM[Main panel]\n  A[Every awake chat] --> PM\n  S[Session orchestrator] --> PS[Session panel]\n  O[Chats it opened or placed] --> PS",
+          "alt": "Proposed: the main panel shows every awake chat, the session panel only its own chats"
+        }
+      ]
+    },
+    {
+      "id": "orch283-send-places",
+      "group": "The side panel",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "When a session orchestrator sends a message into a chat it did not open, should that chat join its panel?",
+      "ctx": "Opening, resuming, placing and showing a chat already put it in that orchestrator's panel. Only sending a message does not. So if your session orchestrator continues a chat the main one opened earlier, that chat stays out of the session panel unless it places it. Making a send also place the chat is a small daemon change and needs a restart. Why it matters: that chat's requests and hand-backs already go to the session orchestrator, so without this you would get a request from a chat that is not on its panel. The panel change ships without a restart; this one would wait for a restart you agree to.",
+      "sug": "Yes, with the next daemon restart you agree to.",
+      "opts": [
+        "Yes, at the next restart I agree to",
+        "No, only open, resume, place and show add it"
+      ]
+    },
+    {
+      "id": "orch283-name",
+      "group": "Starting and ending",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "How do you start and name a session orchestrator?",
+      "ctx": "Today: right-click an orchestrator tab, New orchestrator, and type a name of up to 40 characters. It starts at once and gets its own tab next to the main one. The proposal only fills in the name with today's date, such as Session 6 Dec, which you can change before pressing Enter. Having the main orchestrator start a session for you would need a new tool in the daemon.",
+      "sug": "As today, with the name filled in as Session plus today's date.",
+      "opts": [
+        "As today, name filled in with the date",
+        "As today, empty name",
+        "The main orchestrator starts one for me (daemon change)"
+      ],
+      "visual": {
+        "html": "<style>.b{font:14px system-ui;background:#fbf8f1;color:#222;border:1px solid #ccc;border-radius:10px;padding:16px;width:320px} .b h4{margin:0 0 10px} .b input{font:14px system-ui;width:100%;box-sizing:border-box;padding:8px;border:1px solid #999;border-radius:6px} .b input:focus-visible{outline:2px solid #f5a623} .r{display:flex;gap:8px;justify-content:flex-end;margin-top:12px} .r button{font:600 13px system-ui;padding:6px 14px;border-radius:6px;border:1px solid #999;background:#fff;cursor:pointer} .r .go{background:#f5a623;border-color:#f5a623} .r button:hover{filter:brightness(0.95)} .r button:active{transform:translateY(1px)}</style><div class=\"b\"><h4>New orchestrator</h4><input value=\"Session 6 Dec\"><div class=\"r\"><button>Cancel</button><button class=\"go\">Create</button></div></div>",
+        "alt": "Proposal: the New orchestrator prompt with the name filled in as Session 6 Dec"
+      }
+    },
+    {
+      "id": "orch283-end",
+      "group": "Starting and ending",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "What happens when a work session ends?",
+      "ctx": "Today Close stops the orchestrator and keeps its conversation and its list of chats, so you can open it again later and it resumes. Its chats keep running under their projects and stay in the main panel while awake. Delete removes it from the list for good, but keeps the chats. The proposal changes nothing here: at a break or at the end of the day you click the main tab, and close the session when you are done with it.",
+      "sug": "Close it, as today. Its chats keep running.",
+      "opts": [
+        "Close, chats keep running (as today)",
+        "Close also closes its chats, after asking me",
+        "Delete it at the end of the day"
+      ],
+      "visual": {
+        "mermaid": "stateDiagram-v2\n  [*] --> Open: New orchestrator\n  Open --> Closed: Close\n  Closed --> Open: Open again, resumes\n  Closed --> [*]: Delete",
+        "alt": "A session orchestrator's life: open, closed and reopened, or deleted"
+      }
+    },
+    {
+      "id": "orch283-notes",
+      "group": "What they share",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Do the orchestrators share one notes file, or does each get its own?",
+      "ctx": "Today every orchestrator reads the same CLAUDE.md and role prompt, so what you told the main one to remember, a session one knows too. Each orchestrator already has its own Extra instructions field in its settings, for text that holds for that one only. Separate notes files would need a separate folder per orchestrator in the daemon.",
+      "sug": "Share one, and use Extra instructions for a session's own text.",
+      "opts": [
+        "Share one notes file",
+        "Each its own notes file (daemon change)"
+      ]
+    },
+    {
+      "id": "orch283-reports",
+      "group": "What they share",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Which orchestrator does a chat report to?",
+      "ctx": "Today a chat's report goes to the orchestrator that started that turn, and to no other. A chat's tell_orchestrator request and the hand-back after you answer in a chat yourself go to the orchestrator that last sent a prompt into it. One gap: that last sender is kept in memory, so after a daemon restart a request goes to the main orchestrator until a session one sends into the chat again. The diagram shows the routing with two orchestrators.",
+      "sug": "Keep it: to the orchestrator that started the turn.",
+      "opts": [
+        "The one that started the turn (as today)",
+        "The one whose panel holds the chat",
+        "Always the main one"
+      ],
+      "visual": {
+        "mermaid": "sequenceDiagram\n  participant M as Main\n  participant S as Session\n  participant C as Chat\n  S->>C: open_chat with a first message\n  C-->>S: report when the turn ends\n  C-->>S: tell_orchestrator request\n  M->>C: send_message\n  C-->>M: report of that turn",
+        "alt": "Reports go back to whichever orchestrator started the turn"
+      }
+    },
+    {
+      "id": "orch283-inbox",
+      "group": "What they share",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect",
+        "CyborgStudio"
+      ],
+      "q": "Who gets the inbox notices from outside senders, such as the git hub and decision pages?",
+      "ctx": "Each orchestrator has its own personal inbox. A named inbox belongs to the orchestrator that made it, and today those are the main one's. So outside notices keep going to the main orchestrator, and a session orchestrator gets only the reports and requests of its own chats. A session orchestrator can subscribe itself to an inbox if you ask it to.",
+      "sug": "The main one only, as today.",
+      "opts": [
+        "The main one only",
+        "Every open orchestrator",
+        "The main one, and a session one when I ask"
+      ]
+    },
+    {
+      "id": "orch283-reach",
+      "group": "What they share",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "May one orchestrator message chats that another orchestrator opened?",
+      "ctx": "Today yes: every orchestrator can read and message every ordinary chat its permissions allow, and none can reach another orchestrator's own chat. The panel filter does not change that, it only changes what you see. Limiting each orchestrator to its own chats would be a daemon change, and would stop the main orchestrator from picking up a session's loose ends after you close it.",
+      "sug": "Yes, as today. The panel is about focus, not a wall.",
+      "opts": [
+        "Yes, as today",
+        "Only its own chats (daemon change)",
+        "Main may reach all, sessions only their own"
+      ]
+    },
+    {
+      "id": "orch283-glasses",
+      "group": "What they share",
+      "for": "Reck",
+      "concerns": [
+        "Reck Connect",
+        "Rokid glasses"
+      ],
+      "q": "When the glasses link is built, which orchestrator do the glasses talk to?",
+      "ctx": "The glasses route is a design in the Rokid-glasses project, not built yet. It types your words into the orchestrator. With more than one, it needs to know which. Nothing is built for this now; the answer goes into that design.",
+      "sug": "The main one.",
+      "opts": [
+        "The main one",
+        "The one I last selected in the Mac app",
+        "Decide later"
+      ]
+    }
+  ]
+}
