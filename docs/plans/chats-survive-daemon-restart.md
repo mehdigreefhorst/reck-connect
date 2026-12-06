@@ -17,6 +17,8 @@ The user answered the open questions:
    background. A new menu item, "Stop all local chats", stops them on purpose,
    and reopening the app reconnects to them. This needs holders on the Mac, so
    it arrives with phase 9. Until then, quitting behaves as it does today.
+   **Phase 9 was dropped (#306)**, so quitting the app keeps ending local
+   chats.
 2. **Station restart delay**: `RestartSec` goes from 30 s to 2 s. systemd's
    start limit (`StartLimitBurst=3`, `StartLimitIntervalSec=120`) stays.
 3. **First deploy**: one last restart that ends current chats is fine, at a
@@ -361,8 +363,9 @@ The launcher already runs any argv we send it. The daemon sends it a normal
 - **macOS** (only after phase 8): `reck-pane-holder-v<N> …`, exec'd by the
   launcher with no disclaim. It inherits the launcher as its TCC responsible
   process, exactly as `claude` does today. (Phase 8 found that this holds
-  only while the launcher runs, and that a local-mode Mac has no launcher:
-  its chats are attributed to the Satellite app. See
+  only while the launcher runs, and that a local-mode Mac normally has no
+  launcher (`install-local.sh` installs none): its chats are then attributed
+  to the Satellite app. See
   [the Mac no-prompt check](../reference/mac-no-prompt-check.md).) **On macOS the daemon never starts a
   holder itself**: that would make `reck-stationd` the responsible process and
   could prompt. If the launcher is unavailable, the Mac uses today's path.
@@ -411,6 +414,9 @@ not yet on a holder, down for good after a few seconds of failed starts.
 
 ### Mac app quit (decision 1, phase 9)
 
+**Dropped with phase 9 (#306)**: quitting the app keeps ending local chats.
+What follows was the plan.
+
 The app's `will-quit` sends SIGTERM to the local daemon. With Mac holders on,
 that is a planned restart: the daemon detaches and the chats keep running.
 Opening the app again starts the daemon, which reattaches. The new
@@ -428,8 +434,8 @@ as it does today.
 - Closing the chat, removing its project, uninstalling.
 - `systemctl --user stop 'reck-pane-*.scope'`, or killing processes by hand.
 - "Stop all local chats" on the Mac.
-- **On the Mac, a daemon restart, until phase 9 ships** (and for good if the
-  phase 8 check fails). Phase 7 makes this softer.
+- **On the Mac, a daemon restart**, for good: phase 9 was dropped (#306).
+  Phase 7 makes this softer.
 
 ---
 
@@ -786,7 +792,7 @@ knowingly. If the user would rather not run it at all, phase 9 is dropped.
 
 | Risk | Mitigation |
 |---|---|
-| macOS TCC: a holder may not keep the launcher as its responsible process once the launcher exits, and Accessibility could prompt or fail. | **Confirmed in phase 8** (an orphan becomes its own responsible process): Mac holders stay off for good, and the Mac keeps today's behaviour. The launcher binary is never changed for this work. |
+| macOS TCC: a holder may not keep the launcher as its responsible process once the launcher exits, and Accessibility could prompt or fail. | **Kernel side confirmed during the phase 8 investigation** (an orphan becomes its own responsible process; tccd's decision was not observed, because that needs the step that could prompt): Mac holders stay off for good, and the Mac keeps today's behaviour. The launcher binary is never changed for this work. |
 | Replacing a running holder binary in place kills it on macOS. | Versioned paths, rename-only installs (phases 3 and 9). |
 | `systemd-run --user` needs the user bus, and the user manager must outlive logins (linger). | Fallback spawn with a warning; `/health` lists chats that won't survive a restart; the install script checks linger. |
 | `RestartSec=2` reaches the start limit fast in a crash loop. | Chats keep running in holders; restart the unit by hand once fixed (section 4). |

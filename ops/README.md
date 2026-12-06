@@ -104,7 +104,7 @@ To grant:
 
 To revoke: remove the entry from System Settings → Privacy & Security → Accessibility. The helper continues running but its AX-gated children will fail until you re-grant.
 
-A Mac in local mode (the Satellite app starts `~/.local/bin/reck-stationd`) has no launcher. That daemon starts chats itself, so their Accessibility calls are attributed to the Satellite app. For this reason pane holders stay off on macOS: see [the Mac no-prompt check](../docs/reference/mac-no-prompt-check.md).
+A Mac in local mode (the Satellite app starts `~/.local/bin/reck-stationd`) normally has no launcher: `install-local.sh` installs none, and the daemon only uses `/usr/local/bin/reck-pane-launcher` or one next to `reck-stationd` if it is there. Without one, the daemon starts chats itself, so their Accessibility calls are attributed to the Satellite app. For this reason pane holders stay off on macOS: see [the Mac no-prompt check](../docs/reference/mac-no-prompt-check.md).
 
 ### Image paste in Aqua-only sessions
 

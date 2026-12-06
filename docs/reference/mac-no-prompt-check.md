@@ -80,7 +80,7 @@ with a new pid. In local mode the responsible process is the app, and phase 9
 exists to let chats live on after the app quits. Either way, a chat that
 survives the restart has lost the process its grant comes from. Its
 Accessibility calls would then be attributed to `reck-pane-holder`, `claude`,
-`node` or `osascript`. None of them has a grant, so the result is a prompt
+`node` or `osascript`. None of them has a grant, so the expected result is a prompt
 ("… would like to control this computer using accessibility features") or a
 `-1719` failure.
 
@@ -89,7 +89,7 @@ needs exactly the prompt-risking step. But the kernel no longer links the
 process to the launcher or the app, so nothing is left that could carry the
 grant.
 
-### 4. Possible workarounds, and why each fails a rule
+### 4. Possible workarounds, and why none works here
 
 - **Keep the launcher running across daemon restarts** (a fixed socket path
   through `RECK_LAUNCHER_SOCK`, and no `Launcher.Stop` at shutdown). The
@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
 EOF
 cc -o resp resp.c
 # the app, the local daemon, and the chats:
-./resp $(pgrep -f 'Reck Connect Satellite$') $(pgrep -f 'reck-stationd --mode=local') $(pgrep -f '/claude ')
+./resp $(pgrep -f 'Reck Connect Satellite$') $(pgrep -f 'reck-stationd --mode=local') $(pgrep -f '/claude( |$)')
 ```
 
 For the exit case, spawn a program with `posix_spawn` plus
