@@ -31,6 +31,7 @@ Base URL: `http://<station-host>:7315`
 | WS | `/ws/:project_id/:pane_id` | Per-pane PTY stream | Required |
 | GET | `/chats` | Chats across projects (`?project_id=`, `?state=running,asleep,closed`, `?awake=1`) | Required |
 | GET | `/chats/search` | Find chats by name or content (`?q=`, `?limit=`) | Required |
+| GET | `/chats/messages` | Every chat's messages in a time range (`?from=`, `?to=`, `?project=`, `?chat=`, `?role=`, `?limit=`) | Required |
 | GET | `/chats/read` | Latest messages of a chat, plus its terminal tail (`?chat_id=`, `?messages=`) | Required |
 | GET | `/chats/reports` | Chat reports after a sequence number (`?after=`); `epoch` changes when the daemon restarts | Required |
 | GET | `/chats/summaries` | A chat's summaries, newest first (`?chat=`, `?before=`, `?limit=`), and whether one is being written | Required |

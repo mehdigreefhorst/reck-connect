@@ -674,9 +674,32 @@ type ChatsListResponse struct {
 // ChatMessage is one user or assistant text message from a transcript.
 // Tool calls, tool results and thinking are left out.
 type ChatMessage struct {
+	// ID is the transcript line's uuid: stable, for de-duplicating.
+	ID   string `json:"id,omitempty"`
 	Role string `json:"role"` // "user" | "assistant"
 	Text string `json:"text"`
 	At   string `json:"at,omitempty"` // RFC3339, as written by the agent
+}
+
+// ChatMessageEntry is one message in GET /chats/messages: the message
+// and the chat it is from. At is UTC RFC3339Nano.
+type ChatMessageEntry struct {
+	ChatMessage
+	ChatID      string `json:"chat_id"`
+	ProjectID   string `json:"project_id"`
+	ProjectName string `json:"project_name"`
+	ChatName    string `json:"chat_name"`
+	PaneID      string `json:"pane_id,omitempty"`
+}
+
+// ChatMessagesResponse is the body of GET /chats/messages (#289): the
+// messages in the range, oldest first. Truncated: the limit was reached;
+// ask again with from=NextFrom and drop ids already seen (from is
+// inclusive).
+type ChatMessagesResponse struct {
+	Messages  []ChatMessageEntry `json:"messages"`
+	Truncated bool               `json:"truncated"`
+	NextFrom  string             `json:"next_from,omitempty"`
 }
 
 // ChatReadResponse is the body of GET /chats/read.
