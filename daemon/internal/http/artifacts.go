@@ -230,7 +230,35 @@ func (s *Server) removeArtifact(w nethttp.ResponseWriter, pane *pty.Pane, sid, r
 
 // handleArtifactSettings serves GET /settings/artifacts.
 func (s *Server) handleArtifactSettings(w nethttp.ResponseWriter, _ *nethttp.Request) {
-	writeJSON(w, proto.ArtifactSettings{MaxPerChat: s.artifactMax()})
+	if s.ArtifactSettings == nil {
+		writeJSON(w, artifactSettingsWire(artifacts.DefaultSettings()))
+		return
+	}
+	writeJSON(w, artifactSettingsWire(s.ArtifactSettings.Get()))
+}
+
+// attachChatArtifacts fills each Claude chat's Artifacts from the store,
+// so the Orchestrate view can show them for chats of any project, and
+// gather them on the orchestrator's strip.
+func (s *Server) attachChatArtifacts(list []proto.Chat) {
+	if s.Artifacts == nil {
+		return
+	}
+	limit := s.artifactMax()
+	for i := range list {
+		c := &list[i]
+		if c.Kind != proto.PaneKindClaude || c.SessionID == "" || c.State == proto.ChatStateClosed {
+			continue
+		}
+		arts, err := s.Artifacts.List(c.ProjectID, c.SessionID, limit)
+		if err != nil {
+			slog.Warn("artifacts: list failed", "chat", c.ID, "err", err)
+			continue
+		}
+		if len(arts) > 0 {
+			c.Artifacts = arts
+		}
+	}
 }
 
 // handleSetArtifactSettings serves PUT /settings/artifacts. 400 for a
@@ -240,11 +268,20 @@ func (s *Server) handleSetArtifactSettings(w nethttp.ResponseWriter, r *nethttp.
 		nethttp.Error(w, "artifacts are not available on this daemon", nethttp.StatusServiceUnavailable)
 		return
 	}
-	var req proto.ArtifactSettings
+	var req proto.ArtifactSettingsUpdate
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
 		return
 	}
-	if err := s.ArtifactSettings.Set(artifacts.Settings{MaxPerChat: req.MaxPerChat}); err != nil {
+	now, err := s.ArtifactSettings.Update(func(next artifacts.Settings) artifacts.Settings {
+		if req.MaxPerChat != nil {
+			next.MaxPerChat = *req.MaxPerChat
+		}
+		if req.MaxPerOrchestrator != nil {
+			next.MaxPerOrchestrator = *req.MaxPerOrchestrator
+		}
+		return next
+	})
+	if err != nil {
 		if errors.Is(err, artifacts.ErrInvalidSettings) {
 			nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 			return
@@ -253,5 +290,9 @@ func (s *Server) handleSetArtifactSettings(w nethttp.ResponseWriter, r *nethttp.
 		nethttp.Error(w, "the setting could not be saved", nethttp.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, proto.ArtifactSettings{MaxPerChat: s.artifactMax()})
+	writeJSON(w, artifactSettingsWire(now))
+}
+
+func artifactSettingsWire(st artifacts.Settings) proto.ArtifactSettings {
+	return proto.ArtifactSettings{MaxPerChat: st.MaxPerChat, MaxPerOrchestrator: st.MaxPerOrchestrator}
 }

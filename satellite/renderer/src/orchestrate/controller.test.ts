@@ -419,6 +419,22 @@ describe("OrchestrateController: slow daemons and races", () => {
     expect(s.chatIds()).toContain(A);
   });
 
+  it("an orchestrator's strip is made of its own chat and the Claude chats in its view, on both machines", async () => {
+    const s = setup();
+    s.chats.station.push(chat("station|web|s:sh", { kind: "shell" }));
+    await s.c.open();
+    s.view({}, true);
+    await s.c.refresh();
+    const sources = s.c.artifactSourcesFor("p_orch")!;
+    expect(sources[0]).toMatchObject({ host: "station", projectId: "__reck_orchestrator__", paneId: "p_orch", projectTag: "" });
+    expect(sources.slice(1).map((x) => [x.host, x.paneId, x.projectTag, x.projectName])).toEqual([
+      ["station", "p_a", "ws", "Web Shop"],
+      ["station", "p_b", "ws", "Web Shop"],
+      ["local", "p_l", "no", "Notes"],
+    ]);
+    expect(s.c.artifactSourcesFor("p_a")).toBeNull();
+  });
+
   describe("more than one orchestrator", () => {
     const OB = "o-0000000b";
     const two = (s: ReturnType<typeof setup>) => {
@@ -457,6 +473,23 @@ describe("OrchestrateController: slow daemons and races", () => {
         [orchestratorTabId(OB), "p_b", "Research"],
       ]);
       expect(s.c.projectIdForPane("p_b")).toBe("__reck_orchestrator__");
+    });
+
+    it("each orchestrator's strip gathers only its own view's chats", async () => {
+      const s = setup();
+      two(s);
+      const onlyA = "station|web|s:only-a";
+      const onlyB = "station|web|s:only-b";
+      s.chats.station.push(chat(onlyA, { state: "asleep", awake: false }), chat(onlyB, { state: "asleep", awake: false }));
+      await s.c.open();
+      multiView(s, { a: { placed: [onlyA] }, b: { placed: [onlyB] } }, true);
+      await s.c.refresh();
+      const panes = (paneId: string) => s.c.artifactSourcesFor(paneId)!.map((x) => x.paneId);
+      expect(panes("p_orch")).toContain("p_only-a");
+      expect(panes("p_orch")).not.toContain("p_only-b");
+      expect(panes("p_b")).toContain("p_only-b");
+      expect(panes("p_b")).not.toContain("p_only-a");
+      expect(s.c.artifactSourcesFor("p_b")![0]).toMatchObject({ paneId: "p_b", title: "Research" });
     });
 
     it("switching orchestrators shows each one's own chats", async () => {

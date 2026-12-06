@@ -141,7 +141,17 @@ func TestArtifacts_TheCapIsTheSetting(t *testing.T) {
 	if st.MaxPerChat != 1 {
 		t.Fatalf("setting = %+v", st)
 	}
-	for _, bad := range []string{`{"max_per_chat":0}`, `{"max_per_chat":101}`} {
+	if st.MaxPerOrchestrator != artifacts.DefaultMaxPerOrchestrator {
+		t.Fatalf("a PUT of the chat limit changed the orchestrator's: %+v", st)
+	}
+	if code, body := putJSONStatus(t, authed.URL+"/settings/artifacts", `{"max_per_orchestrator":75}`); code != 200 {
+		t.Fatalf("put orchestrator limit: %d %s", code, body)
+	}
+	getJSON(t, authed.URL+"/settings/artifacts", &st)
+	if st.MaxPerChat != 1 || st.MaxPerOrchestrator != 75 {
+		t.Fatalf("after the orchestrator PUT = %+v", st)
+	}
+	for _, bad := range []string{`{"max_per_chat":0}`, `{"max_per_chat":101}`, `{"max_per_orchestrator":0}`, `{"max_per_orchestrator":201}`} {
 		if code, _ := putJSONStatus(t, authed.URL+"/settings/artifacts", bad); code != 400 {
 			t.Errorf("%s: want 400, got %d", bad, code)
 		}
@@ -320,10 +330,38 @@ func TestArtifacts_ALoweredLimitAppliesToWhatIsShown(t *testing.T) {
 			t.Fatalf("publish: %d", code)
 		}
 	}
-	if err := s.ArtifactSettings.Set(artifacts.Settings{MaxPerChat: 1}); err != nil {
+	if err := s.ArtifactSettings.Set(artifacts.Settings{MaxPerChat: 1, MaxPerOrchestrator: 50}); err != nil {
 		t.Fatal(err)
 	}
 	if got := paneArtifacts(t, authed, pane.ID); len(got) != 1 || got[0].URL != artURL2 {
 		t.Fatalf("shown after lowering the limit = %+v", got)
+	}
+}
+
+// The chats list carries each Claude chat's artifacts, for the
+// Orchestrate view and the orchestrator's strip.
+func TestArtifacts_TheChatsListCarriesThem(t *testing.T) {
+	_, pane, raw, authed := artifactServer(t)
+	q := "?kind=post_tool&agent=claude-code"
+	if code := postAgentEvent(t, raw.URL, pane, q, publishEvent("mcp__claude-artifacts__publish_files", artURL, "Usage dashboard", artSlug)); code != 200 {
+		t.Fatalf("publish: %d", code)
+	}
+	var list proto.ChatsListResponse
+	getJSON(t, authed.URL+"/chats", &list)
+	found := false
+	for _, c := range list.Chats {
+		if c.PaneID != pane.ID {
+			if len(c.Artifacts) != 0 {
+				t.Errorf("chat %s has another chat's artifacts: %+v", c.ID, c.Artifacts)
+			}
+			continue
+		}
+		found = true
+		if len(c.Artifacts) != 1 || c.Artifacts[0].URL != artURL || c.Artifacts[0].Title != "Usage dashboard" {
+			t.Fatalf("chat artifacts = %+v", c.Artifacts)
+		}
+	}
+	if !found {
+		t.Fatalf("the pane's chat is not listed: %+v", list.Chats)
 	}
 }

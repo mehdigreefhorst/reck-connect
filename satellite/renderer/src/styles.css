@@ -1391,8 +1391,10 @@ html, body, #app {
 }
 .tab .tab-reset:hover { opacity: 1; background: color-mix(in srgb, var(--wes-rose) 18%, transparent); }
 .tab .tab-reset svg { width: 11px; height: 11px; pointer-events: none; }
-/* Which project a chat belongs to: the same initials the mini rail shows. */
-.tab .tab-project-tag {
+/* Which project a chat belongs to: the same initials the mini rail shows.
+   The orchestrator's artifact strip tags its chips the same way. */
+.tab .tab-project-tag,
+.artifact-chip-tag {
   font-family: var(--font-mono);
   font-size: 0.58rem;
   font-weight: 500;
@@ -1405,7 +1407,8 @@ html, body, #app {
   color: var(--app-text-dim);
   flex-shrink: 0;
 }
-.tab .tab-project-tag[data-host="local"] { border-color: var(--claude-orange); }
+.tab .tab-project-tag[data-host="local"],
+.artifact-chip-tag[data-host="local"] { border-color: var(--claude-orange); }
 
 /* Hibernated pane: the daemon stopped its process to save memory. The
    name is drawn greyer than a running pane's and a small moon sits before
@@ -6629,6 +6632,8 @@ a.inbox-msg-url:focus-visible, .inbox-msg-body a:focus-visible { outline: 2px so
 }
 .new-pane-dialog .close-orch-toggle {
   margin-bottom: 0.75rem;
+}
+
 /* ── Artifact strip (ui/artifact-strip.ts) ─────────────────────────────
    A row of chips along the bottom edge of a Claude chat's pane: one per
    artifact the chat published, newest on the left. It exists only while

@@ -113,6 +113,18 @@ import { PaneSleepStore } from "./layout/pane-sleep";
 import { PaneArtifactStore } from "./layout/pane-artifacts";
 import { PaneContinueStore } from "./layout/pane-continue";
 import { continueFailureText } from "./ui/continue-offer";
+import type { StripArtifact } from "./ui/artifact-strip";
+import { ORCH_ARTIFACT_LIMIT_EVENT } from "./ui/artifact-setting";
+import {
+  gatherOrchestratorArtifacts,
+  type OrchStripArtifact,
+  type OrchStripSource,
+} from "./orchestrate/artifacts";
+
+/** The orchestrator strip's limit until the home daemon has said (its default). */
+const ORCHESTRATOR_ARTIFACT_LIMIT_DEFAULT = 50;
+/** How often the open Orchestrate view re-reads that limit. */
+const ORCH_ARTIFACT_LIMIT_READ_MS = 60_000;
 import { sessionTabTitle, tabForNewPane, type NewPaneChoice } from "./layout/new-pane-tab";
 import { SelectSequence, fetchSequenced } from "./select-project";
 import {
@@ -666,6 +678,62 @@ export async function boot(splash?: StartupSplashController) {
     if (orchOpen()) return paneId ? (orch?.projectIdForPane(paneId) ?? null) : null;
     return currentProjectId;
   }
+  /** The chips gathered on an orchestrator's strip from its chats. */
+  function orchestratorStrip(sources: readonly OrchStripSource[]): OrchStripArtifact[] {
+    return gatherOrchestratorArtifacts(
+      sources.map((source) => ({ source, artifacts: chatArtifacts.get(source.paneId) })),
+      orchArtifactLimit,
+    );
+  }
+  /**
+   * What a pane's strip shows. In the Orchestrate view an orchestrator's
+   * strip gathers its chats' artifacts and the chats beside it show their
+   * own, both from the chats lists; elsewhere the project poll's.
+   */
+  function stripArtifacts(paneId: string): readonly StripArtifact[] {
+    if (!orchOpen()) return paneArtifacts.get(paneId);
+    const sources = orch?.artifactSourcesFor(paneId);
+    return sources ? orchestratorStrip(sources) : chatArtifacts.get(paneId);
+  }
+  /**
+   * Take a chip off chats' strips: hidden at once, back if a daemon
+   * refuses. Several targets (an orchestrator's chip held by more than
+   * one chat) repaint once and show one error. The removal waits in the
+   * store this view is fed from, the only one whose polls can settle it.
+   */
+  function removeStripArtifact(
+    url: string,
+    targets: readonly { host: HostRef; projectId: string; paneId: string }[],
+  ): void {
+    if (targets.length === 0) return;
+    const store = orchOpen() ? chatArtifacts : paneArtifacts;
+    for (const t of targets) store.remove(t.paneId, url);
+    layout.refresh();
+    void (async () => {
+      const results = await Promise.allSettled(
+        targets.map((t) => apiForHost(t.host).removePaneArtifact(t.projectId, t.paneId, url)),
+      );
+      let failed = 0;
+      results.forEach((r, i) => {
+        if (r.status === "fulfilled") {
+          store.confirmRemoval(targets[i].paneId, url);
+          return;
+        }
+        failed++;
+        console.error("removePaneArtifact failed", targets[i], r.reason);
+        store.cancelRemoval(targets[i].paneId, url);
+      });
+      if (failed === 0) return;
+      layout.refresh();
+      showToast(
+        document.body,
+        targets.length === 1
+          ? "That artifact could not be removed from the strip."
+          : `That artifact could not be removed from ${failed} of the ${targets.length} chats that hold it.`,
+        { kind: "error" },
+      );
+    })();
+  }
   /** The project of the pane the user is looking at. */
   function focusedProjectId(): string | null {
     if (!orchOpen()) return currentProjectId;
@@ -753,6 +821,12 @@ export async function boot(splash?: StartupSplashController) {
   const paneArtifacts = new PaneArtifactStore();
   // Resumed chats cut off mid-reply that offer a one-click Continue.
   const paneContinue = new PaneContinueStore();
+  // The same, for every chat of every project, from the chats lists the
+  // Orchestrate view polls: the strips of the chats beside an
+  // orchestrator, and what its own strip gathers (orchestrate/artifacts.ts).
+  const chatArtifacts = new PaneArtifactStore();
+  // How many chips an orchestrator's strip shows: a setting on the home daemon.
+  let orchArtifactLimit = ORCHESTRATOR_ARTIFACT_LIMIT_DEFAULT;
   // Set when paneSleep or paneArtifacts changed but the panes could not be repainted
   // (the user was typing a tab name); the next poll repaints.
   let paneStateDirty = false;
@@ -2012,7 +2086,7 @@ export async function boot(splash?: StartupSplashController) {
       void window.reckAPI.windows.reattachPane(paneId);
     },
     getPaneSleep: (paneId) => paneSleep.get(paneId),
-    getPaneArtifacts: (paneId) => paneArtifacts.get(paneId),
+    getPaneArtifacts: (paneId) => stripArtifacts(paneId),
     getContinueOffered: (paneId) => paneContinue.offered(paneId),
     // A resumed chat's Continue: hidden at once; the click sends the
     // daemon's continue prompt (nothing is sent before it), Dismiss drops
@@ -2045,8 +2119,15 @@ export async function boot(splash?: StartupSplashController) {
       })();
     },
     // A chip's cross: hidden at once, shown again if the daemon refuses.
-    // The artifact itself is not touched.
+    // The artifact itself is not touched. On an orchestrator's strip the
+    // chip belongs to the chats it came from: it leaves their strips.
     onArtifactRemove: (paneId, artifact) => {
+      const sources = orchOpen() ? orch?.artifactSourcesFor(paneId) : null;
+      if (sources) {
+        const chip = orchestratorStrip(sources).find((a) => a.url === artifact.url);
+        removeStripArtifact(artifact.url, chip?.sources ?? []);
+        return;
+      }
       const projectId = paneProjectId(paneId);
       const tree = layout.getTree();
       if (!projectId || !tree) return;
@@ -2054,19 +2135,7 @@ export async function boot(splash?: StartupSplashController) {
         .flatMap((leaf) => leaf.tabs)
         .find((t) => t.paneId === paneId);
       if (!tab) return;
-      paneArtifacts.remove(paneId, artifact.url);
-      layout.refresh();
-      void (async () => {
-        try {
-          await apiForHost(tab.host).removePaneArtifact(projectId, paneId, artifact.url);
-          paneArtifacts.confirmRemoval(paneId, artifact.url);
-        } catch (e) {
-          console.error("removePaneArtifact failed", e);
-          paneArtifacts.cancelRemoval(paneId, artifact.url);
-          layout.refresh();
-          showToast(document.body, "That artifact could not be removed from the strip.", { kind: "error" });
-        }
-      })();
+      removeStripArtifact(artifact.url, [{ host: tab.host, projectId, paneId }]);
     },
     // Keep-awake toggle: opt a Claude pane out of idle hibernation. Applied
     // locally first so the button responds at once; rolled back if the
@@ -3743,6 +3812,29 @@ export async function boot(splash?: StartupSplashController) {
   // The orchestrator runs on the primary daemon. This satellite keeps a
   // channel open to it from boot, so "show this chat" works from any view.
   const ORCH_POLL_MS = 2000;
+  // The orchestrator strip's limit: read from the home daemon now and then,
+  // and at once when Settings changes it.
+  let orchLimitReadAt = 0;
+  async function refreshOrchArtifactLimit(force = false): Promise<void> {
+    const now = Date.now();
+    if (!force && now - orchLimitReadAt < ORCH_ARTIFACT_LIMIT_READ_MS) return;
+    orchLimitReadAt = now;
+    try {
+      const s = await apiForHost(primaryHost).getArtifactSettings();
+      if (typeof s.max_per_orchestrator === "number") setOrchArtifactLimit(s.max_per_orchestrator);
+    } catch {
+      // An older or unreachable daemon: keep the last known limit.
+    }
+  }
+  function setOrchArtifactLimit(n: number): void {
+    if (n === orchArtifactLimit) return;
+    orchArtifactLimit = n;
+    if (orchOpen()) layout.refresh();
+  }
+  window.addEventListener(ORCH_ARTIFACT_LIMIT_EVENT, (e) => {
+    const n = (e as CustomEvent<unknown>).detail;
+    if (typeof n === "number") setOrchArtifactLimit(n);
+  });
   const orchHasLocalPeer = primaryHost === "station" && enabledHosts().includes("local");
   let localMachine: string | null = null;
   async function learnLocalMachine(): Promise<void> {
@@ -3781,10 +3873,9 @@ export async function boot(splash?: StartupSplashController) {
     initial: orchSettings,
     localMachine: () => localMachine,
     onChats: (host, chats) => {
-      const changed = paneSleep.update(
-        host,
-        chatsToPanes(chats, host === primaryHost ? orchOwnPanes : []),
-      );
+      const panes = chatsToPanes(chats, host === primaryHost ? orchOwnPanes : []);
+      const sleepChanged = paneSleep.update(host, panes);
+      const changed = chatArtifacts.update(host, panes) || sleepChanged;
       if (changed && document.querySelector(".tab-title-edit") === null) layout.refresh();
       syncSleepingPanes();
     },
@@ -3830,6 +3921,7 @@ export async function boot(splash?: StartupSplashController) {
         orchOwnPanes = [];
       })
       .finally(() => void orch?.refresh());
+    void refreshOrchArtifactLimit();
   }, ORCH_POLL_MS);
 
   // Start each enabled host's poll loop. Independent setIntervals —

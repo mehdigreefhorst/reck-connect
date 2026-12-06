@@ -285,6 +285,14 @@ export interface PaneArtifact {
 export interface ArtifactSettings {
   /** How many artifacts one chat keeps on its strip; the oldest drops off. */
   max_per_chat: number;
+  /** How many artifacts an orchestrator's strip shows, of the chats in its view. */
+  max_per_orchestrator: number;
+}
+
+/** Body of PUT /settings/artifacts: a field left out keeps its value. */
+export interface ArtifactSettingsUpdate {
+  max_per_chat?: number;
+  max_per_orchestrator?: number;
 }
 
 /** Names one artifact of a chat: its URL, its slug, or its URL's id. */
@@ -658,6 +666,8 @@ export interface Chat {
   latest_summary?: ChatSummary;
   /** A summary of this chat is being written now. */
   summarizing?: boolean;
+  /** The Claude artifacts the chat published, newest first, as on its pane's strip. */
+  artifacts?: PaneArtifact[];
 }
 
 /** Body of GET /chats. */

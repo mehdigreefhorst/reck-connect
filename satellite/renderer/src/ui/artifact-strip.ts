@@ -20,9 +20,23 @@ const NEW_CLASS = "artifact-chip-new";
 const ARTIFACT_HOST = "claude.ai";
 const ARTIFACT_PATH = /^\/(?:public\/)?artifacts?\/[A-Za-z0-9_-]{6,64}$/;
 
+/**
+ * One chip. A chat's own strip shows its artifacts as they are; the
+ * orchestrator's strip gathers those of many chats and says where each
+ * came from.
+ */
+export interface StripArtifact extends PaneArtifact {
+  /** A short project tag shown on the chip (the mini rail's initials). */
+  tag?: string;
+  /** The machine the tagged chat runs on: a Mac chat's tag is outlined orange, as on its tab. */
+  tagHost?: string;
+  /** Where it came from, for the tooltip: "<project> / <chat>". */
+  from?: string;
+}
+
 export interface ArtifactStripCallbacks {
   /** The user clicked a chip's cross. */
-  onRemove(artifact: PaneArtifact): void;
+  onRemove(artifact: StripArtifact): void;
   /** Opens a chip's link. Default: the default browser. */
   open?: (url: string) => void;
 }
@@ -48,11 +62,11 @@ function findStrip(anchor: HTMLElement): HTMLElement | null {
 }
 
 /** What the strip shows, as one string: skip a repaint when unchanged. */
-function signature(artifacts: readonly PaneArtifact[]): string {
-  return JSON.stringify(artifacts.map((a) => [a.url, a.title]));
+function signature(artifacts: readonly StripArtifact[]): string {
+  return JSON.stringify(artifacts.map((a) => [a.url, a.title, a.tag ?? "", a.tagHost ?? "", a.from ?? ""]));
 }
 
-function buildChip(artifact: PaneArtifact, cb: ArtifactStripCallbacks, fresh: boolean): HTMLElement {
+function buildChip(artifact: StripArtifact, cb: ArtifactStripCallbacks, fresh: boolean): HTMLElement {
   const chip = document.createElement("div");
   chip.className = "artifact-chip";
   chip.setAttribute("role", "listitem");
@@ -62,14 +76,24 @@ function buildChip(artifact: PaneArtifact, cb: ArtifactStripCallbacks, fresh: bo
   const open = document.createElement("button");
   open.type = "button";
   open.className = "artifact-chip-open";
-  open.title = `${artifact.title}\n${artifact.url}`;
+  open.title = [artifact.title, artifact.from ? `from ${artifact.from}` : "", artifact.url]
+    .filter(Boolean)
+    .join("\n");
   const icon = document.createElement("span");
   icon.className = "artifact-chip-icon";
   icon.innerHTML = iconArtifact;
   const label = document.createElement("span");
   label.className = "artifact-chip-title";
   label.textContent = artifact.title;
-  open.append(icon, label);
+  if (artifact.tag) {
+    const tag = document.createElement("span");
+    tag.className = "artifact-chip-tag";
+    tag.textContent = artifact.tag;
+    if (artifact.tagHost) tag.dataset.host = artifact.tagHost;
+    open.append(icon, tag, label);
+  } else {
+    open.append(icon, label);
+  }
   open.addEventListener("click", (e) => {
     e.stopPropagation();
     if (isArtifactUrl(artifact.url)) (cb.open ?? openWebUrl)(artifact.url);
@@ -100,7 +124,7 @@ function buildChip(artifact: PaneArtifact, cb: ArtifactStripCallbacks, fresh: bo
  */
 export function syncArtifactStrip(
   anchor: HTMLElement,
-  artifacts: readonly PaneArtifact[],
+  artifacts: readonly StripArtifact[],
   cb: ArtifactStripCallbacks,
 ): void {
   const shown = artifacts.filter((a) => isArtifactUrl(a.url));

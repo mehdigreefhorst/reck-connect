@@ -17,6 +17,12 @@ const (
 	// MinMaxPerChat and MaxMaxPerChat bound the setting.
 	MinMaxPerChat = 1
 	MaxMaxPerChat = 100
+	// DefaultMaxPerOrchestrator is how many artifacts an orchestrator's
+	// strip shows: it collects those of every chat in its view.
+	DefaultMaxPerOrchestrator = 50
+	// MinMaxPerOrchestrator and MaxMaxPerOrchestrator bound that setting.
+	MinMaxPerOrchestrator = 1
+	MaxMaxPerOrchestrator = 200
 )
 
 // ErrInvalidSettings marks a settings value outside its range.
@@ -26,13 +32,22 @@ var ErrInvalidSettings = errors.New("artifacts: invalid settings")
 type Settings struct {
 	// MaxPerChat: a chat keeps this many artifacts; the oldest drops off.
 	MaxPerChat int `json:"max_per_chat"`
+	// MaxPerOrchestrator: an orchestrator's strip shows this many of the
+	// artifacts of the chats in its view, newest first. The app applies
+	// it; the home daemon keeps it.
+	MaxPerOrchestrator int `json:"max_per_orchestrator"`
 }
 
-func DefaultSettings() Settings { return Settings{MaxPerChat: DefaultMaxPerChat} }
+func DefaultSettings() Settings {
+	return Settings{MaxPerChat: DefaultMaxPerChat, MaxPerOrchestrator: DefaultMaxPerOrchestrator}
+}
 
 func (s Settings) Validate() error {
 	if s.MaxPerChat < MinMaxPerChat || s.MaxPerChat > MaxMaxPerChat {
 		return fmt.Errorf("max_per_chat must be %d to %d", MinMaxPerChat, MaxMaxPerChat)
+	}
+	if s.MaxPerOrchestrator < MinMaxPerOrchestrator || s.MaxPerOrchestrator > MaxMaxPerOrchestrator {
+		return fmt.Errorf("max_per_orchestrator must be %d to %d", MinMaxPerOrchestrator, MaxMaxPerOrchestrator)
 	}
 	return nil
 }
@@ -52,6 +67,8 @@ func NewSettingsStore(path string) *SettingsStore {
 	if errors.Is(err, os.ErrNotExist) {
 		return st
 	}
+	// Starting from the defaults, a file from before a field existed
+	// keeps that field's default.
 	s := DefaultSettings()
 	if err == nil {
 		err = json.Unmarshal(raw, &s)
@@ -75,6 +92,24 @@ func (st *SettingsStore) Get() Settings {
 
 // Set validates, stores and adopts new settings.
 func (st *SettingsStore) Set(s Settings) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.setLocked(s)
+}
+
+// Update applies change to the current settings and stores the result,
+// under one lock, so two partial updates at once cannot undo each other.
+// It returns the settings now in force.
+func (st *SettingsStore) Update(change func(Settings) Settings) (Settings, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if err := st.setLocked(change(st.cur)); err != nil {
+		return st.cur, err
+	}
+	return st.cur, nil
+}
+
+func (st *SettingsStore) setLocked(s Settings) error {
 	if err := s.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidSettings, err)
 	}
@@ -82,8 +117,6 @@ func (st *SettingsStore) Set(s Settings) error {
 	if err != nil {
 		return err
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
 		return err
 	}

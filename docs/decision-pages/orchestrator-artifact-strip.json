@@ -1,0 +1,136 @@
+{
+  "title": "Orchestrator artifact strip: decisions",
+  "heading": "Artifacts on the orchestrator's strip: what I need from you",
+  "url": "https://claude.ai/artifact/BNYbjVdM8a28PyhSm7ENy4",
+  "slug": "53fd7aaf-e098-48f3-b7ee-ed08afa742cf",
+  "chat": "345f8a9d-ddb7-422f-89a8-35a960266287",
+  "asker": "the Reck Connect chat",
+  "decider": "Mehdi",
+  "language": "en",
+  "status": "Status as of 6 Dec 2026: nothing built yet. The chat artifact strip (pull request 290) is live on the station and the Mac; this page is about also collecting those artifacts on the orchestrator's strip.",
+  "questions": [
+    {
+      "id": "orchstrip-feeds",
+      "group": "The design",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Which chats should put their artifacts on an orchestrator's strip?",
+      "ctx": "A chat already remembers the orchestrator that last started a turn in it: the one that opened it or last sent it a message. Reports and tell_orchestrator use that same link. The diagram shows the proposal: when such a chat publishes, the artifact goes on the chat's own strip and also on that orchestrator's strip, newest first. With several orchestrators, each collects only its own chats. Typing in the chat yourself does not break the link.",
+      "sug": "Chats the orchestrator opened or sent a message to.",
+      "opts": [
+        "Chats it opened or messaged",
+        "Also chats it placed in its view",
+        "Every chat on its machine"
+      ],
+      "visual": {
+        "mermaid": "flowchart TB\n  O[Orchestrator opens or messages a chat] --> L[The chat remembers that orchestrator]\n  L --> P[The chat publishes an artifact]\n  P --> C[Chip on the chat's strip]\n  P --> S[Chip on the orchestrator's strip]",
+        "alt": "From an orchestrator's message to a chip on both strips"
+      }
+    },
+    {
+      "id": "orchstrip-machine",
+      "group": "The design",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Should the first version also collect from chats on the other machine?",
+      "ctx": "The station orchestrator can open chats on the Mac, and the other way round. Reaching across means sending the artifact through the bridge that already carries reports. That is the biggest part of the work: same-machine only ships about twice as fast, and the other machine can follow as a second step.",
+      "sug": "Same machine first, the other machine as a second step.",
+      "opts": [
+        "Same machine first, then the other",
+        "Both machines in the first version",
+        "Same machine only"
+      ]
+    },
+    {
+      "id": "orchstrip-source",
+      "group": "The design",
+      "for": "Reck Connect",
+      "q": "Should a chip on the orchestrator's strip show which project it came from?",
+      "ctx": "The orchestrator's strip mixes artifacts from many chats. There are two pictures. In the first, each chip carries a small project tag, like the tabs in the Orchestrate view. In the second, the chips look the same as on a chat's strip. In both, hovering a chip names the chat it came from.",
+      "sug": "A small project tag on each chip.",
+      "opts": [
+        "Project tag on the chip",
+        "Same chip, source on hover only"
+      ],
+      "visual": [
+        {
+          "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;gap:8px;align-items:center;padding:6px 10px;border-top:1px solid #2a2f3a;background:#1b1d22;font:13px Georgia,serif;max-width:620px}.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid #3a3f4a;color:#e8e2d8;white-space:nowrap}.chip:hover{border-color:#d9773f}.ico{color:#d9773f}.tag{font:10px ui-monospace,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase;color:#a89f92;border:1px solid #3a3f4a;border-radius:4px;padding:1px 4px}</style><div class=\"strip\"><span class=\"chip\"><span class=\"ico\">&#9638;</span><span class=\"tag\">reck</span>Deploy plan</span><span class=\"chip\"><span class=\"ico\">&#9638;</span><span class=\"tag\">nexa</span>Q4 usage dashboard</span><span class=\"chip\"><span class=\"ico\">&#9638;</span><span class=\"tag\">brain</span>Weekly review</span></div>",
+          "alt": "Option 1: each chip carries a small project tag"
+        },
+        {
+          "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;gap:8px;align-items:center;padding:6px 10px;border-top:1px solid #2a2f3a;background:#1b1d22;font:13px Georgia,serif;max-width:620px}.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;border:1px solid #3a3f4a;color:#e8e2d8;white-space:nowrap}.chip:hover{border-color:#d9773f}.ico{color:#d9773f}</style><div class=\"strip\"><span class=\"chip\"><span class=\"ico\">&#9638;</span>Deploy plan</span><span class=\"chip\"><span class=\"ico\">&#9638;</span>Q4 usage dashboard</span><span class=\"chip\"><span class=\"ico\">&#9638;</span>Weekly review</span></div>",
+          "alt": "Option 2: the same chips as on a chat's strip"
+        }
+      ]
+    },
+    {
+      "id": "orchstrip-remove",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "When you remove a chip from the orchestrator's strip, should it also leave the chat's strip?",
+      "ctx": "Each strip can keep its own list, so a cross on the orchestrator's strip only tidies the orchestrator's view. Or the two can stay in step, so removing it in one place removes it in both. The artifact itself is never deleted.",
+      "sug": "Only from the orchestrator's strip.",
+      "opts": [
+        "Only from the orchestrator's strip",
+        "From both strips"
+      ]
+    },
+    {
+      "id": "orchstrip-dismiss",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "When a chat takes an artifact off its own strip with dismiss_artifact, should it leave the orchestrator's strip too?",
+      "ctx": "A chat dismisses an artifact when it is done with it, for example a decision page whose decisions are made. The orchestrator may still want it, since it collects the work of many chats. A chat that deletes the artifact removes it everywhere either way.",
+      "sug": "It stays on the orchestrator's strip.",
+      "opts": [
+        "Stays on the orchestrator's strip",
+        "Goes from both"
+      ]
+    },
+    {
+      "id": "orchstrip-backfill",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "Should artifacts a chat published before the orchestrator worked with it also appear on the orchestrator's strip?",
+      "ctx": "The simplest is from now on: only publishes after the orchestrator opened or messaged the chat. Alternatively, when the orchestrator first sends to a chat, that chat's existing chips are copied over too, so a chat it picks up mid-way brings its earlier artifacts along.",
+      "sug": "Copy the chat's existing chips when the orchestrator first works with it.",
+      "opts": [
+        "From now on only",
+        "Also copy the chat's existing chips"
+      ]
+    },
+    {
+      "id": "orchstrip-cap",
+      "group": "Details",
+      "for": "Reck Connect",
+      "q": "How many artifacts does the orchestrator's strip keep?",
+      "ctx": "A chat keeps 20. The orchestrator collects from many chats, so 20 would fill quickly. As with the chat limit, this would be a setting, next to it in Settings.",
+      "sug": "50, as a setting.",
+      "opts": [
+        "50, as a setting",
+        "Same setting as a chat (20)",
+        "100, as a setting"
+      ]
+    },
+    {
+      "id": "orchstrip-deploy",
+      "group": "Actions",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Once it is built, reviewed and tested, may I merge it, restart the station daemon and install the app on your Mac?",
+      "ctx": "Same as last time: the pull request on your fork, then the station install and restart (chats keep running, as they did today), then the Mac app rebuild. I do none of this unless you say so here.",
+      "sug": "Yes, merge and deploy both.",
+      "opts": [
+        "Merge and deploy both",
+        "Merge only, I deploy",
+        "Pull request only"
+      ]
+    }
+  ]
+}

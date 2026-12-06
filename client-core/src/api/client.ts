@@ -22,6 +22,7 @@ import type {
   ContinueResponse,
   ArtifactRef,
   ArtifactSettings,
+  ArtifactSettingsUpdate,
   ArtifactsResponse,
   HibernationSettings,
   HibernationSettingsUpdate,
@@ -797,8 +798,8 @@ export class ApiClient {
     return this.fetch<ArtifactSettings>("/settings/artifacts", init);
   }
 
-  /** Change the strip's limit; applies without a restart. */
-  updateArtifactSettings(settings: ArtifactSettings) {
+  /** Change the strip limits; a field left out keeps its value. Applies without a restart. */
+  updateArtifactSettings(settings: ArtifactSettingsUpdate) {
     return this.fetch<ArtifactSettings>("/settings/artifacts", {
       method: "PUT",
       body: JSON.stringify(settings),

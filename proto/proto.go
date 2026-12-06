@@ -676,6 +676,9 @@ type Chat struct {
 	LatestSummary *ChatSummary `json:"latest_summary,omitempty"`
 	// Summarizing: a summary of this chat is being written now.
 	Summarizing bool `json:"summarizing,omitempty"`
+	// Artifacts are the Claude artifacts the chat published, newest first,
+	// as on its pane's strip (Pane.Artifacts). Absent when it has none.
+	Artifacts []PaneArtifact `json:"artifacts,omitempty"`
 }
 
 // ChatsListResponse is the body of GET /chats.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -259,20 +260,60 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("default = %d", st.Get().MaxPerChat)
 	}
 	for _, bad := range []int{0, -1, MaxMaxPerChat + 1} {
-		if err := st.Set(Settings{MaxPerChat: bad}); !errors.Is(err, ErrInvalidSettings) {
+		if err := st.Set(Settings{MaxPerChat: bad, MaxPerOrchestrator: DefaultMaxPerOrchestrator}); !errors.Is(err, ErrInvalidSettings) {
 			t.Errorf("Set(%d) = %v", bad, err)
 		}
 	}
-	if err := st.Set(Settings{MaxPerChat: 7}); err != nil {
+	if err := st.Set(Settings{MaxPerChat: 7, MaxPerOrchestrator: 80}); err != nil {
 		t.Fatal(err)
 	}
-	if got := NewSettingsStore(path).Get().MaxPerChat; got != 7 {
-		t.Fatalf("reloaded = %d", got)
+	if got := NewSettingsStore(path).Get(); got.MaxPerChat != 7 || got.MaxPerOrchestrator != 80 {
+		t.Fatalf("reloaded = %+v", got)
+	}
+	for _, bad := range []int{0, MaxMaxPerOrchestrator + 1} {
+		if err := st.Set(Settings{MaxPerChat: 7, MaxPerOrchestrator: bad}); !errors.Is(err, ErrInvalidSettings) {
+			t.Errorf("orchestrator limit %d = %v", bad, err)
+		}
+	}
+	// A file from before the orchestrator limit existed keeps its chat
+	// limit and gets the orchestrator default.
+	if err := os.WriteFile(path, []byte(`{"max_per_chat":9}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewSettingsStore(path).Get(); got.MaxPerChat != 9 || got.MaxPerOrchestrator != DefaultMaxPerOrchestrator {
+		t.Fatalf("an older file gave %+v", got)
 	}
 	if err := os.WriteFile(path, []byte(`{"max_per_chat":9999}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got := NewSettingsStore(path).Get().MaxPerChat; got != DefaultMaxPerChat {
 		t.Fatalf("an out-of-range file gave %d", got)
+	}
+}
+
+// Two partial updates at the same time both land.
+func TestSettings_UpdatesDoNotUndoEachOther(t *testing.T) {
+	st := NewSettingsStore(filepath.Join(t.TempDir(), "s.json"))
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = st.Update(func(s Settings) Settings { s.MaxPerChat = 7; return s })
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = st.Update(func(s Settings) Settings { s.MaxPerOrchestrator = 120; return s })
+		}()
+	}
+	wg.Wait()
+	if got := st.Get(); got.MaxPerChat != 7 || got.MaxPerOrchestrator != 120 {
+		t.Fatalf("after both updates: %+v", got)
+	}
+	if _, err := st.Update(func(s Settings) Settings { s.MaxPerChat = 0; return s }); !errors.Is(err, ErrInvalidSettings) {
+		t.Fatalf("an invalid update: %v", err)
+	}
+	if st.Get().MaxPerChat != 7 {
+		t.Fatalf("an invalid update changed the settings: %+v", st.Get())
 	}
 }

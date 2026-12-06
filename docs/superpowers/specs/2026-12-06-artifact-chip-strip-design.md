@@ -199,7 +199,8 @@ by `PaneLayout` for docked panes and by `popout.ts` for popped-out panes.
 - The limit is one field per daemon in Settings, under Behavior, next to
   hibernation (it is not an orchestration setting). Range 1 to 100.
 - The Orchestrate view shows no strips yet: its panes come from the chats
-  list, which does not carry artifacts.
+  list, which does not carry artifacts. (Since built: see "The
+  orchestrator's strip" below.)
 - A pane's strip follows the session the pane is in now: after `/clear` the
   new session starts with an empty strip, and `/resume` brings back the
   resumed session's.
@@ -230,3 +231,56 @@ by `PaneLayout` for docked panes and by `popout.ts` for popped-out panes.
   daemon's list agrees, so a poll already under way cannot bring it back.
 - There is no push: a chip appears at the next poll, within about two
   seconds of the publish. (The "Wire" section's broadcast was not built.)
+
+## The orchestrator's strip (#303)
+
+Asked by Mehdi on 2026-12-06: a chat an orchestrator works with should
+send its artifacts to the orchestrator, so the orchestrator's strip
+aggregates them all, sorted by recency. Settled on a second decision page
+(docs/decision-pages/orchestrator-artifact-strip.json,
+https://claude.ai/artifact/53fd7aaf-e098-48f3-b7ee-ed08afa742cf).
+
+| Question | Mehdi's answer |
+|---|---|
+| Which chats feed it | "The chat just reports the artifact, and the orchestrators that have the respective chats in the side panel just have all the artifacts that are inside this bar" |
+| Machines | Both, in the first version |
+| Showing where a chip came from | A project tag: the shorthand of the minimized rail |
+| Removing a chip on the orchestrator | From both strips: it only aggregates what is in each pane's strip |
+| A chat dismissing one | Goes from both: a query over the chats' own lists |
+| Chips from before | Also shown |
+| Limit | 50, as a setting |
+| How far | Merge and deploy both |
+
+### As built
+
+- No new list. `GET /chats` carries each Claude chat's `artifacts` (its
+  session's list, capped by the chat limit). The Orchestrate view already
+  polls both daemons' chats lists every two seconds; the app keeps their
+  artifacts in a second `PaneArtifactStore`, fed through `chatsToPanes`
+  together with the orchestrator's own pane.
+- `OrchestrateController.artifactSourcesFor(paneId)` names, for an
+  orchestrator's pane, its own chat plus the Claude chats in its view (the
+  tabs beside it, honouring "only its own chats"). For another orchestrator
+  than the one shown, the same tab rules are applied to its own lists.
+- `orchestrate/artifacts.ts` gathers them: one chip per URL (credited to
+  the chat that published it last), newest first, at most the limit.
+- The chip shows the project's initials in the tab's tag style
+  (`.artifact-chip-tag` shares `.tab-project-tag`'s rule). `from` goes in
+  the tooltip.
+- The cross removes the artifact from every source chat holding it, through
+  each chat's own daemon. The chats beside the orchestrator now show their
+  strips too, from the same store.
+- The limit is `max_per_orchestrator` on the home daemon's
+  `/settings/artifacts` (1 to 200, default 50). `PUT` now takes a partial
+  body, so each field saves alone. One shared field component edits both
+  limits (`ui/artifact-setting.ts`).
+
+### Calls made here
+
+- The orchestrator's own artifacts are on its strip, untagged.
+- "In its view" means the chat tabs beside that orchestrator; a chat hidden
+  from the view leaves the strip.
+- A popped-out orchestrator pane shows only its own chips (the popout polls
+  its own project, not the chats lists).
+- A chat's chips appear on the orchestrator within the Orchestrate poll
+  (about two seconds), only while the Orchestrate view is open.

@@ -6,6 +6,7 @@ import { applyChatFates, chatsToSettle, type ChatFate, type ChatFateApi, type Cl
 import type { ApiClient } from "@client-core/api/client";
 import type { Chat, OrchViewMessage, Stoplight } from "@proto/proto";
 import type { HostRef } from "../host";
+import type { OrchStripSource } from "./artifacts";
 import type { TreeNode } from "../layout/split-tree";
 import {
   buildOrchTree,
@@ -486,6 +487,46 @@ export class OrchestrateController {
     if (this.hover === hovering) return;
     this.hover = hovering;
     if (!hovering && this.opened) this.render();
+  }
+
+  /**
+   * For an orchestrator's pane, the chats whose strips make up its strip:
+   * its own chat, then every Claude chat in its view (on either machine).
+   * Null for any other pane.
+   */
+  artifactSourcesFor(paneId: string): OrchStripSource[] | null {
+    const o = this.orchs.find((x) => x.paneId === paneId);
+    if (!o) return null;
+    const tabs =
+      this.opened && o.id === this.current().id
+        ? this.tabs
+        : buildOrchTabs({
+            chats: this.chats,
+            placed: o.placed,
+            hidden: this.hiddenIn(o.id),
+            ownChatsOnly: o.ownChatsOnly,
+          });
+    const own: OrchStripSource = {
+      host: this.deps.home,
+      projectId: ORCHESTRATOR_PROJECT_ID,
+      paneId,
+      projectTag: "",
+      projectName: "",
+      title: o.name,
+    };
+    return [
+      own,
+      ...tabs
+        .filter((t) => t.kind === "claude")
+        .map((t) => ({
+          host: t.host,
+          projectId: t.projectId,
+          paneId: t.paneId,
+          projectTag: t.projectTag,
+          projectName: t.projectName,
+          title: t.title,
+        })),
+    ];
   }
 
   /** The project a pane shown in this view belongs to. */

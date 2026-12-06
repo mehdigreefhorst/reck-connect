@@ -18,6 +18,16 @@ type ArtifactSettings struct {
 	// MaxPerChat is how many artifacts one chat keeps on its strip; the
 	// oldest drops off.
 	MaxPerChat int `json:"max_per_chat"`
+	// MaxPerOrchestrator is how many artifacts an orchestrator's strip
+	// shows, newest first, of those of the chats in its view.
+	MaxPerOrchestrator int `json:"max_per_orchestrator"`
+}
+
+// ArtifactSettingsUpdate is the body of PUT /settings/artifacts: a field
+// left out keeps its value.
+type ArtifactSettingsUpdate struct {
+	MaxPerChat         *int `json:"max_per_chat,omitempty"`
+	MaxPerOrchestrator *int `json:"max_per_orchestrator,omitempty"`
 }
 
 // ArtifactRef names one artifact of a chat: its URL, its slug, or the id
