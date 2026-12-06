@@ -1,0 +1,85 @@
+{
+  "title": "Inbox notice wait (#279)",
+  "heading": "Four decisions on the inbox notice wait",
+  "asker": "the reck-connect chat",
+  "decider": "Mehdi",
+  "language": "en",
+  "chat": "072e0bf8-5245-4823-b1ea-af9dea12bf2b",
+  "url": "https://claude.ai/artifact/CLeeaAVEDBCLcCtDHfWYXE",
+  "slug": "5bd2dbb0-aa72-41ce-814d-f808a2a69e9d",
+  "status": "Status as of 6 Dec 2026. Nothing is built for #279 until these are answered. #274 and #278 are merged but not deployed.",
+  "questions": [
+    {
+      "id": "wait279-reports",
+      "group": "Decisions",
+      "for": "Reck inbox",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Should the reports chats send to the orchestrator when they finish a turn stay on the ten second default wait?",
+      "ctx": "Reports go to the orchestrator's own inbox. Several chats often finish within seconds of each other, and a ten second wait turns them into one notice instead of several interruptions. They would not get a setting of their own.",
+      "sug": "Yes, keep reports on ten seconds",
+      "opts": [
+        "Yes, ten seconds",
+        "Shorter (note the seconds)",
+        "Make them settable too"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/279",
+        "label": "Issue #279"
+      }
+    },
+    {
+      "id": "wait279-zero",
+      "group": "Decisions",
+      "for": "Reck inbox",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "May a wait be set to zero seconds, meaning notify the chat as soon as possible?",
+      "ctx": "Zero still sends one notice with everything that is waiting. A double press of I'm done on a page is already caught as a duplicate, so zero does not cause double notices. The other choice is a floor of one second.",
+      "sug": "Yes, allow zero",
+      "opts": [
+        "Allow zero",
+        "Floor of one second"
+      ]
+    },
+    {
+      "id": "wait279-design",
+      "group": "Decisions",
+      "for": "Reck inbox",
+      "concerns": [
+        "Reck Connect",
+        "MySkills"
+      ],
+      "q": "Which way should the wait work: a setting per inbox, one flat two second wait for everything, or no wait at all for a chat's own inbox?",
+      "ctx": "The decision page chat measured that about forty five of the fifty seconds from pressing I'm done to the chat reacting is this wait. Option one, a setting per inbox, is what you asked for: decision pages and the I'm done key get one second, git-hub keeps ten, and the orchestrator can change each one. It is the most work, about half a day, and adds two orchestrator tools. Option two, one flat two second wait, needs no setting at all: forge bursts arrive within a tenth of a second, so two seconds still groups them, but nothing can be tuned later. Option three, from the decision page chat, skips the wait for messages to a chat's own inbox: I'm done becomes instant, but the orchestrator's reports also come one by one instead of grouped.",
+      "sug": "Option one, a setting per inbox, as you asked",
+      "opts": [
+        "Setting per inbox",
+        "One flat two seconds",
+        "No wait for a chat's own inbox",
+        "Mix (note below)"
+      ],
+      "visual": {
+        "mermaid": "flowchart LR\n P[I'm done pressed] --> F[forge posts to the chat's inbox]\n F --> W{gather wait}\n W -->|45 s today, 10 s after deploy| N[notice reaches the chat]\n W -->|1 s with the setting| N"
+      }
+    },
+    {
+      "id": "wait279-restart",
+      "group": "Actions",
+      "for": "Station daemon",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "When should the station daemon be restarted to deploy this work?",
+      "ctx": "A restart stops every open chat, the orchestrator included, and they have to be brought back. It deploys whatever is merged: #274, the ten second wait, and #278, the orchestrator answering a chat's questions, are merged now. #279 can be built and merged within about half a day of your answers. Restarting once when #279 is in costs one interruption. Restarting now gets ten seconds today, but needs a second restart for #279.",
+      "sug": "One restart once #279 is merged, at a moment you name",
+      "opts": [
+        "Once #279 is merged (one restart)",
+        "Now, and again for #279",
+        "At a time I note below"
+      ]
+    }
+  ]
+}
