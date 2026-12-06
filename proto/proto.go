@@ -679,6 +679,23 @@ type ChatMessage struct {
 	At   string `json:"at,omitempty"` // RFC3339, as written by the agent
 }
 
+// ChatSendCall is one send_message call in an orchestrator's transcript:
+// the chat it sent to, the text, and when (RFC3339).
+type ChatSendCall struct {
+	Chat string `json:"chat"`
+	Text string `json:"text"`
+	At   string `json:"at"`
+}
+
+// ChatWindowResponse is the body of GET /chats/window: a chat's text
+// messages and send_message calls between two times, oldest first.
+// Truncated: there were more, and only the latest are here.
+type ChatWindowResponse struct {
+	Messages  []ChatMessage  `json:"messages"`
+	Sends     []ChatSendCall `json:"sends"`
+	Truncated bool           `json:"truncated,omitempty"`
+}
+
 // ChatReadResponse is the body of GET /chats/read.
 type ChatReadResponse struct {
 	Chat     Chat          `json:"chat"`

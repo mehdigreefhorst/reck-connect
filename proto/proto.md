@@ -382,6 +382,18 @@ when the fork limit is reached.
 | `kind` | `summary`, or `excerpt` when the fork failed and the start and end of the last reply were kept |
 | `text` | The summary, ending in a "Decisions for you:" line |
 
+### A window of a chat
+
+`GET /chats/window?chat=<id>&since=<rfc3339>&until=<rfc3339>` (or
+`session=` / `pane=` instead of `chat=`, as for summaries; the
+orchestrator's own chat is found that way) → `ChatWindowResponse`: the
+chat's user and assistant text messages (`ChatMessage`, with `at`) and
+its `send_message` calls (`ChatSendCall`: `chat`, `text`, `at`) timed
+within `since`..`until`, oldest first. Either bound may be left out. At
+most 400 of each; past that the latest are kept and `truncated` is set.
+The app uses it to show the turn a report is about. 404 for an unknown
+chat, 400 for a bad time.
+
 ### Reports
 
 `GET /chats/reports?after=<seq>` → `ChatReportsResponse`: reports with a

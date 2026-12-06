@@ -623,6 +623,21 @@ export interface ChatMessage {
   at?: string;
 }
 
+/** One send_message call in an orchestrator's transcript. `at` is RFC3339. */
+export interface ChatSendCall {
+  chat: string;
+  text: string;
+  at: string;
+}
+
+/** Body of GET /chats/window: a chat's messages and send_message calls between two times, oldest first. */
+export interface ChatWindowResponse {
+  messages: ChatMessage[];
+  sends: ChatSendCall[];
+  /** There were more; only the latest are here. */
+  truncated?: boolean;
+}
+
 /** Body of GET /chats/read. */
 export interface ChatReadResponse {
   chat: Chat;
