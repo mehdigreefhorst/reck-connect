@@ -8,7 +8,7 @@ const OB = "o-0000000b";
 
 function setup(over: Partial<OrchTabActionsDeps> = {}) {
   const api = {
-    createOrchestrator: vi.fn(async (name: string) => ({ id: "o-0000000c", name, first: false, stoplight: "gray" as const })),
+    createOrchestrator: vi.fn(async (name: string, _notes?: string) => ({ id: "o-0000000c", name, first: false, stoplight: "gray" as const })),
     renameOrchestrator: vi.fn(async () => ({ orchestrators: [] })),
     closeOrchestrator: vi.fn(async () => ({ orchestrators: [] })),
     reopenOrchestrator: vi.fn(async () => ({ orchestrators: [] })),
@@ -26,7 +26,8 @@ function setup(over: Partial<OrchTabActionsDeps> = {}) {
   const deps: OrchTabActionsDeps = {
     api: () => api,
     view,
-    promptName: vi.fn(async () => "Ops"),
+    promptNew: vi.fn(async () => ({ name: "Ops", notes: "" })),
+    now: () => new Date(2026, 11, 6, 16, 0),
     openSettings: vi.fn(async () => {}),
     showMenu: vi.fn((_x: number, _y: number, items: ContextMenuItem[]) => { shown = items; }),
     report: vi.fn(),
@@ -57,13 +58,22 @@ describe("OrchTabActions", () => {
     const s = setup();
     s.a.onContextMenu(null, 0, 0);
     await s.pick("New orchestrator…");
-    expect(s.deps.promptName).toHaveBeenCalled();
-    expect(s.api.createOrchestrator).toHaveBeenCalledWith("Ops");
+    expect(s.deps.promptNew).toHaveBeenCalled();
+    expect(s.api.createOrchestrator).toHaveBeenCalledWith("Ops", "");
     expect(s.view.refreshList).toHaveBeenCalled();
   });
 
+  // #283: a work session is named after its day, and can bring notes.
+  it("New orchestrator… offers today's session name and passes the notes", async () => {
+    const s = setup({ promptNew: vi.fn(async () => ({ name: "Session 6 Dec", notes: "Today: #283" })) });
+    s.a.onContextMenu(null, 0, 0);
+    await s.pick("New orchestrator…");
+    expect(s.deps.promptNew).toHaveBeenCalledWith(expect.objectContaining({ initial: "Session 6 Dec" }));
+    expect(s.api.createOrchestrator).toHaveBeenCalledWith("Session 6 Dec", "Today: #283");
+  });
+
   it("a cancelled name creates nothing", async () => {
-    const s = setup({ promptName: vi.fn(async () => null) });
+    const s = setup({ promptNew: vi.fn(async () => null) });
     s.a.onContextMenu(ORCH_TAB_ID, 0, 0);
     await s.pick("New orchestrator…");
     expect(s.api.createOrchestrator).not.toHaveBeenCalled();

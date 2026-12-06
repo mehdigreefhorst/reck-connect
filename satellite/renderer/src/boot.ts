@@ -151,7 +151,7 @@ import {
 import { OrchestrateController } from "./orchestrate/controller";
 import { OrchTabActions } from "./orchestrate/tab-actions";
 import { orchestratorSettingsOpener } from "./ui/orchestrator-dialog";
-import { promptForName } from "./ui/name-prompt-dialog";
+import { promptForNameAndNotes } from "./ui/name-prompt-dialog";
 import { showContextMenu } from "./ui/context-menu";
 import { OrchChannel } from "./orchestrate/channel";
 import { handleBridge, ReportRelay } from "./orchestrate/bridge";
@@ -3728,7 +3728,7 @@ export async function boot(splash?: StartupSplashController) {
   orchTabs = new OrchTabActions({
     api: () => apiForHost(primaryHost),
     view: orchController,
-    promptName: promptForName,
+    promptNew: promptForNameAndNotes,
     openSettings: orchestratorSettingsOpener({ api: () => apiForHost(primaryHost) }),
     showMenu: (x, y, items) => void showContextMenu(x, y, items),
     report: (msg) => showToast(document.body, msg, { kind: "error", durationMs: 6000 }),
