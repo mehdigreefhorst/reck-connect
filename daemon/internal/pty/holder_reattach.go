@@ -641,6 +641,9 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 		p.SessionID, p.SessionName = meta.SessionID, meta.SessionName
 	}
 
+	// Its files are wired before the pane is shared (as CreatePaneWith
+	// does), so nothing reads p.scroll while it is set.
+	m.adoptScrollback(p)
 	m.mu.Lock()
 	switch {
 	case m.byID[p.ID] != nil:
@@ -658,7 +661,6 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 	m.byID[p.ID] = p
 	m.mu.Unlock()
 	m.wireAdoptedPane(p)
-	m.adoptScrollback(p)
 
 	cols, rows := st.Cols, st.Rows
 	if cols <= 0 || rows <= 0 {

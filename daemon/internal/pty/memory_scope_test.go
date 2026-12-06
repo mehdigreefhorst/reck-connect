@@ -20,6 +20,7 @@ func TestScopeCgroupPath(t *testing.T) {
 			"/user.slice/user-1000.slice/user@1000.service/app.slice/reck-pane-" + id + ".scope", true},
 		{"daemon cgroup", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/reck-stationd.service\n", "", false},
 		{"other pane", "0::/x/reck-pane-p_ffffffffffff.scope\n", "", false},
+		{"id that ends in this one", "0::/x/reck-pane-xp_0123456789ab.scope\n", "", false},
 		{"v1 only", "12:memory:/x/reck-pane-" + id + ".scope\n", "", false},
 		{"traversal", "0::/x/../reck-pane-" + id + ".scope\n", "", false},
 	} {

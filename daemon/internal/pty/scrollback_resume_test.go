@@ -243,3 +243,34 @@ func TestDeletePane_removesScrollbackFiles(t *testing.T) {
 		t.Fatal("a closed chat's files should be removed")
 	}
 }
+
+// Review M1: a Continue whose send failed is not offered again once the
+// user sent a message of their own meanwhile (typed and submitted).
+func TestRestoreContinueOffer_notAfterTheUserSentTheirOwn(t *testing.T) {
+	e := newHibEnv(t)
+	withScrollback(t, e)
+	pane, _ := e.claudePane(t, CreatePaneOptions{})
+	pane.offerContinue()
+	takenAt := time.Now()
+	if !pane.TakeContinueOffer() {
+		t.Fatal("no offer to take")
+	}
+	time.Sleep(2 * time.Millisecond)
+	if err := e.mgr.DeliverInput(pane, []byte("do X\r")); err != nil {
+		t.Fatal(err)
+	}
+	pane.RestoreContinueOffer(takenAt)
+	if pane.ContinueOffered() {
+		t.Fatal("the offer came back after the user sent their own message")
+	}
+	// Terminal chatter alone does not count as the user.
+	pane.offerContinue()
+	takenAt = time.Now()
+	pane.TakeContinueOffer()
+	time.Sleep(2 * time.Millisecond)
+	_ = e.mgr.DeliverInput(pane, []byte("\x1b[I"))
+	pane.RestoreContinueOffer(takenAt)
+	if !pane.ContinueOffered() {
+		t.Fatal("a focus report kept the offer from coming back")
+	}
+}

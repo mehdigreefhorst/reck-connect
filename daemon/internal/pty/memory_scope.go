@@ -73,7 +73,7 @@ func scopeCgroupPath(cgroupFile []byte, paneID string) (string, bool) {
 		if path.Clean(p) != p || strings.Contains(p, "..") {
 			return "", false
 		}
-		if !strings.HasSuffix(path.Base(p), paneID+".scope") {
+		if !isPaneScope(path.Base(p), paneID) {
 			return "", false
 		}
 		return p, true
@@ -101,4 +101,16 @@ func memStatField(stat []byte, name string) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// isPaneScope reports whether unit is <prefix><paneID>.scope, and not the
+// scope of another pane whose id merely ends in paneID (ids are made of
+// [A-Za-z0-9_-]; a prefix ends in a character that cannot continue one,
+// as reck-pane- does, or is empty).
+func isPaneScope(unit, paneID string) bool {
+	rest, ok := strings.CutSuffix(unit, paneID+".scope")
+	if !ok {
+		return false
+	}
+	return rest == "" || strings.HasSuffix(rest, "-") || strings.HasSuffix(rest, ".")
 }

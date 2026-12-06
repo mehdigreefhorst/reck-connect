@@ -243,6 +243,9 @@ type Pane struct {
 	// continueOffered: the pane resumed a chat that was cut off mid-turn
 	// and offers a one-click Continue (continue.go). Under mu.
 	continueOffered bool
+	// userTypedAt: when the user last typed into the pane (IsUserInput),
+	// so a failed Continue is not offered again after it. Under mu.
+	userTypedAt time.Time
 }
 
 // Subscriber is a single WS connection listening to this pane.

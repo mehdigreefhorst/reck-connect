@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -237,8 +238,19 @@ func (s *scrollbackStore) sweep(live map[string]bool, now time.Time) int {
 		return 0
 	}
 	newest := make(map[string]time.Time)
+	n := 0
 	for _, e := range ents {
 		name := e.Name()
+		// A rename that never happened (a crash mid-write) leaves its
+		// temp file; nothing writes one for longer than a moment.
+		if strings.HasPrefix(name, scrollbackTempPrefix) && e.Type().IsRegular() {
+			if fi, err := e.Info(); err == nil && now.Sub(fi.ModTime()) > time.Hour {
+				if os.Remove(filepath.Join(s.dir, name)) == nil {
+					n++
+				}
+			}
+			continue
+		}
 		id := strings.TrimSuffix(strings.TrimSuffix(name, ".log"), ".midturn")
 		if id == name || !s.valid(id) || !e.Type().IsRegular() {
 			continue
@@ -251,7 +263,6 @@ func (s *scrollbackStore) sweep(live map[string]bool, now time.Time) int {
 			newest[id] = fi.ModTime()
 		}
 	}
-	n := 0
 	for id, t := range newest {
 		if live[id] || now.Sub(t) < scrollbackSweepAge {
 			continue
@@ -267,9 +278,12 @@ func (s *scrollbackStore) recorder(id string) *scrollbackRecorder {
 	return &scrollbackRecorder{store: s, id: id}
 }
 
+// scrollbackTempPrefix names writeFileAtomic's temp files.
+const scrollbackTempPrefix = ".scrollback-"
+
 // writeFileAtomic replaces path with data (0600) through a rename.
 func writeFileAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".scrollback-*")
+	f, err := os.CreateTemp(filepath.Dir(path), scrollbackTempPrefix+"*")
 	if err != nil {
 		return err
 	}
@@ -399,7 +413,7 @@ func (r *scrollbackRecorder) flush() {
 
 // compact rewrites the file down to its newest scrollbackKeep bytes.
 func (r *scrollbackRecorder) compact(path string) {
-	all, err := os.ReadFile(path)
+	all, err := readNoFollow(path)
 	if err != nil {
 		r.store.warn("reading for trim", err)
 		return
@@ -428,4 +442,14 @@ func (r *scrollbackRecorder) discard() {
 	r.ioMu.Lock()
 	defer r.ioMu.Unlock()
 	r.store.remove(r.id)
+}
+
+// readNoFollow reads path, refusing a symlink in its place.
+func readNoFollow(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|noFollow, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
 }

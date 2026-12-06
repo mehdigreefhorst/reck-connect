@@ -109,7 +109,7 @@ func SendToPane(m *pty.Manager, pane *pty.Pane, text string, opts SendOptions) (
 	deadline := time.Now().Add(timeout)
 	for {
 		if err := waitForInput(m, pane, deadline); err != nil {
-			return false, err
+			return false, nothingSent{err}
 		}
 		var working bool
 		err = Submit(NewPaneTypist(m, pane), text, SubmitOptions{
@@ -144,6 +144,9 @@ func SendToPane(m *pty.Manager, pane *pty.Pane, text string, opts SendOptions) (
 			continue // it went to sleep or restarted meanwhile: wait again
 		}
 		if err != nil {
+			if refusedBeforeTyping(err) {
+				err = nothingSent{err}
+			}
 			return false, err
 		}
 		if !opts.ByUser {
@@ -151,6 +154,28 @@ func SendToPane(m *pty.Manager, pane *pty.Pane, text string, opts SendOptions) (
 		}
 		return working, nil
 	}
+}
+
+// ErrNothingSent marks a send that failed before anything was typed into
+// the chat (it was not up in time, needed the user, was busy, or had the
+// user's draft). Matched with errors.Is; the error's own kind and message
+// are kept.
+var ErrNothingSent = errors.New("nothing was sent")
+
+type nothingSent struct{ error }
+
+func (e nothingSent) Is(target error) bool { return target == ErrNothingSent }
+func (e nothingSent) Unwrap() error        { return e.error }
+
+// refusedBeforeTyping: Submit's refusals that come before its paste (the
+// input lock, or the Ready check under it).
+func refusedBeforeTyping(err error) bool {
+	for _, e := range []error{ErrChatBusy, ErrChatNeedsUser, ErrCodexBusy, ErrChatHasDraft} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // errNotUp: between waitForInput and the input lock the pane stopped being

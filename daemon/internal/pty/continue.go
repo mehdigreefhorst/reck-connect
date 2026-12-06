@@ -33,16 +33,20 @@ type paneScrollback struct {
 // while its agent is working or waiting on a prompt, or a Continue offer
 // is open; off otherwise. A chat that ends with the marker on is offered
 // Continue when it is resumed.
+//
+// The state is read under sb.mu, so two callers (a hook, a keystroke)
+// cannot write their answers out of order. Lock order: sb.mu, then p.mu;
+// nothing takes sb.mu while holding p.mu.
 func (p *Pane) persistMidTurn() {
-	p.mu.Lock()
-	sb := p.scroll
-	on := p.continueOffered || p.agentState == proto.AgentStateWorking || p.agentState == proto.AgentStateAttention
-	p.mu.Unlock()
+	sb := p.scroll // set before the pane is shared, never changed
 	if sb == nil {
 		return
 	}
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
+	p.mu.Lock()
+	on := p.continueOffered || p.agentState == proto.AgentStateWorking || p.agentState == proto.AgentStateAttention
+	p.mu.Unlock()
 	if sb.known && sb.midTurn == on {
 		return
 	}
@@ -81,26 +85,34 @@ func (p *Pane) offerContinue() {
 }
 
 // RestoreContinueOffer puts the offer back after a Continue that could not
-// be sent, unless the user has typed since it was taken.
+// be sent, unless the user has typed anything since it was taken (a draft,
+// or a message of their own that already went to the chat).
 func (p *Pane) RestoreContinueOffer(takenAt time.Time) {
 	p.mu.Lock()
-	typed := p.lastInputAt.After(takenAt) && p.unsubmitted
+	restore := !p.userTypedAt.After(takenAt)
+	if restore {
+		p.continueOffered = true
+	}
 	p.mu.Unlock()
-	if !typed {
-		p.offerContinue()
+	if restore {
+		p.persistMidTurn()
 	}
 }
 
-// dropContinueOnInput drops the offer when data is the user typing
-// (terminal chatter such as focus reports is not).
+// dropContinueOnInput notes the user typing and drops the offer (terminal
+// chatter such as focus reports is not typing).
 func (p *Pane) dropContinueOnInput(data []byte) {
-	p.mu.Lock()
-	offered := p.continueOffered
-	p.mu.Unlock()
-	if !offered || !IsUserInput(data) {
+	if !IsUserInput(data) {
 		return
 	}
-	p.TakeContinueOffer()
+	p.mu.Lock()
+	p.userTypedAt = time.Now()
+	offered := p.continueOffered
+	p.continueOffered = false
+	p.mu.Unlock()
+	if offered {
+		p.persistMidTurn()
+	}
 }
 
 // closeScrollback writes what is pending and stops recording; the files
@@ -210,6 +222,11 @@ func (m *Manager) handOverScrollback(p *Pane, prevID string) {
 		return
 	}
 	if prevID != "" && prevID != p.ID {
+		// The old output is on disk under the new id before the old file
+		// goes, so a crash right now loses nothing.
+		if p.scroll != nil {
+			p.scroll.rec.flush()
+		}
 		if old, ok := m.PaneByID(prevID); ok && old.scroll != nil {
 			old.discardScrollback()
 		} else {

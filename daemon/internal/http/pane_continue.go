@@ -58,11 +58,4 @@ func (s *Server) handlePaneContinueDismiss(w nethttp.ResponseWriter, r *nethttp.
 // nothingTyped reports a send that failed before anything reached the
 // chat, so the offer can stay open. After a paste (the chat did not show
 // it took the text) a second click would type it twice.
-func nothingTyped(err error) bool {
-	for _, e := range []error{chats.ErrChatNeedsUser, chats.ErrChatNotReady, chats.ErrChatBusy, chats.ErrCodexBusy, chats.ErrChatHasDraft} {
-		if errors.Is(err, e) {
-			return true
-		}
-	}
-	return false
-}
+func nothingTyped(err error) bool { return errors.Is(err, chats.ErrNothingSent) }

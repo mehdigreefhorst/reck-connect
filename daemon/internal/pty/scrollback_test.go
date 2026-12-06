@@ -217,9 +217,26 @@ func TestScrollbackStore_sweepRemovesOldUnusedFiles(t *testing.T) {
 			}
 		}
 	}
+	// A temp file a crash left mid-write, and one being written now.
+	staleTmp := filepath.Join(s.dir, scrollbackTempPrefix+"123")
+	freshTmp := filepath.Join(s.dir, scrollbackTempPrefix+"456")
+	for _, p := range []string{staleTmp, freshTmp} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(staleTmp, old, old); err != nil {
+		t.Fatal(err)
+	}
 	n := s.sweep(map[string]bool{"p_live00000000": true}, time.Now())
-	if n != 1 {
-		t.Fatalf("swept %d, want 1", n)
+	if n != 2 {
+		t.Fatalf("swept %d, want 2 (old chat, stale temp file)", n)
+	}
+	if _, err := os.Stat(staleTmp); !os.IsNotExist(err) {
+		t.Fatal("stale temp file kept")
+	}
+	if _, err := os.Stat(freshTmp); err != nil {
+		t.Fatal("a temp file being written was swept")
 	}
 	if _, _, ok := s.read("p_old000000000"); ok || s.midTurn("p_old000000000") {
 		t.Fatal("old unused files kept")
