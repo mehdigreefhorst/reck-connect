@@ -77,19 +77,28 @@ func LastModel(transcriptPath string) string {
 // LastReplyExcerpt is the start and end of the last assistant text,
 // joined with " … ", at most max runes.
 func LastReplyExcerpt(transcriptPath string, max int) string {
-	return LastReplyExcerptBefore(transcriptPath, 0, max)
+	return LastReplyExcerptAt(transcriptPath, time.Time{}, max)
 }
 
-// LastReplyExcerptBefore is LastReplyExcerpt over the first n bytes of
-// the transcript (all of it when n <= 0): the reply of a turn that ended
-// when the transcript had that length.
-func LastReplyExcerptBefore(transcriptPath string, n int64, max int) string {
+// LastReplyExcerptAt is LastReplyExcerpt over the assistant text written
+// at or before ended (all of it when ended is zero): the reply of a turn
+// that ended then. By time and not by the file's length at the Stop,
+// because the turn's last text can reach the file just after the Stop is
+// seen (#280, inb-173); the next turn's text always comes after a new
+// prompt, so later than ended.
+func LastReplyExcerptAt(transcriptPath string, ended time.Time, max int) string {
 	last := ""
-	_ = scanN(transcriptPath, n, func(ln line) bool {
-		if ln.Type == "assistant" {
-			if t := strings.TrimSpace(ln.text()); t != "" {
-				last = t
+	_ = scan(transcriptPath, func(ln line) bool {
+		if ln.Type != "assistant" {
+			return true
+		}
+		if !ended.IsZero() {
+			if at, err := time.Parse(time.RFC3339Nano, ln.Timestamp); err == nil && at.After(ended) {
+				return true
 			}
+		}
+		if t := strings.TrimSpace(ln.text()); t != "" {
+			last = t
 		}
 		return true
 	})

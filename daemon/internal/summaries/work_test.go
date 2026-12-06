@@ -88,3 +88,29 @@ func TestLastReplyExcerpt_KeepsStartAndEnd(t *testing.T) {
 		t.Fatalf("short reply kept whole: %q", got)
 	}
 }
+
+// inb-173: the turn's last text reaches the file after the Stop is seen,
+// so the reply is chosen by time, not by the file's length then.
+func TestLastReplyExcerptAt_ByTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	text := func(ts, s string) string {
+		return `{"type":"assistant","timestamp":"` + ts + `","message":{"id":"` + ts + `","role":"assistant","content":[{"type":"text","text":"` + s + `"}]}}` + "\n"
+	}
+	user := func(ts, s string) string {
+		return `{"type":"user","timestamp":"` + ts + `","message":{"role":"user","content":"` + s + `"}}` + "\n"
+	}
+	body := text("2026-12-06T10:49:47.000Z", "Building the second page now.") +
+		text("2026-12-06T10:50:13.795Z", "Orchestrator, for each press: tell me.") +
+		user("2026-12-06T10:51:15.945Z", "next prompt") +
+		text("2026-12-06T10:51:19.290Z", "Checking reck-connect.")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ended := time.Date(2026, 12, 6, 10, 50, 13, 900_000_000, time.UTC)
+	if got := LastReplyExcerptAt(path, ended, 1500); got != "Orchestrator, for each press: tell me." {
+		t.Fatalf("reply of the turn that ended: %q", got)
+	}
+	if got := LastReplyExcerptAt(path, time.Time{}, 1500); got != "Checking reck-connect." {
+		t.Fatalf("zero time means the last reply: %q", got)
+	}
+}

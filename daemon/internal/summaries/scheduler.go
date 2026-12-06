@@ -62,11 +62,11 @@ type PaneView struct {
 	Orchestrator pty.Sender
 	Activity     Activity
 	Argv, Env    []string
-	// Set on a turn's end only: the transcript's length then (its reply
-	// is the last one before that point), and whether another submitted
-	// prompt has already started.
-	TranscriptLen int64
-	NextStarted   bool
+	// Set on a turn's end only: when the Stop arrived (its reply is the
+	// last one written by then), and whether another submitted prompt has
+	// already started.
+	EndedAt     time.Time
+	NextStarted bool
 }
 
 func (v PaneView) key() string { return v.ProjectID + "\x00" + v.SessionID }
@@ -552,7 +552,7 @@ func (s *Scheduler) ListSummaries(projectID, sessionID string, before time.Time,
 // orchestrator can read the chat for more).
 func (s *Scheduler) reportOwed(p pendingReport, cfg Settings) {
 	v := p.view
-	text := LastReplyExcerptBefore(v.TranscriptPath, v.TranscriptLen, excerptRunes)
+	text := LastReplyExcerptAt(v.TranscriptPath, v.EndedAt, excerptRunes)
 	kind := "reply"
 	if s.workSince(v, s.since(v)).RealBy(cfg) {
 		kind = "excerpt"

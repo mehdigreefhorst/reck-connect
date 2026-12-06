@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
@@ -144,11 +145,7 @@ func NewEventReporter(m *pty.Manager, sched *summaries.Scheduler, machine string
 		// next.
 		ended, next := p.FinishTurn()
 		v.Origin, v.OriginAt, v.Orchestrator, v.NextStarted = ended.Origin, ended.At, ended.Orchestrator, next
-		if v.TranscriptPath != "" {
-			if st, err := os.Stat(v.TranscriptPath); err == nil {
-				v.TranscriptLen = st.Size()
-			}
-		}
+		v.EndedAt = time.Now()
 		sched.TurnEnded(v, outcome)
 	}
 }
