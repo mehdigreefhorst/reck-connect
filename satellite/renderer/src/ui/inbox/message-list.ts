@@ -61,8 +61,9 @@ export function renderMessages(entries: InboxLogEntry[], names: Record<string, s
  * their alt text (a remote one would tell its sender when the inbox is
  * read), and heading anchors lose their ids (two messages with the same
  * heading would repeat an id). A <template> parses without loading.
+ * Shared with the notice card's Sent and Reply (#281).
  */
-function quietHtml(html: string): string {
+export function quietHtml(html: string): string {
   const t = document.createElement("template");
   t.innerHTML = html;
   for (const img of t.content.querySelectorAll("img")) {
@@ -80,13 +81,20 @@ export function showMessages(list: HTMLElement, opts: MessageListOpts): void {
     if (html === undefined) continue;
     pending.delete(body);
     opts.md.mount(body, html);
-    // File paths and [[notes]] become links that open only with ⌘ in a
-    // file viewer; here they would promise a click that does nothing.
-    for (const a of body.querySelectorAll("a")) {
-      if (!/^https?:\/\//i.test(a.getAttribute("href") ?? "")) a.replaceWith(...a.childNodes);
-    }
+    unlinkLocal(body);
   }
   fitLongBodies(list, opts.expanded ?? new Set());
+}
+
+/**
+ * File paths and [[notes]] become links that open only with ⌘ in a file
+ * viewer; in a message they would promise a click that does nothing, so
+ * only http(s) links stay links.
+ */
+export function unlinkLocal(body: HTMLElement): void {
+  for (const a of body.querySelectorAll("a")) {
+    if (!/^https?:\/\//i.test(a.getAttribute("href") ?? "")) a.replaceWith(...a.childNodes);
+  }
 }
 
 /** A title without Markdown's emphasis and code marks: a report's title is

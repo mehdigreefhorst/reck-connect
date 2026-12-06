@@ -1069,9 +1069,11 @@ func reportInbox(store *inbox.Store) func(string, proto.ChatReport) error {
 			first, _, _ := strings.Cut(rep.Summary, "\n")
 			title += ": " + first
 		}
+		// An unreadable turn_at is left out: it only helps the app show the turn.
+		turnAt, _ := time.Parse(time.RFC3339, rep.TurnAt)
 		_, err := store.PostInternal(inbox.Personal(orchChatID), inbox.Message{
 			From: rep.Project + " / " + rep.ChatName, Title: title, Body: rep.Summary,
-			SenderChat: rep.ChatID, Status: rep.Outcome,
+			SenderChat: rep.ChatID, Status: rep.Outcome, TurnAt: turnAt,
 		})
 		return err
 	}
