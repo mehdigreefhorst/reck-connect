@@ -87,7 +87,15 @@ func (s *Store) Pending(chatID string) []Message {
 		}
 	}
 	for name, n := range s.st.Read[chatID] {
-		read[name] = n // its own position wins once it has read there
+		// A stand-in starts no earlier than the original: an old
+		// position from an earlier subscription must not win.
+		read[name] = max(read[name], n)
+	}
+	// What its stand-ins read for it while it was hidden is not news.
+	for name, n := range s.st.Covered[chatID] {
+		if _, asStandIn := standing[name]; !asStandIn {
+			read[name] = max(read[name], n)
+		}
 	}
 	var out []Message
 	for _, m := range s.msgs {
@@ -104,12 +112,25 @@ func (s *Store) MarkRead(chatID string, msgs []Message) error {
 	if len(msgs) == 0 {
 		return nil
 	}
+	standing := s.standingInFor(chatID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	read := s.readLocked(chatID)
 	for _, m := range msgs {
 		if n := seq(m.ID); n > read[m.Inbox] {
 			read[m.Inbox] = n
+		}
+		// Read by a stand-in is covered for the chat it stands in for,
+		// so that one is not told it again when it is back. Kept apart
+		// from its read position, which the other stand-ins start from.
+		if orig, ok := standing[m.Inbox]; ok {
+			if s.st.Covered == nil {
+				s.st.Covered = map[string]map[string]int{}
+			}
+			if s.st.Covered[orig] == nil {
+				s.st.Covered[orig] = map[string]int{}
+			}
+			s.st.Covered[orig][m.Inbox] = max(s.st.Covered[orig][m.Inbox], seq(m.ID))
 		}
 	}
 	return s.saveLocked()

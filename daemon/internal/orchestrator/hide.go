@@ -8,6 +8,7 @@ package orchestrator
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 )
 
 // ErrLastVisible: hiding this one would leave no orchestrator visible.
@@ -32,6 +33,18 @@ func (c *Controller) SetHidden(id string, hidden bool) error {
 	}
 	c.peers.Broadcast()
 	return nil
+}
+
+// showFirstIfNoneVisible shows the first orchestrator again when closing
+// or removing another left none visible, so there is always a tab and a
+// place for the outside notices. Called with c.mu held.
+func (c *Controller) showFirstIfNoneVisible() {
+	if len(c.Visible()) > 0 {
+		return
+	}
+	if err := c.updateEntry(FirstID, func(e entry) entry { e.Hidden = false; return e }); err != nil {
+		slog.Warn("orchestrator: show the first again", "err", err)
+	}
 }
 
 // Visible lists the ids of the open orchestrators that are not hidden,

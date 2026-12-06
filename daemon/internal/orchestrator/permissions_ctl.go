@@ -77,6 +77,7 @@ func (c *Controller) Close(id string) error {
 	if err := c.updateEntry(id, func(e entry) entry { e.Closed = true; return e }); err != nil {
 		return err
 	}
+	c.showFirstIfNoneVisible()
 	inst.starts.clear()
 	if p, ok := c.PaneFor(id); ok {
 		// Its conversation is in the list, so the next start resumes it.

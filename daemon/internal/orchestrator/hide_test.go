@@ -112,7 +112,34 @@ func TestInboxStandIns(t *testing.T) {
 	if err := e.ctl.Close(info.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.ctl.InboxStandIns(mainChat); got != nil {
-		t.Fatalf("none visible: main keeps them, got %v", got)
+	// Closing the last visible one shows main again; it gets them itself.
+	if got := e.ctl.InboxStandIns(mainChat); len(got) != 1 || got[0] != mainChat {
+		t.Fatalf("main shown again: %v", got)
+	}
+}
+
+// Review: closing or removing the last visible one shows the first again,
+// so there is always a tab and a place for the notices.
+func TestHide_CloseOrRemoveTheLastVisibleShowsTheFirst(t *testing.T) {
+	for _, how := range []string{"close", "remove"} {
+		e := newEnv(t)
+		info, err := e.ctl.Create("Session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.ctl.SetHidden(FirstID, true); err != nil {
+			t.Fatal(err)
+		}
+		if how == "close" {
+			err = e.ctl.Close(info.ID)
+		} else {
+			err = e.ctl.Remove(info.ID)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := e.ctl.Visible(); len(got) != 1 || got[0] != FirstID {
+			t.Fatalf("%s: visible = %v, want the first shown again", how, got)
+		}
 	}
 }

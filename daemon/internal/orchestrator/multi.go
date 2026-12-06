@@ -197,6 +197,7 @@ func (c *Controller) Remove(id string) error {
 	c.entries = next
 	delete(c.insts, id)
 	c.regMu.Unlock()
+	c.showFirstIfNoneVisible()
 	inst.starts.clear()
 	if running {
 		if err := c.closePane(pane); err != nil {
