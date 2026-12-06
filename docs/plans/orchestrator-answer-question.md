@@ -215,8 +215,13 @@ closes M6: a subagent's tool event used to make a chat with a dialog on screen l
 4. **The redraw wait.** Raw output can't show which question is on screen: Claude Code redraws only
    the characters that change (probed). So instead of looking for the next question's text, the daemon
    waits for the redraw that follows each key. No redraw within 1.5 s means it stops.
-5. **A tool result whose input changed** (updatedInput, a rewriting hook) resolves the oldest open
-   prompt for that tool. Without this, a `send_message` could be blocked for the rest of the turn.
-6. **The review screen's words.** A question whose own text holds "Submit answers" is refused. The
-   marker must also show after the key before the review screen.
+5. **A tool result whose input changed** (updatedInput, a rewriting hook) leaves its prompt open, so
+   `send_message` waits until the turn ends.
+   - An earlier fix let such a result resolve the oldest prompt for the same tool. The re-review found
+     that this let a subagent's unrelated call of that tool clear a dialog still on screen, so it was
+     reverted.
+   - Waiting is the safe side.
+6. **Words the daemon watches the screen for.** A question whose own text holds "Submit answers" or
+   "Do you want to" is refused before any key: either phrase would trip the screen checks while it is
+   answered. "Submit answers" must also show after the key that comes before the review screen.
 7. **Free text made only of control characters** is refused.

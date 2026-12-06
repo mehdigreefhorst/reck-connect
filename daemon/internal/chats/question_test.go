@@ -102,6 +102,7 @@ func TestAnswerKeys_Refused(t *testing.T) {
 		{"same question twice", []pty.QuestionItem{fruit, fruit}, []Answer{{Options: []string{"1"}}, {Options: []string{"1"}}}, "same"},
 		{"other of control characters only", []pty.QuestionItem{fruit}, []Answer{{Other: "\x01\x02"}}, "option"},
 		{"the review marker in the question", []pty.QuestionItem{{Question: "Q?", Options: opts("Submit answers", "No")}}, []Answer{{Options: []string{"2"}}}, "pane"},
+		{"a permission dialog's words in the question", []pty.QuestionItem{{Question: "Do you want to use TypeScript?", Options: opts("Yes", "No")}}, []Answer{{Options: []string{"1"}}}, "pane"},
 		{"no digit for Other", []pty.QuestionItem{five}, []Answer{{Options: []string{"1"}}}, "too many"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

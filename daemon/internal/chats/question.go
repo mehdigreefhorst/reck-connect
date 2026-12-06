@@ -121,7 +121,7 @@ func answerKeys(qs []pty.QuestionItem, answers []Answer) ([]keyStep, map[string]
 			return nil, nil, badAnswer("question %d has too many options to answer by key; answer it in the pane", qi+1)
 		}
 		if mentionsMarker(q) {
-			return nil, nil, badAnswer("question %d contains the review screen's own words; answer it in the pane", qi+1)
+			return nil, nil, badAnswer("question %d contains words the daemon watches the screen for ('Submit answers', 'Do you want to'); answer it in the pane", qi+1)
 		}
 		a := answers[qi]
 		if strings.ContainsAny(a.Other, "\r\n") {
@@ -177,10 +177,14 @@ func answerKeys(qs []pty.QuestionItem, answers []Answer) ([]keyStep, map[string]
 	return steps, want, nil
 }
 
-// mentionsMarker: a question whose own text holds the review screen's
-// words would satisfy the check for that screen before it shows.
+// mentionsMarker: a question whose own text holds the review screen's or a
+// permission dialog's words would trip the checks for those while it is
+// answered (satisfy the first early, stop the answer partway on the second).
 func mentionsMarker(q pty.QuestionItem) bool {
-	has := func(t string) bool { return strings.Contains(strings.ToLower(t), strings.ToLower(reviewMarker)) }
+	has := func(t string) bool {
+		t = strings.ToLower(t)
+		return strings.Contains(t, strings.ToLower(reviewMarker)) || strings.Contains(t, strings.ToLower(dialogMarker))
+	}
 	if has(q.Question) || has(q.Header) {
 		return true
 	}
