@@ -393,7 +393,9 @@ runs it. Only that daemon delivers it, to that orchestrator alone (an
 absent `orchestrator` means its first). A report with no machine comes
 from an older daemon: it goes to the first orchestrator only when the
 first was the last to send into that chat over the bridge, else it is
-dropped. The per-chat report-back toggle is gone.
+dropped. The per-chat report-back toggle is gone. `turn_at` (RFC3339,
+absent when unknown) is when the reported turn started; the report's
+message in the orchestrator's inbox (`InboxMessage.turn_at`) keeps it.
 
 ## Orchestrator
 

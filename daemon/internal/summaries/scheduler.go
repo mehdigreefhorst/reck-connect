@@ -226,10 +226,19 @@ func (s *Scheduler) report(v PaneView, outcome, text, kind string) {
 		Summary:     text,
 		SummaryKind: kind,
 		At:          s.now().UTC().Format(time.RFC3339),
+		TurnAt:      turnAt(v.OriginAt),
 		// The orchestrator that started the turn gets the report.
 		Orchestrator:        v.Orchestrator.ID,
 		OrchestratorMachine: v.Orchestrator.Machine,
 	})
+}
+
+// turnAt is a turn's start for a report, "" when unknown.
+func turnAt(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }
 
 // Busy reports whether a summary is being written for the session.

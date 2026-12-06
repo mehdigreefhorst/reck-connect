@@ -518,3 +518,29 @@ func TestScheduler_OrchestratorChatIsSummarisedNeverReported(t *testing.T) {
 		t.Fatal("still no report")
 	}
 }
+
+// A report says when its turn started, so the app can show the turn
+// (issue #281).
+func TestScheduler_ReportCarriesTurnAt(t *testing.T) {
+	e := newSchedEnv(t)
+	turn := schedBase.Add(-3 * time.Minute)
+	e.view("c", pty.OriginOrchestrator)
+	e.update("c", func(v *PaneView) { v.OriginAt = turn })
+	e.work("c", schedBase, false)
+	e.sched.TurnEnded(e.get("c"), "finished")
+	e.tickAt(schedBase.Add(61 * time.Second))
+	r := e.reportList()
+	if len(r) != 1 || r[0].TurnAt != turn.UTC().Format(time.RFC3339) {
+		t.Fatalf("reports = %+v, want turn_at %s", r, turn.UTC().Format(time.RFC3339))
+	}
+}
+
+func TestScheduler_ReportWithoutOriginHasNoTurnAt(t *testing.T) {
+	e := newSchedEnv(t)
+	e.view("o", pty.OriginOrchestrator)
+	e.update("o", func(v *PaneView) { v.OriginAt = time.Time{} })
+	e.sched.NeedsYou(e.get("o"), "Bash: ls")
+	if r := e.reportList(); len(r) != 1 || r[0].TurnAt != "" {
+		t.Fatalf("reports = %+v", r)
+	}
+}
