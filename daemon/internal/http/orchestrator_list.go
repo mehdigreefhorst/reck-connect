@@ -61,7 +61,12 @@ func (s *Server) handleOrchestratorCreate(w nethttp.ResponseWriter, r *nethttp.R
 	}
 	if strings.TrimSpace(req.Notes) != "" {
 		if err := c.WriteNotes(info.ID, req.Notes); err != nil {
-			slog.Warn("orchestrator: notes of a new orchestrator not written", "orchestrator", info.ID, "err", err)
+			// Take it away again: the app says "Not added", and a retry
+			// must not leave two of the same session.
+			slog.Warn("orchestrator: notes of a new orchestrator not written; removing it", "orchestrator", info.ID, "err", err)
+			if rmErr := c.Remove(info.ID); rmErr != nil {
+				slog.Error("orchestrator: could not remove it again", "orchestrator", info.ID, "err", rmErr)
+			}
 			writeOrchestratorError(w, err)
 			return
 		}

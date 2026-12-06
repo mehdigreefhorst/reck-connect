@@ -59,7 +59,7 @@ export function askChatFates(orchestratorName: string, rows: CloseRow[]): Promis
     card.setAttribute("aria-label", `Close ${orchestratorName}`);
     card.style.maxWidth = "560px";
     const body = el("div", "dialog-body");
-    body.appendChild(el("p", "name-prompt-hint", `${orchestratorName} has these chats open or asleep. What should happen to each?`));
+    body.appendChild(el("p", "name-prompt-hint", `${orchestratorName} has these chats open or asleep. What should happen to each? Closing or sleeping a chat does so for every orchestrator that lists it.`));
 
     const paint = (): void => {
       card.querySelectorAll<HTMLButtonElement>("button[data-fate]").forEach((b) => {
