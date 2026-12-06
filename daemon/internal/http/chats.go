@@ -86,6 +86,14 @@ func writeChatError(w nethttp.ResponseWriter, err error) {
 		errors.Is(err, chats.ErrChatHasDraft), errors.Is(err, chats.ErrNotSubmitted),
 		errors.Is(err, chats.ErrChatBusy):
 		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
+	case errors.Is(err, chats.ErrBadAnswer):
+		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
+	case errors.Is(err, chats.ErrQuestionChanged), errors.Is(err, chats.ErrPermissionPrompt):
+		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
+	case errors.Is(err, chats.ErrNoQuestion):
+		nethttp.Error(w, err.Error(), nethttp.StatusNotFound)
+	case errors.Is(err, chats.ErrAnswerInterrupted), errors.Is(err, chats.ErrAnswerNotConfirmed):
+		nethttp.Error(w, err.Error(), nethttp.StatusBadGateway)
 	case errors.Is(err, chats.ErrMalformedID):
 		nethttp.Error(w, "malformed chat id", nethttp.StatusBadRequest)
 	default:
@@ -195,6 +203,39 @@ func (s *Server) handleChatSend(w nethttp.ResponseWriter, r *nethttp.Request) {
 		return
 	}
 	writeJSON(w, proto.ChatSendResponse{Queued: queued})
+}
+
+// handleChatAnswer serves POST /chats/question/answer: the orchestrator
+// answers a chat's open AskUserQuestion (never a permission prompt). See
+// chats.AnswerQuestion.
+func (s *Server) handleChatAnswer(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ChatAnswerRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if strings.TrimSpace(req.QuestionID) == "" {
+		nethttp.Error(w, "question_id is required: read the chat first", nethttp.StatusBadRequest)
+		return
+	}
+	if !orchestrator.ValidID(req.Orchestrator) {
+		nethttp.Error(w, "orchestrator is not an orchestrator id", nethttp.StatusBadRequest)
+		return
+	}
+	if !orchestrator.ValidMachine(req.OrchestratorMachine) {
+		nethttp.Error(w, "orchestrator_machine is not a machine id", nethttp.StatusBadRequest)
+		return
+	}
+	answers := make([]chats.Answer, len(req.Answers))
+	for i, a := range req.Answers {
+		answers[i] = chats.Answer{Options: a.Options, Other: a.Other}
+	}
+	by := pty.Sender{ID: req.Orchestrator, Machine: req.OrchestratorMachine}
+	got, err := chats.AnswerQuestion(s.Manager, s.chatLister(), req.ChatID, req.QuestionID, answers, by)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, proto.ChatAnswerResponse{Answers: got})
 }
 
 // handleChatOpen serves POST /chats/open.
