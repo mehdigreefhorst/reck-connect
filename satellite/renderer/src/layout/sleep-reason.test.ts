@@ -47,6 +47,9 @@ describe("sleepReasonLine", () => {
 
   it("put to sleep by the user", () => {
     expect(sleepReasonLine(rec({ reason: "user" }), now)).toBe("Asleep since 09:23 — you put it to sleep");
+    expect(sleepReasonLine(rec({ reason: "holder_upgrade" }), now)).toBe(
+      "Asleep since 09:23 — moving to the updated chat helper",
+    );
   });
 
   it("other and unknown reasons say only when", () => {

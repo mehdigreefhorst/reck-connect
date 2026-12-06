@@ -9,6 +9,7 @@
 import type { HibernationSettings, HibernationSettingsUpdate } from "@proto/proto";
 import type { HostRef } from "../host";
 import {
+  SETTING_FIELD_LABEL_CSS,
   SETTING_HINT_CSS,
   SETTING_LABEL_CSS,
   hostSuffix,
@@ -34,8 +35,7 @@ const LABEL_CSS = SETTING_LABEL_CSS;
 const HINT_CSS = SETTING_HINT_CSS;
 // margin:0 overrides the settings card's label margins, which would
 // otherwise open a line-high gap between the two rows.
-const FIELD_LABEL_CSS =
-  "margin:0;display:flex;align-items:center;gap:0.5rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--app-text);font-weight:400;";
+const FIELD_LABEL_CSS = SETTING_FIELD_LABEL_CSS;
 
 /** Parse a whole number, or null for anything else. */
 function wholeNumber(raw: string): number | null {

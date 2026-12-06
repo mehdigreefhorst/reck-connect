@@ -67,3 +67,27 @@ test("leaving with unsaved changes asks first", async ({ page }) => {
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(page.locator(".settings-card")).toHaveCount(0);
 });
+
+test("moving idle chats to the updated chat helper: set on the station, applied at once", async ({ page }) => {
+  await openPreferences(page);
+  const box = page.locator("#s-holder-upgrade-station");
+  await expect(box).toBeEnabled();
+  await expect(box).toBeChecked();
+  const idle = page.locator("#s-holder-upgrade-idle-station");
+  await expect(idle).toHaveValue("30");
+  await idle.fill("45");
+  await idle.press("Tab");
+  await expect
+    .poll(() => station.requests.filter((r) => r.method === "PUT" && r.path === "/settings/holder-upgrade").length)
+    .toBe(1);
+  const put = station.requests.find((r) => r.method === "PUT" && r.path === "/settings/holder-upgrade")!;
+  expect(put.body).toEqual({ idle_minutes: 45 });
+  // The Mac's daemon has no helpers: the block says so and stays off.
+  await expect(page.locator("#s-holder-upgrade-local")).toBeDisabled();
+  await expect(page.locator(".holder-upgrade-host[data-host=local] .holder-upgrade-hint")).toContainText(
+    "don't run in pane holders",
+  );
+  // Applied on the daemon, not part of the form: leaving asks nothing.
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".settings-card")).toHaveCount(0);
+});
