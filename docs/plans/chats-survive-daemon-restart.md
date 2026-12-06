@@ -815,19 +815,28 @@ pane lock at the moment of sleep, as for idle sleep):
   helper descends from Claude through a direct child that is not a
   shell, and every process on the way has its stdin on a pipe or socket
   and started within 90 s of Claude (MCP servers start 33-53 s after it
-  on the station). The Bash tool's commands and their background jobs sit
+  on the station), and before this run's first prompt (the
+  UserPromptSubmit hook, or the transcript's first user line of this
+  run): a tool that prompt ran could start a long-lived child on a pipe
+  as early as that. A chat woken by typing therefore holds its MCP
+  servers as jobs and is not moved until its next sleep. The Bash tool's commands and their background jobs sit
   on `/dev/null`; what an MCP tool starts (dev server, browser, kernel)
   inherits a pipe but starts later; a server restarted later (`/mcp`, a
   lazy language server) too: all of those count as jobs, and so does
   anything whose stdin or start can't be read. Members of the scope's
   sub-cgroups count; a descendant of the holder outside the scope (Claude
   Code can move tools and MCP servers to cgroups of their own) is a job;
-  a scoped holder whose scope can't be listed is held back;
+  a scoped holder whose scope can't be listed is held back. A process
+  outside the scope is logged once per pane;
 - this run of Claude (transcript lines after the last one stamped before
   it started) scheduled nothing that lives only in memory (a CronCreate
-  without `durable: true`, a ScheduleWakeup in the last 24 h), switched
-  no permission mode (more than one mode among its permission-mode
-  records) and used no `/model` or `/add-dir`: a wake resumes with the
+  without `durable: true`, a ScheduleWakeup in the last 24 h), used no
+  permission mode other than the one a wake starts with (from the resume
+  argv: `--permission-mode`, `--dangerously-skip-permissions`, else the
+  settings' `permissions.defaultMode`, else `default`) and used no
+  `/model` or `/add-dir`. The scan is cached by the transcript's size,
+  mtime and the run's start, and only lines holding a key it looks for
+  are decoded: a wake resumes with the
   launch flags and would drop or reset those. Lost anyway, as on any
   sleep: approvals given "for this session", and a mode switched after
   the last message (no record yet);

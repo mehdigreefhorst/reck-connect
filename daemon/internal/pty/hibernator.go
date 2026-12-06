@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
@@ -82,22 +84,74 @@ func (m *Manager) lastActivity(p *Pane) time.Time {
 // newestSubagentWrite is the latest write to a subagent transcript of the
 // session whose transcript is path (<dir>/<session>.jsonl, subagents in
 // <dir>/<session>/subagents/); zero when there are none.
+//
+// The dir's listing is cached by its mtime (a new subagent adds a file and
+// changes it); every listed file is still stat'ed each time, since a
+// running subagent appends to its own file, which leaves the dir alone,
+// and that may be any of them, not only the newest.
 func newestSubagentWrite(path string) time.Time {
 	dir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
-	ents, err := os.ReadDir(dir)
+	di, err := os.Stat(dir)
 	if err != nil {
 		return time.Time{}
 	}
-	var latest time.Time
-	for _, e := range ents {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
-			continue
+	names, ok := subagentListings.get(dir, di.ModTime())
+	if !ok {
+		subagentDirReads.Add(1)
+		ents, err := os.ReadDir(dir)
+		if err != nil {
+			return time.Time{}
 		}
-		if info, err := e.Info(); err == nil && info.ModTime().After(latest) {
-			latest = info.ModTime()
+		names = names[:0]
+		for _, e := range ents {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".jsonl") {
+				names = append(names, e.Name())
+			}
+		}
+		subagentListings.put(dir, di.ModTime(), names)
+	}
+	var latest time.Time
+	for _, n := range names {
+		if fi, err := os.Stat(filepath.Join(dir, n)); err == nil && fi.ModTime().After(latest) {
+			latest = fi.ModTime()
 		}
 	}
 	return latest
+}
+
+// subagentDirReads counts listings read from disk (tests check the cache).
+var subagentDirReads atomic.Int64
+
+// subagentListings caches subagent dir listings by the dir's mtime.
+var subagentListings = &dirListingCache{}
+
+type dirListingCache struct {
+	mu      sync.Mutex
+	entries map[string]dirListing
+}
+
+type dirListing struct {
+	mtime time.Time
+	names []string
+}
+
+func (c *dirListingCache) get(dir string, mtime time.Time) ([]string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[dir]
+	if !ok || !e.mtime.Equal(mtime) {
+		return nil, false
+	}
+	return e.names, true
+}
+
+func (c *dirListingCache) put(dir string, mtime time.Time, names []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil || len(c.entries) >= 1024 {
+		c.entries = map[string]dirListing{}
+	}
+	c.entries[dir] = dirListing{mtime: mtime, names: append([]string(nil), names...)}
 }
 
 // LastActivity is the latest moment a pane was demonstrably in use. See

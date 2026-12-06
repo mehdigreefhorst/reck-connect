@@ -5,9 +5,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,19 +21,96 @@ import (
 //
 //   - scheduled work kept in memory: a CronCreate without durable:true
 //     and a ScheduleWakeup (/loop) end with the process;
-//   - a permission mode switched during this run (plan, accept edits)
-//     and a model or extra directory chosen with /model or /add-dir go
-//     back to what the chat was launched with.
+//   - a permission mode other than the one a wake starts with (plan,
+//     accept edits), and a model or extra directory chosen with /model
+//     or /add-dir, go back to what the chat is launched with.
 //
 // Only what this run of Claude wrote counts: the lines after the last
 // one stamped before it started (records without a timestamp, such as
 // permission-mode, belong with the lines around them). What can't be
 // seen here is lost on a wake as on any sleep: approvals given "for this
 // session", and a mode switched after the last message.
+//
+// The scan also finds this run's first prompt (its first user line),
+// which ends the window in which a helper may start (holder_upgrade_procs.go).
 
 // scheduledWakeupHorizon is how long a ScheduleWakeup call counts as
 // possibly still pending.
 const scheduledWakeupHorizon = 24 * time.Hour
+
+// transcriptScans counts full scans (tests check the cache).
+var transcriptScans atomic.Int64
+
+// sessionScan is what one scan found in this run's lines.
+type sessionScan struct {
+	// why is the first thing found that a sleep would drop ("" none).
+	why string
+	// modes are the permission modes this run's records name.
+	modes []string
+	// firstPrompt is this run's first user line; zero when none.
+	firstPrompt time.Time
+}
+
+// hold says why the chat must be held back, given the permission mode a
+// wake would start it in; "" when nothing holds it.
+func (s sessionScan) hold(launchMode string) string {
+	if s.why != "" {
+		return s.why
+	}
+	for _, m := range s.modes {
+		if m != launchMode {
+			return fmt.Sprintf("its permission mode in this run (%s) is not the one a wake starts with (%s)", m, launchMode)
+		}
+	}
+	return ""
+}
+
+// transcriptScanCache keeps the last scan of each transcript, keyed by
+// its size, mtime and the run's start: an idle chat's transcript does
+// not change, so a chat held back for a while is not read every minute.
+type transcriptScanCache struct {
+	mu      sync.Mutex
+	entries map[string]transcriptScanEntry
+}
+
+const transcriptScanCacheMax = 256
+
+type transcriptScanEntry struct {
+	size    int64
+	mtime   time.Time
+	started time.Time
+	scan    sessionScan
+}
+
+func (c *transcriptScanCache) scan(path string, started, now time.Time) (sessionScan, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return sessionScan{}, err
+	}
+	c.mu.Lock()
+	e, ok := c.entries[path]
+	c.mu.Unlock()
+	if ok && e.size == fi.Size() && e.mtime.Equal(fi.ModTime()) && e.started.Equal(started) {
+		return e.scan, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return sessionScan{}, err
+	}
+	defer f.Close()
+	s, err := scanSessionState(f, started, now)
+	if err != nil {
+		return sessionScan{}, err
+	}
+	c.mu.Lock()
+	if c.entries == nil || len(c.entries) >= transcriptScanCacheMax {
+		// Bounded: transcripts of chats long gone are not kept forever.
+		c.entries = map[string]transcriptScanEntry{}
+	}
+	c.entries[path] = transcriptScanEntry{size: fi.Size(), mtime: fi.ModTime(), started: started, scan: s}
+	c.mu.Unlock()
+	return s, nil
+}
 
 // transcriptLine is the part of a transcript line the scan reads.
 type transcriptLine struct {
@@ -49,22 +130,15 @@ type transcriptToolUse struct {
 	} `json:"input"`
 }
 
-// sessionStateHold scans the transcript at path for state a sleep would
-// lose, written since started. It returns why the chat must be held
-// back, "" when nothing is found. A transcript that can't be read holds
-// the chat (nothing is assumed).
-func sessionStateHold(path string, started, now time.Time) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return "cannot read its transcript: " + err.Error()
-	}
-	defer f.Close()
-	why, err := scanSessionState(f, started, now)
-	if err != nil {
-		return "cannot read its transcript: " + err.Error()
-	}
-	return why
+// scanKeys are the byte strings a line needs for anything but its
+// timestamp to matter; other lines are not decoded (Claude Code writes
+// compact JSON).
+var scanKeys = [][]byte{
+	[]byte(`"permission-mode"`), []byte(`"CronCreate"`), []byte(`"ScheduleWakeup"`),
+	[]byte(`<command-name>/model<`), []byte(`<command-name>/add-dir<`), []byte(`"type":"user"`),
 }
+
+var timestampKey = []byte(`"timestamp":"`)
 
 // sessionFinding is one thing the scan noticed, at its line.
 type sessionFinding struct {
@@ -73,44 +147,89 @@ type sessionFinding struct {
 	mode string // a permission-mode record's mode
 }
 
-func scanSessionState(r io.Reader, started, now time.Time) (string, error) {
+func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) {
+	transcriptScans.Add(1)
 	br := bufio.NewReaderSize(r, 64<<10)
 	var found []sessionFinding
 	lastBefore := -1 // the last line stamped before this run started
+	var firstUser time.Time
+	firstUserLine := -1
 	for n := 0; ; n++ {
 		raw, err := br.ReadBytes('\n')
 		if len(bytes.TrimSpace(raw)) > 0 {
-			var l transcriptLine
-			if json.Unmarshal(raw, &l) == nil {
-				at, stamped := parseTranscriptTime(l.Timestamp)
-				if stamped && at.Before(started) {
-					lastBefore = n
+			at, stamped := lineTimestamp(raw)
+			if stamped && at.Before(started) {
+				lastBefore = n
+				firstUserLine, firstUser = -1, time.Time{}
+			}
+			if hasScanKey(raw) {
+				var l transcriptLine
+				if json.Unmarshal(raw, &l) == nil {
+					found = append(found, lineFindings(n, l, raw, at, stamped, now)...)
+					if l.Type == "user" && stamped && firstUserLine < 0 && n > lastBefore {
+						firstUserLine, firstUser = n, at
+					}
 				}
-				found = append(found, lineFindings(n, l, raw, at, stamped, now)...)
 			}
 		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return "", err
+			return sessionScan{}, err
 		}
 	}
-	modes := map[string]bool{}
+	out := sessionScan{firstPrompt: firstUser}
+	seen := map[string]bool{}
 	for _, f := range found {
 		if f.line <= lastBefore {
 			continue
 		}
 		if f.mode != "" {
-			modes[f.mode] = true
-			if len(modes) > 1 {
-				return "its permission mode was changed in this run; a wake would reset it", nil
+			if !seen[f.mode] {
+				seen[f.mode] = true
+				out.modes = append(out.modes, f.mode)
 			}
 			continue
 		}
-		return f.why, nil
+		if out.why == "" {
+			out.why = f.why
+		}
 	}
-	return "", nil
+	return out, nil
+}
+
+func hasScanKey(raw []byte) bool {
+	for _, k := range scanKeys {
+		if bytes.Contains(raw, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// lineTimestamp reads a line's timestamp without decoding it when the key
+// appears once; when it appears more often (a nested object has one), the
+// line is decoded for its top-level field.
+func lineTimestamp(raw []byte) (time.Time, bool) {
+	switch bytes.Count(raw, timestampKey) {
+	case 0:
+		return time.Time{}, false
+	case 1:
+		i := bytes.Index(raw, timestampKey) + len(timestampKey)
+		j := bytes.IndexByte(raw[i:], '"')
+		if j < 0 {
+			return time.Time{}, false
+		}
+		return parseTranscriptTime(string(raw[i : i+j]))
+	}
+	var l struct {
+		Timestamp string `json:"timestamp"`
+	}
+	if json.Unmarshal(raw, &l) != nil {
+		return time.Time{}, false
+	}
+	return parseTranscriptTime(l.Timestamp)
 }
 
 // lineFindings reads one line: a permission-mode record, a scheduling
@@ -153,4 +272,43 @@ func parseTranscriptTime(s string) (time.Time, bool) {
 	}
 	t, err := time.Parse(time.RFC3339Nano, s)
 	return t, err == nil
+}
+
+// launchPermissionMode is the permission mode Claude starts in with argv:
+// --permission-mode, --dangerously-skip-permissions (bypassPermissions),
+// else the settings' permissions.defaultMode (the project's local file,
+// then the project's, then the user's in claudeDir), else "default".
+func launchPermissionMode(argv []string, claudeDir, cwd string) string {
+	for i, a := range argv {
+		switch {
+		case a == "--dangerously-skip-permissions":
+			return "bypassPermissions"
+		case a == "--permission-mode" && i+1 < len(argv):
+			return argv[i+1]
+		case strings.HasPrefix(a, "--permission-mode="):
+			return strings.TrimPrefix(a, "--permission-mode=")
+		}
+	}
+	var files []string
+	if cwd != "" {
+		files = append(files, filepath.Join(cwd, ".claude", "settings.local.json"), filepath.Join(cwd, ".claude", "settings.json"))
+	}
+	if claudeDir != "" {
+		files = append(files, filepath.Join(claudeDir, "settings.json"))
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var s struct {
+			Permissions struct {
+				DefaultMode string `json:"defaultMode"`
+			} `json:"permissions"`
+		}
+		if json.Unmarshal(b, &s) == nil && s.Permissions.DefaultMode != "" {
+			return s.Permissions.DefaultMode
+		}
+	}
+	return "default"
 }

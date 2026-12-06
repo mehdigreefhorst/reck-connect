@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -94,6 +95,11 @@ type holderUpgrader struct {
 	broken string
 	// held: the last reason each pending pane was held, logged on change.
 	held map[string]string
+	// outsideNoted: panes already logged for a process outside their
+	// scope (logged once: it explains why that chat never moves).
+	outsideNoted map[string]bool
+	// scans caches transcript scans (holder_upgrade_transcript.go).
+	scans transcriptScanCache
 
 	// Test hooks; nil: the real ones.
 	procs func(holderPid int, scoped bool) (chatProcSnapshot, error)
@@ -439,6 +445,22 @@ func (m *Manager) upgradeCheck(p *Pane, current string, cfg holderUpgradeConfig,
 // upgradeDeepCheck applies the costly rules: nothing but Claude and its
 // helpers runs in the chat, and its session resumes.
 func (m *Manager) upgradeDeepCheck(c upgradeCandidate) string {
+	p := c.pane
+	argv, _, err := m.ResumeArgv(p.ProjectID, c.session)
+	if err != nil {
+		return "its session would not resume: " + err.Error()
+	}
+	scan, why := m.upgradeSessionScan(c)
+	if why != "" {
+		return why
+	}
+	p.mu.Lock()
+	cwd := p.Cwd
+	p.mu.Unlock()
+	if why := scan.hold(launchPermissionMode(argv, filepath.Dir(m.claudeProjectsDirOrDefault()), cwd)); why != "" {
+		return why
+	}
+
 	read := m.holderUp.procs
 	if read == nil {
 		read = readChatProcs
@@ -450,35 +472,108 @@ func (m *Manager) upgradeDeepCheck(c upgradeCandidate) string {
 	if _, ok := snap.Procs[c.claudePid]; !ok {
 		return "the chat's process is not in its holder's process list"
 	}
-	if jobs := chatJobs(snap, c.holderPid, c.claudePid); len(jobs) > 0 {
+	if len(snap.Outside) > 0 {
+		m.noteOutside(p, snap)
+	}
+	if jobs := chatJobsWithin(snap, c.holderPid, c.claudePid, m.helperWindow(p, scan)); len(jobs) > 0 {
 		names := make([]string, 0, len(jobs))
 		for _, j := range jobs {
-			names = append(names, fmt.Sprintf("%s[%d]", j.Comm, j.Pid))
+			name := fmt.Sprintf("%s[%d]", j.Comm, j.Pid)
+			if snap.Outside[j.Pid] {
+				name += " (outside its scope)"
+			}
+			names = append(names, name)
 		}
 		sort.Strings(names)
 		return "something besides Claude runs in it: " + strings.Join(names, ", ")
 	}
-	if why := m.upgradeSessionCheck(c); why != "" {
-		return why
-	}
-	if _, _, err := m.ResumeArgv(c.pane.ProjectID, c.session); err != nil {
-		return "its session would not resume: " + err.Error()
-	}
 	return ""
 }
 
-// upgradeSessionCheck reads what this run of Claude wrote to its
-// transcript for state a sleep would lose (holder_upgrade_transcript.go).
-func (m *Manager) upgradeSessionCheck(c upgradeCandidate) string {
+// helperWindow is how long after Claude started a helper may have
+// started, in clock ticks: helperStartWindow, or less when this run's
+// first prompt (the hook's, or the transcript's first user line) came
+// sooner. The pane's start stands in for Claude's (a little earlier).
+func (m *Manager) helperWindow(p *Pane, scan sessionScan) uint64 {
+	started := p.StartedAt()
+	first := p.firstPrompt()
+	if t := scan.firstPrompt; !t.IsZero() && (first.IsZero() || t.Before(first)) {
+		first = t
+	}
+	if first.IsZero() {
+		return helperStartWindow
+	}
+	d := first.Sub(started)
+	if d < 0 {
+		return 0
+	}
+	ticks := uint64(d / (time.Second / clockTicksPerSecond))
+	if ticks > helperStartWindow {
+		return helperStartWindow
+	}
+	return ticks
+}
+
+// upgradeSessionScan reads what this run of Claude wrote to its
+// transcript (holder_upgrade_transcript.go); why is set when it can't.
+func (m *Manager) upgradeSessionScan(c upgradeCandidate) (sessionScan, string) {
 	p := c.pane
 	p.mu.Lock()
 	cwd := p.Cwd
 	p.mu.Unlock()
 	path, ok := sessions.FindTranscript(m.claudeProjectsDirOrDefault(), cwd, c.session)
 	if !ok {
-		return "its transcript was not found"
+		return sessionScan{}, "its transcript was not found"
 	}
-	return sessionStateHold(path, p.StartedAt(), time.Now())
+	scan, err := m.holderUp.scans.scan(path, p.StartedAt(), time.Now())
+	if err != nil {
+		return sessionScan{}, "cannot read its transcript: " + err.Error()
+	}
+	return scan, ""
+}
+
+// noteOutside logs, once per pane, that a process of the chat runs
+// outside its scope (Claude Code can move tools and MCP servers to
+// cgroups of their own): such a chat is never upgraded.
+func (m *Manager) noteOutside(p *Pane, snap chatProcSnapshot) {
+	m.holderUp.mu.Lock()
+	if m.holderUp.outsideNoted == nil {
+		m.holderUp.outsideNoted = map[string]bool{}
+	}
+	done := m.holderUp.outsideNoted[p.ID]
+	m.holderUp.outsideNoted[p.ID] = true
+	m.holderUp.mu.Unlock()
+	if done {
+		return
+	}
+	names := make([]string, 0, len(snap.Outside))
+	for pid := range snap.Outside {
+		names = append(names, fmt.Sprintf("%s[%d]", snap.Procs[pid].Comm, pid))
+	}
+	sort.Strings(names)
+	slog.Info("holder upgrade: a process of the chat runs outside its scope; the chat is not upgraded while it runs",
+		"pane", p.ID, "project", p.ProjectID, "processes", strings.Join(names, ", "))
+}
+
+// noteFirstPrompt records this run's first prompt.
+func (p *Pane) noteFirstPrompt(at time.Time) {
+	if at.IsZero() {
+		at = time.Now()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if at.Before(p.startedAt) {
+		return
+	}
+	if p.firstPromptAt.IsZero() || at.Before(p.firstPromptAt) {
+		p.firstPromptAt = at
+	}
+}
+
+func (p *Pane) firstPrompt() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.firstPromptAt
 }
 
 // viewerCount is how many clients have the pane open.
@@ -627,6 +722,11 @@ func (m *Manager) pruneUpgradeState(panes []*Pane) {
 	for id := range m.holderUp.held {
 		if id != "" && !live[id] {
 			delete(m.holderUp.held, id)
+		}
+	}
+	for id := range m.holderUp.outsideNoted {
+		if !live[id] {
+			delete(m.holderUp.outsideNoted, id)
 		}
 	}
 }

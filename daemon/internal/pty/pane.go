@@ -198,8 +198,11 @@ type Pane struct {
 	// upgradeWake: the wake under way is a holder upgrade's; if it fails
 	// the chat is kept asleep, not ended (holder_upgrade.go).
 	upgradeWake bool
-	readDone    chan struct{}
-	lastInputAt time.Time
+	// firstPromptAt is this run's first prompt (UserPromptSubmit), zero
+	// before one; it ends the holder upgrade's helper window.
+	firstPromptAt time.Time
+	readDone      chan struct{}
+	lastInputAt   time.Time
 	// unsubmitted: text typed since the last submit; see UnsubmittedInputAt.
 	unsubmitted   bool
 	inPaste       bool
@@ -517,6 +520,7 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 	p.launcherHandle = launcherHandle
 	p.backend = backend
 	p.startedAt = time.Now()
+	p.firstPromptAt = time.Time{}
 	p.launchEnv = append([]string(nil), extraEnv...)
 	readDone := make(chan struct{})
 	p.readDone = readDone
@@ -1277,6 +1281,9 @@ func (p *Pane) RecordEvent(e events.Event) {
 		p.eventLog.Append(e)
 	}
 	p.noteEventTime(e.At)
+	if e.Kind == events.KindUserPrompt {
+		p.noteFirstPrompt(e.At)
+	}
 	if e.Kind == events.KindSessionStart {
 		p.mu.Lock()
 		p.agentReady = true

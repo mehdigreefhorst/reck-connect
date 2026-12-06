@@ -85,6 +85,17 @@ func stdioToParent(stdin string) bool {
 // Claude, nor one of Claude's helpers (see the rule above). An empty
 // result means nothing a sleep would end beyond the chat itself.
 func chatJobs(s chatProcSnapshot, holderPid, claudePid int) []chatProc {
+	return chatJobsWithin(s, holderPid, claudePid, helperStartWindow)
+}
+
+// chatJobsWithin is chatJobs with the helper window ending window ticks
+// after Claude started: earlier than helperStartWindow when this run's
+// first prompt came sooner, since a tool that prompt ran could start a
+// long-lived child on a pipe as early as that.
+func chatJobsWithin(s chatProcSnapshot, holderPid, claudePid int, window uint64) []chatProc {
+	if window > helperStartWindow {
+		window = helperStartWindow
+	}
 	var jobs []chatProc
 	for _, pid := range s.Members {
 		if pid == holderPid || pid == claudePid {
@@ -94,7 +105,7 @@ func chatJobs(s chatProcSnapshot, holderPid, claudePid int) []chatProc {
 		if !ok {
 			pr = chatProc{Pid: pid}
 		}
-		if s.Outside[pid] || !isClaudeHelper(s.Procs, pid, claudePid) {
+		if s.Outside[pid] || !isClaudeHelper(s.Procs, pid, claudePid, window) {
 			jobs = append(jobs, pr)
 		}
 	}
@@ -105,7 +116,7 @@ func chatJobs(s chatProcSnapshot, holderPid, claudePid int) []chatProc {
 // the way has its stdin on a pipe or socket and started within
 // helperStartWindow of Claude, and the one right below Claude is not a
 // shell.
-func isClaudeHelper(procs map[int]chatProc, pid, claudePid int) bool {
+func isClaudeHelper(procs map[int]chatProc, pid, claudePid int, window uint64) bool {
 	claude, ok := procs[claudePid]
 	if !ok || claude.Start == 0 {
 		return false
@@ -117,7 +128,7 @@ func isClaudeHelper(procs map[int]chatProc, pid, claudePid int) bool {
 		if !ok || seen[cur] || !stdioToParent(pr.Stdin) {
 			return false
 		}
-		if pr.Start < claude.Start || pr.Start-claude.Start > helperStartWindow {
+		if pr.Start < claude.Start || pr.Start-claude.Start > window {
 			return false
 		}
 		seen[cur] = true

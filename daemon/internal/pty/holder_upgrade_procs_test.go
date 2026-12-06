@@ -98,6 +98,18 @@ func TestChatJobs(t *testing.T) {
 	if jobs := chatJobs(unknown, holder, claude); len(jobs) != 1 || jobs[0].Pid != 777 {
 		t.Fatalf("unknown member: jobs = %+v", jobs)
 	}
+	// Review N1: the window ends at this run's first prompt. A child an
+	// MCP tool started after it (still within 90 s of Claude) is a job;
+	// with the full window it would pass.
+	firstPrompt := uint64(20 * clockTicksPerSecond)
+	toolChild := chatProc{Pid: 230, Ppid: 200, Comm: "node", Stdin: "socket:[50]", Start: claudeStart + 30*clockTicksPerSecond}
+	early := with(chatProc{Pid: 200, Ppid: claude, Comm: "reck-stationd", Stdin: "socket:[26271]", Start: claudeStart + 10*clockTicksPerSecond}, toolChild)
+	if jobs := chatJobs(early, holder, claude); len(jobs) != 0 {
+		t.Fatalf("full window: jobs = %+v, want none", jobs)
+	}
+	if jobs := chatJobsWithin(early, holder, claude, firstPrompt); len(jobs) != 1 || jobs[0].Pid != 230 {
+		t.Fatalf("window to the first prompt: jobs = %+v, want the tool's child", jobs)
+	}
 	// Claude's start unknown: no helper can be told from a job.
 	noStart := with(mcp)
 	c := noStart.Procs[claude]

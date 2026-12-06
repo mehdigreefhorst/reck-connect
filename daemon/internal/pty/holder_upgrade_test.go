@@ -242,6 +242,22 @@ func TestHolderUpgrade_skipsUnsafeChats(t *testing.T) {
 				`{"type":"permission-mode","permissionMode":"default"}`,
 				`{"type":"permission-mode","permissionMode":"plan"}`)
 		}, "permission mode"},
+		// Review N3: one mode, but not the one a wake starts with.
+		{"a mode other than the launch's", func(e *upgradeEnv, p *Pane) {
+			appendTranscript(e.t, p, tsLine(`"type":"user","message":{"content":"hi"}`),
+				`{"type":"permission-mode","permissionMode":"plan"}`)
+		}, "permission mode"},
+		// Review N1: an MCP tool's child started after this run's first
+		// prompt, though within 90 s of Claude, is a job.
+		{"a child started after the first prompt", func(e *upgradeEnv, p *Pane) {
+			_, hp, _, _ := p.holderInfo()
+			e.jobs = []chatProc{
+				{Pid: 8800, Ppid: hp + 1, Comm: "node", Stdin: "socket:[1]", Start: 1000 + 10*clockTicksPerSecond},
+				{Pid: 8801, Ppid: 8800, Comm: "vite", Stdin: "pipe:[2]", Start: 1000 + 40*clockTicksPerSecond},
+			}
+			p.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: p.StartedAt().Add(20 * time.Second)})
+			p.RecordEvent(events.Event{Kind: events.KindStop, At: p.StartedAt().Add(25 * time.Second)})
+		}, "vite[8801]"},
 		{"/model used", func(e *upgradeEnv, p *Pane) {
 			appendTranscript(e.t, p, tsLine(`"type":"user","message":{"content":"<command-name>/model</command-name>\n<command-args>opus</command-args>"}`))
 		}, "/model"},
@@ -711,8 +727,8 @@ func TestHolderUpgrade_harmlessTranscriptDoesNotHold(t *testing.T) {
 		"a durable cron": {tsLine(`"type":"assistant","message":{"content":[{"type":"tool_use","name":"CronCreate","input":{"cron":"0 9 * * *","prompt":"x","durable":true}}]}`)},
 		"a cron before this start": {`{"timestamp":"` + time.Now().Add(-2*time.Hour).UTC().Format(time.RFC3339Nano) +
 			`","type":"assistant","message":{"content":[{"type":"tool_use","name":"CronCreate","input":{"cron":"* * * * *","prompt":"x"}}]}}`},
-		"one permission mode since start": {tsLine(`"type":"user","message":{"content":"hi"}`),
-			`{"type":"permission-mode","permissionMode":"auto"}`, `{"type":"permission-mode","permissionMode":"auto"}`},
+		"the launch's permission mode": {tsLine(`"type":"user","message":{"content":"hi"}`),
+			`{"type":"permission-mode","permissionMode":"default"}`, `{"type":"permission-mode","permissionMode":"default"}`},
 		"a ScheduleWakeup over a day ago": {`{"timestamp":"` + time.Now().Add(-26*time.Hour).UTC().Format(time.RFC3339Nano) +
 			`","type":"assistant","message":{"content":[{"type":"tool_use","name":"ScheduleWakeup","input":{}}]}}`},
 	}
@@ -736,5 +752,54 @@ func TestHolderUpgrade_harmlessTranscriptDoesNotHold(t *testing.T) {
 				t.Fatalf("held: %s", why)
 			}
 		})
+	}
+}
+
+// Review N1: helpers started before this run's first prompt still pass.
+func TestHolderUpgrade_helpersBeforeTheFirstPromptPass(t *testing.T) {
+	e := newUpgradeEnv(t)
+	p := e.chat("p1")
+	e.setCurrent("v2")
+	idle(p)
+	_, hp, _, _ := p.holderInfo()
+	e.jobs = []chatProc{{Pid: 8800, Ppid: hp + 1, Comm: "node", Stdin: "socket:[1]", Start: 1000 + 40*clockTicksPerSecond}}
+	p.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: p.StartedAt().Add(60 * time.Second)})
+	p.RecordEvent(events.Event{Kind: events.KindStop, At: p.StartedAt().Add(70 * time.Second)})
+	c, _, why := e.m.upgradeCheck(p, "v2", e.m.holderUpgradeCfg(), time.Now(), time.Millisecond)
+	if why == "" {
+		why = e.m.upgradeDeepCheck(c)
+	}
+	if why != "" {
+		t.Fatalf("held: %s", why)
+	}
+}
+
+// M4 note: a process of the chat outside its scope is logged once per
+// pane, so it is clear why that chat is never upgraded.
+func TestHolderUpgrade_outsideTheScopeNotedOnce(t *testing.T) {
+	e := newUpgradeEnv(t)
+	p := e.chat("p1")
+	e.setCurrent("v2")
+	idle(p)
+	_, hp, _, _ := p.holderInfo()
+	read := e.m.holderUp.procs
+	e.m.holderUp.procs = func(holderPid int, scoped bool) (chatProcSnapshot, error) {
+		s, err := read(holderPid, scoped)
+		s.Procs[9900] = chatProc{Pid: 9900, Ppid: hp + 1, Comm: "node", Stdin: "socket:[3]", Start: 1000 + 10*clockTicksPerSecond}
+		s.Members = append(s.Members, 9900)
+		s.Outside = map[int]bool{9900: true}
+		return s, err
+	}
+	c, _, _ := e.m.upgradeCheck(p, "v2", e.m.holderUpgradeCfg(), time.Now(), time.Millisecond)
+	for i := 0; i < 3; i++ {
+		if why := e.m.upgradeDeepCheck(c); !strings.Contains(why, "outside") {
+			t.Fatalf("why = %q, want it to say the process runs outside the scope", why)
+		}
+	}
+	e.m.holderUp.mu.Lock()
+	n := e.m.holderUp.outsideNoted[p.ID]
+	e.m.holderUp.mu.Unlock()
+	if !n {
+		t.Fatal("not noted")
 	}
 }
