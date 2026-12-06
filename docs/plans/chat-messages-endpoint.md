@@ -103,3 +103,41 @@ nothing those routes leave open.
 - **An MCP tool in Reck.** CyborgStudio's MCP server wraps the endpoint, per the rule from the
   call.
 - **Paging with a cursor.** `truncated` plus the last `at` is enough for a start.
+
+## Review (independent, before code) and what changed
+
+Where this section and the sections above differ, this one holds.
+
+- **BLOCK 1: `List` includes the hidden projects.** `ManagerSource.Projects` adds the internal
+  projects, so the orchestrator's chats would have been listed. The endpoint skips any chat with
+  `pty.IsHiddenProjectID`, and `?project=` with a hidden id is a 400. A test covers both.
+- **HIGH 2: a budget cut would lose messages when paging.** `List` is newest-first, so the
+  unread chats would be the older ones, and a caller continuing from the last `at` would skip
+  them. The 8 s budget is therefore dropped:
+  - CyborgStudio calls from this machine, not through the 15 s satellite relay;
+  - the request's own context (the server's write timeout) bounds the read;
+  - when it ends mid-read the answer is a 503 "narrow the range", never a partial list.
+  - `truncated` means only "the limit was reached", and that is safe to page from.
+- **MEDIUM 3: memory.** After each chat, its messages are merged into the result, which is
+  sorted and cut back to `limit`. At most about twice the limit is held.
+- **MEDIUM 4: stop at `to`.** A transcript is append-only and in time order, so its scan stops
+  at the first message at or after `to`. Skipping by mtime uses the file's mtime.
+- **MEDIUM 5: timestamps and ids.**
+  - `at` is parsed, used for sorting, and returned as UTC RFC3339Nano, so it can be sent back
+    as `from`.
+  - Each message carries `id`, the transcript line's `uuid`. It is now in `proto.ChatMessage`
+    (omitempty), so `/chats/read` shows it too.
+  - Paging: call again with `from` = the last `at` and drop ids already seen. `from` is
+    inclusive, and one turn's lines can share a millisecond.
+  - The response gives `next_from` when `truncated`.
+- **MEDIUM 6: the token.** The bearer is the only gate, as for `/chats/read`. The real limit is
+  privilege: CyborgStudio holds the full daemon token. It must stay in its MCP server's process
+  and never in a config a model can read. A read-only scoped token is the upgrade path if
+  CyborgStudio ever runs off this machine; it is not built now. Orchestrator tokens cannot reach
+  the route.
+- **LOW 7:** after a `/clear` or resume the old session stays a closed chat with its own
+  transcript, so nothing is lost or counted twice. A closed chat has no `pane_id`.
+- **LOW 8:** compact summaries and slash-command lines count as user messages, exactly as in
+  `/chats/read`: one shared definition. Filtering them is a separate change if it matters.
+- **LOW 9:** `chat` goes through `chats.ParseID`, and must be this machine's. `project` goes
+  through `config.ValidateProjectID`. Both are tested.
