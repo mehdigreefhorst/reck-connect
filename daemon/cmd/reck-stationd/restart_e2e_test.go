@@ -92,6 +92,8 @@ type e2eStation struct {
 	// their own scopes (named e2eUnitPrefix<pane id>.scope).
 	scoped bool
 	paneIDs map[string]bool
+	// extra are more daemon flags.
+	extra []string
 }
 
 // e2eUnitPrefix keeps the scopes this test makes apart from real ones.
@@ -498,6 +500,7 @@ func (st *e2eStation) start() {
 		"--no-install-codex-hooks",
 		"--usage-poll-interval=0",
 	)
+	args = append(args, st.extra...)
 	cmd := exec.Command(st.bin, args...)
 	cmd.Env = []string{
 		"HOME=" + st.home,

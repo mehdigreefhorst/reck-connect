@@ -61,6 +61,7 @@ func main() {
 		paneHolderUnitPrefix = flag.String("pane-holder-unit-prefix", pty.DefaultHolderUnitPrefix, "name prefix of the systemd scopes pane holders run in (<prefix><pane id>.scope); tests use their own")
 		paneHolderSlice      = flag.String("pane-holder-slice", pty.DefaultHolderSlice, "systemd slice new pane-holder scopes start in, so each chat's memory is read from its scope (empty: the user manager's default slice); tests use their own")
 		paneHolderBin        = flag.String("pane-holder-bin", defaultPaneHolderPath(), "absolute path to the reck-pane-holder binary, used while pane holders are on")
+		holderUpgradeMinute  = flag.Duration("holder-upgrade-minute", pty.HolderUpgradeCheckInterval, "for tests: how long one minute of the holder-upgrade setting is (idle time, gap; the check runs once per such minute); 0 turns the upgrade check off")
 
 		quotaPollInterval = flag.Duration("usage-poll-interval", usage.DefaultQuotaPollInterval,
 			"how often to poll account-level 5h/7d quota, independent of pane activity; 0 disables polling")
@@ -661,6 +662,9 @@ func main() {
 		srv.Orchestrator = ctl
 		srv.Reports.Subscribe(ctl.Report)
 		srv.TellOrchestrator = ctl.Request
+		// Phase 10: an orchestrator's chat stays on its holder build while
+		// it has work in flight.
+		mgr.SetHolderUpgradeGuard(ctl.HolderUpgradeBusy)
 		// Before ctl.Run's first autostart: an orchestrator whose holder
 		// survived the restart is taken back, not started a second time.
 		// (Run also calls it first; the scan runs once.)
@@ -712,6 +716,14 @@ func main() {
 	mgr.SweepScrollback()
 	// Logs of holder chats that ended on their own (no close removes them).
 	mgr.SweepHolderLogs()
+	// Phase 10 of docs/plans/chats-survive-daemon-restart.md: move idle
+	// chats off old holder builds (sleep, then wake on the current build).
+	// Inert on macOS and with holders off or degraded; the setting is
+	// GET/PUT /settings/holder-upgrade. After the boot scan and the
+	// orchestrator's guard are in place.
+	mgr.LoadHolderUpgradeSettings(filepath.Join(filepath.Dir(*configPath), "holder-upgrade.json"))
+	mgr.SetHolderUpgradeMinute(*holderUpgradeMinute)
+	startBackground(func(ctx context.Context) { mgr.RunHolderUpgrader(ctx, *holderUpgradeMinute) })
 
 	// HTTP server hardening: timeouts + header cap. Justification for
 	// each value lives on httpsrv.ApplyTimeouts so it's documented once

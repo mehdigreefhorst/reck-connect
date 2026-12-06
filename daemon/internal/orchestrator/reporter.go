@@ -97,6 +97,13 @@ func (r *Reporter) Add(rep proto.ChatReport) {
 	}
 }
 
+// Pending reports whether reports are held or a batch is armed.
+func (r *Reporter) Pending() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.held) > 0 || r.armed
+}
+
 // errHeld: the batch could not be typed after all; it goes back to held.
 var errHeld = errors.New("held")
 
