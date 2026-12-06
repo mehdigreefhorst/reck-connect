@@ -145,10 +145,11 @@ reaches it as one notice ("3 new: 2 in git-hub, 1 report"). The wait is a settin
 - anything unset waits **10 seconds**.
 
 Settings run from 1 to 300 seconds, in the Mac app's Inbox view or with the orchestrator's
-`set_inbox_wait`. The orchestrator may only change its own inboxes and its own keys, so it cannot
-slow down another orchestrator's chats or the user's own keys. When one chat has messages with
+`set_inbox_wait`. The orchestrator may only change the inboxes and keys it owns; inboxes nobody owns and the
+user's own keys are the user's to set, and it cannot slow down another orchestrator's chats. When one chat has messages with
 different waits, the earliest deadline wins and everything waiting goes in one notice: the wait
-exists to batch, not to delay. Why 10 seconds by default and not longer: a burst from the forge
+exists to batch, not to delay. A changed setting applies from the next message: a chat already
+waiting keeps the deadline it had. Why 10 seconds by default and not longer: a burst from the forge
 arrives within a fraction of a second, and a hand-over by dragging an issue on the hub board should
 show up while the user still watches (45 s looked like a missed notice, #273). The chat then reads all of them at once.
 A Claude chat gets the notice as a channel event and reads the messages with its `read_inbox`

@@ -456,9 +456,10 @@ func (t *Tools) InboxLog(ctx context.Context, name string, n int) (string, error
 
 // SetInboxWait sets how long a chat waits after a message before it is
 // told (#279): for a named inbox, or for what a sender key posts to
-// personal inboxes. seconds 0 goes back to the default. It does not claim
-// an unowned inbox, and only this orchestrator's own keys can be changed:
-// a key for every chat's own inbox would slow other orchestrators' chats.
+// personal inboxes. seconds 0 goes back to the default. Only this
+// orchestrator's own inboxes and keys: an unowned inbox or the user's key
+// is the user's to set (in the Inbox view), and a key for every chat's own
+// inbox would slow other orchestrators' chats.
 func (t *Tools) SetInboxWait(_ context.Context, target string, seconds int) (string, error) {
 	st, err := t.store(ActionSend)
 	if err != nil {
@@ -486,8 +487,10 @@ func (t *Tools) SetInboxWait(_ context.Context, target string, seconds int) (str
 		}
 		return fmt.Sprintf("What %s posts to a chat's own inbox now waits %s before the chat is told.", target, what), nil
 	}
-	if _, err := t.reachableInbox(st, target); err != nil {
-		return "", err
+	// Only its own inboxes: an unowned one is the user's, whose setting
+	// must not change behind their back (review M1).
+	if in, err := t.reachableInbox(st, target); err != nil || in.Owner != t.orchestratorID() {
+		return "", errInboxNotYours
 	}
 	if err := st.SetInboxWait(target, secs); err != nil {
 		return "", err

@@ -95,6 +95,9 @@ type Deliverer struct {
 	// started.
 	phase   map[string]*gather
 	noticed map[string]int
+	// gen numbers every gather timer across all chats and gathers, so a
+	// timer from an earlier gather never matches a later one.
+	gen int
 	// typeOnly: chats whose channel notice went unread.
 	// ponytail: for the daemon's run; a chat whose channel starts working
 	// later is still typed into until the next restart.
@@ -119,7 +122,7 @@ func New(cfg Config) *Deliverer {
 type gather struct {
 	flushing bool
 	deadline time.Time
-	gen      int // the timer that may start the flush
+	gen      int // the timer that may start the flush (Deliverer.gen)
 }
 
 // Tell says chats have new messages. A chat is told at the earliest of
@@ -148,7 +151,8 @@ func (d *Deliverer) armLocked(chatID string, deadline time.Time) {
 		return
 	}
 	g.deadline = deadline
-	g.gen++
+	d.gen++
+	g.gen = d.gen
 	gen := g.gen
 	d.cfg.AfterFunc(max(0, deadline.Sub(d.cfg.Now())), func() { d.start(chatID, gen) })
 }
@@ -171,10 +175,21 @@ func (d *Deliverer) again(chatID string, after time.Duration) {
 	d.cfg.AfterFunc(after, func() { d.flush(chatID) })
 }
 
+// settle ends a flush that sent nothing. A Tell during it did nothing, so
+// it looks again, as done does.
 func (d *Deliverer) settle(chatID string) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rearmLocked(chatID)
+}
+
+// rearmLocked ends the chat's flush and starts a new gather for anything
+// newer than what it was told. Callers hold d.mu.
+func (d *Deliverer) rearmLocked(chatID string) {
 	delete(d.phase, chatID)
-	d.mu.Unlock()
+	if dl, ok := d.cfg.Store.GatherDeadline(chatID, d.noticed[chatID]); ok {
+		d.armLocked(chatID, dl)
+	}
 }
 
 func (d *Deliverer) flush(chatID string) {
@@ -217,7 +232,10 @@ func (d *Deliverer) resume(chatID string) {
 		d.again(chatID, Recheck)
 	case errors.Is(err, ErrGone):
 		slog.Info("inbox: chat is gone; its messages stay unread", "chat", chatID)
-		d.settle(chatID)
+		// Not settle: that would gather again and retry forever.
+		d.mu.Lock()
+		delete(d.phase, chatID)
+		d.mu.Unlock()
 	default:
 		d.again(chatID, RetryClosed)
 	}
@@ -257,10 +275,7 @@ func (d *Deliverer) done(chatID string, pending []inbox.Message) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.noticed[chatID] = maxSeq(pending)
-	delete(d.phase, chatID)
-	if dl, ok := d.cfg.Store.GatherDeadline(chatID, d.noticed[chatID]); ok {
-		d.armLocked(chatID, dl)
-	}
+	d.rearmLocked(chatID)
 }
 
 // errHeld: the chat cannot be typed into after all.

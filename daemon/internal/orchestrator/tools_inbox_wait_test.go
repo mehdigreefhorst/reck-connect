@@ -28,8 +28,10 @@ func TestSetInboxWait(t *testing.T) {
 			t.Errorf("%d must be refused", bad)
 		}
 	}
-	// An unowned inbox may be set but is not claimed by it (review M1).
-	must(t)(e.tools.SetInboxWait(ctx, "unowned", 5))
+	// An unowned inbox is the user's: refused, and not claimed (review M1).
+	if _, err := e.tools.SetInboxWait(ctx, "unowned", 5); err == nil || st.Inbox("unowned").Wait != nil {
+		t.Error("an unowned inbox's wait is the user's")
+	}
 	if st.Inbox("unowned").Owner != "" {
 		t.Error("setting a wait must not claim the inbox")
 	}

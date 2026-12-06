@@ -80,6 +80,8 @@ type world struct {
 	now       time.Time
 	// waits: a message's wait by id; unset means inbox.DefaultWait.
 	waits map[string]time.Duration
+	// onPending runs once after Pending has read the messages.
+	onPending func()
 }
 
 func newWorld() *world {
@@ -89,8 +91,14 @@ func newWorld() *world {
 
 func (w *world) Pending(chat string) []inbox.Message {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	return append([]inbox.Message(nil), w.pending[chat]...)
+	out := append([]inbox.Message(nil), w.pending[chat]...)
+	f := w.onPending
+	w.onPending = nil
+	w.mu.Unlock()
+	if f != nil {
+		f()
+	}
+	return out
 }
 func (w *world) MarkRead(chat string, ms []inbox.Message) error {
 	w.mu.Lock()
@@ -552,6 +560,55 @@ func TestGather_ShortWaitDuringAHeldFlush_NoSecondFlush(t *testing.T) {
 	d.Tell([]string{chatA})
 	if len(w.delays) != n {
 		t.Fatalf("a Tell during a held flush starts nothing: %v", w.delays)
+	}
+}
+
+// Review H1: a timer from an earlier gather must not start a later one.
+func TestGather_StaleTimerFromAnEarlierGatherDoesNothing(t *testing.T) {
+	w := newWorld()
+	w.panes[chatA] = newPane()
+	w.connected = true
+	w.waits = map[string]time.Duration{"inb-2": time.Second}
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "forge")}
+	d.Tell([]string{chatA}) // timer 0: 10 s
+	w.pending[chatA] = append(w.pending[chatA], issue("inb-2", "done"))
+	d.Tell([]string{chatA}) // timer 1: 1 s, takes over
+	w.mu.Lock()
+	stale, pulled := w.timers[0], w.timers[1]
+	w.timers = nil
+	w.mu.Unlock()
+	pulled() // the notice for inb-1 and inb-2
+	if len(w.notices) != 1 {
+		t.Fatalf("first notice: %d", len(w.notices))
+	}
+	w.pending[chatA] = append(w.pending[chatA], issue("inb-3", "forge"))
+	d.Tell([]string{chatA}) // a new gather, 10 s
+	stale()                 // the old 10 s timer of the first gather
+	if len(w.notices) != 1 {
+		t.Fatalf("an old timer flushed the new gather early: %d notices", len(w.notices))
+	}
+}
+
+// Review H2: a Tell while a flush finds nothing fresh is not lost.
+func TestTellWhileAFlushFindsNothing_IsNotLost(t *testing.T) {
+	w := newWorld()
+	w.panes[chatA] = newPane()
+	w.connected = true
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "one")}
+	d.Tell([]string{chatA})
+	w.pending[chatA] = nil // the chat read it before the window ended
+	w.onPending = func() {
+		w.mu.Lock()
+		w.pending[chatA] = []inbox.Message{issue("inb-2", "two")}
+		w.mu.Unlock()
+		d.Tell([]string{chatA})
+	}
+	w.fire() // finds nothing, settles
+	w.fire()
+	if len(w.notices) != 1 || w.notices[0].Meta["ids"] != "inb-2" {
+		t.Fatalf("inb-2 must still be noticed: %v", w.notices)
 	}
 }
 
