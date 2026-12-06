@@ -340,6 +340,8 @@ export class TerminalPane implements WebglBudgetHolder {
   // (rapid tab-switch → close, or layout.dispose() before the next
   // frame). Without this, xterm throws on the disposed instance.
   private disposed = false;
+  // Hello replays still being parsed: their OSC 52 writes are dropped.
+  private replaying = 0;
 
   // WebGL renderer state (issue #252). A pane holds a WebglAddon only
   // while it is shown and the budget has given it a slot; otherwise xterm
@@ -497,6 +499,9 @@ export class TerminalPane implements WebglBudgetHolder {
       this.term.refresh(0, this.term.rows - 1);
     });
     installOscFilter(this.term.parser, {
+      // Replayed output (the hello replay) must not copy to the clipboard
+      // again; the parser runs the write callback once it is through.
+      blockClipboard: () => this.replaying > 0,
       // Route OSC 52 copy-on-select through Electron's main-process clipboard
       // (via the preload bridge) when available — it isn't focus-gated like
       // the renderer's navigator.clipboard. Falls back to navigator.clipboard
@@ -583,7 +588,7 @@ export class TerminalPane implements WebglBudgetHolder {
           // Written even when the daemon reports no size: a pane restored
           // asleep has never had a child (cols/rows 0) and its replay is
           // just the "Sleeping…" line, which must still show.
-          if (m.replay) this.term.write(decodeBytes(m.replay));
+          if (m.replay) this.writeReplay(m.replay);
           this.props.onStoplight?.(m.stoplight);
           this.scrollDebug("onHello:exit(hidden)", { hadReplay: !!m.replay });
           return;
@@ -612,7 +617,7 @@ export class TerminalPane implements WebglBudgetHolder {
         // new width once SIGWINCH has propagated.
         const widthsMatch = m.cols > 0 && m.cols === targetCols;
         if (m.replay) {
-          this.term.write(decodeBytes(m.replay));
+          this.writeReplay(m.replay);
         }
         this.sendResizeIfChanged();
         // On width mismatch, ask the foreground app to repaint at the new
@@ -688,6 +693,14 @@ export class TerminalPane implements WebglBudgetHolder {
     this.ws.connect();
   }
 
+
+  /** Writes a hello replay; clipboard writes in it are not done again. */
+  private writeReplay(replay: string): void {
+    this.replaying++;
+    this.term.write(decodeBytes(replay), () => {
+      this.replaying--;
+    });
+  }
   dispose() {
     if (this.disposed) return;
     this.disposed = true;

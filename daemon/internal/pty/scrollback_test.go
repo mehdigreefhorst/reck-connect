@@ -248,3 +248,48 @@ func TestScrollbackStore_sweepRemovesOldUnusedFiles(t *testing.T) {
 		t.Fatal("a recent file was swept")
 	}
 }
+
+// Review M2: replaying old output must have no side effects. Clipboard
+// writes, notifications and terminal queries (which the terminal would
+// answer into the new process) are taken out; text, colors and titles
+// stay.
+func TestSanitizeReplay_dropsSideEffectsAndQueries(t *testing.T) {
+	keep := "\x1b[31mred\x1b[0m text\r\n\x1b]0;title\x07\x1b]8;;https://x\x1b\\link\x1b]8;;\x1b\\ \x1b[1;1H\x1b[2K\x1b[?25l\x1b[?2004h"
+	drop := []string{
+		"\x1b]52;c;aGVsbG8=\x07",                  // clipboard write (BEL)
+		"\x1b]52;c;aGVsbG8=\x1b\\",                // clipboard write (ST)
+		"\x1b]9;done\x07",                         // notification
+		"\x1b]777;notify;a;b\x07",                 // notification
+		"\x1b]10;?\x07",                           // foreground color query
+		"\x1b]11;?\x1b\\",                         // background color query
+		"\x1b]4;1;?\x07",                          // palette query
+		"\x1b[c", "\x1b[0c", "\x1b[>c", "\x1b[=c", // device attributes
+		"\x1b[6n", "\x1b[?6n", "\x1b[5n", // status / cursor reports
+		"\x1b[>0q",             // XTVERSION
+		"\x1b[?2026$p",         // DECRQM
+		"\x1b[?u",              // kitty keyboard query
+		"\x1b[14t", "\x1b[18t", // window reports
+		"\x1bP$qm\x1b\\",    // DECRQSS
+		"\x1bP+q544e\x1b\\", // XTGETTCAP
+		"\x1bZ",             // DECID
+	}
+	var in strings.Builder
+	in.WriteString(keep[:12])
+	for _, d := range drop {
+		in.WriteString(d)
+	}
+	in.WriteString(keep[12:])
+	got := string(sanitizeReplay([]byte(in.String())))
+	if got != keep {
+		t.Fatalf("sanitizeReplay =\n%q\nwant\n%q", got, keep)
+	}
+	// An unterminated clipboard write at the end goes too.
+	if got := string(sanitizeReplay([]byte("ok\x1b]52;c;aGVs"))); got != "ok" {
+		t.Fatalf("unterminated OSC 52 = %q", got)
+	}
+	// Plain output passes through unchanged.
+	plain := []byte("hello\r\n\x1b[1mworld\x1b[0m")
+	if got := sanitizeReplay(plain); !bytes.Equal(got, plain) {
+		t.Fatalf("plain changed: %q", got)
+	}
+}

@@ -164,7 +164,9 @@ func (m *Manager) savedScrollback(prevID string) (seed []byte, midTurn bool) {
 	if !ok {
 		return nil, midTurn
 	}
-	seed = append(out, resumeSeparator(m.resumeReason(savedAt), time.Now())...)
+	// Replayed into a new terminal, the old output must not act again
+	// (clipboard writes, notifications, queries answered into the chat).
+	seed = append(sanitizeReplay(out), resumeSeparator(m.resumeReason(savedAt), time.Now())...)
 	return seed, midTurn
 }
 

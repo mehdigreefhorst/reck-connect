@@ -37,6 +37,18 @@ describe("installOscFilter", () => {
     expect(writeClipboard).toHaveBeenCalledWith("hello");
   });
 
+  it("OSC 52 WRITE: dropped while blockClipboard says so (replayed output)", async () => {
+    const writeClipboard = vi.fn();
+    let replaying = true;
+    const { parser, handlers } = mockParser();
+    installOscFilter(parser, { writeClipboard, blockClipboard: () => replaying });
+    expect(await handlers.get(52)!("c;aGVsbG8=")).toBe(true);
+    expect(writeClipboard).not.toHaveBeenCalled();
+    replaying = false;
+    await handlers.get(52)!("c;aGVsbG8=");
+    expect(writeClipboard).toHaveBeenCalledWith("hello");
+  });
+
   it("OSC 52 WRITE: tolerates a leading-empty selection and decodes UTF-8", async () => {
     const writeClipboard = vi.fn();
     const { parser, handlers } = mockParser();

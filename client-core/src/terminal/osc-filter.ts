@@ -22,6 +22,11 @@ export interface OscFilterOptions {
    * larger than this are dropped to bound abuse by a noisy/hostile pane.
    */
   maxClipboardBytes?: number;
+  /**
+   * True while output is a replay of earlier output (the hello replay of a
+   * pane), when an OSC 52 write must not reach the clipboard again.
+   */
+  blockClipboard?: () => boolean;
 }
 
 const DEFAULT_MAX_CLIPBOARD_BYTES = 100_000;
@@ -92,6 +97,7 @@ export function installOscFilter(
       const pd = parts[parts.length - 1] ?? "";
       if (pd === "?") return true; // read query → block (no clipboard exfil)
       if (pd.length > maxBytes) return true; // oversized write → block
+      if (opts.blockClipboard?.()) return true; // replayed output → no write
       try {
         writeClipboard(decodeBase64Utf8(pd));
       } catch {

@@ -29,7 +29,8 @@ func TestReboot_holderGone_bootResumesWithScrollbackAndContinue(t *testing.T) {
 		t.Fatal(err)
 	}
 	sid, _ := p1.CurrentSession()
-	host.holder(t, p1.ID).emit("said-before-the-reboot\r\n")
+	// With a clipboard write and a cursor query, which must not act again.
+	host.holder(t, p1.ID).emit("said-before-the-reboot\r\n\x1b]52;c;aGk=\x07\x1b[6n")
 	waitFor(t, 5*time.Second, "old output", func() bool {
 		return strings.Contains(string(p1.ReplayTail(1<<16)), "said-before-the-reboot")
 	})
@@ -65,6 +66,9 @@ func TestReboot_holderGone_bootResumesWithScrollbackAndContinue(t *testing.T) {
 	sep := strings.Index(got, "— resumed after a reboot at ")
 	if old < 0 || sep < old {
 		t.Fatalf("replay (old=%d sep=%d): %q", old, sep, got)
+	}
+	if strings.Contains(got[:sep], "\x1b]52;") || strings.Contains(got[:sep], "\x1b[6n") {
+		t.Fatalf("the replay kept a clipboard write or a query: %q", got[:sep])
 	}
 	if !np.ContinueOffered() {
 		t.Fatal("a chat cut off mid-turn by a reboot should offer Continue")
