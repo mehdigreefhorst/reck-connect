@@ -179,7 +179,10 @@ func (s *Store) findRefLocked(inbox, sender, ref string, now time.Time) (string,
 }
 
 // limitLocked returns how long to wait before inbox may take another
-// message, or zero. Counted from the log, so it survives a restart.
+// message from outside, or zero. Counted from the log, so it survives a
+// restart. Reck's own messages (reports, requests, hand-backs) are not
+// counted: the cap guards a chat against outside senders, and a busy
+// orchestrator gets more reports a day than PerDay (#310).
 func (s *Store) limitLocked(inbox string, now time.Time) time.Duration {
 	var minute, day []time.Time // newest first
 	for i := len(s.msgs) - 1; i >= 0; i-- {
@@ -187,7 +190,7 @@ func (s *Store) limitLocked(inbox string, now time.Time) time.Duration {
 		if now.Sub(m.At) >= 24*time.Hour {
 			break
 		}
-		if m.Inbox != inbox {
+		if m.Inbox != inbox || m.Sender == SenderReck {
 			continue
 		}
 		day = append(day, m.At)

@@ -426,3 +426,21 @@ func TestClaim_FirstOwnerWins(t *testing.T) {
 		t.Error("unknown inbox")
 	}
 }
+
+// #310: Reck's own messages (reports, requests, hand-backs) do not fill the
+// cap meant for outside senders. A busy orchestrator's personal inbox gets
+// more than PerDay reports a day and still takes an outside notice.
+func TestPost_ReckOwnMessagesDoNotFillTheCap(t *testing.T) {
+	s, key, c, _ := withIssues(t)
+	for i := 0; i < PerDay+5; i++ {
+		if _, err := s.PostInternal("issues", Message{From: "web / fix", Title: "report", Status: "finished"}); err != nil {
+			t.Fatal(err)
+		}
+		if i%PerMinute == 0 {
+			c.add(time.Second)
+		}
+	}
+	if _, err := s.Post("issues", key, msg("Decision page done")); err != nil {
+		t.Fatalf("an outside post after many reports: %v", err)
+	}
+}
