@@ -236,6 +236,18 @@ keeps, per daemon (`GET`/`PUT /settings/artifacts` with `max_per_chat`, 1 to
 100, default 20; an out-of-range value is rejected with 400). The oldest
 drops off. The daemon logs `artifacts: recorded` for each pickup, with the
 session and whether that is the session the pane is in (`on_this_pane`).
+
+**On an orchestrator.** In the Orchestrate view an orchestrator's strip
+gathers the strips of every chat in its view (the chats beside it, on both
+machines) and its own, newest first. Each chip from another chat carries
+that project's mini-rail initials, outlined orange for a Mac chat as on its
+tab; the tooltip says which chat it came from. It keeps no list of its own:
+the cross takes the chip off the strip of every chat that holds it, and a
+chip a chat dismisses leaves both. The chats beside it show their own
+strips. It shows at most `max_per_orchestrator` chips (Settings, under
+Orchestrator; 1 to 200, default 50; kept on the home daemon). The data
+comes from `GET /chats`, which carries each Claude chat's `artifacts`. A
+popped-out orchestrator pane shows only its own chips.
 A list file that no longer decodes is moved aside as
 `<session>.json.corrupt-<time>` and the chat starts with an empty strip.
 
