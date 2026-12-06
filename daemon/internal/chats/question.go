@@ -43,6 +43,7 @@ const (
 	answerLockWait = 2 * time.Second
 	confirmWithin  = 4 * time.Second
 	reviewWithin   = 1500 * time.Millisecond
+	redrawWithin   = 1500 * time.Millisecond
 	arrowRight     = "\x1b[C"
 	reviewMarker   = "Submit answers"
 )
@@ -119,8 +120,19 @@ func answerKeys(qs []pty.QuestionItem, answers []Answer) ([]keyStep, map[string]
 		if len(q.Options)+1 > 9 {
 			return nil, nil, badAnswer("question %d has too many options to answer by key; answer it in the pane", qi+1)
 		}
+		if mentionsMarker(q) {
+			return nil, nil, badAnswer("question %d contains the review screen's own words; answer it in the pane", qi+1)
+		}
 		a := answers[qi]
-		other := strings.TrimSpace(a.Other)
+		if strings.ContainsAny(a.Other, "\r\n") {
+			return nil, nil, badAnswer("question %d: free text must be one line", qi+1)
+		}
+		other := strings.TrimSpace(strings.Map(func(r rune) rune {
+			if r < 0x20 || r == 0x7f {
+				return -1
+			}
+			return r
+		}, a.Other))
 		switch {
 		case other != "" && len(a.Options) > 0:
 			return nil, nil, badAnswer("question %d: give either options or free text, not both", qi+1)
@@ -128,15 +140,6 @@ func answerKeys(qs []pty.QuestionItem, answers []Answer) ([]keyStep, map[string]
 			if q.MultiSelect {
 				return nil, nil, badAnswer("question %d takes several answers; free text does not work there. Pick from: %s", qi+1, optionList(q))
 			}
-			if strings.ContainsAny(other, "\r\n") {
-				return nil, nil, badAnswer("question %d: free text must be one line", qi+1)
-			}
-			other = strings.Map(func(r rune) rune {
-				if r < 0x20 || r == 0x7f {
-					return -1
-				}
-				return r
-			}, other)
 			if len(other) > maxOther {
 				return nil, nil, badAnswer("question %d: free text is at most %d bytes", qi+1, maxOther)
 			}
@@ -173,6 +176,25 @@ func answerKeys(qs []pty.QuestionItem, answers []Answer) ([]keyStep, map[string]
 	}
 	return steps, want, nil
 }
+
+// mentionsMarker: a question whose own text holds the review screen's
+// words would satisfy the check for that screen before it shows.
+func mentionsMarker(q pty.QuestionItem) bool {
+	has := func(t string) bool { return strings.Contains(strings.ToLower(t), strings.ToLower(reviewMarker)) }
+	if has(q.Question) || has(q.Header) {
+		return true
+	}
+	for _, o := range q.Options {
+		if has(o.Label) || has(o.Description) {
+			return true
+		}
+	}
+	return false
+}
+
+// dialogMarker: what a Claude Code permission dialog says. Seen in the
+// output while answering, a prompt has come up over the question.
+const dialogMarker = "Do you want to"
 
 // questionPane is a chat's pane as answering needs it; *pty.Pane is the
 // real one.
@@ -232,16 +254,26 @@ func (a answerer) answer(questionID string, answers []Answer) (map[string]string
 	}
 	read, stop := a.watch()
 	defer stop()
+	mark := 0 // the output so far, when the last key was typed
 	for i, s := range steps {
 		if i > 0 {
+			// The next key waits for the chat to redraw after the last one:
+			// typed too early, it would land on the previous question.
+			if !a.waitFor(func() bool { return len(read()) > mark }, redrawWithin) {
+				return nil, interrupted(i, len(steps), "the chat did not redraw after the last key")
+			}
 			a.sleep(keyGap)
+			if strings.Contains(stripTerminal([]byte(read()[mark:])), dialogMarker) {
+				return nil, interrupted(i, len(steps), "a permission dialog showed in the chat; only the user answers it")
+			}
 		}
 		if _, err := currentQuestion(a.pane, questionID); err != nil {
 			return nil, interrupted(i, len(steps), "the question is no longer the one being answered (answered, declined or touched in the pane)")
 		}
-		if s.review && !a.waitFor(func() bool { return strings.Contains(stripTerminal([]byte(read())), reviewMarker) }, reviewWithin) {
+		if s.review && !a.waitFor(func() bool { return strings.Contains(stripTerminal([]byte(read()[mark:])), reviewMarker) }, reviewWithin) {
 			return nil, interrupted(i, len(steps), "the review screen did not show, so the final key was not pressed")
 		}
+		mark = len(read())
 		if err := a.pane.WriteKeys(s.keys); err != nil {
 			return nil, interrupted(i, len(steps), err.Error())
 		}

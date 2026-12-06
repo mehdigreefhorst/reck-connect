@@ -100,6 +100,8 @@ func TestAnswerKeys_Refused(t *testing.T) {
 		{"newline in other", []pty.QuestionItem{fruit}, []Answer{{Other: "a\nb"}}, "one line"},
 		{"long other", []pty.QuestionItem{fruit}, []Answer{{Other: strings.Repeat("x", 501)}}, "500"},
 		{"same question twice", []pty.QuestionItem{fruit, fruit}, []Answer{{Options: []string{"1"}}, {Options: []string{"1"}}}, "same"},
+		{"other of control characters only", []pty.QuestionItem{fruit}, []Answer{{Other: "\x01\x02"}}, "option"},
+		{"the review marker in the question", []pty.QuestionItem{{Question: "Q?", Options: opts("Submit answers", "No")}}, []Answer{{Options: []string{"2"}}}, "pane"},
 		{"no digit for Other", []pty.QuestionItem{five}, []Answer{{Options: []string{"1"}}}, "too many"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -126,6 +128,7 @@ type fakeQPane struct {
 	onKey    func(f *fakeQPane, keys string) // reacts to a key, as Claude Code would
 	lock     sync.Mutex
 	writeErr error
+	silent   bool // the chat does not redraw after a key
 }
 
 func (f *fakeQPane) OpenQuestion() (pty.Question, bool) {
@@ -152,6 +155,9 @@ func (f *fakeQPane) WriteKeys(b []byte) error {
 	}
 	f.mu.Lock()
 	f.typed = append(f.typed, string(b))
+	if !f.silent {
+		f.out += "\x1b[3;5H\x1b[2m☒\x1b[0m" // a redraw
+	}
 	on := f.onKey
 	f.mu.Unlock()
 	if on != nil {
@@ -298,6 +304,35 @@ func TestAnswerQuestion_BadAnswerTypesNothing(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 	if len(f.typed) != 0 {
+		t.Fatalf("typed %q", f.typed)
+	}
+}
+
+// Review of #278, finding 4: the next key waits for the chat to redraw.
+func TestAnswerQuestion_StopsWhenTheChatDoesNotRedraw(t *testing.T) {
+	f := &fakeQPane{q: pty.Question{ID: "ev_q1", Questions: []pty.QuestionItem{fruit, colors}}, open: true, silent: true}
+	_, err := answering(f).answer("ev_q1", []Answer{{Options: []string{"1"}}, {Options: []string{"1"}}})
+	if !errors.Is(err, ErrAnswerInterrupted) || !strings.Contains(err.Error(), "redraw") {
+		t.Fatalf("got %v", err)
+	}
+	if len(f.typed) != 1 {
+		t.Fatalf("typed %q", f.typed)
+	}
+}
+
+// Finding 1: a permission dialog showing up mid-answer stops the typing.
+func TestAnswerQuestion_StopsWhenAPermissionDialogShows(t *testing.T) {
+	f := &fakeQPane{q: pty.Question{ID: "ev_q1", Questions: []pty.QuestionItem{fruit, colors}}, open: true}
+	f.onKey = func(f *fakeQPane, _ string) {
+		f.mu.Lock()
+		f.out += "\x1b[1mBash command\x1b[0m rm -rf build Do you want to proceed?"
+		f.mu.Unlock()
+	}
+	_, err := answering(f).answer("ev_q1", []Answer{{Options: []string{"1"}}, {Options: []string{"1"}}})
+	if !errors.Is(err, ErrAnswerInterrupted) || !strings.Contains(err.Error(), "permission") {
+		t.Fatalf("got %v", err)
+	}
+	if len(f.typed) != 1 {
 		t.Fatalf("typed %q", f.typed)
 	}
 }
