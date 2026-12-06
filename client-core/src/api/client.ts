@@ -19,6 +19,9 @@ import type {
   PaneUploadResponse,
   RenameRequest,
   KeepAwakeRequest,
+  ArtifactRef,
+  ArtifactSettings,
+  ArtifactsResponse,
   HibernationSettings,
   HibernationSettingsUpdate,
   DictationProvidersResponse,
@@ -771,6 +774,31 @@ export class ApiClient {
       `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/keep-awake`,
       { method: "POST", body: JSON.stringify(body) },
     );
+  }
+
+  /**
+   * Take one artifact off a Claude pane's strip. `artifact` is its URL,
+   * its slug, or the id at the end of its URL. The artifact itself stays.
+   */
+  removePaneArtifact(projectId: string, paneId: string, artifact: string) {
+    const body: ArtifactRef = { artifact };
+    return this.fetch<ArtifactsResponse>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/artifacts/remove`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  }
+
+  /** How many artifacts a chat keeps on its strip, on this daemon. */
+  getArtifactSettings(init?: RequestInit) {
+    return this.fetch<ArtifactSettings>("/settings/artifacts", init);
+  }
+
+  /** Change the strip's limit; applies without a restart. */
+  updateArtifactSettings(settings: ArtifactSettings) {
+    return this.fetch<ArtifactSettings>("/settings/artifacts", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    });
   }
 
   /** Start a sleeping Claude pane's process without sending it input. */

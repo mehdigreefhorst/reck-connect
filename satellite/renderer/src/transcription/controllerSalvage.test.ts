@@ -175,9 +175,12 @@ describe("TranscriptionController salvage (manual endpointing)", () => {
     await h.engine.stop(); // → "transcribing"
     // Abandoning is only honoured once the grace window has passed; inside it
     // the click is an accidental double-click (see the double-click tests).
+    // The faked clock starts at 0, while the controller stamped the stop
+    // with the real one (time since this worker started): advance past it.
+    const stoppedAt = performance.now();
     vi.useFakeTimers({ toFake: ["performance"] });
     try {
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(stoppedAt + 10_000);
       await h.controller.toggle(); // user clicks again, deliberately
     } finally {
       vi.useRealTimers();
@@ -260,9 +263,12 @@ describe("double-clicking the mic must not discard an in-flight utterance", () =
     const h = await startManualDictation();
     h.say(["wedged", "provider"]);
     await h.engine.stop();
+    // The faked clock starts at 0, while the controller stamped the stop
+    // with the real one (time since this worker started): advance past it.
+    const stoppedAt = performance.now();
     vi.useFakeTimers({ toFake: ["performance"] });
     try {
-      vi.advanceTimersByTime(10_000);
+      vi.advanceTimersByTime(stoppedAt + 10_000);
       await h.controller.toggle();
     } finally {
       vi.useRealTimers();

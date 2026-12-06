@@ -6629,4 +6629,169 @@ a.inbox-msg-url:focus-visible, .inbox-msg-body a:focus-visible { outline: 2px so
 }
 .new-pane-dialog .close-orch-toggle {
   margin-bottom: 0.75rem;
+/* ── Artifact strip (ui/artifact-strip.ts) ─────────────────────────────
+   A row of chips along the bottom edge of a Claude chat's pane: one per
+   artifact the chat published, newest on the left. It exists only while
+   the chat has artifacts; its anchor then carries `has-artifact-strip`,
+   and everything that fills the anchor gives up the strip's height. */
+:root {
+  --artifact-strip-height: 32px;
+}
+.artifact-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--artifact-strip-height);
+  z-index: 32; /* above the History overlay (30) and the corner controls (31) */
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-top: 1px solid var(--app-border);
+  background: var(--app-bg-raised);
+  font-family: var(--font-body);
+  font-size: 12px;
+  /* More chips than fit: the row scrolls sideways, with no scrollbar
+     chrome (a wheel or a trackpad moves it). It never wraps. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  --artifact-fade: 28px;
+}
+/* Chips scrolled out of view: the edge they are past fades out. */
+.artifact-strip-more-right {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--artifact-fade)), transparent);
+}
+.artifact-strip-more-left {
+  mask-image: linear-gradient(to right, transparent, #000 var(--artifact-fade));
+}
+.artifact-strip-more-left.artifact-strip-more-right {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--artifact-fade),
+    #000 calc(100% - var(--artifact-fade)),
+    transparent
+  );
+}
+.artifact-strip::-webkit-scrollbar {
+  display: none;
+}
+/* The terminal, the History overlay and the sleeping-chat view all fill
+   the anchor: with a strip they stop above it, and the terminal re-fits.
+   The class is doubled on purpose: these rules must win over
+   `.popout-body .pane-terminal { inset: 0 }` wherever this block sits in
+   the file, not only because it comes later. */
+.has-artifact-strip.has-artifact-strip > .pane-terminal,
+.has-artifact-strip.has-artifact-strip > .transcript-view {
+  bottom: var(--artifact-strip-height);
+}
+/* The overlay scrollbar's track spans the anchor: end it above the strip,
+   so its thumb is never hidden under the chips. */
+.has-artifact-strip.has-artifact-strip > .reck-scrollbar {
+  bottom: calc(var(--artifact-strip-height) + 2px);
+}
+/* The floating mic and the dictation bar take `bottom` from elsewhere;
+   lift them clear of the strip. */
+.has-artifact-strip > .dictation-fab,
+.has-artifact-strip > .dictation-bar {
+  margin-bottom: var(--artifact-strip-height);
+}
+.artifact-chip {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+}
+.artifact-chip-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 999px;
+  background: var(--app-bg);
+  color: var(--app-text);
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.15s var(--ease-smooth), border-color 0.15s var(--ease-smooth),
+    color 0.15s var(--ease-smooth);
+}
+.artifact-chip-open:hover,
+.artifact-chip-open:focus-visible {
+  background: var(--app-hover);
+  border-color: var(--claude-orange);
+  outline: none;
+}
+.artifact-chip-icon {
+  display: inline-flex;
+  color: var(--claude-orange);
+}
+.artifact-chip-icon svg {
+  width: 12px;
+  height: 12px;
+}
+.artifact-chip-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The cross sits on the chip's top-right corner, out of the flow: showing
+   it on hover changes neither the chip's size nor the spacing around it. */
+.artifact-chip-remove {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 50%;
+  background: var(--app-bg-raised);
+  color: var(--app-text-dim);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s var(--ease-smooth), color 0.12s var(--ease-smooth),
+    border-color 0.12s var(--ease-smooth);
+}
+.artifact-chip-remove svg {
+  width: 8px;
+  height: 8px;
+}
+.artifact-chip:hover > .artifact-chip-remove,
+.artifact-chip-remove:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.artifact-chip-remove:hover,
+.artifact-chip-remove:focus-visible {
+  color: var(--sl-red);
+  border-color: var(--sl-red);
+  outline: none;
+}
+/* A chip that just arrived glows once. */
+.artifact-chip-new > .artifact-chip-open {
+  animation: artifact-chip-arrive 1.6s var(--ease-smooth) 1;
+}
+@keyframes artifact-chip-arrive {
+  0% {
+    border-color: var(--claude-orange);
+    box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 12px 2px rgba(232, 135, 92, 0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(232, 135, 92, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .artifact-chip-new > .artifact-chip-open {
+    animation: none;
+  }
 }

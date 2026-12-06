@@ -110,6 +110,7 @@ import {
 } from "./layout/reconcile";
 import { createPaneTitleRefresher } from "./layout/title-sync";
 import { PaneSleepStore } from "./layout/pane-sleep";
+import { PaneArtifactStore } from "./layout/pane-artifacts";
 import { sessionTabTitle, tabForNewPane, type NewPaneChoice } from "./layout/new-pane-tab";
 import { SelectSequence, fetchSequenced } from "./select-project";
 import {
@@ -746,9 +747,11 @@ export async function boot(splash?: StartupSplashController) {
   // daemon's pane list on project select and on every background poll.
   // Drives the tab's sleep icon + dimmed name and the keep-awake toggle.
   const paneSleep = new PaneSleepStore();
-  // Set when paneSleep changed but the tab bar could not be repainted
+  // Each chat's published artifacts, for the chip strip on its pane.
+  const paneArtifacts = new PaneArtifactStore();
+  // Set when paneSleep or paneArtifacts changed but the panes could not be repainted
   // (the user was typing a tab name); the next poll repaints.
-  let paneSleepDirty = false;
+  let paneStateDirty = false;
   // Per-pane mirror of the project-level "unseen green" logic: a pane's
   // tab dot stays visibly green only until the user has focused it (tab
   // switch) or clicked inside its content area. Same acknowledgement
@@ -2005,6 +2008,31 @@ export async function boot(splash?: StartupSplashController) {
       void window.reckAPI.windows.reattachPane(paneId);
     },
     getPaneSleep: (paneId) => paneSleep.get(paneId),
+    getPaneArtifacts: (paneId) => paneArtifacts.get(paneId),
+    // A chip's cross: hidden at once, shown again if the daemon refuses.
+    // The artifact itself is not touched.
+    onArtifactRemove: (paneId, artifact) => {
+      const projectId = paneProjectId(paneId);
+      const tree = layout.getTree();
+      if (!projectId || !tree) return;
+      const tab = allLeaves(tree)
+        .flatMap((leaf) => leaf.tabs)
+        .find((t) => t.paneId === paneId);
+      if (!tab) return;
+      paneArtifacts.remove(paneId, artifact.url);
+      layout.refresh();
+      void (async () => {
+        try {
+          await apiForHost(tab.host).removePaneArtifact(projectId, paneId, artifact.url);
+          paneArtifacts.confirmRemoval(paneId, artifact.url);
+        } catch (e) {
+          console.error("removePaneArtifact failed", e);
+          paneArtifacts.cancelRemoval(paneId, artifact.url);
+          layout.refresh();
+          showToast(document.body, "That artifact could not be removed from the strip.", { kind: "error" });
+        }
+      })();
+    },
     // Keep-awake toggle: opt a Claude pane out of idle hibernation. Applied
     // locally first so the button responds at once; rolled back if the
     // daemon refuses.
@@ -2123,9 +2151,10 @@ export async function boot(splash?: StartupSplashController) {
       // tab bar when it changed — unless the user is typing a tab name
       // inline, which a repaint would destroy; then the next poll does it.
       if (projectId === currentProjectId) {
-        if (paneSleep.update(host, panes)) paneSleepDirty = true;
-        if (paneSleepDirty && document.querySelector(".tab-title-edit") === null) {
-          paneSleepDirty = false;
+        if (paneSleep.update(host, panes)) paneStateDirty = true;
+        if (paneArtifacts.update(host, panes)) paneStateDirty = true;
+        if (paneStateDirty && document.querySelector(".tab-title-edit") === null) {
+          paneStateDirty = false;
           layout.refresh();
         }
         syncSleepingPanes();
@@ -3054,6 +3083,7 @@ export async function boot(splash?: StartupSplashController) {
       recordPaneCapabilitiesFromHost(panes);
       recordPaneUsageFromHost(panes);
       paneSleep.update(h as HostRef, panes);
+      paneArtifacts.update(h as HostRef, panes);
     }
 
     const saved = savedLayouts[projectId] ?? null;

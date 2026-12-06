@@ -3,7 +3,7 @@ import { allLeaves, findLeaf, focusNav, setRatio } from "../layout/split-tree";
 import { TerminalPane } from "@client-core/terminal/terminal-pane";
 import type { PasteUploadResult } from "@client-core/terminal/terminal-pane";
 import type { PaneWSCloseInfo } from "@client-core/api/ws";
-import type { PaneUsage, Stoplight } from "@proto/proto";
+import type { PaneArtifact, PaneUsage, Stoplight } from "@proto/proto";
 import type { HostRef } from "../host";
 import {
   iconClose,
@@ -27,6 +27,7 @@ import type { PaneSleepInfo } from "../layout/pane-sleep";
 import { ensureDictationFab } from "../transcription/micOverlay";
 import { installVoiceErrorHint } from "../transcription/voiceErrorHint";
 import { computeReorder } from "./reorder";
+import { syncArtifactStrip } from "./artifact-strip";
 import { zoomedTerminalFontSize } from "./content-zoom";
 import { HoverFocusController } from "./hover-focus-controller";
 import { ORCHESTRATOR_NAME_MAX_CHARS } from "../orchestrate/names";
@@ -241,6 +242,13 @@ export interface PaneLayoutCallbacks {
    * the user wants.
    */
   onKeepAwakeToggle?: (paneId: string, next: boolean) => void;
+  /**
+   * The Claude artifacts a pane's chat published, newest first, for the
+   * chip strip at the bottom of the pane. Optional: no strip without it.
+   */
+  getPaneArtifacts?: (paneId: string) => readonly PaneArtifact[];
+  /** The user clicked the cross on one of a pane's artifact chips. */
+  onArtifactRemove?: (paneId: string, artifact: PaneArtifact) => void;
   /**
    * The summaries corner button of a Claude tab — live, sleeping or
    * ended — was clicked. `anchor` is the pane's wrapper, where the panel
@@ -1044,10 +1052,18 @@ export class PaneLayout {
   }
 
   /**
-   * Which placeholder (if any) a tab should render instead of a live
-   * terminal. "ended" wins: an ended tab's paneId is stale, so its
-   * detached-ness is meaningless.
+   * Make a Claude tab's artifact strip show what its chat has published.
+   * An ended tab's paneId is stale, so it shows none.
    */
+  private syncArtifacts(wrapper: HTMLElement, t: Tab): void {
+    const getArtifacts = this.cb.getPaneArtifacts;
+    if (!getArtifacts || t.kind !== "claude") return;
+    const artifacts = t.ended ? [] : getArtifacts(t.paneId);
+    syncArtifactStrip(wrapper, artifacts, {
+      onRemove: (artifact) => this.cb.onArtifactRemove?.(t.paneId, artifact),
+    });
+  }
+
   private mountSummariesButton(wrapper: HTMLElement, t: Tab): void {
     if (!this.cb.onSummariesToggle || t.kind !== "claude") return;
     // The button's own click stops propagation, so it never resumes an
@@ -1058,6 +1074,11 @@ export class PaneLayout {
     });
   }
 
+  /**
+   * Which placeholder (if any) a tab should render instead of a live
+   * terminal. "ended" wins: an ended tab's paneId is stale, so its
+   * detached-ness is meaningless.
+   */
   private placeholderReasonFor(t: Tab): PlaceholderReason | null {
     if (t.ended) return "ended";
     if (this.detachedPanes.has(t.paneId)) return "detached";
@@ -1100,6 +1121,8 @@ export class PaneLayout {
       if (entry?.kind === "terminal") {
         setKeepAwakeButtonActive(entry.wrapper, sleep?.keepAwake ?? false);
       }
+      // And its artifact strip, for a sleeping or ended chat's card too.
+      if (entry) this.syncArtifacts(entry.wrapper, t);
       const dotEl = document.createElement("span");
       const sl = this.cb.getStoplight(t.paneId);
       dotEl.className = `tab-dot ${sl}`;

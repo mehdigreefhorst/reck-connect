@@ -41,6 +41,7 @@ import type { DictationProviderStatus } from "@proto/proto";
 import { setDictationFabsVisible } from "../transcription/micOverlay";
 import { confirmDialog } from "./new-pane-dialog";
 import { mountHibernationSettings } from "./hibernation-setting";
+import { mountArtifactSettings } from "./artifact-setting";
 import { mountOrchestratorSettings } from "./orchestrator-settings";
 import { formSnapshot, installSettingsClose } from "./settings-close";
 import { apiForHost } from "../api-for-host";
@@ -207,6 +208,7 @@ export async function renderSettings(
           Move the cursor over a pane to focus it, no click needed. Suppresses during text selection, drags, and right after typing.
         </p>
         <div id="s-hibernation-slot"></div>
+        <div id="s-artifact-slot"></div>
         <label style="display:flex;align-items:center;gap:0.5rem;margin-top:1rem;font-family:var(--font-body);text-transform:none;letter-spacing:0;font-size:0.95rem;color:var(--app-text);font-weight:500;">
           <input id="s-rail-wiggle" type="checkbox" ${savedRailWiggle.enabled ? "checked" : ""} style="width:auto;" />
           Wiggle the divider on project switch
@@ -436,11 +438,16 @@ export async function renderSettings(
   // Daemon-side setting, applied at once rather than on Save. Each daemon
   // saves its own machine's memory, so there is one block per host: the
   // station (when configured) and this Mac's local daemon.
+  const daemonHosts: HostRef[] =
+    existing && primaryHost(existing) === "station" ? ["station", "local"] : ["local"];
   const hibernationSlot = root.querySelector("#s-hibernation-slot") as HTMLElement | null;
   if (hibernationSlot) {
-    const hibernationHosts: HostRef[] =
-      existing && primaryHost(existing) === "station" ? ["station", "local"] : ["local"];
-    mountHibernationSettings(hibernationSlot, hibernationHosts, (host) => apiForHost(host));
+    mountHibernationSettings(hibernationSlot, daemonHosts, (host) => apiForHost(host));
+  }
+  // The artifact strip's limit is daemon-side too: one field per host.
+  const artifactSlot = root.querySelector("#s-artifact-slot") as HTMLElement | null;
+  if (artifactSlot) {
+    mountArtifactSettings(artifactSlot, daemonHosts, (host) => apiForHost(host));
   }
 
   // Orchestrator: also daemon-side, on the home daemon (the primary host).
@@ -461,7 +468,7 @@ export async function renderSettings(
 
   // Fields that save on their own (daemon-side sections, chip inputs) are
   // not "unsaved changes" of the main form.
-  const ownSave = ["#s-hibernation-slot", "#s-orch-slot", "#s-linkifier-input", "#s-dragdrop-input"];
+  const ownSave = ["#s-hibernation-slot", "#s-artifact-slot", "#s-orch-slot", "#s-linkifier-input", "#s-dragdrop-input"];
   const savedForm = formSnapshot(root, ownSave);
   let disposeClose = (): void => {};
   if (opts.onClose) {
