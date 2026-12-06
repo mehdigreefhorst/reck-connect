@@ -7,7 +7,7 @@
   "asker": "the Reck Connect chat",
   "decider": "Mehdi",
   "language": "en",
-  "status": "Status as of 6 Dec 2026: design written, nothing built yet. The design is in docs/superpowers/specs/2026-12-06-artifact-chip-strip-design.md on branch feat/artifact-chip-strip.",
+  "status": "Status as of 6 Dec 2026: built and tested, in pull request 290 on the fork. Not merged and not deployed yet: this chat was not allowed to merge, so the daemon restart and the Mac install wait for the merge.",
   "questions": [
     {
       "id": "artstrip-design",
@@ -29,7 +29,12 @@
           "html": "<style>body{margin:0;background:#15171c}.pane{font:13px ui-monospace,Menlo,monospace;background:#0e1014;color:#c9d1d9;border:1px solid #2a2f3a;border-radius:8px;overflow:hidden;max-width:640px}.term{padding:14px 16px;min-height:120px;line-height:1.6}.dim{color:#6b7385}.strip{display:flex;gap:8px;align-items:center;padding:6px 10px;border-top:1px solid #2a2f3a;background:#161a22;font:12px system-ui}.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap;cursor:pointer}.chip:hover{background:#2c3446;border-color:#5b7cff}.chip:focus-visible{outline:2px solid #5b7cff}.new{border-color:#f5c518}.more{color:#9aa4b8}.d{color:#f5c518}</style><div class=\"pane\"><div class=\"term\"><div class=\"dim\">... earlier in the chat ...</div><div>Published the usage dashboard.</div><div class=\"dim\">(the link itself has scrolled away)</div><div>&gt; _</div></div><div class=\"strip\"><button class=\"chip new\"><span class=\"d\">&#9672;</span>Q4 usage dashboard</button><button class=\"chip\"><span class=\"d\">&#9672;</span>Deploy plan</button><button class=\"chip\"><span class=\"d\">&#9672;</span>Voice research</button><span class=\"chip more\">+2</span></div></div>",
           "alt": "A chat pane with a strip of artifact chips under the terminal"
         }
-      ]
+      ],
+      "settled": "Built as shown, at the bottom of each Claude pane. In pull request 290.",
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
+      }
     },
     {
       "id": "artstrip-detect",
@@ -49,6 +54,11 @@
       "visual": {
         "mermaid": "flowchart TB\n  A[Claude publishes an artifact] --> B[Hook reports the tool call]\n  B --> C[Daemon reads link and title]\n  C --> D[Saved for this chat]\n  D --> E[Chip appears on the pane]",
         "alt": "From a publish in the chat to a chip on the pane"
+      },
+      "settled": "Both built: the daemon picks artifacts up by itself, and the chat has the tools present_artifact and dismiss_artifact.",
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
       }
     },
     {
@@ -66,7 +76,12 @@
         "Artifacts and Claude Docs",
         "Also local HTML files",
         "Other (note below)"
-      ]
+      ],
+      "settled": "Claude artifacts only.",
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
+      }
     },
     {
       "id": "artstrip-overflow",
@@ -93,7 +108,12 @@
           "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;flex-wrap:wrap;gap:8px;padding:8px 10px;background:#161a22;border:1px solid #2a2f3a;border-radius:8px;font:12px system-ui;max-width:420px}.chip{padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap}</style><div class=\"strip\"><span class=\"chip\">Q4 usage dashboard</span><span class=\"chip\">Deploy plan</span><span class=\"chip\">Voice research</span><span class=\"chip\">Holder design</span><span class=\"chip\">Token report</span></div>",
           "alt": "Option 3: chips wrap to a second row"
         }
-      ]
+      ],
+      "settled": "One row that scrolls sideways.",
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
+      }
     },
     {
       "id": "artstrip-remove",
@@ -110,6 +130,11 @@
       "visual": {
         "html": "<style>body{margin:0;background:#15171c}.strip{display:flex;gap:8px;padding:8px 10px;background:#161a22;border:1px solid #2a2f3a;border-radius:8px;font:12px system-ui;max-width:420px}.chip{display:inline-flex;gap:8px;align-items:center;padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap}.hov{background:#2c3446;border-color:#5b7cff}.x{color:#9aa4b8;font-weight:700}small{color:#9aa4b8;font:11px system-ui;display:block;margin:6px 10px}</style><div class=\"strip\"><span class=\"chip hov\">Q4 usage dashboard <span class=\"x\">&times;</span></span><span class=\"chip\">Deploy plan</span></div><small>Left chip: hovered, with its cross.</small>",
         "alt": "A hovered chip showing a small cross"
+      },
+      "settled": "A cross on the top-right corner on hover that does not change the chip's size or spacing. The agent removes a chip with dismiss_artifact.",
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
       }
     },
     {
@@ -122,7 +147,12 @@
       "opts": [
         "One chip, move to front",
         "One chip, keep its place"
-      ]
+      ],
+      "settled": "One chip per artifact, moved to the front on a republish.",
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
+      }
     },
     {
       "id": "artstrip-deleted",
@@ -134,7 +164,12 @@
       "opts": [
         "Yes, remove it",
         "Keep it, greyed out"
-      ]
+      ],
+      "settled": "A deleted artifact loses its chip.",
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
+      }
     },
     {
       "id": "artstrip-cap",
@@ -147,7 +182,12 @@
         "20, as a setting",
         "10, as a setting",
         "No limit"
-      ]
+      ],
+      "settled": "20 by default, editable under Settings, Behavior.",
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
+      }
     },
     {
       "id": "artstrip-deploy",
@@ -164,7 +204,11 @@
         "Also restart the Reck daemon on the station after merge",
         "Also rebuild and install the app on my Mac",
         "Both the daemon restart and the Mac install"
-      ]
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+        "label": "Pull request 290"
+      }
     }
   ]
 }

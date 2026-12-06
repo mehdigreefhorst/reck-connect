@@ -15,7 +15,7 @@
    SPEECH: the player is CyborgStudio's (transcript viewer: speed-control.tsx, play-toggle.tsx, viewer.css):
    a pill playbar that sticks to the top of the screen, and a round play button per card.
    The spoken sentence is tinted in Reck Connect's amber, the current word in a darker tone of it. */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--quiet:light-dark(#5b6672,#9aa6b2);--line:light-dark(#e3e7eb,#262d35);--card:light-dark(#ffffff,#161b22);--slab:#ffd84a;--slabink:#101418;--done:light-dark(#1f7a4d,#5fd39a);--chip:light-dark(#f3f5f7,#1d232b);--tint:light-dark(#b7791f,#ffc96b)}
+:root{color-scheme:light dark;--ok:light-dark(#047857,#34d399);--err:light-dark(#b42318,#f97066);--wait:light-dark(#b54708,#fdb022);--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--quiet:light-dark(#5b6672,#9aa6b2);--line:light-dark(#e3e7eb,#262d35);--card:light-dark(#ffffff,#161b22);--slab:#ffd84a;--slabink:#101418;--done:light-dark(#1f7a4d,#5fd39a);--chip:light-dark(#f3f5f7,#1d232b);--tint:light-dark(#b7791f,#ffc96b)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -54,8 +54,16 @@ h2{font-size:20px;margin:36px 0 12px}
 .opts{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .opts button,.tell{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;border-radius:22px;border:1px solid var(--line);background:var(--chip);color:var(--ink);cursor:pointer}
 .opts button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.tell{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600;padding:8px 20px}
-.tell:disabled{opacity:.5;cursor:default}
+.tell{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600;letter-spacing:.01em;padding:10px 20px;border-radius:10px;box-shadow:0 1px 2px rgb(0 0 0/.12),0 4px 12px rgb(0 0 0/.08);transition:transform .12s,box-shadow .12s,background .15s}
+.tell:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 2px 4px rgb(0 0 0/.14),0 8px 18px rgb(0 0 0/.1)}
+.tell:active:not(:disabled){transform:none}
+.tell:disabled{cursor:default}
+/* What the press did: the button takes the colour, the message stands to its right. */
+.tell.busy{opacity:.6}
+.tell.ok{background:var(--ok);border-color:var(--ok);color:#fff}
+.tell.wait{background:var(--wait);border-color:var(--wait);color:#1a1205}
+.tell.err{background:var(--err);border-color:var(--err);color:#fff}
+.finish span.ok{color:var(--ok)}.finish span.wait{color:var(--wait)}.finish span.err{color:var(--err);font-weight:600}
 .finish{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:28px}
 #finish2{margin:0 0 20px}
 .finish span{font-size:14px;color:var(--quiet);flex:1 1 240px}
@@ -86,13 +94,16 @@ textarea{display:block;width:100%;min-height:64px;font:inherit;font-size:16px;pa
 .vis-box{position:relative}
 .vis-full{position:absolute;right:6px;bottom:6px;z-index:2;min-width:36px;height:36px;padding:0 9px;border-radius:8px;border:1px solid var(--line);background:color-mix(in srgb,var(--card) 88%,transparent);color:var(--ink);font:600 14px/1 Manrope,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.15)}
 .vis-full:hover{border-color:var(--tint)}
-.vis-box.full{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;flex-direction:column;padding:56px 12px 12px;overflow:auto;overscroll-behavior:contain}
+.vis-flag{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--err)}
+.vis-box.full{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;align-items:center;justify-content:center;overflow:hidden;overscroll-behavior:contain;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
+.vis-box.full.dragging{cursor:grabbing}
 .vis-box.full .vis-full{position:fixed;top:10px;right:12px;bottom:auto;height:40px;padding:0 14px;background:var(--card)}
-.vis-box.full>.vis{flex:1 1 0;min-height:0;margin:0;display:flex;justify-content:center;align-items:center;overflow:visible}
-/* fit the screen both ways, like a photo viewer; pinch to zoom further */
-.vis-box.full svg,.vis-box.full img{width:100%!important;height:100%!important;max-width:none!important;object-fit:contain}
-.vis-box.full pre.vis-m{display:block;overflow:auto}
-.vis-box.full iframe.vis-h{flex:1 1 auto;height:auto!important;min-height:0}
+.vis-box.full>.vis{flex:none;margin:0;overflow:visible;transform-origin:50% 50%;max-width:none}
+.vis-box.full iframe.vis-h{pointer-events:none}  /* the board takes every gesture; try a proposal's states in the page */
+.board-bar{position:absolute;left:50%;bottom:14px;translate:-50% 0;z-index:2;display:flex;gap:6px;align-items:center;padding:6px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--card) 92%,transparent);box-shadow:0 6px 24px rgb(0 0 0/.16);cursor:default}
+.board-bar button{min-width:40px;height:36px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 15px/1 Manrope,system-ui,sans-serif;cursor:pointer}
+.board-bar span{font-size:12px;color:var(--quiet);padding:0 8px;white-space:nowrap}
+@media (max-width:480px){.board-bar span{display:none}}
 .flow .vis-box.full{bottom:auto}
 .flow .vis-box.full .vis-full{position:absolute}
 html.has-full #scroller{overflow:hidden}
@@ -3811,7 +3822,7 @@ const SPEC=/*SPEC*/{
  "asker": "the Reck Connect chat",
  "decider": "Mehdi",
  "language": "en",
- "status": "Status as of 6 Dec 2026: design written, nothing built yet. The design is in docs/superpowers/specs/2026-12-06-artifact-chip-strip-design.md on branch feat/artifact-chip-strip.",
+ "status": "Status as of 6 Dec 2026: built and tested, in pull request 290 on the fork. Not merged and not deployed yet: this chat was not allowed to merge, so the daemon restart and the Mac install wait for the merge.",
  "questions": [
   {
    "id": "artstrip-design",
@@ -3833,7 +3844,12 @@ const SPEC=/*SPEC*/{
      "html": "\u003cstyle>body{margin:0;background:#15171c}.pane{font:13px ui-monospace,Menlo,monospace;background:#0e1014;color:#c9d1d9;border:1px solid #2a2f3a;border-radius:8px;overflow:hidden;max-width:640px}.term{padding:14px 16px;min-height:120px;line-height:1.6}.dim{color:#6b7385}.strip{display:flex;gap:8px;align-items:center;padding:6px 10px;border-top:1px solid #2a2f3a;background:#161a22;font:12px system-ui}.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap;cursor:pointer}.chip:hover{background:#2c3446;border-color:#5b7cff}.chip:focus-visible{outline:2px solid #5b7cff}.new{border-color:#f5c518}.more{color:#9aa4b8}.d{color:#f5c518}\u003c/style>\u003cdiv class=\"pane\">\u003cdiv class=\"term\">\u003cdiv class=\"dim\">... earlier in the chat ...\u003c/div>\u003cdiv>Published the usage dashboard.\u003c/div>\u003cdiv class=\"dim\">(the link itself has scrolled away)\u003c/div>\u003cdiv>&gt; _\u003c/div>\u003c/div>\u003cdiv class=\"strip\">\u003cbutton class=\"chip new\">\u003cspan class=\"d\">&#9672;\u003c/span>Q4 usage dashboard\u003c/button>\u003cbutton class=\"chip\">\u003cspan class=\"d\">&#9672;\u003c/span>Deploy plan\u003c/button>\u003cbutton class=\"chip\">\u003cspan class=\"d\">&#9672;\u003c/span>Voice research\u003c/button>\u003cspan class=\"chip more\">+2\u003c/span>\u003c/div>\u003c/div>",
      "alt": "A chat pane with a strip of artifact chips under the terminal"
     }
-   ]
+   ],
+   "settled": "Built as shown, at the bottom of each Claude pane. In pull request 290.",
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
+   }
   },
   {
    "id": "artstrip-detect",
@@ -3853,6 +3869,11 @@ const SPEC=/*SPEC*/{
    "visual": {
     "mermaid": "flowchart TB\n  A[Claude publishes an artifact] --> B[Hook reports the tool call]\n  B --> C[Daemon reads link and title]\n  C --> D[Saved for this chat]\n  D --> E[Chip appears on the pane]",
     "alt": "From a publish in the chat to a chip on the pane"
+   },
+   "settled": "Both built: the daemon picks artifacts up by itself, and the chat has the tools present_artifact and dismiss_artifact.",
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
    }
   },
   {
@@ -3870,7 +3891,12 @@ const SPEC=/*SPEC*/{
     "Artifacts and Claude Docs",
     "Also local HTML files",
     "Other (note below)"
-   ]
+   ],
+   "settled": "Claude artifacts only.",
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
+   }
   },
   {
    "id": "artstrip-overflow",
@@ -3897,7 +3923,12 @@ const SPEC=/*SPEC*/{
      "html": "\u003cstyle>body{margin:0;background:#15171c}.strip{display:flex;flex-wrap:wrap;gap:8px;padding:8px 10px;background:#161a22;border:1px solid #2a2f3a;border-radius:8px;font:12px system-ui;max-width:420px}.chip{padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap}\u003c/style>\u003cdiv class=\"strip\">\u003cspan class=\"chip\">Q4 usage dashboard\u003c/span>\u003cspan class=\"chip\">Deploy plan\u003c/span>\u003cspan class=\"chip\">Voice research\u003c/span>\u003cspan class=\"chip\">Holder design\u003c/span>\u003cspan class=\"chip\">Token report\u003c/span>\u003c/div>",
      "alt": "Option 3: chips wrap to a second row"
     }
-   ]
+   ],
+   "settled": "One row that scrolls sideways.",
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
+   }
   },
   {
    "id": "artstrip-remove",
@@ -3914,6 +3945,11 @@ const SPEC=/*SPEC*/{
    "visual": {
     "html": "\u003cstyle>body{margin:0;background:#15171c}.strip{display:flex;gap:8px;padding:8px 10px;background:#161a22;border:1px solid #2a2f3a;border-radius:8px;font:12px system-ui;max-width:420px}.chip{display:inline-flex;gap:8px;align-items:center;padding:4px 10px;border-radius:999px;background:#222836;color:#dfe5f0;border:1px solid #333b4d;white-space:nowrap}.hov{background:#2c3446;border-color:#5b7cff}.x{color:#9aa4b8;font-weight:700}small{color:#9aa4b8;font:11px system-ui;display:block;margin:6px 10px}\u003c/style>\u003cdiv class=\"strip\">\u003cspan class=\"chip hov\">Q4 usage dashboard \u003cspan class=\"x\">&times;\u003c/span>\u003c/span>\u003cspan class=\"chip\">Deploy plan\u003c/span>\u003c/div>\u003csmall>Left chip: hovered, with its cross.\u003c/small>",
     "alt": "A hovered chip showing a small cross"
+   },
+   "settled": "A cross on the top-right corner on hover that does not change the chip's size or spacing. The agent removes a chip with dismiss_artifact.",
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
    }
   },
   {
@@ -3926,7 +3962,12 @@ const SPEC=/*SPEC*/{
    "opts": [
     "One chip, move to front",
     "One chip, keep its place"
-   ]
+   ],
+   "settled": "One chip per artifact, moved to the front on a republish.",
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
+   }
   },
   {
    "id": "artstrip-deleted",
@@ -3938,7 +3979,12 @@ const SPEC=/*SPEC*/{
    "opts": [
     "Yes, remove it",
     "Keep it, greyed out"
-   ]
+   ],
+   "settled": "A deleted artifact loses its chip.",
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
+   }
   },
   {
    "id": "artstrip-cap",
@@ -3951,7 +3997,12 @@ const SPEC=/*SPEC*/{
     "20, as a setting",
     "10, as a setting",
     "No limit"
-   ]
+   ],
+   "settled": "20 by default, editable under Settings, Behavior.",
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
+   }
   },
   {
    "id": "artstrip-deploy",
@@ -3968,7 +4019,11 @@ const SPEC=/*SPEC*/{
     "Also restart the Reck daemon on the station after merge",
     "Also rebuild and install the app on my Mac",
     "Both the daemon restart and the Mac install"
-   ]
+   ],
+   "link": {
+    "href": "https://github.com/mehdigreefhorst/reck-connect/pull/290",
+    "label": "Pull request 290"
+   }
   }
  ],
  "notify": {
@@ -3977,7 +4032,7 @@ const SPEC=/*SPEC*/{
  },
  "built": {
   "skill": "decision-page",
-  "version": "b68c928",
+  "version": "5dbb371",
   "checked": "current"
  }
 }/*END*/||{title:"Decisions",questions:[]};
@@ -4000,7 +4055,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 
 /* The picture, sealed: Mermaid source as text (drawn later by the library, with securityLevel strict),
    HTML in a frame that runs no script, an image published with the page. Never read aloud. */
-const FRAME_CSS="<style>html{color-scheme:light dark}body{margin:8px;font:15px/1.5 system-ui,sans-serif}svg,img{max-width:100%;height:auto}</style>";
+const FRAME_CSS="<style>html{color-scheme:light dark}body{margin:8px;font:15px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;align-items:center}svg,img{max-width:100%;height:auto}</style>";
 function oneVisual(v){
   const label=v.alt?` role="img" aria-label="${esc(v.alt)}"`:"";
   if(v.mermaid)return `<pre class="vis vis-m"${label}>${esc(v.mermaid)}</pre>`;
@@ -4057,6 +4112,15 @@ function splitDiagram(src){
    stays next to new questions however many answered ones sit above. None when every question is settled. */
 function doneAfter(list){const live=list.filter(i=>i.id!=="general"&&!i.settled);return live.length?live[live.length-1].id:null}
 /* Which copy of the skill built this page: a page from an old copy shows it at once. */
+/* Where "I'm done" reports: the chat's name in Reck, never its id. */
+const target=SPEC.chat_name||ASKER;
+/* A press result as a colour: ok when told, wait when it needs another go, err otherwise. */
+function doneTone(via){return via==="told"?"ok":via==="approval"||via==="timeout"?"wait":"err"}
+/* The board: zooming from scale s to s2 keeps the screen point P where it is. C is the picture's
+   untransformed centre, t its translation; the transform is translate(t) scale(s) about its centre. */
+function zoomAt(t,s,s2,P,C){const k=s2/s;return{x:(P.x-C.x)-k*(P.x-C.x-t.x),y:(P.y-C.y)-k*(P.y-C.y-t.y)}}
+const ZOOM_MIN=.2,ZOOM_MAX=8;  /* times the fitted size */
+function clampScale(s){return Math.min(ZOOM_MAX,Math.max(ZOOM_MIN,s))}
 function builtLine(b){if(!b||!b.version)return"Built by decision-page, version not recorded.";
   const s={current:", current with main",older:", OLDER than main: this page may lack recent fixes",unverified:", not checked against main",checkout:", from a repo checkout"}[b.checked]||"";
   return"Built by decision-page "+b.version+s+"."}
@@ -4148,7 +4212,7 @@ function needsNew(mine,st,choice){
   return !!(choiceChange&&mine.choice!=null);
 }
 
-const api={items,card,sentences,lines,words,wordAt,clampRate,fold,needsNew,doneAfter,splitDiagram,builtLine};
+const api={items,card,sentences,lines,words,wordAt,clampRate,fold,needsNew,doneAfter,splitDiagram,builtLine,doneTone,zoomAt,clampScale,target};
 globalThis.DP=api;
 if(typeof document==="undefined")return;
 
@@ -4531,21 +4595,41 @@ async function done(){
   const told=await tellChat(left);
   if(db){try{const ua=typeof navigator!=="undefined"&&navigator.userAgent?String(navigator.userAgent).slice(0,120):"";
     db.doc("entries/"+id+"-result").set({kind:"done-result",qid:"general",re:id,at:Date.now(),by:uid,via:told.via,...(told.code?{code:told.code}:{}),ua}).catch(()=>{})}catch(e){}}
-  if(told.via==="told")return ASKER+" has been told and picks it up now."+(logged?"":" (The log line couldn't be saved.)");
-  if(told.via==="failed")return told.text+(logged?" Noted in the log, so "+ASKER+" still finds it.":"");
+  const tone=told.via==="told"&&!logged?"wait":doneTone(told.via);
+  return {tone,text:doneText(told,logged)};
+}
+function doneText(told,logged){
+  if(told.via==="told")return "Sent to "+target+". It picks it up now."+(logged?"":" (The log line couldn't be saved.)");
+  if(told.via==="failed")return told.text+(logged?" Noted in the log, so "+target+" still finds it.":"");
   if(told.via==="approval")return "Allow the connector when claude.ai asks, then press again."+(logged?" Noted in the log meanwhile.":"");
   if(told.via==="timeout")return "No answer from the connector yet. If claude.ai is asking you to allow it, allow it, then press again."+(logged?" Noted in the log meanwhile.":"");
-  return logged?"Noted in the log, but "+ASKER+" was not told: this app can't reach it. Say \"done\" in the chat."
-    :"That couldn't be saved. Tell "+ASKER+" you're done.";
+  if(told.via==="off-error")return "The connector answered with an error ("+(told.code||"unknown")+"). Press again."+(logged?" Noted in the log meanwhile.":"");
+  return logged?"Noted in the log, but "+target+" was not told: this app can't reach it. Say \"done\" in the chat."
+    :"That couldn't be saved. Tell "+target+" you're done.";
 }
-DP.done=done;
+DP.done=async()=>(await done()).text;
 /* Two buttons, one action: the one at the bottom, and the one under the last answer. */
-["tell","tell2"].filter($).forEach(b=>$(b).addEventListener("click",async()=>{
-  const btn=$(b);btn.disabled=true;
-  $(b+"-state").textContent=await done();
-  btn.disabled=false;
-}));
+/* The button shows what happened in its colour; the message stands to its right. After "Sent" it rests
+   for a minute: forge makes two presses within a minute one notice anyway. */
+const SENT_REST_MS=60000;
+function showTone(b,tone,text){const btn=$(b),st=$(b+"-state");
+  btn.classList.remove("busy","ok","wait","err");st.className="";
+  if(tone){btn.classList.add(tone);st.className=tone}
+  btn.textContent=tone==="ok"?"✓ Sent":tone==="busy"?"Sending…":"I'm done";st.textContent=text}
+["tell","tell2"].filter($).forEach(b=>{
+  showTone(b,"","Reports to "+target+".");
+  $(b).addEventListener("click",async()=>{
+    const btn=$(b);btn.disabled=true;showTone(b,"busy","");
+    let r;try{r=await done()}catch(e){r={tone:"err",text:"Something went wrong. Press again, or tell "+target+" you're done."}}
+    showTone(b,r.tone,r.text);
+    if(r.tone==="ok")setTimeout(()=>{btn.disabled=false;showTone(b,"","Reports to "+target+".")},SENT_REST_MS);
+    else btn.disabled=false;
+  });
+});
 
+/* A diagram that can't be drawn keeps its source, under a flag that says so. */
+function flagBroken(pre){if(pre.previousElementSibling&&pre.previousElementSibling.classList.contains("vis-flag"))return;
+  pre.insertAdjacentHTML("beforebegin",`<p class="vis-flag" role="note">⚠ This diagram could not be drawn. Its source is shown instead.</p>`)}
 /* Mermaid diagrams, one at a time (the library's renders share state). A diagram it can't draw keeps its source on screen. */
 async function drawDiagrams(){
   const pres=[...document.querySelectorAll("pre.vis-m")];
@@ -4554,12 +4638,12 @@ async function drawDiagrams(){
   mermaid.initialize({startOnLoad:false,securityLevel:"strict",theme:dark?"dark":"default"});
   for(const [i,pre] of pres.entries()){
     /* parse first: render() on a broken diagram leaves its own error panel at the end of the page */
-    try{if(!(await mermaid.parse(pre.textContent,{suppressErrors:true}))){probe("mermaid-invalid",{i});continue}
+    try{if(!(await mermaid.parse(pre.textContent,{suppressErrors:true}))){probe("mermaid-invalid",{i});flagBroken(pre);continue}
       const {svg}=await mermaid.render("vis-svg-"+i,pre.textContent);
       const fig=document.createElement("div");fig.className="vis";fig.innerHTML=svg;
       for(const a of ["role","aria-label"])if(pre.hasAttribute(a))fig.setAttribute(a,pre.getAttribute(a));
       pre.replaceWith(fig);readable(fig.querySelector("svg"))}
-    catch(e){document.getElementById("dvis-svg-"+i)?.remove();probe("mermaid-failed",{i,msg:String(e&&e.message||e).slice(0,120)})}
+    catch(e){document.getElementById("dvis-svg-"+i)?.remove();flagBroken(pre);probe("mermaid-failed",{i,msg:String(e&&e.message||e).slice(0,120)})}
   }
 }
 /* Mermaid draws at width 100% with a max-width of its natural size, so a wide diagram shrinks to the
@@ -4582,38 +4666,86 @@ function fitFrames(){
 fitFrames();drawDiagrams();
 
 /* Full screen for one picture: an overlay that fills the page, never the browser's own fullscreen
-   (claude.ai's frame may not allow it). Close, Esc (also inside an HTML frame) and turning the
-   phone take it back; focus returns to the button. In .flow the frame is as tall as the page, so the
-   overlay covers one screen from the picture down and is scrolled into view. */
-
+   (claude.ai's frame may not allow it), and a board: the picture starts fitted and centred, then
+   drag to move, pinch / Ctrl+scroll / the bar to zoom. Close, Esc and turning the phone take it back;
+   focus returns to the button. In .flow the frame is as tall as the page, so the overlay covers one
+   screen from the picture down and is scrolled into view. An HTML frame takes no pointer events here:
+   the board gets every gesture (its hover and press states can be tried in the page itself). */
+const BOARD_BAR=`<div class="board-bar" role="toolbar" aria-label="Zoom"><button type="button" data-z="out" aria-label="Zoom out">−</button><button type="button" data-z="fit" aria-label="Fit to screen">Fit</button><button type="button" data-z="in" aria-label="Zoom in">+</button><span>Drag to move · pinch or Ctrl+scroll to zoom</span></div>`;
 function openFull(box){
   closeFull();
-  const btn=box.querySelector(".vis-full"),inert=[];
+  const btn=box.querySelector(".vis-full"),pic=box.querySelector(":scope>.vis"),inert=[];
+  if(!pic)return;
   for(let el=box;el&&el!==document.body;el=el.parentElement)
     for(const sib of el.parentElement?el.parentElement.children:[])if(sib!==el&&!sib.inert){sib.inert=true;inert.push(sib)}
-  const top=Math.max(0,box.getBoundingClientRect().top+scrollY);  /* before it turns fixed */
-  full={box,btn,inert,label:btn.getAttribute("aria-label")};
+  const top=Math.max(0,box.getBoundingClientRect().top+scrollY),r=pic.getBoundingClientRect();  /* before it turns fixed */
+  /* freeze the picture at its page size: the board scales it, the layout must not */
+  const kept={width:pic.style.width,height:pic.style.height};
+  pic.style.width=r.width+"px";pic.style.height=r.height+"px";
+  full={box,btn,pic,inert,kept,label:btn.getAttribute("aria-label"),t:{x:0,y:0},s:1,fit:1,pts:new Map()};
   box.classList.add("full");box.setAttribute("role","dialog");box.setAttribute("aria-modal","true");box.setAttribute("aria-label",full.label);
+  box.insertAdjacentHTML("beforeend",BOARD_BAR);
   document.documentElement.classList.add("has-full");
   if(followBroken){box.style.top=top+"px";
     box.style.height=Math.min(screen.height||innerHeight,innerHeight)+"px";box.scrollIntoView({block:"start"})}
   btn.textContent="✕ Close";btn.setAttribute("aria-label","Close full screen");
-  box.querySelectorAll("iframe.vis-h").forEach(f=>{try{f.contentDocument.addEventListener("keydown",escFull)}catch(e){}});
-  btn.focus();
+  fitBoard();btn.focus();
 }
 function closeFull(){
-  if(!full)return;const {box,btn,inert,label}=full;full=null;
-  box.classList.remove("full");box.removeAttribute("role");box.removeAttribute("aria-modal");box.removeAttribute("aria-label");
-  box.style.top=box.style.height="";
+  if(!full)return;const {box,btn,pic,inert,kept,label}=full;full=null;
+  box.classList.remove("full","dragging");box.removeAttribute("role");box.removeAttribute("aria-modal");box.removeAttribute("aria-label");
+  box.style.top=box.style.height="";box.querySelector(".board-bar")?.remove();
+  pic.style.transform="";pic.style.width=kept.width;pic.style.height=kept.height;
   inert.forEach(el=>el.inert=false);document.documentElement.classList.remove("has-full");
-  box.querySelectorAll("iframe.vis-h").forEach(f=>{try{f.contentDocument.removeEventListener("keydown",escFull)}catch(e){}});
   btn.textContent="⤢";btn.setAttribute("aria-label",label);btn.focus();
   if(followBroken)box.scrollIntoView({block:"nearest"});
 }
-function escFull(e){if(e.key==="Escape"&&full){e.preventDefault();closeFull()}}
-document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest(".vis-full");if(!b)return;
+function paintBoard(){full.pic.style.transform=`translate(${full.t.x}px,${full.t.y}px) scale(${full.s})`}
+/* fitted: the whole picture on screen with room for Close and the bar, at most 3× its page size */
+function fitBoard(){
+  const b=full.box.getBoundingClientRect(),w=full.pic.offsetWidth||1,h=full.pic.offsetHeight||1;
+  full.fit=Math.min((b.width-32)/w,(b.height-140)/h,3);full.s=full.fit;full.t={x:0,y:0};paintBoard();
+}
+function zoomBoard(s2,P){
+  s2=full.fit*clampScale(s2/full.fit);
+  const r=full.pic.getBoundingClientRect(),C={x:r.left+r.width/2-full.t.x,y:r.top+r.height/2-full.t.y};
+  P=P||{x:C.x+full.t.x,y:C.y+full.t.y};
+  full.t=zoomAt(full.t,full.s,s2,P,C);full.s=s2;paintBoard();
+}
+function panBoard(dx,dy){full.t={x:full.t.x+dx,y:full.t.y+dy};paintBoard()}
+function boardKey(e){
+  if(!full)return;
+  if(e.key==="Escape"){e.preventDefault();closeFull();return}
+  if(e.ctrlKey||e.metaKey||e.altKey)return;  /* the browser's own zoom and shortcuts */
+  if(e.target.closest&&e.target.closest("button")&&(e.key==="Enter"||e.key===" "))return;
+  const step=40,k={"+":()=>zoomBoard(full.s*1.25),"=":()=>zoomBoard(full.s*1.25),"-":()=>zoomBoard(full.s/1.25),"0":fitBoard,
+    ArrowLeft:()=>panBoard(step,0),ArrowRight:()=>panBoard(-step,0),ArrowUp:()=>panBoard(0,step),ArrowDown:()=>panBoard(0,-step)}[e.key];
+  if(k){e.preventDefault();k()}
+}
+document.addEventListener("click",e=>{
+  const z=e.target.closest&&e.target.closest(".board-bar button");
+  if(z&&full){({out:()=>zoomBoard(full.s/1.25),in:()=>zoomBoard(full.s*1.25),fit:fitBoard})[z.dataset.z]();return}
+  const b=e.target.closest&&e.target.closest(".vis-full");if(!b)return;
   const box=b.closest(".vis-box");full&&full.box===box?closeFull():openFull(box)});
-document.addEventListener("keydown",escFull);
+document.addEventListener("keydown",boardKey);
+/* gestures: one pointer drags, two pinch around their midpoint; the wheel pans, with Ctrl/⌘ (and a
+   trackpad pinch, which arrives as Ctrl+wheel) it zooms at the pointer; Safari's own pinch too. */
+const onBoard=e=>full&&full.box.contains(e.target)&&!(e.target.closest&&e.target.closest("button"));
+const mid=()=>{const p=[...full.pts.values()];return p.length<2?p[0]:{x:(p[0].x+p[1].x)/2,y:(p[0].y+p[1].y)/2,d:Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y)}};
+document.addEventListener("pointerdown",e=>{if(!onBoard(e))return;
+  full.pts.set(e.pointerId,{x:e.clientX,y:e.clientY});full.last=mid();full.box.classList.add("dragging");
+  try{full.box.setPointerCapture(e.pointerId)}catch(_){}});
+document.addEventListener("pointermove",e=>{if(!full||!full.pts.has(e.pointerId))return;
+  full.pts.set(e.pointerId,{x:e.clientX,y:e.clientY});const m=mid(),l=full.last;
+  if(l&&m){if(m.d&&l.d)zoomBoard(full.s*m.d/l.d,m);panBoard(m.x-l.x,m.y-l.y)}full.last=m});
+const lift=e=>{if(!full||!full.pts.delete(e.pointerId))return;full.last=full.pts.size?mid():null;
+  if(!full.pts.size)full.box.classList.remove("dragging")};
+document.addEventListener("pointerup",lift);document.addEventListener("pointercancel",lift);
+document.addEventListener("wheel",e=>{if(!onBoard(e))return;e.preventDefault();
+  if(e.ctrlKey||e.metaKey)zoomBoard(full.s*Math.exp(-Math.max(-50,Math.min(50,e.deltaY))*.01),{x:e.clientX,y:e.clientY});else panBoard(-e.deltaX,-e.deltaY)},{passive:false});
+let gestureFrom=1;
+document.addEventListener("gesturestart",e=>{if(!onBoard(e))return;e.preventDefault();gestureFrom=full.s});
+document.addEventListener("gesturechange",e=>{if(!onBoard(e))return;e.preventDefault();zoomBoard(gestureFrom*e.scale,{x:e.clientX,y:e.clientY})});
 
 items.forEach(i=>paint(i.id));count();
 
