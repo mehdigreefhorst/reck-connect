@@ -259,15 +259,28 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("default = %d", st.Get().MaxPerChat)
 	}
 	for _, bad := range []int{0, -1, MaxMaxPerChat + 1} {
-		if err := st.Set(Settings{MaxPerChat: bad}); !errors.Is(err, ErrInvalidSettings) {
+		if err := st.Set(Settings{MaxPerChat: bad, MaxPerOrchestrator: DefaultMaxPerOrchestrator}); !errors.Is(err, ErrInvalidSettings) {
 			t.Errorf("Set(%d) = %v", bad, err)
 		}
 	}
-	if err := st.Set(Settings{MaxPerChat: 7}); err != nil {
+	if err := st.Set(Settings{MaxPerChat: 7, MaxPerOrchestrator: 80}); err != nil {
 		t.Fatal(err)
 	}
-	if got := NewSettingsStore(path).Get().MaxPerChat; got != 7 {
-		t.Fatalf("reloaded = %d", got)
+	if got := NewSettingsStore(path).Get(); got.MaxPerChat != 7 || got.MaxPerOrchestrator != 80 {
+		t.Fatalf("reloaded = %+v", got)
+	}
+	for _, bad := range []int{0, MaxMaxPerOrchestrator + 1} {
+		if err := st.Set(Settings{MaxPerChat: 7, MaxPerOrchestrator: bad}); !errors.Is(err, ErrInvalidSettings) {
+			t.Errorf("orchestrator limit %d = %v", bad, err)
+		}
+	}
+	// A file from before the orchestrator limit existed keeps its chat
+	// limit and gets the orchestrator default.
+	if err := os.WriteFile(path, []byte(`{"max_per_chat":9}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewSettingsStore(path).Get(); got.MaxPerChat != 9 || got.MaxPerOrchestrator != DefaultMaxPerOrchestrator {
+		t.Fatalf("an older file gave %+v", got)
 	}
 	if err := os.WriteFile(path, []byte(`{"max_per_chat":9999}`), 0o600); err != nil {
 		t.Fatal(err)

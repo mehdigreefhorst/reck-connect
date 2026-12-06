@@ -17,6 +17,12 @@ const (
 	// MinMaxPerChat and MaxMaxPerChat bound the setting.
 	MinMaxPerChat = 1
 	MaxMaxPerChat = 100
+	// DefaultMaxPerOrchestrator is how many artifacts an orchestrator's
+	// strip shows: it collects those of every chat in its view.
+	DefaultMaxPerOrchestrator = 50
+	// MinMaxPerOrchestrator and MaxMaxPerOrchestrator bound that setting.
+	MinMaxPerOrchestrator = 1
+	MaxMaxPerOrchestrator = 200
 )
 
 // ErrInvalidSettings marks a settings value outside its range.
@@ -26,13 +32,22 @@ var ErrInvalidSettings = errors.New("artifacts: invalid settings")
 type Settings struct {
 	// MaxPerChat: a chat keeps this many artifacts; the oldest drops off.
 	MaxPerChat int `json:"max_per_chat"`
+	// MaxPerOrchestrator: an orchestrator's strip shows this many of the
+	// artifacts of the chats in its view, newest first. The app applies
+	// it; the home daemon keeps it.
+	MaxPerOrchestrator int `json:"max_per_orchestrator"`
 }
 
-func DefaultSettings() Settings { return Settings{MaxPerChat: DefaultMaxPerChat} }
+func DefaultSettings() Settings {
+	return Settings{MaxPerChat: DefaultMaxPerChat, MaxPerOrchestrator: DefaultMaxPerOrchestrator}
+}
 
 func (s Settings) Validate() error {
 	if s.MaxPerChat < MinMaxPerChat || s.MaxPerChat > MaxMaxPerChat {
 		return fmt.Errorf("max_per_chat must be %d to %d", MinMaxPerChat, MaxMaxPerChat)
+	}
+	if s.MaxPerOrchestrator < MinMaxPerOrchestrator || s.MaxPerOrchestrator > MaxMaxPerOrchestrator {
+		return fmt.Errorf("max_per_orchestrator must be %d to %d", MinMaxPerOrchestrator, MaxMaxPerOrchestrator)
 	}
 	return nil
 }
@@ -52,6 +67,8 @@ func NewSettingsStore(path string) *SettingsStore {
 	if errors.Is(err, os.ErrNotExist) {
 		return st
 	}
+	// Starting from the defaults, a file from before a field existed
+	// keeps that field's default.
 	s := DefaultSettings()
 	if err == nil {
 		err = json.Unmarshal(raw, &s)

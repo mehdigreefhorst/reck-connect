@@ -69,6 +69,7 @@ func (s *Server) handleChats(w nethttp.ResponseWriter, r *nethttp.Request) {
 	if list == nil {
 		list = []proto.Chat{}
 	}
+	s.attachChatArtifacts(list)
 	writeJSON(w, proto.ChatsListResponse{Chats: list})
 }
 
