@@ -6608,6 +6608,46 @@ a.inbox-msg-url:focus-visible, .inbox-msg-body a:focus-visible { outline: 2px so
 .inbox-empty { color: var(--app-text-dim); font-size: 0.95rem; }
 .inbox-status { margin-top: 0.6rem; }
 .inbox-status:empty { display: none; }
+/* A message opened at (a ⌘-clicked notice line, #281): an orange edge. */
+.inbox-msg.inbox-msg-focus { border-color: var(--claude-orange); box-shadow: inset 3px 0 0 var(--claude-orange); }
+
+/* --- Notice pop-up (ui/inbox/notice-card.ts, #281) ---
+   A ⌘-clicked notice line, or a summary, opened next to where it was
+   clicked: the Inbox view's message card, and for a report the turn it
+   reports (Sent, Reply) in the same prose style. No backdrop: the line
+   it came from stays visible. */
+.usage-card.notice-card {
+  position: fixed; z-index: 210;
+  width: min(760px, calc(100vw - 16px)); max-height: min(78vh, 760px);
+  display: flex; flex-direction: column; padding: 1rem 1.2rem 1rem;
+}
+.notice-head { margin-bottom: 0.6rem; }
+.notice-card .usage-title { color: var(--app-text-dim); }
+.notice-actions { margin-left: auto; display: flex; align-items: center; gap: 0.5rem; }
+.notice-card .btn.notice-open-inbox { padding: 0.4rem 0.8rem; font-size: 0.72rem; }
+.notice-body {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 1.1rem; padding-right: 0.25rem;
+}
+.notice-item { display: flex; flex-direction: column; gap: 0.25rem; }
+.notice-card .btn.inbox-msg-more { margin-top: 0.6rem; padding: 0.4rem 0.8rem; font-size: 0.72rem; }
+.notice-turn { display: flex; flex-direction: column; gap: 0.6rem; padding-left: 0.2rem; }
+.notice-turn .inbox-section { margin: 0.9rem 0 0.1rem; }
+.notice-part { padding: 0.8rem 1.1rem 0.8rem; }
+.notice-part .inbox-msg-body { margin-top: 0.35rem; }
+.notice-part-time { font-size: 0.75rem; }
+.notice-guess {
+  padding: 0.7rem 0.9rem; border: 1px dashed var(--app-border-strong); border-radius: var(--radius);
+  font-size: 0.88rem; line-height: 1.5; color: var(--app-text);
+}
+.notice-guess p { margin: 0 0 0.35rem; }
+.notice-guess ul { margin: 0; padding-left: 1.2em; color: var(--app-text-dim); }
+
+/* A summary that opens its full view (#281). */
+.summaries-entry-open { cursor: pointer; border-radius: 4px; }
+.summaries-entry-open:hover { background: var(--app-hover); }
+.summaries-entry-open:focus-visible { outline: 2px solid var(--claude-orange); outline-offset: -2px; }
+
 /* A narrow window: a slimmer inbox column, and each chat's controls wrap
    under its name instead of squeezing it. */
 @media (max-width: 760px) {

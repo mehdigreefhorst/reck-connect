@@ -41,6 +41,8 @@ import { installPathLinkProvider } from "./viewer/PathLinkProvider";
 import { installUrlLinkProvider } from "./viewer/UrlLinkProvider";
 import { installWikiLinkProvider } from "./viewer/WikiLinkProvider";
 import { installImageMarkerLinkProvider } from "./viewer/ImageMarkerLinkProvider";
+import { installNoticeLinkProvider } from "./viewer/NoticeLinkProvider";
+import { createNoticeOpener, noticePreference, type NoticePane } from "./ui/inbox/notice-wiring";
 import { showImageOverlay } from "./viewer/ImageOverlay";
 import { openPastedImage } from "./transcript/openPastedImage";
 import { ensurePaneControls, setSummariesButtonActive } from "./ui/paneControls";
@@ -1318,6 +1320,25 @@ export async function boot(splash?: StartupSplashController) {
     return null;
   }
 
+  // Notice lines and summary entries open their message (#281).
+  const noticePref = noticePreference();
+  const notices = createNoticeOpener({
+    api: (h) => apiForHost(h),
+    hosts: () => enabledHosts(),
+    home: primaryHost,
+    notify: (msg) => showToast(document.body, msg, { kind: "error", durationMs: 6000 }),
+  });
+  /** A pane as the notice opener needs it, read at click time. */
+  function noticePane(paneId: string): NoticePane {
+    const rec = layout.getTerminalRecordByPane(paneId);
+    return {
+      paneId,
+      host: paneHost(paneId) ?? primaryHost,
+      projectId: paneProjectId(paneId),
+      sessionId: rec?.tab.sessionId,
+    };
+  }
+
   // Hover-to-focus . Pref is loaded once at boot into a mutable
   // cell; flipping it at runtime via Preferences  reloads boot
   // entirely, so the cell is effectively immutable for a given run.
@@ -1561,6 +1582,13 @@ export async function boot(splash?: StartupSplashController) {
       // registration order, so `[[folder/note.md]]` is one note link
       // rather than a path link on the text between the brackets.
       installWikiLinkProvider(pane.getXterm(), { onActivate: openPaneFile });
+      // ⌘-click a `← reck:` notice line (or a typed [reck inbox] line) →
+      // its message, in a pop-up or the Inbox view (#281). Before the path
+      // linkifier, so a path inside a title does not take the click.
+      installNoticeLinkProvider(pane.getXterm(), {
+        preferred: () => noticePref.get(),
+        onActivate: (line, mode, ev) => notices.open(noticePane(paneId), line, mode, ev),
+      });
       installPathLinkProvider(pane.getXterm(), {
         resolveBatch: (paths) => window.reckAPI.files.resolve(paths),
         onActivate: openPaneFile,
@@ -2202,6 +2230,8 @@ export async function boot(splash?: StartupSplashController) {
       chat,
       cacheKey: `${t.host}|${t.sessionId ?? `pane:${t.paneId}`}`,
       api,
+      // An entry opens the same view as a ⌘-clicked report (#281).
+      onOpenEntry: (s) => notices.openSummary(noticePane(t.paneId), t.title, s),
       onClose: () => {
         summaryPanels.delete(anchor);
         setSummariesButtonActive(anchor, false);
