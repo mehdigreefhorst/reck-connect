@@ -67,12 +67,15 @@ const (
 const resumeModeReset = "\x18" + // cancel a sequence the old output was cut off in
 	"\x1b[?1049l" + // leave the alternate screen
 	"\x1b7\x1b[r\x1b8" + // full-screen scroll region, cursor kept
+	"\x1b]8;;\x1b\\" + // close an open hyperlink
 	"\x1b[0m" + // reset colours and attributes
-	"\x1b(B" + // ASCII character set
+	"\x1b(B\x0f" + // ASCII character set, in use (SI)
 	"\x1b[4l" + // insert mode off
 	"\x1b[?7h" + // auto-wrap on
+	"\x1b[?5l" + // normal video
+	"\x1b[0 q" + // default cursor style
 	"\x1b[?1l\x1b>" + // normal cursor keys and keypad
-	"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l" + // mouse reports off
+	"\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l" + // mouse reports off
 	"\x1b[?1004l" + // focus reports off
 	"\x1b[?2004l" + // bracketed paste off
 	"\x1b[<u" + // pop the kitty keyboard flags

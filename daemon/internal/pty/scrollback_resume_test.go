@@ -1,6 +1,7 @@
 package pty
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -277,5 +278,23 @@ func TestRestoreContinueOffer_notAfterTheUserSentTheirOwn(t *testing.T) {
 	pane.RestoreContinueOffer(takenAt)
 	if !pane.ContinueOffered() {
 		t.Fatal("a focus report kept the offer from coming back")
+	}
+}
+
+// Review LOW: only agent chats keep their output on disk; a shell's output
+// (env dumps, anything) is not saved.
+func TestScrollback_shellPanesSaveNothing(t *testing.T) {
+	e := newHibEnv(t)
+	dir := withScrollback(t, e)
+	p, err := e.mgr.CreatePane("p1", proto.PaneKindShell, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = e.mgr.DeletePane("p1", p.ID) })
+	_ = p.Write([]byte("echo shell-output\r"))
+	waitReplayHas(t, p, "shell-output")
+	time.Sleep(scrollbackFlushDelay + 300*time.Millisecond)
+	if _, err := os.Stat(filepath.Join(dir, p.ID+".log")); !os.IsNotExist(err) {
+		t.Fatalf("a shell pane saved its output: %v", err)
 	}
 }

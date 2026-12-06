@@ -2,9 +2,12 @@ package pty
 
 import (
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/hookspool"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -172,9 +175,11 @@ func (m *Manager) savedScrollback(prevID string) (seed []byte, midTurn bool) {
 
 // attachScrollback starts keeping p's output on disk, beginning with what
 // its replay holds now (a resumed chat's seed). offer opens a Continue
-// offer. Call before p starts.
+// offer. Call before p starts. Only agent chats keep their output: a
+// shell's has no Continue to go with it and is more likely to hold what
+// should not sit in a file (an env dump, a printed token).
 func (m *Manager) attachScrollback(p *Pane, offer bool) {
-	if m.scrollback == nil {
+	if m.scrollback == nil || !offersContinue(p.Kind) {
 		return
 	}
 	rec := m.scrollback.recorder(p.ID)
@@ -192,7 +197,7 @@ func (m *Manager) attachScrollback(p *Pane, offer bool) {
 // id): the holder's ring, which arrives as the pane's first output, is the
 // truth and replaces the file; an open Continue offer is kept.
 func (m *Manager) adoptScrollback(p *Pane) {
-	if m.scrollback == nil {
+	if m.scrollback == nil || !offersContinue(p.Kind) {
 		return
 	}
 	rec := m.scrollback.recorder(p.ID)
@@ -263,4 +268,43 @@ func (m *Manager) SweepScrollback() int {
 		slog.Info("scrollback: removed saved output of old chats", "count", n)
 	}
 	return n
+}
+
+// settleMidTurnFromSpool corrects the mid-turn marker of a pane whose
+// holder died, from the hook events its chat spooled while no daemon was
+// up: the newest one newer than the marker that moves the agent state
+// decides. A Stop there means the turn ended, and the resumed chat gets no
+// Continue. The spool is about to be removed with the holder's files.
+func (m *Manager) settleMidTurnFromSpool(host holderHost, id string) {
+	if m.scrollback == nil || !m.scrollback.valid(id) || !m.scrollback.midTurn(id) {
+		return
+	}
+	dir, ok := spoolDirOf(host)
+	if !ok {
+		return
+	}
+	fi, err := os.Stat(m.scrollback.turnPath(id))
+	if err != nil {
+		return
+	}
+	res, err := hookspool.Take(dir, id)
+	if err != nil {
+		slog.Warn("scrollback: reading a dead holder's event spool", "pane_id", id, "err", err)
+	}
+	since := fi.ModTime().UnixMilli()
+	var (
+		state proto.AgentState
+		found bool
+	)
+	for _, e := range res.Entries { // oldest first
+		if e.Route != hookspool.RouteAgentEvent || e.AtMs < since {
+			continue
+		}
+		if st, moves := agentStateFor(events.Event{Kind: events.Kind(e.Kind)}); moves {
+			state, found = st, true
+		}
+	}
+	if found && state != proto.AgentStateWorking && state != proto.AgentStateAttention {
+		m.scrollback.setMidTurn(id, false)
+	}
 }

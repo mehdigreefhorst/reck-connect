@@ -29,6 +29,11 @@ func TestResumeModeReset_turnsOffInheritedModes(t *testing.T) {
 		{"\x1b[?1l", "normal cursor keys"},
 		{"\x1b[?2026l", "synchronized output off"},
 		{"\x1b[<u", "kitty keyboard flags popped"},
+		{"\x1b]8;;\x1b\\", "an open hyperlink closed"},
+		{"\x0f", "G0 character set back in use (SI)"},
+		{"\x1b[0 q", "default cursor style"},
+		{"\x1b[?5l", "normal (not reverse) video"},
+		{"\x1b[?9l", "X10 mouse reports off"},
 	} {
 		if !strings.Contains(resumeModeReset, want.seq) {
 			t.Errorf("reset lacks %q (%s)", want.seq, want.what)

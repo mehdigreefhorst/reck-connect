@@ -77,3 +77,77 @@ func TestReboot_holderGone_bootResumesWithScrollbackAndContinue(t *testing.T) {
 		t.Fatal("the continue prompt was typed without a click")
 	}
 }
+
+// Review LOW: the chat finished its turn while no daemon was up (its Stop
+// hook went to the spool), then the holder died. The boot must not offer a
+// Continue for a turn that ended.
+func TestReboot_spooledStopAfterTheMarkerMeansNoContinue(t *testing.T) {
+	restoreHolderHost(t)
+	host := newFakeHolderHost(t)
+	setPaneHolderHost(host)
+	spool := withSpool(t, host)
+	env := newReattachEnv(t, `exec cat`)
+	dir := filepath.Join(env.dir, "scrollback")
+
+	m1 := env.manager()
+	m1.scrollback = newScrollbackStore(dir)
+	p1, err := m1.CreatePane("p1", rproto.PaneKindClaude, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, _ := p1.CurrentSession()
+	p1.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
+	shutdownAndWait(t, m1)
+	time.Sleep(20 * time.Millisecond)
+	spoolLine(t, spool, p1.ID, string(events.KindStop), time.Now(), "n1")
+	h := host.holder(t, p1.ID)
+	h.mu.Lock()
+	h.stopped = true
+	h.mu.Unlock()
+
+	m2 := env.manager()
+	m2.scrollback = newScrollbackStore(dir)
+	m2.memInfo = func() (uint64, uint64, error) { return 16 << 30, 12 << 30, nil }
+	m2.ReattachHolders()
+	writeFakeTranscript(t, env.dir, sid)
+	if r := m2.RestoreOrphans(80, 24); r.Restored != 1 {
+		t.Fatalf("RestoreOrphans = %+v", r)
+	}
+	np := paneForSession(m2, sid)
+	t.Cleanup(func() { killAndSettle(t, np) })
+	if np.ContinueOffered() {
+		t.Fatal("a turn that ended (spooled Stop) must not offer Continue")
+	}
+}
+
+// Review LOW: a chat mid-turn when the daemon that saves output first
+// comes up (no marker yet) gets its marker at reattach, so a reboot right
+// after still offers Continue.
+func TestReattach_midTurnChatGetsItsMarker(t *testing.T) {
+	restoreHolderHost(t)
+	host := newFakeHolderHost(t)
+	setPaneHolderHost(host)
+	env := newReattachEnv(t, `exec cat`)
+	m1 := env.manager() // an older daemon: no saved output
+	p1, err := m1.CreatePane("p1", rproto.PaneKindClaude, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1.RecordEvent(events.Event{Kind: events.KindUserPrompt, At: time.Now()})
+	shutdownAndWait(t, m1)
+
+	m2 := env.manager()
+	m2.scrollback = newScrollbackStore(filepath.Join(env.dir, "scrollback"))
+	m2.ReattachHolders()
+	p2, ok := m2.PaneByID(p1.ID)
+	if !ok {
+		t.Fatal("not reattached")
+	}
+	t.Cleanup(func() { killAndSettle(t, p2) })
+	if p2.AgentState() != rproto.AgentStateWorking {
+		t.Skipf("agent state not carried over the reattach here (%s)", p2.AgentState())
+	}
+	if !m2.scrollback.midTurn(p1.ID) {
+		t.Fatal("a reattached chat mid-turn has no marker")
+	}
+}

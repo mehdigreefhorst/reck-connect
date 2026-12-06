@@ -258,6 +258,9 @@ func (m *Manager) reattachHolder(host holderHost, sc holderScanner, sock string,
 				return
 			}
 			slog.Info("pane holder: removed a stale socket", "pane_id", id)
+			// Before its spool goes: a turn that ended while no daemon
+			// was up is not offered a Continue.
+			m.settleMidTurnFromSpool(host, id)
 			holderCleanup(host, id, sock)
 			tally.add(func(r *ReattachResult) { r.Stale++ })
 			return
@@ -683,6 +686,9 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 	p.adoptHolder(adoptedCmd(meta.Argv, meta.Cwd, hb.Pid()), hb, meta.Cwd, cols, rows,
 		m.reattachLaunchEnv(p, meta), startedAt, adoptedAgentState(meta.AgentState))
 	m.adoptedContinueOffer(p)
+	// A chat mid-turn when this daemon came up (the first deploy of
+	// saved output, too) gets its marker now, not at its next event.
+	p.persistMidTurn()
 
 	m.mu.Lock()
 	m.byProj[p.ProjectID] = append(m.byProj[p.ProjectID], p)
