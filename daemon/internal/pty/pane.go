@@ -194,7 +194,10 @@ type Pane struct {
 	hibernating bool
 	// quietSleep: the next sleep is a holder upgrade (woken at once), so
 	// it leaves no "Sleeping…" line in the output (holder_upgrade.go).
-	quietSleep  bool
+	quietSleep bool
+	// upgradeWake: the wake under way is a holder upgrade's; if it fails
+	// the chat is kept asleep, not ended (holder_upgrade.go).
+	upgradeWake bool
 	readDone    chan struct{}
 	lastInputAt time.Time
 	// unsubmitted: text typed since the last submit; see UnsubmittedInputAt.

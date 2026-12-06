@@ -22,13 +22,14 @@ import (
 //     Claude's process tree stay in the scope, and a sleep stops the
 //     scope); a holder without a scope counts its descendants;
 //   - the holder and the chat's own process (Claude) are fine;
-//   - anything else is a helper only if it descends from Claude through a
-//     direct child of Claude that is not a shell and whose stdin is a
+//   - anything else is a helper only if it descends from Claude, the
+//     direct child of Claude it descends through is not a shell, and
+//     every process on that path (itself included) has its stdin on a
 //     pipe or socket: that is how Claude runs its MCP servers (and
-//     language servers). The Bash tool runs commands, and their
-//     background jobs, through a shell with stdin on /dev/null, and a
-//     wrapper between the holder and Claude has the terminal there, so
-//     both count as jobs;
+//     language servers, and npx's sh -c in between). The Bash tool runs
+//     commands, and their background jobs, through a shell with stdin on
+//     /dev/null, and a wrapper between the holder and Claude has the
+//     terminal there, so all of those count as jobs;
 //   - everything else is a job: the chat is left alone.
 
 // chatProc is one process of a chat as the upgrade sees it.
@@ -79,19 +80,20 @@ func chatJobs(s chatProcSnapshot, holderPid, claudePid int) []chatProc {
 	return jobs
 }
 
-// isClaudeHelper walks pid's ancestry up to claudePid. The ancestor right
-// below Claude decides: a non-shell with its stdin on a pipe or socket.
+// isClaudeHelper walks pid's ancestry up to claudePid: every process on
+// the way has its stdin on a pipe or socket, and the one right below
+// Claude is not a shell.
 func isClaudeHelper(procs map[int]chatProc, pid, claudePid int) bool {
 	seen := map[int]bool{}
 	cur := pid
 	for depth := 0; depth < 64; depth++ {
 		pr, ok := procs[cur]
-		if !ok || seen[cur] {
+		if !ok || seen[cur] || !stdioToParent(pr.Stdin) {
 			return false
 		}
 		seen[cur] = true
 		if pr.Ppid == claudePid {
-			return !shellComms[pr.Comm] && stdioToParent(pr.Stdin)
+			return !shellComms[pr.Comm]
 		}
 		if pr.Ppid <= 1 {
 			return false
@@ -109,9 +111,11 @@ var (
 )
 
 // readChatProcs reads the processes of the chat whose holder is
-// holderPid. It fails when the holder is gone or nothing can be read, so
-// a caller never takes "could not tell" for "nothing runs".
-func readChatProcs(holderPid int) (chatProcSnapshot, error) {
+// holderPid; scoped says the holder was started in a systemd scope (a
+// sleep then stops the whole scope, so its members must be read). It
+// fails when the holder is gone or anything needed can't be read, so a
+// caller never takes "could not tell" for "nothing runs".
+func readChatProcs(holderPid int, scoped bool) (chatProcSnapshot, error) {
 	if holderPid <= 0 {
 		return chatProcSnapshot{}, errors.New("holder pid unknown")
 	}
@@ -131,6 +135,8 @@ func readChatProcs(holderPid int) (chatProcSnapshot, error) {
 		for _, p := range pids {
 			members[p] = true
 		}
+	} else if scoped {
+		return chatProcSnapshot{}, errors.New("the holder runs in a scope whose members can't be found")
 	}
 	for _, p := range descendantPids(procs, holderPid) {
 		members[p] = true
@@ -143,7 +149,7 @@ func readChatProcs(holderPid int) (chatProcSnapshot, error) {
 			procs[p] = pr
 		}
 	}
-	// Ancestors below Claude need their stdin too (they decide).
+	// Their ancestors need their stdin too (every step decides).
 	for _, p := range out.Members {
 		for cur, n := p, 0; n < 64; n++ {
 			pr, ok := procs[cur]

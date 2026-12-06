@@ -128,6 +128,12 @@ func (m *Manager) runWake(pane *Pane) {
 	pane.wakeRestartDone(err)
 	if err != nil {
 		slog.Warn("wake pane failed", "pane", pane.ID, "project", pane.ProjectID, "err", err)
+		if pane.takeUpgradeWake() {
+			// A holder upgrade's own wake: the chat stays asleep instead
+			// of ending (holder_upgrade.go); the next input retries.
+			m.keepAsleepAfterUpgradeWake(pane)
+			return
+		}
 		pane.FailWake("resume failed: " + err.Error())
 		m.recomputeAggregate(pane.ProjectID)
 		return

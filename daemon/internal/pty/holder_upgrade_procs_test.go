@@ -39,6 +39,13 @@ func TestChatJobs(t *testing.T) {
 	orphan := chatProc{Pid: 400, Ppid: 1, Comm: "sleep", Stdin: "/dev/null"}
 	shellMCP := chatProc{Pid: 500, Ppid: claude, Comm: "sh", Stdin: "pipe:[9]"}
 	ttyChild := chatProc{Pid: 600, Ppid: claude, Comm: "vim", Stdin: "/dev/pts/4"}
+	// A non-shell wrapper on a pipe, with a Bash-style shell on /dev/null
+	// below it (a sandbox launcher, say).
+	wrapper := chatProc{Pid: 700, Ppid: claude, Comm: "bwrap", Stdin: "pipe:[7]"}
+	wrapped := chatProc{Pid: 701, Ppid: 700, Comm: "bash", Stdin: "/dev/null"}
+	// An MCP server that started a long-lived process of its own.
+	mcpJob := chatProc{Pid: 202, Ppid: 200, Comm: "node", Stdin: "/dev/null"}
+	noStdin := chatProc{Pid: 203, Ppid: 200, Comm: "node"}
 
 	cases := []struct {
 		name string
@@ -54,6 +61,9 @@ func TestChatJobs(t *testing.T) {
 		{"MCP server run through a shell counts as a job", with(shellMCP), []int{500}},
 		{"child on the terminal (wrapper or interactive tool)", with(ttyChild), []int{600}},
 		{"mixed", with(mcp, bashTool), []int{300}},
+		{"shell on /dev/null below a non-shell wrapper", with(wrapper, wrapped), []int{701}},
+		{"process an MCP server started off its stdio", with(mcp, mcpJob), []int{202}},
+		{"unreadable stdin counts as a job", with(mcp, noStdin), []int{203}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,7 +160,7 @@ func TestReadChatProcs_scopedHolder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cg, scope, "cgroup.procs"), []byte("100\n101\n200\n400\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := readChatProcs(100)
+	snap, err := readChatProcs(100, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +186,7 @@ func TestReadChatProcs_unscopedHolderUsesDescendants(t *testing.T) {
 	fakeProc(t, proc, 101, 100, "claude", "/dev/pts/3", "")
 	fakeProc(t, proc, 300, 101, "bash", "/dev/null", "")
 	fakeProc(t, proc, 60, 50, "other-chat", "/dev/null", "")
-	snap, err := readChatProcs(100)
+	snap, err := readChatProcs(100, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,19 +201,26 @@ func TestReadChatProcs_unscopedHolderUsesDescendants(t *testing.T) {
 
 func TestReadChatProcs_failsWhenItCannotTell(t *testing.T) {
 	proc, _ := useFakeProc(t)
-	if _, err := readChatProcs(100); err == nil {
+	if _, err := readChatProcs(100, false); err == nil {
 		t.Fatal("no /proc: want an error")
 	}
 	fakeProc(t, proc, 1, 0, "systemd", "", "")
-	if _, err := readChatProcs(100); err == nil {
+	if _, err := readChatProcs(100, false); err == nil {
 		t.Fatal("holder not running: want an error")
 	}
-	if _, err := readChatProcs(0); err == nil {
+	if _, err := readChatProcs(0, false); err == nil {
 		t.Fatal("pid 0: want an error")
 	}
 	// A scope whose member list can't be read.
+	// Started in a scope, but its cgroup is not one (cgroup v1, or moved):
+	// the scope's members can't be listed, so nothing is assumed.
+	fakeProc(t, proc, 99, 1, "reck-pane-holde", "", "/user.slice/reck-stationd.service")
+	if _, err := readChatProcs(99, true); err == nil {
+		t.Fatal("scoped holder without a scope cgroup: want an error")
+	}
+	// A scope whose member list can't be read.
 	fakeProc(t, proc, 100, 1, "reck-pane-holde", "", "/x/reck-pane-p.scope")
-	if _, err := readChatProcs(100); err == nil {
+	if _, err := readChatProcs(100, true); err == nil {
 		t.Fatal("unreadable scope: want an error")
 	}
 }

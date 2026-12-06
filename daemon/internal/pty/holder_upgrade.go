@@ -79,14 +79,18 @@ type holderUpgrader struct {
 	// The daemon's --holder-upgrade-minute (tests) shortens it.
 	minute    time.Duration
 	lastCycle time.Time
-	// failed: panes whose upgrade did not land; never tried again.
+	// failed: "<pane id>|<build>" upgrades that did not land; that pane is
+	// not tried again for that build.
 	failed            map[string]bool
 	upgraded, nFailed int
+	// broken is a build a wake failed to start a holder of: no chat is
+	// upgraded to it (a new install changes the build and lifts it).
+	broken string
 	// held: the last reason each pending pane was held, logged on change.
 	held map[string]string
 
 	// Test hooks; nil: the real ones.
-	procs func(holderPid int) (chatProcSnapshot, error)
+	procs func(holderPid int, scoped bool) (chatProcSnapshot, error)
 }
 
 // SetHolderUpgradeGuard sets the check that can veto upgrading a chat
@@ -136,6 +140,12 @@ type holderBuildReporter interface {
 	buildVersion() (string, error)
 }
 
+// cachedBuildReporter is a host that can say its build without running
+// anything (for /health); ok false when it doesn't know yet.
+type cachedBuildReporter interface {
+	cachedBuildVersion() (string, bool)
+}
+
 // currentHolderBuild is the build new (and woken) chats start on.
 func currentHolderBuild() (string, error) {
 	host := holderHostForStart()
@@ -149,13 +159,31 @@ func currentHolderBuild() (string, error) {
 	return r.buildVersion()
 }
 
-// holderBuildCache maps "<bin>|<size>|<mtime>" to the build it reports.
-var holderBuildCache sync.Map
+// knownHolderBuild is currentHolderBuild without running the binary: the
+// value the upgrade check last read, for /health.
+func knownHolderBuild() (string, bool) {
+	host := holderHostForStart()
+	if host == nil {
+		return "", false
+	}
+	if c, ok := host.(cachedBuildReporter); ok {
+		return c.cachedBuildVersion()
+	}
+	if r, ok := host.(holderBuildReporter); ok { // test hosts: no cost
+		v, err := r.buildVersion()
+		return v, err == nil
+	}
+	return "", false
+}
 
-// buildVersion asks the holder binary for its version, once per file. It
-// fails when the binary is gone, so no chat is put to sleep that could not
-// be woken onto a holder.
-func (h *execHolderHost) buildVersion() (string, error) {
+// holderBuildCache maps "<bin>|<size>|<mtime>" to the build it reports;
+// holderBuildMu runs one --version at a time.
+var (
+	holderBuildCache sync.Map
+	holderBuildMu    sync.Mutex
+)
+
+func (h *execHolderHost) buildKey() (string, error) {
 	fi, err := os.Stat(h.bin)
 	if err != nil {
 		return "", fmt.Errorf("holder binary: %w", err)
@@ -163,7 +191,33 @@ func (h *execHolderHost) buildVersion() (string, error) {
 	if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
 		return "", fmt.Errorf("holder binary %s is not an executable file", h.bin)
 	}
-	key := fmt.Sprintf("%s|%d|%d", h.bin, fi.Size(), fi.ModTime().UnixNano())
+	return fmt.Sprintf("%s|%d|%d", h.bin, fi.Size(), fi.ModTime().UnixNano()), nil
+}
+
+// cachedBuildVersion is the build of the binary as it is now, if a
+// --version run already read it.
+func (h *execHolderHost) cachedBuildVersion() (string, bool) {
+	key, err := h.buildKey()
+	if err != nil {
+		return "", false
+	}
+	v, ok := holderBuildCache.Load(key)
+	if !ok {
+		return "", false
+	}
+	return v.(string), true
+}
+
+// buildVersion asks the holder binary for its version, once per file. It
+// fails when the binary is gone, so no chat is put to sleep that could not
+// be woken onto a holder.
+func (h *execHolderHost) buildVersion() (string, error) {
+	key, err := h.buildKey()
+	if err != nil {
+		return "", err
+	}
+	holderBuildMu.Lock()
+	defer holderBuildMu.Unlock()
 	if v, ok := holderBuildCache.Load(key); ok {
 		return v.(string), nil
 	}
@@ -190,20 +244,21 @@ func parseHolderVersionLine(s string) (string, error) {
 	return f[1], nil
 }
 
-// holderInfo is the build and pid of the holder the pane runs on; ok is
-// false for a pane not on a holder, or whose chat has exited.
-func (p *Pane) holderInfo() (version string, holderPid int, ok bool) {
+// holderInfo is the build and pid of the holder the pane runs on, and
+// whether it runs in a systemd scope; ok is false for a pane not on a
+// holder, or whose chat has exited.
+func (p *Pane) holderInfo() (version string, holderPid int, scoped, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	hb, isHolder := p.backend.(*holderBackend)
 	if !isHolder || hb == nil || p.exitCode != nil {
-		return "", 0, false
+		return "", 0, false, false
 	}
 	pid := hb.holderPid
 	if pid <= 0 {
 		pid = hb.proc.Pid
 	}
-	return hb.version, pid, true
+	return hb.version, pid, hb.proc.unit != "", true
 }
 
 // RunHolderUpgrader checks every interval for a chat to move to the
@@ -211,6 +266,11 @@ func (p *Pane) holderInfo() (version string, holderPid int, ok bool) {
 func (m *Manager) RunHolderUpgrader(ctx context.Context, interval time.Duration) {
 	if holderUpgradeGOOS != "linux" || interval <= 0 {
 		return
+	}
+	// Read the build once now, so /health can show it before the first
+	// check (it never runs the binary itself).
+	if holderUpgradeUnavailable() == "" {
+		_, _ = currentHolderBuild()
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -229,6 +289,7 @@ type upgradeCandidate struct {
 	pane       *Pane
 	version    string
 	holderPid  int
+	scoped     bool
 	claudePid  int
 	session    string
 	idleSince  time.Time
@@ -251,15 +312,21 @@ func (m *Manager) holderUpgradeTick(now time.Time) bool {
 		return false
 	}
 	minute := m.upgradeMinute()
+	panes := m.AllPanes()
+	m.pruneUpgradeState(panes)
 	m.holderUp.mu.Lock()
-	last := m.holderUp.lastCycle
+	last, broken := m.holderUp.lastCycle, m.holderUp.broken
 	m.holderUp.mu.Unlock()
+	if broken != "" && broken == current {
+		m.noteHeld("", "a wake could not start a holder of build "+current+"; waiting for another install")
+		return false
+	}
 	if !last.IsZero() && now.Sub(last) < time.Duration(cfg.GapMinutes)*minute {
 		return false
 	}
 
 	var cands []upgradeCandidate
-	for _, p := range m.AllPanes() {
+	for _, p := range panes {
 		c, pending, why := m.upgradeCheck(p, current, cfg, now, minute)
 		if !pending {
 			continue
@@ -290,13 +357,13 @@ func (m *Manager) upgradeCheck(p *Pane, current string, cfg holderUpgradeConfig,
 	if p.Kind != proto.PaneKindClaude {
 		return upgradeCandidate{}, false, ""
 	}
-	version, holderPid, ok := p.holderInfo()
+	version, holderPid, scoped, ok := p.holderInfo()
 	if !ok || version == current {
 		return upgradeCandidate{}, false, ""
 	}
-	c := upgradeCandidate{pane: p, version: version, holderPid: holderPid}
+	c := upgradeCandidate{pane: p, version: version, holderPid: holderPid, scoped: scoped}
 	m.holderUp.mu.Lock()
-	failed, guard := m.holderUp.failed[p.ID], m.holderUp.guard
+	failed, guard := m.holderUp.failed[p.ID+"|"+current], m.holderUp.guard
 	m.holderUp.mu.Unlock()
 	if failed {
 		return c, true, "an earlier upgrade did not land on the current build"
@@ -359,7 +426,7 @@ func (m *Manager) upgradeDeepCheck(c upgradeCandidate) string {
 	if read == nil {
 		read = readChatProcs
 	}
-	snap, err := read(c.holderPid)
+	snap, err := read(c.holderPid, c.scoped)
 	if err != nil {
 		return "cannot list the chat's processes: " + err.Error()
 	}
@@ -406,28 +473,42 @@ func (m *Manager) upgradeHolderChat(c upgradeCandidate, current string, measured
 	slog.Info("holder upgrade: putting an idle chat to sleep to wake it on the current holder build",
 		"pane", p.ID, "project", p.ProjectID, "session", shortSessionID(c.session),
 		"from", c.version, "to", current, "orchestrator", c.orchestrat)
-	p.setQuietSleep(true)
-	if err := m.hibernatePaneIfQuietSince(p.ID, measured, rec); err != nil {
-		if !p.IsHibernated() && !p.isHibernating() {
-			// Refused before anything was stopped: used meanwhile.
-			p.setQuietSleep(false)
+	if err := m.hibernateForUpgrade(p, measured, rec); err != nil {
+		if !errors.Is(err, ErrHibernateTimeout) {
+			// Refused before anything was stopped (used meanwhile, or
+			// another rule put it to sleep first): leave it as it is.
 			slog.Info("holder upgrade: chat not put to sleep", "pane", p.ID, "err", err)
 			return false
 		}
-		// Past the kill timeout: wait for it to land asleep, then wake it.
+		// Committed but slow: wait for it to land asleep, then wake it.
 		select {
 		case <-p.exitedChan():
 		case <-time.After(holderUpgradeSettleTimeout):
 		}
-		slog.Warn("holder upgrade: sleep was slow", "pane", p.ID, "err", err)
+		if !p.IsHibernated() {
+			// Still not down: when it lands, it shows the usual line and
+			// waits for input like any sleeping chat.
+			p.mu.Lock()
+			p.quietSleep = false
+			p.mu.Unlock()
+			m.markUpgradeFailed(p.ID, current, "")
+			slog.Warn("holder upgrade: chat did not stop in time; left to sleep normally", "pane", p.ID, "err", err)
+			return true
+		}
+		m.markAsleep(p, rec)
+		m.recomputeAggregate(p.ProjectID)
 	}
 	m.holderUp.mu.Lock()
 	m.holderUp.lastCycle = time.Now()
 	delete(m.holderUp.held, p.ID)
 	m.holderUp.mu.Unlock()
 
+	p.mu.Lock()
+	p.upgradeWake = true
+	p.mu.Unlock()
 	err := m.WakePane(p.ID)
-	got, _, onHolder := p.holderInfo()
+	p.takeUpgradeWake()
+	got, _, _, onHolder := p.holderInfo()
 	if err == nil && onHolder && got == current {
 		m.holderUp.mu.Lock()
 		m.holderUp.upgraded++
@@ -437,30 +518,100 @@ func (m *Manager) upgradeHolderChat(c upgradeCandidate, current string, measured
 			"pane", p.ID, "project", p.ProjectID, "session", shortSessionID(sid), "from", c.version, "to", current)
 		return true
 	}
+	// The wake did not land on the current build. When it could not start
+	// at all, the build itself is suspect: stop upgrading to it.
+	broken := ""
+	if err != nil || !onHolder {
+		broken = current
+	}
+	m.markUpgradeFailed(p.ID, current, broken)
+	slog.Warn("holder upgrade: chat did not land on the current holder build",
+		"pane", p.ID, "project", p.ProjectID, "from", c.version, "to", current,
+		"now_on", got, "on_holder", onHolder, "state", p.State(), "err", err,
+		"upgrades_paused", broken != "")
+	return true
+}
+
+// hibernateForUpgrade is hibernatePaneIfQuietSince with a quiet sleep.
+func (m *Manager) hibernateForUpgrade(p *Pane, measured time.Time, rec proto.SleepRecord) error {
+	if err := p.hibernateQuietIfQuietSince(hibernateKillTimeout, measured); err != nil {
+		return err
+	}
+	if m.afterHibernateHook != nil {
+		m.afterHibernateHook(p)
+	}
+	m.markAsleep(p, rec)
+	m.recomputeAggregate(p.ProjectID)
+	return nil
+}
+
+func (m *Manager) markUpgradeFailed(paneID, build, broken string) {
 	m.holderUp.mu.Lock()
+	defer m.holderUp.mu.Unlock()
 	m.holderUp.nFailed++
 	if m.holderUp.failed == nil {
 		m.holderUp.failed = map[string]bool{}
 	}
-	m.holderUp.failed[p.ID] = true
-	m.holderUp.mu.Unlock()
-	slog.Warn("holder upgrade: chat did not land on the current holder build",
-		"pane", p.ID, "project", p.ProjectID, "from", c.version, "to", current,
-		"now_on", got, "on_holder", onHolder, "state", p.State(), "err", err)
-	return true
+	m.holderUp.failed[paneID+"|"+build] = true
+	if broken != "" {
+		m.holderUp.broken = broken
+	}
 }
 
-func (p *Pane) setQuietSleep(on bool) {
-	p.mu.Lock()
-	p.quietSleep = on
-	p.mu.Unlock()
+// pruneUpgradeState forgets panes that are gone.
+func (m *Manager) pruneUpgradeState(panes []*Pane) {
+	live := make(map[string]bool, len(panes))
+	for _, p := range panes {
+		live[p.ID] = true
+	}
+	m.holderUp.mu.Lock()
+	defer m.holderUp.mu.Unlock()
+	for k := range m.holderUp.failed {
+		if id, _, _ := strings.Cut(k, "|"); !live[id] {
+			delete(m.holderUp.failed, k)
+		}
+	}
+	for id := range m.holderUp.held {
+		if id != "" && !live[id] {
+			delete(m.holderUp.held, id)
+		}
+	}
 }
 
-// isHibernating reports whether a sleep of the pane is under way.
-func (p *Pane) isHibernating() bool {
+// takeUpgradeWake reports and clears whether the wake under way is a
+// holder upgrade's.
+func (p *Pane) takeUpgradeWake() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.hibernating
+	was := p.upgradeWake
+	p.upgradeWake = false
+	return was
+}
+
+// keepAsleepAfterUpgradeWake handles a failed wake of a holder upgrade:
+// the chat stays asleep, with the usual sleeping line and record, so the
+// user's next input tries again (and shows any error then).
+func (m *Manager) keepAsleepAfterUpgradeWake(p *Pane) {
+	banner := []byte(sleepingBanner)
+	p.mu.Lock()
+	if p.state != proto.PaneStateHibernated {
+		p.mu.Unlock()
+		return
+	}
+	p.replay.write(banner)
+	subs := make([]*Subscriber, 0, len(p.subs))
+	for _, s := range p.subs {
+		subs = append(subs, s)
+	}
+	p.mu.Unlock()
+	for _, s := range subs {
+		select {
+		case s.Output <- banner:
+		default:
+		}
+	}
+	m.markAsleep(p, proto.SleepRecord{SleptAt: time.Now().UTC(), Reason: proto.SleepReasonHolderUpgrade})
+	m.recomputeAggregate(p.ProjectID)
 }
 
 // addHolderUpgradeStatus fills /health's upgrade fields.
@@ -468,8 +619,8 @@ func (m *Manager) addHolderUpgradeStatus(st *proto.PaneHolderStatus) {
 	if holderUpgradeUnavailable() != "" {
 		return
 	}
-	current, err := currentHolderBuild()
-	if err != nil {
+	current, ok := knownHolderBuild()
+	if !ok {
 		return
 	}
 	st.Current = current
@@ -477,7 +628,7 @@ func (m *Manager) addHolderUpgradeStatus(st *proto.PaneHolderStatus) {
 		if p.Kind != proto.PaneKindClaude {
 			continue
 		}
-		if v, _, ok := p.holderInfo(); ok && v != current {
+		if v, _, _, ok := p.holderInfo(); ok && v != current {
 			st.PendingUpgrade++
 		}
 	}

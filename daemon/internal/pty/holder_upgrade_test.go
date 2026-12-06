@@ -1,6 +1,7 @@
 package pty
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +40,7 @@ func newUpgradeEnv(t *testing.T) *upgradeEnv {
 	e.m = e.env.manager()
 	// One "minute" of the setting is a millisecond: idle 30 ms, gap 5 ms.
 	e.m.SetHolderUpgradeMinute(time.Millisecond)
-	e.m.holderUp.procs = func(holderPid int) (chatProcSnapshot, error) {
+	e.m.holderUp.procs = func(holderPid int, _ bool) (chatProcSnapshot, error) {
 		procs := map[int]chatProc{
 			holderPid:     {Pid: holderPid, Ppid: 1, Comm: "reck-pane-holde"},
 			holderPid + 1: {Pid: holderPid + 1, Ppid: holderPid, Comm: "claude"},
@@ -92,7 +93,7 @@ func idle(p *Pane) {
 
 func versionOf(t *testing.T, p *Pane) string {
 	t.Helper()
-	v, _, ok := p.holderInfo()
+	v, _, _, ok := p.holderInfo()
 	if !ok {
 		t.Fatalf("pane %s is not on a holder (state %s)", p.ID, p.State())
 	}
@@ -179,7 +180,7 @@ func TestHolderUpgrade_skipsUnsafeChats(t *testing.T) {
 			p.mu.Unlock()
 		}, "wrote output"},
 		{"a job runs in the chat", func(e *upgradeEnv, p *Pane) {
-			_, hp, _ := p.holderInfo()
+			_, hp, _, _ := p.holderInfo()
 			e.jobs = []chatProc{{Pid: 7777, Ppid: hp + 1, Comm: "bash", Stdin: "/dev/null"}}
 		}, "something besides Claude runs"},
 		{"kept awake by the user", func(e *upgradeEnv, p *Pane) {
@@ -314,8 +315,8 @@ func TestHolderUpgrade_oneAtATimeWithAGap(t *testing.T) {
 
 func intp(n int) *int { return &n }
 
-// A wake that does not land on the current build is counted and that chat
-// is not tried again.
+// A wake that lands on a holder of another build is counted and that chat
+// is not tried again for that build.
 func TestHolderUpgrade_failedLandingIsNotRetried(t *testing.T) {
 	e := newUpgradeEnv(t)
 	p := e.chat("p1")
@@ -470,13 +471,15 @@ func TestHolderUpgrade_realHoldersAcrossARestart(t *testing.T) {
 	// The holders run in this test process: the chat's own pid stands in
 	// for the process tree.
 	pid, _ := p2.Pid()
-	m2.holderUp.procs = func(hp int) (chatProcSnapshot, error) {
+	m2.holderUp.procs = func(hp int, _ bool) (chatProcSnapshot, error) {
 		return chatProcSnapshot{Members: []int{pid}, Procs: map[int]chatProc{pid: {Pid: pid, Ppid: hp}}}, nil
 	}
-	idle(p2)
-	if !m2.holderUpgradeTick(time.Now()) {
-		t.Fatal("tick did not upgrade")
-	}
+	// The reattach's redraw may still be arriving; once it has, the chat
+	// is idle and the tick upgrades it.
+	waitFor(t, 5*time.Second, "an upgrade once the reattach output settled", func() bool {
+		idle(p2)
+		return m2.holderUpgradeTick(time.Now())
+	})
 	if v := versionOf(t, p2); v != "v2" {
 		t.Fatalf("after upgrade on %q, want v2", v)
 	}
@@ -492,5 +495,91 @@ func TestHolderUpgrade_realHoldersAcrossARestart(t *testing.T) {
 	waitReplay(t, p2, "ping")
 	if st := m2.HolderStatus(); st.Upgraded != 1 || st.Versions["v2"] != 1 || st.PendingUpgrade != 0 {
 		t.Fatalf("status after = %+v", st)
+	}
+}
+
+// Review M1: when another rule puts the chat to sleep between the check
+// and the upgrade's own sleep, the upgrade leaves it asleep (it does not
+// wake it) and leaves no quiet flag behind for a later sleep.
+func TestHolderUpgrade_sleptByAnotherRuleFirstIsNotWoken(t *testing.T) {
+	e := newUpgradeEnv(t)
+	p := e.chat("p1")
+	e.setCurrent("v2")
+	idle(p)
+	cfg := e.m.holderUpgradeCfg()
+	c, _, why := e.m.upgradeCheck(p, "v2", cfg, time.Now(), time.Millisecond)
+	if why != "" {
+		t.Fatalf("not a candidate: %s", why)
+	}
+	if err := e.m.HibernatePane(p.ID); err != nil { // the memory rule, say
+		t.Fatal(err)
+	}
+	if e.m.upgradeHolderChat(c, "v2", time.Now()) {
+		t.Fatal("upgrade went ahead on a chat another rule put to sleep")
+	}
+	if !p.IsHibernated() {
+		t.Fatalf("state = %s, want still asleep", p.State())
+	}
+	p.mu.Lock()
+	quiet := p.quietSleep
+	p.mu.Unlock()
+	if quiet {
+		t.Fatal("quiet flag left set")
+	}
+	if !strings.Contains(string(p.ReplayTail(64<<10)), SleepingLine) {
+		t.Fatal("the other rule's sleep lost its sleeping line")
+	}
+}
+
+// Review H1: a new build whose holder cannot start must not end chats.
+// The chat stays asleep (the usual line, waking on input) and no further
+// chat is upgraded to that build until another install.
+func TestHolderUpgrade_wakeFailureKeepsTheChatAndPausesUpgrades(t *testing.T) {
+	e := newUpgradeEnv(t)
+	a, b := e.chat("p1"), e.chat("p2")
+	e.setCurrent("v2")
+	idle(a)
+	idle(b)
+	a.mu.Lock()
+	a.startedAt = a.startedAt.Add(-time.Hour)
+	a.mu.Unlock()
+	e.host.mu.Lock()
+	e.host.startErr = errors.New("holder v2 crashed at start")
+	e.host.mu.Unlock()
+
+	if !e.m.holderUpgradeTick(time.Now()) {
+		t.Fatal("tick did not try")
+	}
+	if a.State() != rproto.PaneStateHibernated {
+		t.Fatalf("chat state = %s, want asleep (not ended)", a.State())
+	}
+	if !strings.Contains(string(a.ReplayTail(64<<10)), SleepingLine) {
+		t.Fatal("a chat kept asleep after a failed wake must show the sleeping line")
+	}
+	if st := e.m.HolderStatus(); st.UpgradeFailed != 1 {
+		t.Fatalf("status = %+v", st)
+	}
+	// Paused for v2: b is left alone, even after the gap.
+	if e.m.holderUpgradeTick(time.Now().Add(time.Hour)) {
+		t.Fatal("upgrades went on to a build that failed to start")
+	}
+	if versionOf(t, b) != "v1" {
+		t.Fatal("b was touched")
+	}
+	// The holder works again (a fixed install, a new build): input wakes
+	// a, and b is upgraded.
+	e.host.mu.Lock()
+	e.host.startErr = nil
+	e.host.mu.Unlock()
+	e.setCurrent("v3")
+	if err := e.m.WakePane(a.ID); err != nil {
+		t.Fatalf("wake after the fix: %v", err)
+	}
+	idle(b)
+	if !e.m.holderUpgradeTick(time.Now().Add(2 * time.Hour)) {
+		t.Fatal("tick after a new install did nothing")
+	}
+	if versionOf(t, b) != "v3" && versionOf(t, a) != "v3" {
+		t.Fatal("no chat moved to the new build")
 	}
 }
