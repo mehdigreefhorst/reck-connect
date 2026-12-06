@@ -11,6 +11,7 @@ package orchestrator
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,4 +73,25 @@ func (c *Controller) WriteNotes(id, text string) error {
 // isNotesFile reports whether a cleaned path is a notes file in folder.
 func isNotesFile(folder, path string) bool {
 	return filepath.Dir(path) == filepath.Join(folder, notesDir) && strings.HasSuffix(path, ".md")
+}
+
+// CreateWithNotes adds an orchestrator under name with its notes file.
+// The notes are checked first; if they cannot be written the orchestrator
+// is removed again, so a retry does not leave two of the same session.
+func (c *Controller) CreateWithNotes(name, notes string) (Info, error) {
+	if err := ValidateNotes(notes); err != nil {
+		return Info{}, err
+	}
+	info, err := c.Create(name)
+	if err != nil || strings.TrimSpace(notes) == "" {
+		return info, err
+	}
+	if err := c.WriteNotes(info.ID, notes); err != nil {
+		slog.Warn("orchestrator: notes of a new orchestrator not written; removing it", "orchestrator", info.ID, "err", err)
+		if rmErr := c.Remove(info.ID); rmErr != nil {
+			slog.Error("orchestrator: could not remove it again", "orchestrator", info.ID, "err", rmErr)
+		}
+		return Info{}, err
+	}
+	return info, nil
 }
