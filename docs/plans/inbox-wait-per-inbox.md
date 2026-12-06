@@ -53,48 +53,75 @@ possible" (still one notice for messages already waiting).
 
 ### Mixed waits for one chat
 
-A chat can subscribe to inboxes with different waits. The rule is **the
+A chat can subscribe to inboxes with different waits. The rule is that **the
 earliest deadline wins**:
 
-- The first message starts the gather with deadline `now + wait`.
-- A later message whose `now + wait` is earlier pulls the deadline forward.
-  A later deadline never pushes it back.
-- When the deadline passes, the chat gets **one notice with everything
-  pending**, including slower messages that were still gathering.
+- Each pending message has its own deadline, `m.At + waitFor(m)`.
+- The chat's deadline is the earliest of those, over its unnoticed pending
+  messages.
+- At that moment the chat gets **one notice with everything pending**,
+  including slower messages that were still gathering.
 
-Why deliver the slower messages early instead of keeping them back: the chat
-reads its whole inbox anyway, and splitting them would mean two
-interruptions instead of one. The wait exists to batch, not to delay.
+Why deliver slower messages early: the chat reads its whole inbox anyway,
+and splitting them would mean two interruptions instead of one. The wait
+exists to batch, not to delay.
 
 ### Code changes (daemon)
 
-- `inbox.Inbox` and `inbox.Sender` get `Wait *int` (seconds, `omitempty`; nil
-  = default). It is kept in state.json, so older state files load unchanged.
-- `Store.OnPosted(cb func(chatIDs []string, wait time.Duration))`: the store
-  resolves the wait (rule above) while it holds the lock, and passes it on.
-- `delivery.Deliverer.Tell(chatIDs, wait)`: `arm` keeps a deadline per chat.
-  If the new deadline is earlier than the armed one, it schedules an extra
-  flush. A generation number per chat makes the superseded timer a no-op, so
-  a chat is never flushed twice for one gather.
-- `GatherWindow` (10 s) stays as the default.
+After the review (H2), the deadline is a **pure function of the pending
+messages**. No wait is passed through `OnPosted` or `Tell`:
+
+- **Settings:** `inbox.Inbox` and `inbox.Sender` get `Wait *int` (seconds,
+  `omitempty`; nil means the default). State files written before this change
+  load unchanged.
+- **The wait of one message:** `Store.waitFor(m)` gives
+  - the inbox's wait for a named inbox;
+  - the sender's wait for a personal inbox;
+  - the default (10 s) for the daemon's own reports, a revoked sender, an
+    unset value, or an out-of-range value from a hand-edited state file (M2).
+- **The chat's deadline:** `Store.GatherDeadline(chatID, after int)
+  (time.Time, bool)` is the earliest `m.At + waitFor(m)` over the pending
+  messages newer than `after`, the last one the chat was told about.
+- **Two phases per chat in `Deliverer`** (review H1):
+  - **gathering** has a deadline and a generation number. `Tell`
+    recomputes the deadline. If it is earlier, it starts a new timer and bumps
+    the generation, so the old timer does nothing when it fires.
+  - **flushing** starts when the timer fires. From then until `done`, `Tell`
+    changes nothing, as today. Retries (`again`) belong to the flush and are
+    never shortened, so no second flush can start.
+- **Every path uses the same deadline:** `done`'s re-arm, `checkRead` (now:
+  an immediate deadline), and the startup `Tell(ChatsWithPending())` all ask
+  `GatherDeadline`. A 1 s message that arrives during a flush therefore gets
+  1 s after it, not 10 s.
+- **Unchanged:** `GatherWindow` (10 s) stays as the default. `MoveChat` is
+  not affected: sender ids, inbox names and waits don't change. Only the
+  station daemon's `main.go` wires `OnPosted` and `Tell`.
 
 ### How it is set
 
-- Orchestrator tools, owner-checked like `pause_inbox`:
-  - `set_inbox_wait(inbox, seconds | "default")`
-  - `set_sender_wait(sender, seconds | "default")`, for the keys the
-    orchestrator may manage, and also the user's own keys. **Open question
-    1** below.
-- `list_inboxes` and the sender list show each wait. `GET /inboxes` returns
-  `wait_seconds` (proto `InboxInfo.WaitSeconds *int`). The Mac app's Inbox
-  view only shows it: no editing UI in this change (YAGNI, the orchestrator
-  sets it).
-- After deploy, the orchestrator sets:
-  - `decision-pages` to 1 s;
-  - the direct key `snd-4069…` to 1 s;
-  - `git-hub` stays on the default.
+After the review (H3), **the orchestrator sets waits only on what it may
+already manage**:
 
-  These are settings, so no inbox name is hard-coded in the daemon.
+- **`set_inbox_wait(inbox, seconds | "default")`** works on named inboxes the
+  orchestrator can reach, checked with `reachableInbox`. It does **not** claim
+  an unowned inbox as a side effect (M1).
+- **`set_sender_wait(sender, seconds | "default")`** works only on keys that
+  pass `senderReachable`, which means keys this orchestrator made. User keys
+  and keys that may post to every personal inbox (`@`) are refused. One
+  orchestrator could otherwise slow every other orchestrator's chats, or the
+  page-"done" signal Mehdi watches.
+- **The user's own keys** (such as the direct key the decision page posts
+  "done" with) are set through a token-protected daemon endpoint,
+  `POST /inboxes/senders/wait`, called on Mehdi's word from a station chat.
+  A settings screen in the Mac app can come later.
+- **Showing the waits:** `list_inboxes` and the sender list show each wait.
+  `GET /inboxes` returns `wait_seconds` for **named inboxes only** (M3). The
+  satellite's `proto.ts` mirror and its e2e fixtures get the optional field
+  (M4).
+- **The values after deploy:**
+  - `decision-pages` 1 s, set by the orchestrator;
+  - the direct key 1 s, through the endpoint;
+  - `git-hub` stays on the default.
 
 ### Tests first
 
@@ -112,15 +139,29 @@ interruptions instead of one. The wait exists to batch, not to delay.
 
 ## Open questions for Mehdi
 
-1. **Sender keys he made himself** (no orchestrator owner, like the direct
-   key): may the orchestrator set their wait? Proposal: yes. The wait is
-   harmless (it only changes timing, never who can post or read), so it does
-   not need the owner check that guards scopes and revocation.
-2. **Reports** (chat finished → orchestrator): keep the 10 s default, or make
-   them configurable too? Proposal: keep 10 s. Several chats often finish
-   close together, and one notice is better for the orchestrator.
-3. **Lower bound**: 0 s allowed, or a floor of 1 s? Proposal: allow 0. A
-   double click on "done" is already deduplicated by `ref`.
+1. **Reports** (a chat finished, to the orchestrator): keep them on the 10 s
+   default? Proposal: yes. Several chats often finish together, and one
+   notice is better.
+2. **Lower bound**: allow 0 s? Proposal: yes. A double "done" is already
+   deduplicated by `ref`.
+3. **Is a setting needed at all?** The reviewer's simpler alternative is one
+   flat default of 2 s for everything. Forge bursts arrive within ~0.1 s, so
+   2 s still batches them, and nothing needs to be set. Proposal: build the
+   setting as asked. The flat default remains the cheap fallback if he
+   prefers it.
+
+## Review (independent, before code)
+
+- **H1, H2:** the double flush and the lost wait are fixed by the
+  pending-based deadline and the gathering/flushing phases above.
+- **H3:** the orchestrator may no longer touch user keys.
+- **M1–M4:** folded in above. M5 is moot, because the anchor is `m.At`.
+- **Tests to add:**
+  - `checkRead` with a short-wait message;
+  - a `Tell` during a flush, followed by the `done` re-arm using the
+    message's own wait;
+  - a `Tell` with a shorter wait during a held flush causes no second flush;
+  - updating `TestGatherWindow_TenSeconds` and the `delays[0]` assertion.
 
 ## Deploy
 
