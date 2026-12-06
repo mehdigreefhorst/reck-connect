@@ -422,6 +422,7 @@ describe("OrchestrateController: slow daemons and races", () => {
   describe("more than one orchestrator", () => {
     const OB = "o-0000000b";
     const two = (s: ReturnType<typeof setup>) => {
+      (s.station as Record<string, unknown>).setFrontOrchestrator = vi.fn(async () => {});
       (s.station as Record<string, unknown>).listOrchestrators = vi.fn(async () => ({
         orchestrators: [
           { id: "main", name: "Orchestrator", first: true, stoplight: "gray" },
@@ -474,6 +475,9 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.chatIds()).not.toContain(onlyA);
       expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: orchestratorTabId(OB) });
       expect(s.deps.persist).toHaveBeenLastCalledWith(expect.objectContaining({ selected: OB }));
+      // #283: the daemon is told which orchestrator is in front, once per switch.
+      const front = (s.station as unknown as { setFrontOrchestrator: ReturnType<typeof vi.fn> }).setFrontOrchestrator;
+      expect(front.mock.calls.map((c) => c[0])).toEqual(["main", OB]);
       // Closing a chat's tab takes it out of that orchestrator's view.
       s.c.removeTab(orchTabId(onlyB));
       expect(s.station.removeFromOrchestrateView).toHaveBeenCalledWith(onlyB, OB);

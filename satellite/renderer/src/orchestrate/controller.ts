@@ -49,7 +49,7 @@ export type OrchApi = Pick<
   ApiClient,
   "openOrchestrator" | "resetOrchestrator" | "removeFromOrchestrateView" | "listChats"
 > &
-  Partial<Pick<ApiClient, "listOrchestrators">>;
+  Partial<Pick<ApiClient, "listOrchestrators" | "setFrontOrchestrator">>;
 
 export interface OrchDeps {
   /** The host the orchestrator runs on. */
@@ -137,6 +137,19 @@ export class OrchestrateController {
   /** True while a requested Show still needs the chat lists. */
   hasPendingShow(): boolean {
     return this.pendingShow !== null;
+  }
+
+  /** The orchestrator last told to the daemon as in front. */
+  private toldFront: string | null = null;
+
+  /** Tell the home daemon which orchestrator is in front, once per switch (#283). */
+  private reportFront(id: string): void {
+    if (id === this.toldFront) return;
+    this.toldFront = id;
+    this.deps.api(this.deps.home).setFrontOrchestrator?.(id).catch((e: unknown) => {
+      this.toldFront = null; // try again on the next render
+      console.warn("[orchestrate] could not tell the daemon which orchestrator is in front", e);
+    });
   }
 
   /** The orchestrator whose chats are shown. */
@@ -485,6 +498,7 @@ export class OrchestrateController {
     const pinned = pinnedOf(this.orchs);
     if (!this.opened || pinned.length === 0) return;
     const cur = this.current();
+    this.reportFront(cur.id);
     const built = buildOrchTabs({
       chats: this.chats,
       placed: cur.placed,

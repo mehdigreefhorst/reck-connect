@@ -1142,6 +1142,11 @@ export class ApiClient {
     return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/hide`, { method: "POST" });
   }
 
+  /** Tell the daemon the user switched to orchestrator `id`'s tab. */
+  setFrontOrchestrator(id: string) {
+    return this.fetch<void>(`/orchestrator/${encodeURIComponent(id)}/front`, { method: "POST" });
+  }
+
   showOrchestrator(id: string) {
     return this.fetch<OrchestratorList>(`/orchestrator/${encodeURIComponent(id)}/show`, { method: "POST" });
   }

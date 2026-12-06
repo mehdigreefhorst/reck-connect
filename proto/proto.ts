@@ -904,6 +904,15 @@ export interface OrchestratorNameRequest {
 
 /** Body of POST /orchestrator/create: a name, and optional notes (at most
  *  8000 characters) that become its own notes file, notes/<id>.md. */
+/** GET /orchestrator/front: the orchestrator last switched to in an app (#283). */
+export interface OrchestratorFront {
+  id: string;
+  name: string;
+  is_main: boolean;
+  /** When it came in front, RFC 3339. */
+  since: string;
+}
+
 export interface OrchestratorCreateRequest {
   name: string;
   notes?: string;
