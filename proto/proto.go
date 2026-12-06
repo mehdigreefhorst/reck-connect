@@ -739,6 +739,10 @@ type ChatMessage struct {
 	Role string `json:"role"` // "user" | "assistant"
 	Text string `json:"text"`
 	At   string `json:"at,omitempty"` // RFC3339, as written by the agent
+	// Branch is the git branch of the chat's folder when the line was
+	// written (Claude Code's gitBranch); a chat in a worktree it cd'd into
+	// still shows its start folder's branch (#308).
+	Branch string `json:"branch,omitempty"`
 }
 
 // ChatMessageEntry is one message in GET /chats/messages: the message
