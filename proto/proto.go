@@ -892,6 +892,11 @@ type OrchestratorPermissions struct {
 	ExtraInstructions string `json:"extra_instructions"`
 	// Inbox is reserved for the Reck inbox; it does nothing yet.
 	Inbox bool `json:"inbox"`
+	// Panel is which chats its side panel in the Orchestrate view shows:
+	// "all" (every awake chat, plus its own), "own" (only the chats it
+	// opened, resumed, placed, showed or sent into), or "" for the
+	// default: all for the first orchestrator, own for every other (#283).
+	Panel string `json:"panel"`
 }
 
 // OrchestratorProjectScope is Mode "all", or "list": only the projects
@@ -1031,6 +1036,9 @@ type OrchViewEntry struct {
 	Stoplight Stoplight `json:"stoplight"`
 	Placed    []string  `json:"placed"`
 	Show      *OrchShow `json:"show,omitempty"`
+	// OwnChatsOnly: its side panel shows only Placed, not every awake
+	// chat (its Panel setting, resolved).
+	OwnChatsOnly bool `json:"own_chats_only,omitempty"`
 }
 
 // OrchShow asks satellites to bring one chat in front of the user.

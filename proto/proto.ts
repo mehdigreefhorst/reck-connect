@@ -805,6 +805,9 @@ export interface OrchestratorPermissions {
   extra_instructions: string;
   /** Reserved for the Reck inbox. */
   inbox: boolean;
+  /** Which chats its side panel shows: "all", "own", or "" for the
+   *  default (all for the first orchestrator, own for every other). */
+  panel?: "" | "all" | "own";
 }
 
 export type OrchestratorMachine = "station" | "mac";
@@ -946,6 +949,8 @@ export interface OrchViewEntry {
   stoplight: Stoplight;
   placed: string[];
   show?: OrchShow;
+  /** Its side panel shows only `placed`, not every awake chat. */
+  own_chats_only?: boolean;
 }
 
 export interface OrchShow {

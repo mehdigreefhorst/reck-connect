@@ -307,7 +307,8 @@ func (c *Controller) Snapshot() proto.OrchViewMessage {
 			continue
 		}
 		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, Closed: info.Closed, PaneID: info.PaneID,
-			Stoplight: info.Stoplight, Placed: inst.view.Placed(), Show: inst.view.LastShow()}
+			Stoplight: info.Stoplight, Placed: inst.view.Placed(), Show: inst.view.LastShow(),
+			OwnChatsOnly: c.permsFor(info.ID).OwnChatsOnly(info.First)}
 		m.Orchestrators = append(m.Orchestrators, v)
 		if info.First {
 			m.PaneID, m.Stoplight, m.Placed, m.Show = v.PaneID, v.Stoplight, v.Placed, v.Show
