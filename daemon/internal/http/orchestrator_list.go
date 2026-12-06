@@ -4,9 +4,7 @@ package http
 // /orchestrator/create, PATCH and DELETE /orchestrator/{id}.
 
 import (
-	"log/slog"
 	nethttp "net/http"
-	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -15,7 +13,7 @@ import (
 )
 
 func orchestratorInfoWire(i orchestrator.Info) proto.OrchestratorInfo {
-	return proto.OrchestratorInfo{ID: i.ID, Name: i.Name, First: i.First, Closed: i.Closed, PaneID: i.PaneID,
+	return proto.OrchestratorInfo{ID: i.ID, Name: i.Name, First: i.First, Closed: i.Closed, Hidden: i.Hidden, PaneID: i.PaneID,
 		Stoplight: i.Stoplight, LastStartError: i.LastStartError}
 }
 
@@ -50,26 +48,10 @@ func (s *Server) handleOrchestratorCreate(w nethttp.ResponseWriter, r *nethttp.R
 	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
 		return
 	}
-	if err := orchestrator.ValidateNotes(req.Notes); err != nil {
-		writeOrchestratorError(w, err)
-		return
-	}
-	info, err := c.Create(req.Name)
+	info, err := c.CreateWithNotes(req.Name, req.Notes)
 	if err != nil {
 		writeOrchestratorError(w, err)
 		return
-	}
-	if strings.TrimSpace(req.Notes) != "" {
-		if err := c.WriteNotes(info.ID, req.Notes); err != nil {
-			// Take it away again: the app says "Not added", and a retry
-			// must not leave two of the same session.
-			slog.Warn("orchestrator: notes of a new orchestrator not written; removing it", "orchestrator", info.ID, "err", err)
-			if rmErr := c.Remove(info.ID); rmErr != nil {
-				slog.Error("orchestrator: could not remove it again", "orchestrator", info.ID, "err", rmErr)
-			}
-			writeOrchestratorError(w, err)
-			return
-		}
 	}
 	writeJSON(w, orchestratorInfoWire(info))
 }

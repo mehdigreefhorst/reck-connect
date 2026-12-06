@@ -55,6 +55,9 @@ var toolActions = map[string]Action{
 	"place_chat":        ActionPlace,
 	"remove_chat":       ActionPlace,
 	"show_chat":         ActionPlace,
+	// Orchestrators: create_orchestrator is also only the main one's.
+	"list_orchestrators":  ActionRead,
+	"create_orchestrator": ActionOpen,
 	// Inboxes: reading needs read; every change decides what reaches
 	// chats, so it needs send.
 	"list_inboxes":         ActionRead,

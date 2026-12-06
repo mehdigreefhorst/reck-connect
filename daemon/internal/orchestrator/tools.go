@@ -68,6 +68,8 @@ type Tools struct {
 	// Self returns this orchestrator's own chat id, "" before its first
 	// start.
 	Self func() string
+	// Orchestrators are this daemon's orchestrators (tools_orch.go).
+	Orchestrators orchestratorAdmin
 	// ChatStart returns the start configuration for new chats; nil
 	// gives the built-in default.
 	ChatStart func() *proto.ChatStartSettings

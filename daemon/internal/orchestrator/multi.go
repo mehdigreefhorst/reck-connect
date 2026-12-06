@@ -19,7 +19,9 @@ type Info struct {
 	// First is the orchestrator every daemon has; it cannot be removed.
 	First bool
 	// Closed: the user closed it; it is not started until reopened.
-	Closed         bool
+	Closed bool
+	// Hidden: its tab is hidden; it keeps running.
+	Hidden         bool
 	PaneID         string // "" while it has no running pane
 	Stoplight      proto.Stoplight
 	LastStartError string
@@ -75,7 +77,7 @@ func (c *Controller) List() []Info {
 	c.regMu.RUnlock()
 	out := make([]Info, 0, len(entries))
 	for _, e := range entries {
-		info := Info{ID: e.ID, Name: e.Name, First: e.ID == FirstID, Closed: e.Closed, Stoplight: proto.StoplightGray,
+		info := Info{ID: e.ID, Name: e.Name, First: e.ID == FirstID, Closed: e.Closed, Hidden: e.Hidden, Stoplight: proto.StoplightGray,
 			LastStartError: c.lastStartErrorOf(e.ID)}
 		if p, ok := c.PaneFor(e.ID); ok {
 			info.PaneID, info.Stoplight = p.ID, p.Info().Stoplight
@@ -195,6 +197,7 @@ func (c *Controller) Remove(id string) error {
 	c.entries = next
 	delete(c.insts, id)
 	c.regMu.Unlock()
+	c.showFirstIfNoneVisible()
 	inst.starts.clear()
 	if running {
 		if err := c.closePane(pane); err != nil {

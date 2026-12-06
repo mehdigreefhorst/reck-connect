@@ -49,7 +49,7 @@ export type OrchApi = Pick<
   ApiClient,
   "openOrchestrator" | "resetOrchestrator" | "removeFromOrchestrateView" | "listChats"
 > &
-  Partial<Pick<ApiClient, "listOrchestrators">>;
+  Partial<Pick<ApiClient, "listOrchestrators" | "setFrontOrchestrator">>;
 
 export interface OrchDeps {
   /** The host the orchestrator runs on. */
@@ -139,10 +139,27 @@ export class OrchestrateController {
     return this.pendingShow !== null;
   }
 
+  /** The orchestrator last told to the daemon as in front. */
+  private toldFront: string | null = null;
+
+  /** Tell the home daemon which orchestrator is in front, once per switch (#283). */
+  private reportFront(id: string): void {
+    if (id === this.toldFront) return;
+    this.toldFront = id;
+    this.deps.api(this.deps.home).setFrontOrchestrator?.(id).catch((e: unknown) => {
+      this.toldFront = null; // try again on the next render
+      console.warn("[orchestrate] could not tell the daemon which orchestrator is in front", e);
+    });
+  }
+
   /** The orchestrator whose chats are shown. */
   private selectedId(): string {
     const want = this.settings.selected ?? FIRST_ORCHESTRATOR_ID;
-    return this.orchs.some((o) => o.id === want) ? want : FIRST_ORCHESTRATOR_ID;
+    // A hidden or closed one has no tab: show the first one that has.
+    const shown = (id: string) => this.orchs.some((o) => o.id === id && !o.hidden && !o.closed);
+    if (shown(want)) return want;
+    if (shown(FIRST_ORCHESTRATOR_ID)) return FIRST_ORCHESTRATOR_ID;
+    return this.orchs.find((o) => !o.hidden && !o.closed)?.id ?? FIRST_ORCHESTRATOR_ID;
   }
 
   private current(): OrchEntry {
@@ -219,6 +236,11 @@ export class OrchestrateController {
   /** Close, sleep or leave each chat, on its own machine; the failures, as text. */
   applyChatFates(rows: CloseRow[], fates: Map<string, ChatFate>): Promise<string[]> {
     return applyChatFates(rows, fates, (h) => this.deps.api(h) as unknown as ChatFateApi);
+  }
+
+  /** The open orchestrators the user hid, for "Show …" items (#283). */
+  hiddenOrchestrators(): { id: string; name: string }[] {
+    return this.orchs.filter((o) => o.hidden && !o.closed).map((o) => ({ id: o.id, name: o.name }));
   }
 
   /** The orchestrators the user closed, for "Open …" items. */
@@ -480,6 +502,7 @@ export class OrchestrateController {
     const pinned = pinnedOf(this.orchs);
     if (!this.opened || pinned.length === 0) return;
     const cur = this.current();
+    this.reportFront(cur.id);
     const built = buildOrchTabs({
       chats: this.chats,
       placed: cur.placed,

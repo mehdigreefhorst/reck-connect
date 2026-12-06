@@ -882,6 +882,9 @@ type OrchestratorInfo struct {
 	// Closed: the user closed it. It keeps its conversation and
 	// permissions and is not started until POST /orchestrator/{id}/reopen.
 	Closed bool `json:"closed,omitempty"`
+	// Hidden: the user hid its tab; it keeps running and is started like
+	// any open one (#283).
+	Hidden bool `json:"hidden,omitempty"`
 	// PaneID is its running pane, "" while it has none.
 	PaneID    string    `json:"pane_id,omitempty"`
 	Stoplight Stoplight `json:"stoplight"`
@@ -893,6 +896,17 @@ type OrchestratorInfo struct {
 // OrchestratorList is the response of GET /orchestrator/list.
 type OrchestratorList struct {
 	Orchestrators []OrchestratorInfo `json:"orchestrators"`
+}
+
+// OrchestratorFront is the response of GET /orchestrator/front: the
+// orchestrator whose tab the user last switched to in an app, and when
+// (#283). Kept in memory only.
+type OrchestratorFront struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	IsMain bool   `json:"is_main"`
+	// Since is when it came in front, RFC 3339 in UTC.
+	Since string `json:"since"`
 }
 
 // OrchestratorCreateRequest is the body of POST /orchestrator/create: a
@@ -1066,7 +1080,9 @@ type OrchViewEntry struct {
 	Name  string `json:"name"`
 	First bool   `json:"first"`
 	// Closed: the user closed it; it has no tab until opened again.
-	Closed    bool      `json:"closed,omitempty"`
+	Closed bool `json:"closed,omitempty"`
+	// Hidden: the user hid its tab; it keeps running (#283).
+	Hidden    bool      `json:"hidden,omitempty"`
 	PaneID    string    `json:"pane_id,omitempty"`
 	Stoplight Stoplight `json:"stoplight"`
 	Placed    []string  `json:"placed"`

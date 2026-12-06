@@ -7,25 +7,30 @@ const handlers = (): OrchMenuHandlers => ({
   create: vi.fn(),
   close: vi.fn(),
   open: vi.fn(),
+  hide: vi.fn(),
+  show: vi.fn(),
 });
 const actions = (items: ContextMenuItem[]) => items.filter((i): i is ContextMenuAction => !("separator" in i));
 
 describe("orchestratorTabMenu", () => {
-  it("offers exactly Settings…, New orchestrator…, Close orchestrator, in that order", () => {
+  it("offers exactly Settings…, New orchestrator…, Hide orchestrator, Close orchestrator, in that order", () => {
     const h = handlers();
     const items = orchestratorTabMenu({ id: "o-0000000b", first: false }, h);
-    expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["Settings…", "New orchestrator…", "Close orchestrator"]);
+    expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["Settings…", "New orchestrator…", "Hide orchestrator", "Close orchestrator"]);
     actions(items).forEach((i) => i.onSelect());
     expect(h.settings).toHaveBeenCalledWith("o-0000000b");
     expect(h.create).toHaveBeenCalledOnce();
+    expect(h.hide).toHaveBeenCalledWith("o-0000000b");
     expect(h.close).toHaveBeenCalledWith("o-0000000b");
-    expect(actions(items)[2].disabled).toBeFalsy();
+    expect(actions(items)[3].disabled).toBeFalsy();
   });
 
-  it("greys out Close on the first orchestrator", () => {
+  it("greys out Close on the first orchestrator, but it can be hidden", () => {
     const items = actions(orchestratorTabMenu({ id: "main", first: true }, handlers()));
-    expect(items[2]).toMatchObject({ label: "Close orchestrator", disabled: true });
-    expect(items[2].title).toMatch(/first/i);
+    expect(items[2]).toMatchObject({ label: "Hide orchestrator" });
+    expect(items[2].disabled).toBeFalsy();
+    expect(items[3]).toMatchObject({ label: "Close orchestrator", disabled: true });
+    expect(items[3].title).toMatch(/first/i);
   });
 });
 
@@ -44,5 +49,13 @@ describe("orchestratorBarMenu", () => {
     expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["New orchestrator…", "—", "Open Research", "Open Ops"]);
     actions(items)[2].onSelect();
     expect(h.open).toHaveBeenCalledWith("o-2");
+  });
+
+  it("offers Show for each hidden orchestrator before the closed ones", () => {
+    const h = handlers();
+    const items = orchestratorBarMenu([{ id: "o-1", name: "Research" }], h, [{ id: "main", name: "Orchestrator" }]);
+    expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["New orchestrator…", "—", "Show Orchestrator", "—", "Open Research"]);
+    actions(items)[1].onSelect();
+    expect(h.show).toHaveBeenCalledWith("main");
   });
 });

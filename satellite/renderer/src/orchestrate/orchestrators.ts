@@ -10,6 +10,8 @@ export interface OrchEntry {
   first: boolean;
   /** Closed by the user: no tab, not started until opened again. */
   closed: boolean;
+  /** Hidden by the user: no tab, but it keeps running (#283). */
+  hidden: boolean;
   /** Its pane; null until one is known. */
   paneId: string | null;
   stoplight: Stoplight;
@@ -22,7 +24,7 @@ export interface OrchEntry {
 
 /** What a daemon with one orchestrator (or before the list is known) has. */
 export function firstOnly(paneId: string | null = null): OrchEntry[] {
-  return [{ id: FIRST_ORCHESTRATOR_ID, name: ORCH_TAB_TITLE, first: true, closed: false, paneId, stoplight: "gray", placed: [], ownChatsOnly: false }];
+  return [{ id: FIRST_ORCHESTRATOR_ID, name: ORCH_TAB_TITLE, first: true, closed: false, hidden: false, paneId, stoplight: "gray", placed: [], ownChatsOnly: false }];
 }
 
 /**
@@ -36,6 +38,7 @@ export function entriesFromView(v: OrchViewMessage): OrchEntry[] {
       name: o.name,
       first: o.first,
       closed: o.closed === true,
+      hidden: o.hidden === true,
       paneId: o.pane_id ?? null,
       stoplight: o.stoplight,
       placed: o.placed ?? [],
@@ -56,6 +59,7 @@ export function entriesFromList(list: OrchestratorInfo[], known: OrchEntry[]): O
       name: o.name,
       first: o.first,
       closed: o.closed === true,
+      hidden: o.hidden === true,
       // A closed one has no pane, whatever was known before.
       paneId: o.closed ? null : (o.pane_id ?? was?.paneId ?? null),
       stoplight: o.stoplight,
@@ -88,7 +92,7 @@ export function combinedStoplight(entries: OrchEntry[]): Stoplight {
   );
 }
 
-/** The switcher's tabs: every open orchestrator with a pane. */
+/** The switcher's tabs: every open, visible orchestrator with a pane. */
 export function pinnedOf(entries: OrchEntry[]): OrchPinned[] {
-  return entries.flatMap((e) => (e.paneId && !e.closed ? [{ id: e.id, paneId: e.paneId, title: e.name }] : []));
+  return entries.flatMap((e) => (e.paneId && !e.closed && !e.hidden ? [{ id: e.id, paneId: e.paneId, title: e.name }] : []));
 }

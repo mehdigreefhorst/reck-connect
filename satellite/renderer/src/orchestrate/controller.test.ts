@@ -422,6 +422,7 @@ describe("OrchestrateController: slow daemons and races", () => {
   describe("more than one orchestrator", () => {
     const OB = "o-0000000b";
     const two = (s: ReturnType<typeof setup>) => {
+      (s.station as Record<string, unknown>).setFrontOrchestrator = vi.fn(async () => {});
       (s.station as Record<string, unknown>).listOrchestrators = vi.fn(async () => ({
         orchestrators: [
           { id: "main", name: "Orchestrator", first: true, stoplight: "gray" },
@@ -474,6 +475,9 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.chatIds()).not.toContain(onlyA);
       expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: orchestratorTabId(OB) });
       expect(s.deps.persist).toHaveBeenLastCalledWith(expect.objectContaining({ selected: OB }));
+      // #283: the daemon is told which orchestrator is in front, once per switch.
+      const front = (s.station as unknown as { setFrontOrchestrator: ReturnType<typeof vi.fn> }).setFrontOrchestrator;
+      expect(front.mock.calls.map((c) => c[0])).toEqual(["main", OB]);
       // Closing a chat's tab takes it out of that orchestrator's view.
       s.c.removeTab(orchTabId(onlyB));
       expect(s.station.removeFromOrchestrateView).toHaveBeenCalledWith(onlyB, OB);
@@ -562,6 +566,32 @@ describe("OrchestrateController: slow daemons and races", () => {
       await Promise.resolve();
       expect(s.station.openOrchestrator).toHaveBeenCalledTimes(1);
       expect(s.c.closedOrchestrators()).toEqual([{ id: OB, name: "Research" }]);
+    });
+
+    // #283 round 2: a hidden orchestrator keeps running but has no tab.
+    it("a hidden orchestrator, main too, has no tab and is offered to Show", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, { a: { hidden: true } }, true);
+      expect(pinnedTabs(s).map((t) => t.id)).not.toContain(ORCH_TAB_ID);
+      expect(pinnedTabs(s)).toHaveLength(1);
+      expect(s.c.hiddenOrchestrators()).toEqual([{ id: "main", name: "Orchestrator" }]);
+      expect(s.c.closedOrchestrators()).toEqual([]);
+      multiView(s, {});
+      expect(pinnedTabs(s)).toHaveLength(2);
+      expect(s.c.hiddenOrchestrators()).toEqual([]);
+    });
+
+    it("hiding the selected orchestrator shows and reports a visible one", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, {}, true);
+      multiView(s, { a: { hidden: true } });
+      expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: orchestratorTabId(OB) });
+      const front = (s.station as unknown as { setFrontOrchestrator: ReturnType<typeof vi.fn> }).setFrontOrchestrator;
+      expect(front.mock.calls.at(-1)?.[0]).toBe(OB);
     });
 
     it("an orchestrator closed while shown loses its tab, even with its last pane known", async () => {

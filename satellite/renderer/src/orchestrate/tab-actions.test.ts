@@ -13,14 +13,17 @@ function setup(over: Partial<OrchTabActionsDeps> = {}) {
     renameOrchestrator: vi.fn(async () => ({ orchestrators: [] })),
     closeOrchestrator: vi.fn(async () => ({ orchestrators: [] })),
     reopenOrchestrator: vi.fn(async () => ({ orchestrators: [] })),
+    hideOrchestrator: vi.fn(async () => ({ orchestrators: [] })),
+    showOrchestrator: vi.fn(async () => ({ orchestrators: [] })),
   };
   const entries = {
     main: { id: "main", name: "Orchestrator", first: true },
     [OB]: { id: OB, name: "Research", first: false },
   } as Record<string, { id: string; name: string; first: boolean }>;
   const view = {
-    entry: vi.fn((id: string) => (entries[id] ? { ...entries[id], closed: false, paneId: "p", stoplight: "gray" as const, placed: [], ownChatsOnly: false } : null)),
+    entry: vi.fn((id: string) => (entries[id] ? { ...entries[id], closed: false, hidden: false, paneId: "p", stoplight: "gray" as const, placed: [], ownChatsOnly: false } : null)),
     closedOrchestrators: vi.fn(() => [{ id: "o-0000000d", name: "Old" }]),
+    hiddenOrchestrators: vi.fn(() => [{ id: "main", name: "Orchestrator" }]),
     refreshList: vi.fn(async () => {}),
     chatsToSettle: vi.fn((): CloseRow[] => []),
     applyChatFates: vi.fn(async (): Promise<string[]> => []),
@@ -133,6 +136,44 @@ describe("OrchTabActions", () => {
       await s.pick("Close orchestrator");
       expect(s.deps.askChatFates).not.toHaveBeenCalled();
       expect(s.api.closeOrchestrator).toHaveBeenCalledWith(OB);
+    });
+  });
+
+  // #283 round 2: hiding asks about its chats too, then hides it.
+  describe("hiding an orchestrator", () => {
+    const row: CloseRow = { chatId: "a", host: "station", projectId: "web", projectName: "Web", paneId: "p_a", title: "a", sleeping: false };
+
+    it("asks per chat, applies the choices, then hides it (main too)", async () => {
+      const s = setup();
+      s.view.chatsToSettle.mockReturnValue([row]);
+      s.a.onContextMenu(ORCH_TAB_ID, 0, 0);
+      await s.pick("Hide orchestrator");
+      expect(s.deps.askChatFates).toHaveBeenCalledWith("Orchestrator", [row]);
+      expect(s.view.applyChatFates).toHaveBeenCalledWith([row], new Map([["a", "close"]]));
+      expect(s.api.hideOrchestrator).toHaveBeenCalledWith("main");
+    });
+
+    it("cancelling hides nothing", async () => {
+      const s = setup({ askChatFates: vi.fn(async () => null) });
+      s.view.chatsToSettle.mockReturnValue([row]);
+      s.a.onContextMenu(orchestratorTabId(OB), 0, 0);
+      await s.pick("Hide orchestrator");
+      expect(s.api.hideOrchestrator).not.toHaveBeenCalled();
+    });
+
+    it("the daemon refusing the last visible one is reported", async () => {
+      const s = setup();
+      s.api.hideOrchestrator.mockRejectedValueOnce(new Error("400 at least one open orchestrator stays visible"));
+      s.a.onContextMenu(orchestratorTabId(OB), 0, 0);
+      await s.pick("Hide orchestrator");
+      expect(s.deps.report).toHaveBeenCalledWith(expect.stringContaining("stays visible"));
+    });
+
+    it("the empty bar offers Show for a hidden one", async () => {
+      const s = setup();
+      s.a.onContextMenu(null, 0, 0);
+      await s.pick("Show Orchestrator");
+      expect(s.api.showOrchestrator).toHaveBeenCalledWith("main");
     });
   });
 

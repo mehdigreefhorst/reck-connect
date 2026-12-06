@@ -59,6 +59,8 @@ type entry struct {
 	// view and permissions, but is not started until opened again. The
 	// first orchestrator is never closed.
 	Closed bool `json:"closed,omitempty"`
+	// Hidden: the user hid its tab; it keeps running (#283).
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // permissions are the entry's permissions, the defaults when it has none.

@@ -12,6 +12,10 @@ export interface OrchMenuHandlers {
   close: (id: string) => void;
   /** Start a closed orchestrator again. */
   open: (id: string) => void;
+  /** Hide its tab; it keeps running (#283). */
+  hide: (id: string) => void;
+  /** Give a hidden orchestrator its tab back. */
+  show: (id: string) => void;
 }
 
 /** Right-click on an orchestrator's tab. The first cannot be closed. */
@@ -19,6 +23,7 @@ export function orchestratorTabMenu(o: { id: string; first: boolean }, h: OrchMe
   return [
     { id: "settings", label: "Settings…", onSelect: () => h.settings(o.id) },
     { id: "new", label: "New orchestrator…", onSelect: () => h.create() },
+    { id: "hide", label: "Hide orchestrator", title: "Hides its tab; it keeps running and its notices go to the visible ones", onSelect: () => h.hide(o.id) },
     {
       id: "close",
       label: "Close orchestrator",
@@ -29,9 +34,17 @@ export function orchestratorTabMenu(o: { id: string; first: boolean }, h: OrchMe
   ];
 }
 
-/** Right-click on the empty part of the bar: add one, or open a closed one. */
-export function orchestratorBarMenu(closed: { id: string; name: string }[], h: OrchMenuHandlers): ContextMenuItem[] {
+/** Right-click on the empty part of the bar: add one, show a hidden one, or open a closed one. */
+export function orchestratorBarMenu(
+  closed: { id: string; name: string }[],
+  h: OrchMenuHandlers,
+  hidden: { id: string; name: string }[] = [],
+): ContextMenuItem[] {
   const items: ContextMenuItem[] = [{ id: "new", label: "New orchestrator…", onSelect: () => h.create() }];
+  if (hidden.length > 0) {
+    items.push({ separator: true });
+    for (const o of hidden) items.push({ id: `show:${o.id}`, label: `Show ${o.name}`, onSelect: () => h.show(o.id) });
+  }
   if (closed.length === 0) return items;
   items.push({ separator: true });
   for (const o of closed) {
