@@ -213,6 +213,12 @@ type Pane struct {
 	wake wakeState
 	// inputMu serialises writers that paste and submit (see InputLock).
 	inputMu sync.Mutex
+
+	// Open prompts and the open question (question.go), under mu.
+	prompts         []openPrompt
+	askPre          map[string]string
+	questionTouched bool
+	outcome         *QuestionOutcome
 	// metaMu serialises holder meta pushes (pushHolderMeta).
 	metaMu sync.Mutex
 	// metaTooLargeWarned: the meta-too-large warning was logged (once per
@@ -438,6 +444,7 @@ func (p *Pane) Start(spawnCmd []string, cwd string, cols, rows int, extraEnv []s
 	// A new process has to report its own session_start.
 	p.mu.Lock()
 	p.agentReady = false
+	p.clearPromptsLocked()
 	p.mu.Unlock()
 
 	env := paneBaseEnv()
@@ -822,6 +829,7 @@ func (p *Pane) Write(data []byte) error {
 	if !hibernated && tty != nil {
 		p.lastInputAt = time.Now()
 		p.noteInputLocked(data, p.lastInputAt)
+		p.noteUserKeyLocked(data)
 	}
 	p.mu.Unlock()
 	if hibernated {
@@ -1259,6 +1267,7 @@ func (p *Pane) RecordEvent(e events.Event) {
 	if stale {
 		return
 	}
+	p.trackPrompts(e)
 	var next proto.AgentState
 	switch e.Kind {
 	case events.KindUserPrompt, events.KindPreTool, events.KindPostTool,
