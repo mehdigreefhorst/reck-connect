@@ -92,8 +92,9 @@ textarea{display:block;width:100%;min-height:64px;font:inherit;font-size:16px;pa
 /* Every picture can open full screen: its box becomes an overlay in place. Nothing is moved, so a
    frame doesn't reload and a diagram still being drawn lands where it belongs. */
 .vis-box{position:relative}
-.vis-full{position:absolute;right:6px;bottom:6px;z-index:2;min-width:36px;height:36px;padding:0 9px;border-radius:8px;border:1px solid var(--line);background:color-mix(in srgb,var(--card) 88%,transparent);color:var(--ink);font:600 14px/1 Manrope,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.15)}
+.vis-full{position:absolute;right:6px;bottom:6px;z-index:2;display:inline-flex;align-items:center;justify-content:center;min-width:40px;height:40px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:color-mix(in srgb,var(--card) 88%,transparent);color:var(--ink);font:600 14px/1 Manrope,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0/.15)}
 .vis-full:hover{border-color:var(--tint)}
+.vis-icon{width:24px;height:24px;display:block}
 .vis-flag{margin:0 0 6px;font-size:13px;font-weight:600;color:var(--err)}
 .vis-box.full{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;align-items:center;justify-content:center;overflow:hidden;overscroll-behavior:contain;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
 .vis-box.full.dragging{cursor:grabbing}
@@ -3822,7 +3823,7 @@ const SPEC=/*SPEC*/{
  "chat": "6df0729a-af28-48f9-ac17-1eae76fe13aa",
  "url": "https://claude.ai/artifact/VY1r99zdsNZFTXYTpqiAkk",
  "slug": "e7147624-05e4-4099-b6f6-61b662caadf5",
- "status": "Status as of 6 Dec 2026, evening. You can already add orchestrators (since 4 Dec). The gap is the side panel. The default plan is a Mac app change only, with no daemon restart.",
+ "status": "Status as of 6 Dec 2026, 16:25. Round 2: four questions from your notes. Round 1 is being built on branch feat/orchestrator-own-chats.",
  "questions": [
   {
    "id": "orch283-panel",
@@ -3993,6 +3994,79 @@ const SPEC=/*SPEC*/{
     "The one I last selected in the Mac app",
     "Decide later"
    ]
+  },
+  {
+   "id": "orch283-hide",
+   "group": "Round 2",
+   "for": "Reck",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "q": "How should hiding an orchestrator work?",
+   "ctx": "From your note on the side panel: hide an orchestrator without deleting it, so only the session you work in is visible. Close already hides its tab and keeps its conversation, its chats and its settings, and Open brings it back. But Close also stops it, so it hears nothing while closed, and the main one cannot be closed today. Your inbox note reads as if a hidden main keeps running and only stops getting the outside notices. The diagram shows the proposal: Hide as a new state next to Close.",
+   "sug": "Add Hide: the tab disappears, it keeps running, and the main one can be hidden too.",
+   "opts": [
+    "Add Hide, main can be hidden too",
+    "Close is enough, allow closing main too",
+    "Add Hide, but main always stays visible"
+   ],
+   "visual": {
+    "mermaid": "stateDiagram-v2\n  [*] --> Visible: New orchestrator\n  Visible --> Hidden: Hide, keeps running\n  Hidden --> Visible: Show\n  Visible --> Closed: Close, stops\n  Closed --> Visible: Open, resumes",
+    "alt": "Proposed states: visible, hidden and still running, or closed and stopped"
+   }
+  },
+  {
+   "id": "orch283-inbox-hidden",
+   "group": "Round 2",
+   "for": "Reck",
+   "concerns": [
+    "Reck Connect",
+    "CyborgStudio"
+   ],
+   "q": "Where do the outside inbox notices go while the main orchestrator is hidden?",
+   "ctx": "You chose every open orchestrator, and wrote that while you work in a session with main hidden, only the session should get them. Proposal: a notice for the main one goes to every visible orchestrator. While main is hidden, only the visible sessions get it. If every orchestrator is hidden, main gets it anyway, so nothing is lost. Reports and requests from chats keep following the orchestrator that started the turn.",
+   "sug": "As proposed.",
+   "opts": [
+    "As proposed",
+    "Only the orchestrator I selected last",
+    "Every running orchestrator, hidden or not"
+   ],
+   "visual": {
+    "mermaid": "flowchart TB\n  N[Outside notice] --> Q{Main visible?}\n  Q -- yes --> A[Main and every visible session]\n  Q -- no --> R{Any session visible?}\n  R -- yes --> B[The visible sessions]\n  R -- no --> C[Main anyway]",
+    "alt": "Where an outside notice goes depending on which orchestrators are visible"
+   }
+  },
+  {
+   "id": "orch283-create-who",
+   "group": "Round 2",
+   "for": "Reck",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "q": "Which orchestrators may create new orchestrators?",
+   "ctx": "From your note on naming: the main orchestrator should be able to create a new one, with a name and its own notes. That is a new tool. A new orchestrator is a Claude process that runs with permission prompts skipped, so who may start one matters.",
+   "sug": "Only the main one.",
+   "opts": [
+    "Only the main one",
+    "A permission per orchestrator, off for new ones",
+    "Every orchestrator"
+   ]
+  },
+  {
+   "id": "orch283-deploy-restart",
+   "group": "Round 2",
+   "for": "Reck",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "q": "May I restart the station daemon to deploy the daemon part of #283 once its pull request is merged?",
+   "ctx": "The daemon part is: the panel setting per orchestrator, sending into a chat adds it to the panel, each orchestrator's own notes file, the tool that creates an orchestrator, the fallback to main for reports, and putting a chat to sleep from the close dialog. Since today every chat runs in a pane holder, so a restart reattaches the chats, 14 out of 14 at 14:42. It is still your call. Your Mac app must be rebuilt as well.",
+   "sug": "Yes, right after the merge, from this chat with the safe deploy script.",
+   "opts": [
+    "Yes, right after the merge",
+    "Tell me, I restart it myself",
+    "Tonight only"
+   ]
   }
  ],
  "notify": {
@@ -4001,7 +4075,7 @@ const SPEC=/*SPEC*/{
  },
  "built": {
   "skill": "decision-page",
-  "version": "5dbb371",
+  "version": "b492c38",
   "checked": "current"
  }
 }/*END*/||{title:"Decisions",questions:[]};
@@ -4032,11 +4106,13 @@ function oneVisual(v){
   if(v.image)return `<img class="vis" src="${esc(v.image)}" alt="${esc(v.alt||"")}" loading="lazy">`;
   return "";
 }
+/* Two arrows out to the corners, drawn to fill the button (Mehdi, #58: the glyph was too tiny). */
+const EXPAND_ICON=`<svg class="vis-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7M21 3l-7 7M10 21H3v-7M3 21l7-7"/></svg>`;
 /* A visual, a list of them, and a flowchart made of separate subgraphs all become one row per diagram. */
 function visual(v){
   const list=(Array.isArray(v)?v:v?[v]:[]).flatMap(x=>x&&x.mermaid?splitDiagram(x.mermaid).map(m=>({...x,mermaid:m})):[x]);
   const rows=list.map(x=>[oneVisual(x),x]).filter(r=>r[0]);
-  const open=x=>`<button type="button" class="vis-full" aria-label="${esc(x.alt?"Full screen: "+x.alt:"Full screen")}">⤢</button>`;
+  const open=x=>`<button type="button" class="vis-full" aria-label="${esc(x.alt?"Full screen: "+x.alt:"Full screen")}">${EXPAND_ICON}</button>`;
   return rows.length?`<div class="vis-rows">${rows.map(([r,x])=>`<div class="vis-row"><div class="vis-box">${r}${open(x)}</div></div>`).join("")}</div>`:"";
 }
 
@@ -4666,7 +4742,7 @@ function closeFull(){
   box.style.top=box.style.height="";box.querySelector(".board-bar")?.remove();
   pic.style.transform="";pic.style.width=kept.width;pic.style.height=kept.height;
   inert.forEach(el=>el.inert=false);document.documentElement.classList.remove("has-full");
-  btn.textContent="⤢";btn.setAttribute("aria-label",label);btn.focus();
+  btn.innerHTML=EXPAND_ICON;btn.setAttribute("aria-label",label);btn.focus();
   if(followBroken)box.scrollIntoView({block:"nearest"});
 }
 function paintBoard(){full.pic.style.transform=`translate(${full.t.x}px,${full.t.y}px) scale(${full.s})`}
