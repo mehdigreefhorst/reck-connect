@@ -374,6 +374,9 @@ chats are never listed.
 - `truncated` means there were more. Ask again with `from=next_from`. A page holds everything
   before `next_from` and nothing at or after it, so pages neither overlap nor leave gaps.
 - One read is limited to 30 s.
+- Each message has `branch`: the git branch of the chat's folder when it was written (Claude Code's
+  `gitBranch`), empty when the transcript has none. A chat working in a worktree it moved into
+  still shows the branch of the folder it started in (#308).
 - Errors: 400 for a bad or missing parameter, a hidden project, or another machine's chat id.
   503 when reading took too long (ask for a shorter range).
 - Read-only, daemon token only. It is for a caller such as CyborgStudio's MCP server: Reck
