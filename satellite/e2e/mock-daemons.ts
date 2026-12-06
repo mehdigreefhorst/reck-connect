@@ -10,6 +10,7 @@ import type { Page } from "@playwright/test";
 import type {
   Chat,
   ChatSummary,
+  ChatWindowResponse,
   InboxInfo,
   InboxLogEntry,
   OrchestratorPermissions,
@@ -44,6 +45,10 @@ export interface MockDaemonOptions {
   inboxes?: InboxInfo[];
   /** GET /inboxes/messages entries by inbox name, newest first. */
   inboxMessages?: Record<string, InboxLogEntry[]>;
+  /** GET /chats/window: each chat's messages and sends, by chat id, oldest first. */
+  windows?: Record<string, ChatWindowResponse>;
+  /** Projects list each Claude pane's session_id, as the daemon does. */
+  paneSessions?: boolean;
 }
 
 export interface MockDaemon {
@@ -76,7 +81,7 @@ export function defaultPermissions(): OrchestratorPermissions {
 }
 export const ORCH_PANE = "p_orch";
 
-function panesOf(chats: Chat[], projectId: string): Pane[] {
+function panesOf(chats: Chat[], projectId: string, sessions = false): Pane[] {
   return chats
     .filter((c) => c.project_id === projectId && c.pane_id)
     .map((c) => ({
@@ -86,6 +91,7 @@ function panesOf(chats: Chat[], projectId: string): Pane[] {
       stoplight: "gray",
       display_name: c.name,
       claude_session_id: c.session_id,
+      ...(sessions ? { session_id: c.session_id } : {}),
     })) as Pane[];
 }
 
@@ -188,6 +194,19 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       const page = (before ? all.filter((s) => s.at < before) : all).slice(0, limit);
       return { summaries: page, writing: false };
     }
+    if (method === "GET" && p === "/chats/window") {
+      const q = url.searchParams;
+      const id = summaryChat(q.get("chat"), q.get("session"), q.get("pane"));
+      const win = opts.windows?.[id];
+      if (!win) return undefined;
+      const since = q.get("since") ?? "";
+      const until = q.get("until") ?? "";
+      const inside = (at: string) => (!since || at >= since) && (!until || at <= until);
+      return {
+        messages: win.messages.filter((m) => inside(m.at ?? "")),
+        sends: win.sends.filter((m) => inside(m.at)),
+      };
+    }
     if (method === "POST" && p === "/chats/summaries/now") {
       const b = (body ?? {}) as { chat_id?: string; session_id?: string; pane_id?: string };
       writing.add(summaryChat(b.chat_id, b.session_id, b.pane_id));
@@ -248,7 +267,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         }
         const proj = opts.projects.find((x) => x.id === id);
         if (!proj) return undefined;
-        return { id, name: proj.name, cwd: proj.cwd, panes: panesOf(chats, id) };
+        return { id, name: proj.name, cwd: proj.cwd, panes: panesOf(chats, id, opts.paneSessions) };
       }
       if (method === "GET" && rest === "/layout") return { layout: null };
       if (method === "PUT" && rest === "/layout") return {};
