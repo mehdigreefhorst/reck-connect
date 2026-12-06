@@ -29,7 +29,7 @@ func TestRequest_IsLabelledAndAlwaysAsks(t *testing.T) {
 	}
 
 	typed := typedText([]inbox.Message{report, req}, inbox.PermissionAct)
-	if !strings.Contains(typed, "[reck request] web / fix: request: merge #12") || !strings.Contains(typed, askLine) {
+	if !strings.Contains(typed, "[reck request] inb-2 · web / fix: request: merge #12") || !strings.Contains(typed, askLine) {
 		t.Fatalf("typed: %s", typed)
 	}
 }
