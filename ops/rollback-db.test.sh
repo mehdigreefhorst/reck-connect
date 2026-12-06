@@ -19,6 +19,9 @@ setup() {
   echo prev > "$HOME/.local/bin/reck-stationd.bak-pre-db-1206"
   printf '#!/bin/sh\n[ "$2" = is-active ] && { echo %s; [ %s = active ]; exit $?; }\nexit 0\n' "$1" "$1" > "$T/bin/systemctl"
   chmod +x "$T/bin/systemctl"
+  # pgrep: "running" only when the second argument says so.
+  printf '#!/bin/sh\n[ "%s" = running ] && { echo 4242; exit 0; }\nexit 1\n' "${2:-stopped}" > "$T/bin/pgrep"
+  chmod +x "$T/bin/pgrep"
   export PATH="$T/bin:$PATH"
 }
 
@@ -27,6 +30,11 @@ setup active
 if bash "$here/rollback-db.sh" >/dev/null 2>&1; then fail "ran while the daemon was active"; fi
 [ -f "$HOME/.config/reck/reck.db" ] || fail "changed files while refusing"
 [ -f "$HOME/.config/reck/projects.toml.imported-20261206" ] || fail "renamed while refusing"
+
+# Refuses when systemctl cannot see the daemon (no user bus) but it runs.
+setup inactive running
+if bash "$here/rollback-db.sh" >/dev/null 2>&1; then fail "ran while a reck-stationd process existed"; fi
+[ -f "$HOME/.config/reck/reck.db" ] || fail "changed files while refusing (pgrep)"
 
 # Dry run changes nothing.
 setup inactive

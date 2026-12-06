@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -330,5 +331,23 @@ func TestDBProjects_RemoveKeepsTheRowAndReAddRevivesIt(t *testing.T) {
 	}
 	if p, _ := find(r, "a"); p.Name != "Again" || p.Archived {
 		t.Fatalf("revived = %+v", p)
+	}
+}
+
+func TestImportProjectsFile_RenameFailureStillCommits(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	dir := t.TempDir()
+	path := writeToml(t, dir, proj(t, "one"))
+	d := openDB(t)
+	os.Chmod(dir, 0o500)
+	defer os.Chmod(dir, 0o700)
+	n, err := ImportProjectsFile(d, "station", path, day)
+	if !errors.Is(err, db.ErrImportedNotRenamed) || n != 1 {
+		t.Fatalf("= %d, %v; want 1 and ErrImportedNotRenamed", n, err)
+	}
+	if ids(mustLoad(t, DBProjects(d, "station"))) != "one" {
+		t.Fatal("the import was not committed")
 	}
 }

@@ -294,6 +294,16 @@ func (m *Manager) reattachHolder(host holderHost, sc holderScanner, sock string,
 			started = hello.State.StartedUnixMs
 		}
 		meta, err = m.checkReattachable(meta, started)
+		if err != nil && m.keepUnclaimedHolders {
+			// The project list is a degraded copy (reck.db unavailable):
+			// "unknown" may only mean the copy is old. Leave the chat
+			// running for a healthy start to take back.
+			slog.Warn("pane holder: not taken back, left running: the project list is degraded", "pane_id", id, "reason", err)
+			_ = c.Close()
+			m.markHeldElsewhere(host, id, sock, meta.ProjectID, "left running: project list degraded")
+			tally.add(func(r *ReattachResult) { r.Failed++ })
+			return
+		}
 	}
 	if err != nil {
 		slog.Warn("pane holder: unclaimed holder stopped", "pane_id", id, "reason", err)

@@ -61,6 +61,10 @@ type Manager struct {
 	// projectStore is where the registry is written: projects.toml, or
 	// reck.db's projects table on the station.
 	projectStore config.ProjectStore
+	// keepUnclaimedHolders leaves running a held chat this daemon cannot
+	// take back, instead of stopping it: set when the project list is a
+	// degraded copy, where "unknown project" may only mean "copy too old".
+	keepUnclaimedHolders bool
 	// defaultShell is the fallback argv for a project that registers
 	// without an explicit Shell. Resolved once by the daemon's startup
 	// (main.go → config.ResolveBinary) so $PATH isn't consulted at
@@ -236,7 +240,9 @@ type ManagerConfig struct {
 	// ProjectStore is where project changes are written. nil means the
 	// projects.toml at ConfigPath.
 	ProjectStore config.ProjectStore
-	Sessions     *sessions.Store
+	// KeepUnclaimedHolders: see Manager.keepUnclaimedHolders.
+	KeepUnclaimedHolders bool
+	Sessions             *sessions.Store
 	// ClaudeProjectsDir is the root Claude Code writes per-session JSONL
 	// transcripts into. Empty ⇒ ~/.claude/projects resolved lazily at
 	// ProjectDetail time. Tests set this to a tmp dir so the autoname
@@ -349,6 +355,7 @@ func NewManagerFromConfig(cfg ManagerConfig) *Manager {
 		defaultShell:           append([]string(nil), cfg.DefaultShell...),
 		configPath:             cfg.ConfigPath,
 		projectStore:           cfg.ProjectStore,
+		keepUnclaimedHolders:   cfg.KeepUnclaimedHolders,
 		sessions:               cfg.Sessions,
 		claudeProjectsDir:      cfg.ClaudeProjectsDir,
 		adapters:               agent.NewRegistry(ValidateClaudeExtraArgs, cfg.CodexCmd),

@@ -25,8 +25,11 @@ run() {
   if [ "$DRY" = 0 ]; then "$@"; fi
 }
 
-if command -v systemctl >/dev/null 2>&1 &&
-   systemctl --user is-active reck-stationd.service >/dev/null 2>&1; then
+# systemctl --user cannot see the unit without a user bus (ssh without
+# XDG_RUNTIME_DIR, sudo), so a running process also counts.
+if { command -v systemctl >/dev/null 2>&1 &&
+     systemctl --user is-active reck-stationd.service >/dev/null 2>&1; } ||
+   pgrep -x reck-stationd >/dev/null 2>&1; then
   echo "reck-stationd is running; stop it first: systemctl --user stop reck-stationd.service" >&2
   exit 1
 fi

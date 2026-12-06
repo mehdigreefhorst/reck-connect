@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ type ImportReport struct {
 // is, and reported. A missing dir is nothing to import.
 func ImportFiles(d *db.DB, machine, dir string, now time.Time) (ImportReport, error) {
 	var rep ImportReport
+	var notRenamed []error
 	paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
 		return rep, err
@@ -52,10 +54,10 @@ func ImportFiles(d *db.DB, machine, dir string, now time.Time) (ImportReport, er
 		rep.Projects++
 		rep.Rows += len(entries)
 		if err := os.Rename(path, path+".imported-"+now.Format("20060102")); err != nil {
-			return rep, fmt.Errorf("sessions import: %s committed, but the rename failed: %w", path, err)
+			notRenamed = append(notRenamed, fmt.Errorf("sessions import: %s: %w: %v", path, db.ErrImportedNotRenamed, err))
 		}
 	}
-	return rep, nil
+	return rep, errors.Join(notRenamed...)
 }
 
 // importOne writes a file's entries without replacing rows already there:

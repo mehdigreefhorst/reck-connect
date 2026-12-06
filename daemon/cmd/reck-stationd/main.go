@@ -492,15 +492,18 @@ func main() {
 		logger.Info("claude chats start with the reck channel", "plugin", channel.PluginID)
 	}
 	mgr := pty.NewManagerFromConfig(pty.ManagerConfig{
-		Projects:       reg.Projects,
-		ClaudeCmd:      claudeCmd,
-		CodexCmd:       codexCmd,
-		DefaultShell:   defaultShellArgv,
-		ConfigPath:     *configPath,
-		ProjectStore:   st.Projects,
-		Sessions:       sessStore,
-		Mode:           mode,
-		HibernateAfter: pty.DefaultHibernateAfter,
+		Projects:     reg.Projects,
+		ClaudeCmd:    claudeCmd,
+		CodexCmd:     codexCmd,
+		DefaultShell: defaultShellArgv,
+		ConfigPath:   *configPath,
+		ProjectStore: st.Projects,
+		// On a degraded project list, "unknown project" may only mean the
+		// copy is old: leave such held chats running.
+		KeepUnclaimedHolders: st.Degraded,
+		Sessions:             sessStore,
+		Mode:                 mode,
+		HibernateAfter:       pty.DefaultHibernateAfter,
 		// The on/off choice lives beside projects.toml; absent means off.
 		HibernateSettingsPath: filepath.Join(filepath.Dir(*configPath), "hibernation.json"),
 		// Each pane's recent output, replayed when its chat is resumed in

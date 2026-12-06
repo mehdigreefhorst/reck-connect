@@ -1,8 +1,8 @@
 package main
 
 import (
+	"errors"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"sort"
 	"time"
@@ -17,6 +17,10 @@ type storage struct {
 	DB       *db.DB // nil when not used (local mode) or unavailable
 	Projects config.ProjectStore
 	Sessions *sessions.Store // nil means no session index: resume flows off
+	// Degraded: the station could not use reck.db and runs on a copy of
+	// the project list that may be old. Held chats it does not recognise
+	// are then left running, not stopped.
+	Degraded bool
 }
 
 // openStorage picks the stores. It never fails.
@@ -41,6 +45,10 @@ func openStorage(logger *slog.Logger, station bool, machine, configPath, sessDir
 	}
 	now := time.Now()
 	n, err := config.ImportProjectsFile(d, machine, configPath, now)
+	if errors.Is(err, db.ErrImportedNotRenamed) {
+		logger.Warn("reck.db: projects.toml imported but not renamed; it is no longer read", "err", err)
+		err = nil
+	}
 	if err != nil {
 		_ = d.Close()
 		return fallback(logger, configPath, path, err)
@@ -50,6 +58,10 @@ func openStorage(logger *slog.Logger, station bool, machine, configPath, sessDir
 	}
 	if sessDir != "" {
 		rep, err := sessions.ImportFiles(d, machine, sessDir, now)
+		if errors.Is(err, db.ErrImportedNotRenamed) {
+			logger.Warn("reck.db: session files imported but not renamed; they are no longer read", "err", err)
+			err = nil
+		}
 		if err != nil {
 			_ = d.Close()
 			return fallback(logger, configPath, path, err)
@@ -79,13 +91,17 @@ func fileSessions(logger *slog.Logger, sessDir string) *sessions.Store {
 }
 
 func fallback(logger *slog.Logger, configPath, dbPath string, err error) storage {
-	logger.Error("reck.db unavailable; running without it: resume is off and project changes may not be saved",
+	logger.Error("reck.db unavailable; running without it: resume is off and unknown held chats are left running",
 		"err", err, "path", dbPath)
-	if imported := newestImported(configPath); imported != "" && !fileExists(configPath) {
+	// Once projects.toml has been imported, the table was the list. A
+	// projects.toml there now is an installer's starter file or one left by
+	// a crash: the imported copy is closer to the truth. Read-only, since
+	// the next healthy start reads the table, not that copy.
+	if imported := newestImported(configPath); imported != "" {
 		logger.Error("projects come read-only from the imported copy of projects.toml", "file", imported)
-		return storage{Projects: config.ReadOnlyProjects(config.FileProjects(imported))}
+		return storage{Projects: config.ReadOnlyProjects(config.FileProjects(imported)), Degraded: true}
 	}
-	return storage{Projects: config.FileProjects(configPath)}
+	return storage{Projects: config.FileProjects(configPath), Degraded: true}
 }
 
 func newestImported(configPath string) string {
@@ -95,9 +111,4 @@ func newestImported(configPath string) string {
 	}
 	sort.Strings(m)
 	return m[len(m)-1]
-}
-
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
 }

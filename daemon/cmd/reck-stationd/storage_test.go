@@ -109,6 +109,9 @@ func TestOpenStorage_UnopenableDatabaseFallsBack(t *testing.T) {
 	if st.Sessions != nil {
 		t.Fatal("sessions should be off without the database")
 	}
+	if !st.Degraded {
+		t.Fatal("fallback not marked degraded")
+	}
 	if got := projectIDs(t, st.Projects); len(got) != 2 {
 		t.Fatalf("projects = %v", got)
 	}
@@ -133,3 +136,34 @@ func TestOpenStorage_FallbackReadsTheImportedFileReadOnly(t *testing.T) {
 	}
 }
 
+// After an import, projects.toml may be back (an installer's starter file,
+// or a crash before the rename): it is not the list. The fallback reads
+// the imported copy, read-only, and says it is degraded.
+func TestOpenStorage_FallbackPrefersTheImportedCopyOverAStarterFile(t *testing.T) {
+	cfgDir, configPath, sessDir := stationDir(t)
+	os.Rename(configPath, configPath+".imported-20261206")
+	os.WriteFile(configPath, []byte("[[project]]\nid = \"scratch\"\nname = \"s\"\ncwd = \"/tmp\"\n"), 0o600)
+	os.Mkdir(filepath.Join(cfgDir, "reck.db"), 0o700)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	if got := projectIDs(t, st.Projects); len(got) != 2 || got[0] != "one" {
+		t.Fatalf("projects = %v, want the imported copy", got)
+	}
+	if err := st.Projects.Append(config.Project{ID: "x", Name: "x", Cwd: t.TempDir()}); err == nil {
+		t.Fatal("writes must be refused")
+	}
+	if !st.Degraded {
+		t.Fatal("fallback not marked degraded")
+	}
+}
+
+func TestOpenStorage_HealthyStationIsNotDegraded(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	if st.Degraded {
+		t.Fatal("healthy station marked degraded")
+	}
+	if openStorage(quietLogger(), false, "local:x", configPath, sessDir).Degraded {
+		t.Fatal("local mode marked degraded")
+	}
+}

@@ -190,7 +190,7 @@ func ImportProjectsFile(d *db.DB, machine, path string, now time.Time) (int, err
 		return 0, err
 	}
 	if err := os.Rename(path, path+".imported-"+now.Format("20060102")); err != nil {
-		return n, fmt.Errorf("projects import: committed, but renaming %s failed: %w", path, err)
+		return n, fmt.Errorf("projects import: %s: %w: %v", path, db.ErrImportedNotRenamed, err)
 	}
 	return n, nil
 }

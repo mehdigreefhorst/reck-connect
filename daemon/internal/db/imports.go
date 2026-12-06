@@ -2,9 +2,15 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
+
+// ErrImportedNotRenamed: the import committed, but its source file could
+// not be renamed afterwards. The data is in the database; the file stays
+// under its own name and, being in the ledger, is not imported again.
+var ErrImportedNotRenamed = errors.New("imported, but the source file could not be renamed")
 
 // RecordImport notes, inside the import's own transaction, that source was
 // imported into area. Recording twice is harmless.

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -241,5 +243,20 @@ func TestDBBackend_TouchWritesOnlyTheChangedRow(t *testing.T) {
 	d.W.QueryRow(`SELECT total_changes()`).Scan(&after)
 	if after-before != 1 {
 		t.Fatalf("a Touch wrote %d rows, want 1", after-before)
+	}
+}
+
+func TestImportFiles_RenameFailureStillCommits(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	d, dir := openTestDB(t), t.TempDir()
+	writeIndex(t, dir, "p1", twoRows)
+	writeIndex(t, dir, "p2", `{"entries":[{"session_id":"sid-b","cwd":"/x"}]}`)
+	os.Chmod(dir, 0o500)
+	defer os.Chmod(dir, 0o700)
+	rep, err := ImportFiles(d, "station", dir, importDay)
+	if !errors.Is(err, db.ErrImportedNotRenamed) || rep.Projects != 2 || rep.Rows != 3 {
+		t.Fatalf("report = %+v, %v; want both files imported and ErrImportedNotRenamed", rep, err)
 	}
 }
