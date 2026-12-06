@@ -100,7 +100,7 @@ func (c *Controller) Reopen(id string) error {
 	if !e.Closed {
 		return nil
 	}
-	if err := c.updateEntry(id, func(e entry) entry { e.Closed = false; return e }); err != nil {
+	if err := c.updateEntry(id, func(e entry) entry { e.Closed, e.Hidden = false, false; return e }); err != nil {
 		return fmt.Errorf("orchestrator: reopen: %w", err)
 	}
 	c.peers.Broadcast()

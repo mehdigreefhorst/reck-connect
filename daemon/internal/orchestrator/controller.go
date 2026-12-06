@@ -144,6 +144,9 @@ func New(cfg Config) (*Controller, error) {
 			c.Report(r)
 		}
 	})
+	if cfg.Inbox != nil {
+		cfg.Inbox.SetStandIns(c.InboxStandIns)
+	}
 	return c, nil
 }
 
@@ -313,7 +316,7 @@ func (c *Controller) Snapshot() proto.OrchViewMessage {
 		if !ok {
 			continue
 		}
-		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, Closed: info.Closed, PaneID: info.PaneID,
+		v := proto.OrchViewEntry{ID: info.ID, Name: info.Name, First: info.First, Closed: info.Closed, Hidden: info.Hidden, PaneID: info.PaneID,
 			Stoplight: info.Stoplight, Placed: inst.view.Placed(), Show: inst.view.LastShow(),
 			OwnChatsOnly: c.permsFor(info.ID).OwnChatsOnly(info.First)}
 		m.Orchestrators = append(m.Orchestrators, v)

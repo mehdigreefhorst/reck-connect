@@ -249,6 +249,8 @@ func (s *Server) Router() *chi.Mux {
 	r.Put("/orchestrator/{id}/permissions", s.handleOrchestratorPermissionsPut)
 	r.Post("/orchestrator/{id}/close", s.handleOrchestratorClose)
 	r.Post("/orchestrator/{id}/reopen", s.handleOrchestratorReopen)
+	r.Post("/orchestrator/{id}/hide", s.handleOrchestratorHide)
+	r.Post("/orchestrator/{id}/show", s.handleOrchestratorShow)
 	r.HandleFunc("/ws/orchestrator", s.handleOrchestratorWS)
 	r.Handle(orchestratorMCPPath, nethttp.HandlerFunc(s.handleOrchestratorMCP))
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
