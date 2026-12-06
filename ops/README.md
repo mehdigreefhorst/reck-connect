@@ -196,6 +196,37 @@ Two situations to know about:
    something minutes after a remount on 26, the cask didn't pick up
    FSKit — re-run the upgrade steps above.
 
+### Install a new Mac build: `install-mac-app.sh`
+
+```bash
+set -a; . ~/.config/reck/satellite.env; set +a
+(cd satellite && pnpm install && pnpm package)
+(cd daemon && go build -o "$TMPDIR/reck-stationd" ./cmd/reck-stationd)   # only when the daemon changed
+nohup ops/install-mac-app.sh "$PWD/satellite/release/mac-arm64/Reck Connect Satellite.app" \
+  "$TMPDIR/reck-stationd" >/dev/null 2>&1 &     # leave out the daemon to install the app only
+```
+
+It installs nothing unless the build passes two checks (#300):
+
+1. **Bundle check** (`satellite/scripts/built-app-check.mjs`): this Mac's
+   station root (`RECK_STATION_ROOT` from `satellite.env`) is compiled into
+   the renderer. A build without it boots to "Boot error:
+   VITE_RECK_STATION_ROOT is required at build time" and can't reach the
+   station. `vite build` itself now refuses to run without the value, and
+   copies it from `RECK_STATION_ROOT`, so sourcing `satellite.env` is enough.
+2. **Boot check** (`satellite/scripts/boot-check.mjs`): the built app is
+   started once with `RECK_BOOT_CHECK=1`, an empty `HOME`, its own
+   `--user-data-dir` and a mock keychain, so it touches neither the running
+   app, its settings, the Keychain nor the local daemon. It reports whether
+   the renderer booted and quits. Builds older than #300 lack this mode and
+   are refused rather than started.
+
+Then it waits up to 30 minutes for you to quit the running app (Cmd-Q,
+"Quit Reck Connect"; it never force-kills), backs up the installed app
+(`~/.local/share/reck/app-backups/`) and daemon (`reck-stationd.bak-<time>`),
+installs both and opens the app. The log is
+`~/.local/share/reck/install-mac-app.log`.
+
 ## 5. Logs
 
 On the **station**:

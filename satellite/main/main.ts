@@ -1,3 +1,5 @@
+// #300: first, so a boot check reports a main-process error instead of a modal box.
+import "./boot-check-guard";
 import { app, BrowserWindow, ipcMain, Menu, dialog, shell, clipboard, protocol } from "electron";
 import path from "node:path";
 import { readConfig, writeConfig, hasConfigKey, isAllowedConfigKey } from "./storage";
@@ -36,6 +38,13 @@ import {
   POPUP_HEADER_HEIGHT,
   trafficLightPositionFor,
 } from "./window-chrome";
+import {
+  bootCheckMode,
+  runBootProbe,
+  writeVerdictThenExit,
+  BOOT_STATE_SCRIPT,
+  type BootState,
+} from "./boot-check-mode";
 
 // Pin the Electron app name before any path / safeStorage resolution.
 //
@@ -47,6 +56,17 @@ import {
 // station token / settings / layouts a packaged run wrote. Calling setName
 // here aligns both modes onto the packaged name (a no-op when packaged).
 app.setName("reck-connect-satellite");
+
+// #300: honour --user-data-dir (setName above would otherwise repoint
+// userData to the real folder), and let the installer boot-check a built
+// app with RECK_BOOT_CHECK=1. See ./boot-check-mode.ts.
+const bootCheck = bootCheckMode(process.env, (name) => app.commandLine.getSwitchValue(name));
+if (bootCheck.active && "refuse" in bootCheck) {
+  writeVerdictThenExit({ stdout: process.stdout, exit: (c) => app.exit(c) }, { ok: false, reason: bootCheck.refuse });
+} else if (bootCheck.userData) {
+  app.setPath("userData", bootCheck.userData);
+  if ("switches" in bootCheck) for (const sw of bootCheck.switches) app.commandLine.appendSwitch(sw);
+}
 
 // Enable WebGPU for on-device Whisper dictation (issue #67). transformers.js
 // prefers WebGPU (much faster than WASM on Apple Silicon); `allow_unsafe_apis`
@@ -659,6 +679,8 @@ function registerContentZoomPriming(): void {
 }
 
 app.whenReady().then(async () => {
+  // A refused boot check reads nothing, not even the (real) settings.
+  if (bootCheck.active && "refuse" in bootCheck) return;
   // Content zoom: restore the persisted factor and arrange for every window
   // (including popouts and file-viewer popups) to be handed it on load. Must
   // run before the first window is created so nothing opens unzoomed.
@@ -693,6 +715,22 @@ app.whenReady().then(async () => {
     runBootstrapImport();
   } catch (e) {
     console.error("[satellite] bootstrap import: failed", e);
+  }
+
+  if (bootCheck.active) {
+    // A boot check never starts the local daemon or touches anything else.
+    createWindow();
+    console.log("[boot-check] window created; waiting for the renderer");
+    const wc = mainWindow!.webContents;
+    let seen = "";
+    const result = await runBootProbe(async () => {
+      const st = (await wc.executeJavaScript(BOOT_STATE_SCRIPT)) as BootState;
+      const now = JSON.stringify(st);
+      if (now !== seen) console.log(`[boot-check] page: ${(seen = now)}`);
+      return st;
+    }, { limitMs: 30_000, everyMs: 250 });
+    writeVerdictThenExit({ stdout: process.stdout, exit: (c) => app.exit(c) }, result);
+    return;
   }
 
   try {
