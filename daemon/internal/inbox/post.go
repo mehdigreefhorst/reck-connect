@@ -89,6 +89,7 @@ func (s *Store) Post(inbox, key string, req proto.InboxPostRequest) (PostResult,
 	}
 	cb := s.onPosted
 	s.mu.Unlock()
+	tell = s.redirect(inbox, tell)
 	if cb != nil && len(tell) > 0 {
 		cb(tell)
 	}

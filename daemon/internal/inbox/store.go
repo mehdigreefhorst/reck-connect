@@ -107,6 +107,7 @@ type Store struct {
 	next int
 
 	onPosted func(chatIDs []string)
+	standIns func(chatID string) []string // see standin.go
 }
 
 // Open loads (or creates) the store in dir.

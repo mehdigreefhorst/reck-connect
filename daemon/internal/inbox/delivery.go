@@ -46,6 +46,7 @@ func (s *Store) PostInternal(inbox string, m Message) (string, error) {
 	}
 	tell, cb := s.recipientsLocked(inbox), s.onPosted
 	s.mu.Unlock()
+	tell = s.redirect(inbox, tell)
 	if cb != nil && len(tell) > 0 {
 		cb(tell)
 	}
@@ -67,9 +68,14 @@ func (s *Store) recipientsLocked(inbox string) []string {
 // in the named inboxes it subscribes to, posted after it subscribed, and
 // everything in its personal inbox.
 func (s *Store) Pending(chatID string) []Message {
+	standing := s.standingInFor(chatID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mine := map[string]bool{Personal(chatID): true}
+	read := map[string]int{}
+	for name, orig := range standing {
+		mine[name], read[name] = true, s.st.Read[orig][name]
+	}
 	for _, old := range s.st.Formerly[chatID] {
 		mine[Personal(old)] = true
 	}
@@ -80,7 +86,9 @@ func (s *Store) Pending(chatID string) []Message {
 			}
 		}
 	}
-	read := s.st.Read[chatID]
+	for name, n := range s.st.Read[chatID] {
+		read[name] = n // its own position wins once it has read there
+	}
 	var out []Message
 	for _, m := range s.msgs {
 		if mine[m.Inbox] && seq(m.ID) > read[m.Inbox] {
@@ -160,6 +168,9 @@ func (s *Store) ChatsWithPending() []string {
 		}
 	}
 	s.mu.Unlock()
+	for _, c := range s.standInTargets() {
+		add(c)
+	}
 	var out []string
 	for _, c := range cands {
 		if len(s.Pending(c)) > 0 {
