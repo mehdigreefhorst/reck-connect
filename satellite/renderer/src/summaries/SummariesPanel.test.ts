@@ -358,3 +358,44 @@ describe("SummariesPanel", () => {
     panel.dispose();
   });
 });
+
+describe("SummariesPanel: an entry opens its full view (#281)", () => {
+  let anchor: HTMLElement;
+  beforeEach(() => {
+    anchor = document.createElement("div");
+    document.body.appendChild(anchor);
+  });
+  afterEach(() => {
+    anchor.remove();
+    clearSummariesCache();
+  });
+
+  it("clicking an entry hands it to onOpenEntry; a click on a link in it does not", async () => {
+    const api = fakeApi([
+      { summaries: [entry(0, { outcome: "finished", trigger: "report", text: "see [x](https://example.com)" })], writing: false },
+      { summaries: [], writing: false },
+    ]);
+    const onOpenEntry = vi.fn();
+    const panel = new SummariesPanel({ anchor, chat: "c1", api, onClose: () => {}, onOpenEntry });
+    await panel.open();
+    await flush();
+    const item = anchor.querySelector<HTMLElement>(".summaries-entry")!;
+    expect(item.classList.contains("summaries-entry-open")).toBe(true);
+    expect(item.title).toMatch(/Sent and Reply/);
+    item.querySelector("a")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onOpenEntry).not.toHaveBeenCalled();
+    item.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onOpenEntry).toHaveBeenCalledWith(expect.objectContaining({ text: "see [x](https://example.com)" }));
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onOpenEntry).toHaveBeenCalledTimes(2);
+    panel.dispose();
+  });
+
+  it("without onOpenEntry an entry is not clickable", async () => {
+    const api = fakeApi([{ summaries: [entry(0)], writing: false }, { summaries: [], writing: false }]);
+    const panel = new SummariesPanel({ anchor, chat: "c1", api, onClose: () => {} });
+    await panel.open();
+    expect(anchor.querySelector(".summaries-entry")!.classList.contains("summaries-entry-open")).toBe(false);
+    panel.dispose();
+  });
+});
