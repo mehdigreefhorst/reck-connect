@@ -89,6 +89,7 @@ func TestRestartE2E_idleChatUpgraded(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tdir, sid+".jsonl"), []byte(`{"type":"user"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	waitUntil(t, 15*time.Second, "/health knows the current build", func() bool { return st.holders().Current != "" })
 	if h := st.holders(); h.Current != "v1" || h.Versions["v1"] != 1 || h.PendingUpgrade != 0 {
 		t.Fatalf("/health before = %+v", h)
 	}
@@ -97,6 +98,9 @@ func TestRestartE2E_idleChatUpgraded(t *testing.T) {
 	st.stop(syscall.SIGTERM)
 	link("v2")
 	st.start()
+	// /health never runs the holder binary: it shows the build once the
+	// upgrade loop has read it, just after start.
+	waitUntil(t, 15*time.Second, "/health knows the current build", func() bool { return st.holders().Current != "" })
 	if h := st.holders(); h.Current != "v2" || h.Versions["v1"] != 1 || h.Reattached != 1 {
 		t.Fatalf("/health after restart = %+v, want the chat reattached on v1, current v2", h)
 	}
