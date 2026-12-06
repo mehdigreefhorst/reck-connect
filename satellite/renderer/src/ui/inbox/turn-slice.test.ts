@@ -36,6 +36,23 @@ describe("sliceTurn", () => {
     expect(later.reply.map((m) => m.text)).toEqual(["A later answer"]);
   });
 
+  it("the reply stops at the next prompt, even when the report came later", () => {
+    const t = sliceTurn(transcript, { turnAt: "2026-12-06T10:00:00Z", at: "2026-12-06T10:12:00Z" });
+    expect(t.sent?.text).toBe("Fix the login timeout");
+    expect(t.reply.map((m) => m.text)).toEqual(["Fixed: the timeout is now 30 minutes.", "Looking at the session code."]);
+  });
+
+  it("an answer stamped a little after the report (X's clock ahead) still counts", () => {
+    const t = sliceTurn(transcript, { turnAt: "2026-12-06T10:00:00Z", at: "2026-12-06T10:02:50Z" });
+    expect(t.reply.map((m) => m.text)).toContain("Fixed: the timeout is now 30 minutes.");
+    expect(turnWindow({ turnAt: "2026-12-06T10:00:00Z", at: "2026-12-06T10:02:50Z" }).until).toBe("2026-12-06T10:03:20Z");
+  });
+
+  it("with turn_at but no prompt from then on, it shows none rather than an earlier turn's", () => {
+    const t = sliceTurn(transcript.slice(0, 2), { turnAt: "2026-12-06T10:00:00Z", at: "2026-12-06T10:04:00Z" });
+    expect(t).toEqual({ sent: null, reply: [] });
+  });
+
   it("skips entries that are not a person's prompt", () => {
     const noise: ChatMessage[] = [
       { role: "user", text: "Real prompt", at: "2026-12-06T10:00:00Z" },
@@ -54,14 +71,14 @@ describe("sliceTurn", () => {
 });
 
 describe("turnWindow", () => {
-  it("asks from just before the turn, or a day back without one, up to the report", () => {
+  it("asks from just before the turn, or a day back without one, up to 30 s past the report", () => {
     expect(turnWindow({ turnAt: "2026-12-06T10:00:00Z", at: "2026-12-06T10:04:00Z" })).toEqual({
       since: "2026-12-06T09:59:00Z",
-      until: "2026-12-06T10:04:00Z",
+      until: "2026-12-06T10:04:30Z",
     });
     expect(turnWindow({ at: "2026-12-06T10:04:00Z" })).toEqual({
       since: "2026-12-05T10:04:00Z",
-      until: "2026-12-06T10:04:00Z",
+      until: "2026-12-06T10:04:30Z",
     });
   });
 });

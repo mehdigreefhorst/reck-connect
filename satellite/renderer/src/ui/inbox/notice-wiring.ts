@@ -8,7 +8,7 @@ import type { HostRef } from "../../host";
 import { openInboxOverlay } from "./inbox-view";
 import { openNoticeCard, type TurnView } from "./notice-card";
 import type { NoticeLine } from "./notice-line";
-import { chatIdCandidates, pickHostForChat } from "./notice-match";
+import { chatIdCandidates, chatIsElsewhere, pickHostForChat } from "./notice-match";
 import { loadTurn, openNotice } from "./notice-open";
 import { DEFAULT_NOTICE_OPENS, loadNoticeOpens, type NoticeOpens } from "./notice-setting";
 
@@ -31,7 +31,11 @@ export interface NoticePane {
 /** The setting, kept current: read when a link is hovered, used on click. */
 export function noticePreference(): { get(): NoticeOpens } {
   let value: NoticeOpens = DEFAULT_NOTICE_OPENS;
+  let readAt = 0;
   const refresh = () => {
+    // Hovering asks often; the settings file is read at most every few seconds.
+    if (Date.now() - readAt < 3_000) return;
+    readAt = Date.now();
     void loadNoticeOpens().then(
       (v) => (value = v),
       () => {},
@@ -102,7 +106,11 @@ export function createNoticeOpener(env: NoticeEnv): NoticeOpener {
   async function reportTurn(pane: NoticePane, m: InboxMessage): Promise<TurnView | null> {
     const x = m.sender_chat;
     if (!x) return null;
-    const host = pickHostForChat(x, await machines(), env.home);
+    const known = await machines();
+    if (chatIsElsewhere(x, known)) {
+      throw new Error("that chat runs on another machine, which this window can't reach. Open the notice from the main window.");
+    }
+    const host = pickHostForChat(x, known, env.home);
     const own: ChatRef = pane.sessionId ? { session: pane.sessionId } : { pane: pane.paneId };
     return loadTurn(m, { api: env.api(host), chat: x, ids: [x] }, { api: env.api(pane.host), chat: own });
   }

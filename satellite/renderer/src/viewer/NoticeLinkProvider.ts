@@ -30,7 +30,7 @@ export interface NoticeLinkProviderDeps {
 
 /** Rows Claude Code may wrap one notice into. */
 const MAX_ROWS = 12;
-const MARKER = /←\s*reck:|\[reck (inbox|report)\]/;
+const MARKER = /←\s*reck:|\[reck (inbox|report|request)\]/;
 /** A row that starts another element: a tool's output, a reply, a box. */
 const NEW_ELEMENT = /^\s*[⎿⏺●│╭╰>✻*-]/;
 

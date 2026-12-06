@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InboxInfo, InboxMessage } from "@proto/proto";
-import { chatIdCandidates, inboxesForChat, matchNotice, pickHostForChat, type InboxedMessage } from "./notice-match";
+import { chatIdCandidates, chatIsElsewhere, inboxesForChat, matchNotice, pickHostForChat, type InboxedMessage } from "./notice-match";
 import { parseNoticeLines } from "./notice-line";
 
 const ME = "station|__reck_orchestrator__|s:new";
@@ -114,5 +114,13 @@ describe("pickHostForChat", () => {
     expect(pickHostForChat("studio|web|s:1", machines, "local")).toBe("station");
     expect(pickHostForChat("elsewhere|web|s:1", machines, "station")).toBe("station");
     expect(pickHostForChat("garbage", { station: null, local: null }, "local")).toBe("local");
+  });
+});
+
+describe("chatIsElsewhere", () => {
+  it("is true only when every host's machine is known and none is the chat's", () => {
+    expect(chatIsElsewhere("local:abc|web|s:1", { station: "studio" })).toBe(true);
+    expect(chatIsElsewhere("studio|web|s:1", { station: "studio" })).toBe(false);
+    expect(chatIsElsewhere("local:abc|web|s:1", { station: null })).toBe(false);
   });
 });
