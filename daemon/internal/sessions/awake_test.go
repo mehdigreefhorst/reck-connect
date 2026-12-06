@@ -20,7 +20,7 @@ func TestStore_SetAwakeRoundTrip(t *testing.T) {
 			t.Fatalf("SetAwake(%v): %v", want, err)
 		}
 		// A fresh store reads the file back.
-		reloaded, err := NewStore(s.Dir())
+		reloaded, err := reopenTestStore(t, s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +46,10 @@ func TestStore_SetAwakeRoundTrip(t *testing.T) {
 }
 
 func TestStore_LoadsRowsWithoutAwake(t *testing.T) {
-	s, _ := newStore(t)
+	s, err := NewStore(filepath.Join(t.TempDir(), "sessions")) // a file-format test
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(s.Dir(), 0o755); err != nil {
 		t.Fatal(err)
 	}

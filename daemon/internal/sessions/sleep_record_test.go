@@ -34,7 +34,7 @@ func TestStore_SetAsleepRoundTrip(t *testing.T) {
 	if err := s.SetAsleep("p1", "sid-1", rec); err != nil {
 		t.Fatal(err)
 	}
-	reloaded, err := NewStore(s.Dir())
+	reloaded, err := reopenTestStore(t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,10 @@ func TestStore_UpsertPreservesLastSleep(t *testing.T) {
 // Rows written before the record existed load without one, and are
 // rewritten without inventing one.
 func TestStore_LoadsRowsWithoutLastSleep(t *testing.T) {
-	s, _ := newStore(t)
+	s, err := NewStore(filepath.Join(t.TempDir(), "sessions")) // a file-format test
+	if err != nil {
+		t.Fatal(err)
+	}
 	raw := `{"entries":[{"session_id":"sid-1","name":"n","cwd":"/tmp","created_at":"2026-01-01T00:00:00Z","last_active_at":"2026-01-01T00:00:00Z","was_live":true,"kind":"claude","awake":false}]}`
 	if err := os.WriteFile(filepath.Join(s.Dir(), "p1.json"), []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
