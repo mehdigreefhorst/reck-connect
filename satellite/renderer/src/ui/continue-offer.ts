@@ -94,14 +94,22 @@ function unmount(wrapper: HTMLElement, entry: Mounted): void {
   if (mounted.get(wrapper) === entry) mounted.delete(wrapper);
 }
 
+/** Keys that send nothing to the chat on their own. */
+const MODIFIER_KEYS = new Set([
+  "Shift", "Control", "Alt", "Meta", "CapsLock", "Fn", "FnLock", "NumLock",
+  "ScrollLock", "Hyper", "Super", "Symbol", "SymbolLock", "AltGraph", "OS",
+]);
+
 /**
- * A key that types into the chat: a character, Enter, Backspace, Delete.
- * Modifier keys alone and shortcuts (Cmd/Ctrl) are not.
+ * A key that sends input to the chat, as the daemon's IsUserInput counts
+ * it: characters, Enter, Backspace, Escape, Tab, arrows, Ctrl+key (Ctrl+C
+ * too). Not: a modifier alone, a Cmd shortcut (the app's, never sent), or
+ * Ctrl+L alone (the client's redraw nudge, which the daemon ignores).
  */
 function isTyping(e: KeyboardEvent): boolean {
-  if (e.metaKey || e.ctrlKey) return false;
-  if (e.key.length === 1) return true;
-  return e.key === "Enter" || e.key === "Backspace" || e.key === "Delete";
+  if (e.metaKey || MODIFIER_KEYS.has(e.key) || e.key === "Unidentified" || e.key === "Dead") return false;
+  if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "l") return false;
+  return true;
 }
 
 /** The daemon's answer when the offer was already gone. */

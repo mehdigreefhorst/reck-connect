@@ -68,6 +68,32 @@ describe("syncContinueOffer", () => {
     expect(cb.onTyped).toHaveBeenCalledTimes(1);
   });
 
+  it("counts what the daemon counts as typing: Ctrl+C, Escape, arrows, Tab", () => {
+    for (const init of [
+      { key: "c", ctrlKey: true },
+      { key: "Escape" },
+      { key: "ArrowUp" },
+      { key: "Tab" },
+    ]) {
+      const cb = cbs();
+      syncContinueOffer(wrapper, true, cb);
+      wrapper
+        .querySelector("textarea")!
+        .dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true }));
+      expect(cb.onTyped, JSON.stringify(init)).toHaveBeenCalledTimes(1);
+      expect(banner()).toBeNull();
+    }
+    // Not typing: modifier keys alone, Cmd shortcuts, the Ctrl+L redraw.
+    const cb = cbs();
+    syncContinueOffer(wrapper, true, cb);
+    const ta = wrapper.querySelector("textarea")!;
+    for (const init of [{ key: "Control" }, { key: "Alt" }, { key: "v", metaKey: true }, { key: "l", ctrlKey: true }]) {
+      ta.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true }));
+    }
+    expect(cb.onTyped).not.toHaveBeenCalled();
+    expect(banner()).not.toBeNull();
+  });
+
   it("uses the latest callbacks", () => {
     const first = cbs();
     const second = cbs();
