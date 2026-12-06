@@ -31,7 +31,7 @@
         "label": "Issue #279"
       },
       "visual": {
-        "mermaid": "flowchart TB\n subgraph today[\"Today\"]\n  A1[\"I'm done pressed\"] --> A2[\"forge posts to the chat's own inbox\"] --> A3[\"wait 45 s, the same for every inbox\"] --> A4[\"chat is told\"]\n end\n subgraph opt1[\"Option 1: setting per inbox\"]\n  B1[\"message\"] --> B2{\"which inbox\"}\n  B2 -->|\"named inbox\"| B3[\"that inbox's wait: decision-pages 1 s, git-hub 10 s\"]\n  B2 -->|\"chat's own inbox\"| B4[\"wait of the key that posted: direct key 1 s\"]\n  B2 -->|\"report from the daemon\"| B5[\"default 10 s\"]\n  B3 --> B6[\"earliest deadline wins, one notice\"]\n  B4 --> B6\n  B5 --> B6\n end\n subgraph opt2[\"Option 2: flat\"]\n  C1[\"any message\"] --> C2[\"wait 2 s\"] --> C3[\"chat is told\"]\n end\n subgraph opt3[\"Option 3: no wait for own inbox\"]\n  D1[\"message to a chat's own inbox\"] --> D2[\"told at once, reports too\"]\n  D3[\"message to a named inbox\"] --> D4[\"wait 10 s\"]\n end"
+        "mermaid": "flowchart TB\n subgraph today[\"Today\"]\n  direction LR\n  A1[\"I'm done\"] --> A2[\"forge posts\"] --> A3[\"wait 45 s\"] --> A4[\"chat told\"]\n end\n subgraph opt1[\"Option 1: setting per inbox\"]\n  direction TB\n  B1[\"message\"] --> B2{\"which inbox\"}\n  B2 -->|\"named\"| B3[\"inbox wait: decision-pages 1 s, git-hub 10 s\"]\n  B2 -->|\"own inbox\"| B4[\"key wait: direct key 1 s\"]\n  B2 -->|\"report\"| B5[\"default 10 s\"]\n  B3 --> B6[\"earliest wins, one notice\"]\n  B4 --> B6\n  B5 --> B6\n end\n subgraph opt2[\"Option 2: flat\"]\n  direction LR\n  C1[\"any message\"] --> C2[\"wait 2 s\"] --> C3[\"chat told\"]\n end\n subgraph opt3[\"Option 3: no wait for own inbox\"]\n  direction LR\n  D1[\"own inbox\"] --> D2[\"told at once, reports too\"]\n  D3[\"named inbox\"] --> D4[\"wait 10 s\"]\n end\n today ~~~ opt1 ~~~ opt2 ~~~ opt3"
       }
     },
     {
@@ -54,7 +54,7 @@
         "label": "Issue #279"
       },
       "visual": {
-        "mermaid": "flowchart LR\n subgraph ten[\"Reports on 10 s\"]\n  R1[\"chat A finishes\"] --> W[\"gather 10 s\"]\n  R2[\"chat B finishes 3 s later\"] --> W\n  R3[\"chat C finishes 6 s later\"] --> W\n  W --> O1[\"orchestrator: one notice with three reports\"]\n end\n subgraph short[\"Reports on 1 s\"]\n  S1[\"chat A\"] --> N1[\"notice 1\"]\n  S2[\"chat B\"] --> N2[\"notice 2\"]\n  S3[\"chat C\"] --> N3[\"notice 3\"]\n end"
+        "mermaid": "flowchart TB\n subgraph ten[\"Reports on 10 s\"]\n  direction LR\n  R1[\"chat A finishes\"] --> W[\"gather 10 s\"]\n  R2[\"chat B finishes 3 s later\"] --> W\n  R3[\"chat C finishes 6 s later\"] --> W\n  W --> O1[\"orchestrator: one notice with three reports\"]\n end\n subgraph short[\"Reports on 1 s\"]\n  direction LR\n  S1[\"chat A\"] --> N1[\"notice 1\"]\n  S2[\"chat B\"] --> N2[\"notice 2\"]\n  S3[\"chat C\"] --> N3[\"notice 3\"]\n end\n ten ~~~ short"
       }
     },
     {
@@ -76,7 +76,7 @@
         "label": "Issue #279"
       },
       "visual": {
-        "mermaid": "flowchart LR\n subgraph z[\"Zero allowed\"]\n  Z1[\"message 1\"] --> Z2[\"told at once\"]\n  Z3[\"message 2, half a second later\"] --> Z4[\"second notice\"]\n end\n subgraph f[\"Floor of 1 s\"]\n  F1[\"message 1\"] --> F2[\"gather 1 s\"]\n  F3[\"message 2, half a second later\"] --> F2\n  F2 --> F4[\"one notice\"]\n end\n X[\"double press of I'm done\"] --> Y[\"same reference, dropped as a duplicate in both\"]"
+        "mermaid": "flowchart TB\n subgraph z[\"Zero allowed\"]\n  direction LR\n  Z1[\"message 1\"] --> Z2[\"told at once\"]\n  Z3[\"message 2, half a second later\"] --> Z4[\"second notice\"]\n end\n subgraph f[\"Floor of 1 s\"]\n  direction LR\n  F1[\"message 1\"] --> F2[\"gather 1 s\"]\n  F3[\"message 2, half a second later\"] --> F2\n  F2 --> F4[\"one notice\"]\n end\n X[\"double press of I'm done\"] --> Y[\"same reference, dropped as a duplicate in both\"]\n z ~~~ f"
       }
     },
     {
@@ -99,7 +99,7 @@
         "label": "Issue #279"
       },
       "visual": {
-        "mermaid": "flowchart LR\n subgraph one[\"One restart\"]\n  O1[\"now: 45 s wait stays\"] --> O2[\"build 279 and 280\"] --> O3[\"restart: 274, 278, 279, 280 live\"]\n end\n subgraph two[\"Two restarts\"]\n  T1[\"restart now: 274 and 278 live, 10 s wait\"] --> T2[\"build 279 and 280\"] --> T3[\"second restart: 279 and 280 live\"]\n end"
+        "mermaid": "flowchart TB\n subgraph one[\"One restart\"]\n  direction LR\n  O1[\"now: 45 s wait stays\"] --> O2[\"build 279 and 280\"] --> O3[\"restart: 274, 278, 279, 280 live\"]\n end\n subgraph two[\"Two restarts\"]\n  direction LR\n  T1[\"restart now: 274 and 278 live, 10 s wait\"] --> T2[\"build 279 and 280\"] --> T3[\"second restart: 279 and 280 live\"]\n end\n one ~~~ two"
       }
     },
     {
@@ -124,7 +124,7 @@
         "label": "Issue #280"
       },
       "visual": {
-        "mermaid": "flowchart TB\n subgraph today[\"Today\"]\n  T1[\"turn ends\"] --> T2{\"did the orchestrator start it\"}\n  T2 -->|\"no: you, an inbox notice, a task\"| T3[\"nothing is sent\"]\n  T2 -->|\"yes\"| T4[\"after 1 min quiet: summary or last reply, one line\"]\n  T4 --> T5[\"request is buried in the text\"]\n end\n subgraph opt1[\"Option 1: tool\"]\n  P1[\"chat calls tell orchestrator\"] --> P2[\"request in the orchestrator's inbox, marked as request\"]\n  P2 --> P3[\"orchestrator sees: request from project and chat\"]\n  P4[\"turn ends\"] --> P5[\"summary as today, separate\"]\n end"
+        "mermaid": "flowchart TB\n subgraph today[\"Today\"]\n  direction TB\n  T1[\"turn ends\"] --> T2{\"orchestrator started it?\"}\n  T2 -->|\"no: you, a notice, a task\"| T3[\"nothing sent\"]\n  T2 -->|\"yes\"| T4[\"1 min quiet, then summary or last reply\"]\n  T4 --> T5[\"request buried in one line\"]\n end\n subgraph opt1[\"Option 1: tool\"]\n  direction TB\n  P1[\"chat calls tell orchestrator\"] --> P2[\"marked request in its inbox\"]\n  P4[\"turn ends\"] --> P5[\"summary as today, separate\"]\n end\n today ~~~ opt1"
       }
     },
     {
