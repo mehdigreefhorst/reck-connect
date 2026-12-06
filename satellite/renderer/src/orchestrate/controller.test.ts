@@ -496,6 +496,34 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.chatIds()).not.toContain(A);
     });
 
+    // #283: a session orchestrator's panel holds only its own chats.
+    it("own chats only: the session shows its placed chats, main every awake one", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, { b: { placed: [B], own_chats_only: true } }, true);
+      await s.c.refresh();
+      expect(s.chatIds()).toEqual(expect.arrayContaining([A, B, L]));
+      selectTab(s, orchestratorTabId(OB));
+      expect(s.chatIds()).toEqual([B]);
+      selectTab(s, ORCH_TAB_ID);
+      expect(s.chatIds()).toEqual(expect.arrayContaining([A, B, L]));
+    });
+
+    it("a chat closed here comes back when its orchestrator places it again", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, { b: { placed: [B], own_chats_only: true } }, true);
+      await s.c.refresh();
+      selectTab(s, orchestratorTabId(OB));
+      s.c.removeTab(orchTabId(B));
+      multiView(s, { b: { placed: [], own_chats_only: true } });
+      expect(s.chatIds()).toEqual([]);
+      multiView(s, { b: { placed: [B], own_chats_only: true } });
+      expect(s.chatIds()).toEqual([B]);
+    });
+
     it("a Show from another orchestrator switches to it and shows the chat", async () => {
       const s = setup();
       two(s);

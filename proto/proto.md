@@ -423,9 +423,11 @@ body takes `orchestrator`, leaving it out means the first.
 (`id`, `name`, `first`, `pane_id`, `stoplight`, `last_start_error`), the
 first one first.
 
-`POST /orchestrator/create` with `{"name"}` → `OrchestratorInfo`. Adds an
+`POST /orchestrator/create` with `{"name", "notes"}` → `OrchestratorInfo`. Adds an
 orchestrator (name: 1 to 40 characters, none of them control, format
 (bidi, zero-width) or line/paragraph separator characters; else 400).
+`notes` is optional: at most 8000 characters (else 400, and nothing is
+created), written to its own notes file `notes/<id>.md`.
 The daemon starts it within a second. `PATCH /orchestrator/{id}` with
 `{"name"}` renames one and `DELETE /orchestrator/{id}` removes one (its
 pane closes, its token stops working, its conversation stays on disk);
@@ -447,7 +449,9 @@ project_id}`, at most 500), `actions` (`read`, `send`, `open`, `close`,
 `place`: booleans), `reports` (boolean), `launch` (`model`, `effort`
 empty or `low|medium|high|xhigh|max`, `remote_control`
 `inherit|on|off`), `extra_instructions` (at most 4000 characters, no
-control characters but newline and tab) and `inbox` (reserved). A field
+control characters but newline and tab), `inbox` (reserved) and `panel`
+(`all`, `own`, or empty for the default: all for the first orchestrator,
+own for every other; which chats its side panel shows). A field
 left out keeps its default; the defaults allow everything. Unknown
 fields, wrong types and invalid values are 400, and so are
 `extra_instructions` that, with the baseline and the shared role prompt,
@@ -488,7 +492,7 @@ as pane sockets). JSON messages discriminated by `type`:
 
 | Type | Direction | Meaning |
 |---|---|---|
-| `view` | daemon → satellite | Whole view state: `machine`, and `orchestrators`, each an `OrchViewEntry` (`id`, `name`, `first`, `pane_id`, `stoplight`, `placed`, `show`). The top-level `pane_id`, `stoplight`, `placed`, `show` repeat the first orchestrator's. Sent on connect and on every change |
+| `view` | daemon → satellite | Whole view state: `machine`, and `orchestrators`, each an `OrchViewEntry` (`id`, `name`, `first`, `pane_id`, `stoplight`, `placed`, `show`, `own_chats_only`: its side panel shows only `placed`). The top-level `pane_id`, `stoplight`, `placed`, `show` repeat the first orchestrator's. Sent on connect and on every change |
 | `hello` | satellite → daemon | `machine`: the satellite's local daemon id, `""` if none |
 | `bridge_request` | daemon → satellite | `id`, `op`, `args`: run one operation on the local daemon |
 | `bridge_response` | satellite → daemon | `id`, `ok`, `result` or `error` |

@@ -16,6 +16,7 @@ import type {
   OrchViewEntry,
   OrchViewMessage,
   Pane,
+  PaneArtifact,
   Project,
 } from "../../proto/proto";
 
@@ -33,6 +34,8 @@ export interface MockDaemonOptions {
   openDelayMs?: number;
   /** Stored summaries by chat id, newest first. */
   summaries?: Record<string, ChatSummary[]>;
+  /** Published artifacts by pane id, newest first (the pane's chip strip). */
+  artifacts?: Record<string, PaneArtifact[]>;
   /**
    * Orchestrators after the first, which every daemon has. Each one's pane
    * is `p_orch_<id>`; set, the view message lists them all.
@@ -58,6 +61,8 @@ export interface MockDaemon {
   paneInputs: string[];
   pushView(v: Partial<OrchViewMessage>): void;
   setChats(chats: Chat[]): void;
+  /** Replace a pane's artifacts, as a publish in its chat would. */
+  setArtifacts(paneId: string, artifacts: PaneArtifact[]): void;
   close(): Promise<void>;
 }
 
@@ -76,7 +81,7 @@ export function defaultPermissions(): OrchestratorPermissions {
 }
 export const ORCH_PANE = "p_orch";
 
-function panesOf(chats: Chat[], projectId: string): Pane[] {
+function panesOf(chats: Chat[], projectId: string, artifacts: Record<string, PaneArtifact[]>): Pane[] {
   return chats
     .filter((c) => c.project_id === projectId && c.pane_id)
     .map((c) => ({
@@ -86,12 +91,15 @@ function panesOf(chats: Chat[], projectId: string): Pane[] {
       stoplight: "gray",
       display_name: c.name,
       claude_session_id: c.session_id,
+      ...(artifacts[c.pane_id!]?.length ? { artifacts: artifacts[c.pane_id!] } : {}),
     })) as Pane[];
 }
 
 export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaemon> {
   let chats = opts.chats;
   const summaries: Record<string, ChatSummary[]> = { ...(opts.summaries ?? {}) };
+  let artifacts: Record<string, PaneArtifact[]> = { ...(opts.artifacts ?? {}) };
+  let artifactSettings = { max_per_chat: 20 };
   // Chats asked to summarise now: the next read finishes the summary.
   const writing = new Set<string>();
   const requests: Recorded[] = [];
@@ -198,6 +206,12 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       const wanted = states.flatMap((s) => s.split(",")).filter(Boolean);
       return { chats: wanted.length ? chats.filter((c) => wanted.includes(c.state)) : chats };
     }
+    if (p === "/settings/artifacts" && method === "GET") return artifactSettings;
+    if (p === "/settings/artifacts" && method === "PUT") {
+      const n = (body as { max_per_chat?: number } | null)?.max_per_chat;
+      if (typeof n === "number" && n >= 1 && n <= 100) artifactSettings = { max_per_chat: n };
+      return artifactSettings;
+    }
     const list = () => ({
       orchestrators: [
         { id: "main", name: "Orchestrator", first: true, stoplight: "gray" },
@@ -248,7 +262,16 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         }
         const proj = opts.projects.find((x) => x.id === id);
         if (!proj) return undefined;
-        return { id, name: proj.name, cwd: proj.cwd, panes: panesOf(chats, id) };
+        return { id, name: proj.name, cwd: proj.cwd, panes: panesOf(chats, id, artifacts) };
+      }
+      const removal = /^\/panes\/([^/]+)\/artifacts\/remove$/.exec(rest);
+      if (method === "POST" && removal) {
+        const paneId = decodeURIComponent(removal[1]);
+        const ref = (body as { artifact?: string } | null)?.artifact;
+        const before = artifacts[paneId] ?? [];
+        const after = before.filter((a) => a.url !== ref);
+        artifacts = { ...artifacts, [paneId]: after };
+        return { artifacts: after, removed: after.length !== before.length };
       }
       if (method === "GET" && rest === "/layout") return { layout: null };
       if (method === "PUT" && rest === "/layout") return {};
@@ -339,6 +362,9 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     },
     setChats(next) {
       chats = next;
+    },
+    setArtifacts(paneId, next) {
+      artifacts = { ...artifacts, [paneId]: next };
     },
     async close() {
       for (const ws of wss.clients) ws.terminate();

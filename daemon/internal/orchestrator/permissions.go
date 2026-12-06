@@ -76,6 +76,11 @@ const (
 	MachineStation = "station"
 	MachineMac     = "mac"
 
+	// Panel values; see proto.OrchestratorPermissions.Panel.
+	PanelDefault = ""
+	PanelAll     = "all"
+	PanelOwn     = "own"
+
 	RemoteInherit = "inherit"
 	RemoteOn      = "on"
 	RemoteOff     = "off"
@@ -176,6 +181,20 @@ func (p Permissions) AllowsProject(machine, projectID string) bool {
 	return false
 }
 
+// OwnChatsOnly reports whether the side panel shows only this
+// orchestrator's own chats. The default keeps the first orchestrator as
+// the home view with every awake chat, and gives every other one only
+// its own: a work session sees what it opened (#283).
+func (p Permissions) OwnChatsOnly(first bool) bool {
+	switch p.Panel {
+	case PanelAll:
+		return false
+	case PanelOwn:
+		return true
+	}
+	return !first
+}
+
 // Validate reports permissions that cannot be stored.
 func (p Permissions) Validate() error {
 	if p.Projects.Mode != ScopeAll && p.Projects.Mode != ScopeList {
@@ -191,6 +210,9 @@ func (p Permissions) Validate() error {
 		if hidden(ref.ProjectID) || config.ValidateProjectID(ref.ProjectID) != nil {
 			return fmt.Errorf("%w: %q is not a project id", ErrInvalidPermissions, clip(ref.ProjectID, 40))
 		}
+	}
+	if p.Panel != PanelDefault && p.Panel != PanelAll && p.Panel != PanelOwn {
+		return fmt.Errorf("%w: panel is empty, all or own", ErrInvalidPermissions)
 	}
 	if err := validateLaunchPrefs(p.Launch); err != nil {
 		return err

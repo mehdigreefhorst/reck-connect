@@ -19,6 +19,9 @@ import type {
   PaneUploadResponse,
   RenameRequest,
   KeepAwakeRequest,
+  ArtifactRef,
+  ArtifactSettings,
+  ArtifactsResponse,
   HibernationSettings,
   HibernationSettingsUpdate,
   DictationProvidersResponse,
@@ -44,6 +47,7 @@ import type {
   OrchestratorTarget,
   OrchestratorInfo,
   OrchestratorList,
+  OrchestratorCreateRequest,
   OrchestratorNameRequest,
   OrchestratorPermissions,
   OrchViewRemoveRequest,
@@ -772,10 +776,43 @@ export class ApiClient {
     );
   }
 
+  /**
+   * Take one artifact off a Claude pane's strip. `artifact` is its URL,
+   * its slug, or the id at the end of its URL. The artifact itself stays.
+   */
+  removePaneArtifact(projectId: string, paneId: string, artifact: string) {
+    const body: ArtifactRef = { artifact };
+    return this.fetch<ArtifactsResponse>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/artifacts/remove`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
+  }
+
+  /** How many artifacts a chat keeps on its strip, on this daemon. */
+  getArtifactSettings(init?: RequestInit) {
+    return this.fetch<ArtifactSettings>("/settings/artifacts", init);
+  }
+
+  /** Change the strip's limit; applies without a restart. */
+  updateArtifactSettings(settings: ArtifactSettings) {
+    return this.fetch<ArtifactSettings>("/settings/artifacts", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    });
+  }
+
   /** Start a sleeping Claude pane's process without sending it input. */
   wakePane(projectId: string, paneId: string) {
     return this.fetch<void>(
       `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/wake`,
+      { method: "POST" },
+    );
+  }
+
+  /** Put a Claude pane to sleep now; 409 when it is working or waiting on a prompt. */
+  sleepPane(projectId: string, paneId: string) {
+    return this.fetch<void>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/sleep`,
       { method: "POST" },
     );
   }
@@ -1071,9 +1108,9 @@ export class ApiClient {
     return this.fetch<OrchestratorList>("/orchestrator/list");
   }
 
-  /** Add an orchestrator; the daemon starts it. */
-  createOrchestrator(name: string) {
-    const body: OrchestratorNameRequest = { name };
+  /** Add an orchestrator, with optional notes of its own; the daemon starts it. */
+  createOrchestrator(name: string, notes?: string) {
+    const body: OrchestratorCreateRequest = notes?.trim() ? { name, notes } : { name };
     return this.fetch<OrchestratorInfo>("/orchestrator/create", { method: "POST", body: JSON.stringify(body) });
   }
 

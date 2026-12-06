@@ -327,6 +327,10 @@ type Pane struct {
 	// ignore it. The full history lives in the usage SQLite store; this is
 	// only the live glance value.
 	Usage *PaneUsage `json:"usage,omitempty"`
+	// Artifacts are the Claude artifacts this chat published, newest
+	// first, for the chip strip at the bottom of the pane. Omitted when
+	// there are none, and for non-Claude panes. Additive on the wire.
+	Artifacts []PaneArtifact `json:"artifacts,omitempty"`
 }
 
 // PaneUsage is the live usage glance for a pane. All fields are optional:
@@ -891,8 +895,16 @@ type OrchestratorList struct {
 	Orchestrators []OrchestratorInfo `json:"orchestrators"`
 }
 
-// OrchestratorNameRequest is the body of POST /orchestrator/create and
-// PATCH /orchestrator/{id}: 1 to 40 characters, no control characters.
+// OrchestratorCreateRequest is the body of POST /orchestrator/create: a
+// name as in OrchestratorNameRequest, and optional notes (at most 8000
+// characters) that become its own notes file, notes/<id>.md (#283).
+type OrchestratorCreateRequest struct {
+	Name  string `json:"name"`
+	Notes string `json:"notes,omitempty"`
+}
+
+// OrchestratorNameRequest is the body of PATCH /orchestrator/{id}: 1 to
+// 40 characters, no control characters.
 type OrchestratorNameRequest struct {
 	Name string `json:"name"`
 }
@@ -915,6 +927,11 @@ type OrchestratorPermissions struct {
 	ExtraInstructions string `json:"extra_instructions"`
 	// Inbox is reserved for the Reck inbox; it does nothing yet.
 	Inbox bool `json:"inbox"`
+	// Panel is which chats its side panel in the Orchestrate view shows:
+	// "all" (every awake chat, plus its own), "own" (only the chats it
+	// opened, resumed, placed, showed or sent into), or "" for the
+	// default: all for the first orchestrator, own for every other (#283).
+	Panel string `json:"panel"`
 }
 
 // OrchestratorProjectScope is Mode "all", or "list": only the projects
@@ -1054,6 +1071,9 @@ type OrchViewEntry struct {
 	Stoplight Stoplight `json:"stoplight"`
 	Placed    []string  `json:"placed"`
 	Show      *OrchShow `json:"show,omitempty"`
+	// OwnChatsOnly: its side panel shows only Placed, not every awake
+	// chat (its Panel setting, resolved).
+	OwnChatsOnly bool `json:"own_chats_only,omitempty"`
 }
 
 // OrchShow asks satellites to bring one chat in front of the user.

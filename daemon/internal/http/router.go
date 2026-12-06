@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
@@ -104,6 +105,10 @@ type Server struct {
 	requestLimiter     *requestLimiter
 	// Inbox is the inbox store behind POST /inbox/{name}. Nil: 503.
 	Inbox *inbox.Store
+	// Artifacts keeps each chat's published artifacts for the pane's chip
+	// strip; ArtifactSettings its limit. Nil: the strip is off.
+	Artifacts        *artifacts.Store
+	ArtifactSettings *artifacts.SettingsStore
 	// InboxHub hands inbox notices to the Reck channel in each chat.
 	InboxHub  *delivery.Hub
 	WS        *ws.Handler
@@ -194,6 +199,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/projects/{id}/panes/{pane_id}/rename", s.handleRenamePane)
 	r.Post("/projects/{id}/panes/{pane_id}/keep-awake", s.handlePaneKeepAwake)
 	r.Post("/projects/{id}/panes/{pane_id}/wake", s.handlePaneWake)
+	r.Post("/projects/{id}/panes/{pane_id}/sleep", s.handlePaneSleep)
 	r.Get("/settings/hibernation", s.handleHibernationSettings)
 	r.Put("/settings/hibernation", s.handleSetHibernationSettings)
 	r.Get("/projects/{id}/sessions", s.handleListSessions)
@@ -249,6 +255,14 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/panes/{pane_id}/inbox/wait", s.handleInboxWait)
 	r.Post("/panes/{pane_id}/inbox/read", s.handleInboxRead)
 	r.Post("/panes/{pane_id}/inbox/request", s.handleInboxRequest)
+	// The artifact strip (artifacts.go): the chat's own tools, signed
+	// like the inbox channel; the app's remove and the limit, behind the
+	// bearer.
+	r.Post("/panes/{pane_id}/artifacts/present", s.handleArtifactPresent)
+	r.Post("/panes/{pane_id}/artifacts/dismiss", s.handleArtifactDismiss)
+	r.Post("/projects/{id}/panes/{pane_id}/artifacts/remove", s.handleArtifactRemove)
+	r.Get("/settings/artifacts", s.handleArtifactSettings)
+	r.Put("/settings/artifacts", s.handleSetArtifactSettings)
 	// Usage/quota sample from the reck-statusline.sh forwarder. Like
 	// agent-event, it is authenticated by the per-pane HMAC (not the
 	// bearer token), so it is exempted from bearer auth in authMiddleware.
@@ -411,7 +425,7 @@ func (s *Server) authMiddleware(next nethttp.Handler) nethttp.Handler {
 		// gone. Local processes that didn't inherit the per-pane
 		// secret now hit a 401 from the handler, which is the F4
 		// invariant.
-		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) || (r.Method == nethttp.MethodPost && isInboxChannelPath(r.URL.Path)) {
+		if isAgentEventPath(r.URL.Path) || isUsageSamplePath(r.URL.Path) || (r.Method == nethttp.MethodPost && (isInboxChannelPath(r.URL.Path) || isArtifactChannelPath(r.URL.Path))) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -577,6 +591,7 @@ func (s *Server) handleProjectDetail(w nethttp.ResponseWriter, r *nethttp.Reques
 		return
 	}
 	s.attachUsageGlance(d.Panes)
+	s.attachArtifacts(d.ID, d.Panes)
 	writeJSON(w, d)
 }
 
@@ -998,6 +1013,26 @@ func (s *Server) handlePaneWake(w nethttp.ResponseWriter, r *nethttp.Request) {
 	w.WriteHeader(nethttp.StatusNoContent)
 }
 
+// handlePaneSleep puts one Claude pane to sleep now, as the idle check
+// would: 204, 404 for an unknown pane, 409 when it cannot sleep now (it
+// is working, waits on a prompt, is not running, or is not Claude). The
+// close-orchestrator dialog uses it (#283).
+func (s *Server) handlePaneSleep(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projectID := chi.URLParam(r, "id")
+	paneID := chi.URLParam(r, "pane_id")
+	pane, ok := s.Manager.PaneByID(paneID)
+	if !ok || pane.ProjectID != projectID {
+		nethttp.Error(w, "pane not found", nethttp.StatusNotFound)
+		return
+	}
+	if err := s.Manager.HibernatePane(paneID); err != nil {
+		slog.Info("sleep pane refused", "pane", paneID, "project", projectID, "err", err)
+		nethttp.Error(w, "the chat cannot sleep now: "+err.Error(), nethttp.StatusConflict)
+		return
+	}
+	w.WriteHeader(nethttp.StatusNoContent)
+}
+
 // handleHibernationSettings reports this daemon's hibernation setting:
 // on or off, the free-memory floor and the chat memory budget.
 func (s *Server) handleHibernationSettings(w nethttp.ResponseWriter, _ *nethttp.Request) {
@@ -1341,6 +1376,7 @@ func (s *Server) applyAgentEvent(pane *pty.Pane, agent string, kind events.Kind,
 	}
 	pane.RecordEvent(ev)
 	s.Manager.NotifyPaneEvent(pane, ev)
+	s.recordArtifactEvent(pane, agent, kind, envelope.SessionID, raw, at)
 	// Capture codex's thread UUID the first time it announces itself. This
 	// is the only place it appears, and it's what a later `codex resume`
 	// needs, so it has to be persisted against the pane's session-index row

@@ -11,3 +11,13 @@ export function cleanOrchestratorName(raw: string): string | null {
   if (name === "" || [...name].length > ORCHESTRATOR_NAME_MAX_CHARS) return null;
   return name;
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The name a new work-session orchestrator starts with: "Session 6 Dec" (#283). */
+export function sessionName(day: Date): string {
+  return `Session ${day.getDate()} ${MONTHS[day.getMonth()]}`;
+}
+
+/** Same limit as the daemon's for an orchestrator's notes. */
+export const ORCHESTRATOR_NOTES_MAX_CHARS = 8000;
