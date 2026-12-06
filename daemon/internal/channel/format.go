@@ -20,12 +20,14 @@ func formatRead(r proto.InboxReadResponse) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d new.", len(r.Messages))
-	reports := true
+	// Reports alone need no line; a request always asks (#280).
+	reports, requests := true, false
 	for _, m := range r.Messages {
 		reports = reports && m.Inbox == "report"
+		requests = requests || m.Inbox == "request"
 	}
 	if !reports {
-		if r.Permission == "act" {
+		if r.Permission == "act" && !requests {
 			b.WriteString(" " + actLine)
 		} else {
 			b.WriteString(" " + askLine)
@@ -33,8 +35,8 @@ func formatRead(r proto.InboxReadResponse) string {
 	}
 	for _, m := range r.Messages {
 		b.WriteString("\n\n")
-		if m.Inbox == "report" {
-			fmt.Fprintf(&b, "%s · report from %s: %s", m.ID, m.From, m.Title)
+		if m.Inbox == "report" || m.Inbox == "request" {
+			fmt.Fprintf(&b, "%s · %s from %s: %s", m.ID, m.Inbox, m.From, m.Title)
 			if m.SenderChat != "" {
 				fmt.Fprintf(&b, "\nchat: %s", m.SenderChat)
 			}

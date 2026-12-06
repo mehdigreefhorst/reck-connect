@@ -656,6 +656,7 @@ func main() {
 	} else {
 		srv.Orchestrator = ctl
 		srv.Reports.Subscribe(ctl.Report)
+		srv.TellOrchestrator = ctl.Request
 		// Before ctl.Run's first autostart: an orchestrator whose holder
 		// survived the restart is taken back, not started a second time.
 		// (Run also calls it first; the scan runs once.)
@@ -1072,7 +1073,9 @@ func reportInbox(store *inbox.Store) func(string, proto.ChatReport) error {
 	return func(orchChatID string, rep proto.ChatReport) error {
 		title := rep.Outcome
 		if rep.Summary != "" {
-			title += ": " + rep.Summary
+			// A request's title is its first line; its body has the rest.
+			first, _, _ := strings.Cut(rep.Summary, "\n")
+			title += ": " + first
 		}
 		_, err := store.PostInternal(inbox.Personal(orchChatID), inbox.Message{
 			From: rep.Project + " / " + rep.ChatName, Title: title, Body: rep.Summary,

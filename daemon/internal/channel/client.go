@@ -29,8 +29,9 @@ func newClient(env Env) *client {
 	return &client{env: env, http: &http.Client{Timeout: 40 * time.Second}}
 }
 
-func (c *client) post(ctx context.Context, route string, into any) error {
-	return c.postBody(ctx, "inbox/"+route, nil, into)
+// post signs METHOD, path and body, as the daemon checks them.
+func (c *client) post(ctx context.Context, route string, body []byte, into any) error {
+	return c.postBody(ctx, "inbox/"+route, body, into)
 }
 
 // postBody posts body (nil for none) to one of the pane's channel routes.
@@ -66,12 +67,18 @@ func (c *client) postBody(ctx context.Context, route string, body []byte, into a
 
 func (c *client) wait(ctx context.Context) (proto.InboxWaitResponse, error) {
 	var r proto.InboxWaitResponse
-	return r, c.post(ctx, "wait", &r)
+	return r, c.post(ctx, "wait", nil, &r)
 }
 
 func (c *client) read(ctx context.Context) (proto.InboxReadResponse, error) {
 	var r proto.InboxReadResponse
-	return r, c.post(ctx, "read", &r)
+	return r, c.post(ctx, "read", nil, &r)
+}
+
+func (c *client) request(ctx context.Context, text string) (proto.InboxRequestResponse, error) {
+	var r proto.InboxRequestResponse
+	body, _ := json.Marshal(proto.InboxRequestRequest{Text: text})
+	return r, c.post(ctx, "request", body, &r)
 }
 
 func (c *client) presentArtifact(ctx context.Context, req proto.ArtifactPresentRequest) (proto.ArtifactsResponse, error) {

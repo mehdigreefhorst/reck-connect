@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -26,17 +27,27 @@ func isInboxChannelPath(p string) bool {
 	if !strings.HasPrefix(p, "/panes/") {
 		return false
 	}
-	return strings.HasSuffix(p, "/inbox/wait") || strings.HasSuffix(p, "/inbox/read")
+	return strings.HasSuffix(p, "/inbox/wait") || strings.HasSuffix(p, "/inbox/read") || strings.HasSuffix(p, "/inbox/request")
 }
 
 // channelPane checks a channel request: from this machine, signed with the
 // pane's secret. It writes the refusal and returns false when it fails.
 func (s *Server) channelPane(w nethttp.ResponseWriter, r *nethttp.Request) (*pty.Pane, bool) {
+	return s.channelPaneBody(w, r, nil)
+}
+
+// channelPaneBody is channelPane for a request with a body: the signature
+// covers it.
+func (s *Server) channelPaneBody(w nethttp.ResponseWriter, r *nethttp.Request, body []byte) (*pty.Pane, bool) {
+	if !isLoopbackAddr(r.RemoteAddr) {
+		nethttp.Error(w, "the inbox channel is for this machine only", nethttp.StatusForbidden)
+		return nil, false
+	}
 	if s.Inbox == nil || s.InboxHub == nil {
 		nethttp.Error(w, "inboxes are not available on this daemon", nethttp.StatusServiceUnavailable)
 		return nil, false
 	}
-	return s.signedPane(w, r, nil)
+	return s.signedPane(w, r, body)
 }
 
 // signedPane checks a request from the Reck channel inside a pane: from
@@ -119,6 +130,8 @@ func (s *Server) handleInboxRead(w nethttp.ResponseWriter, r *nethttp.Request) {
 func wireMessage(m inbox.Message) proto.InboxMessage {
 	where := m.Inbox
 	switch {
+	case m.Sender == inbox.SenderReck && m.Status == delivery.RequestStatus:
+		where = "request"
 	case m.Sender == inbox.SenderReck:
 		where = "report"
 	case inbox.IsPersonal(m.Inbox):

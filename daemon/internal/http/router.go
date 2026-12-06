@@ -98,6 +98,11 @@ type Server struct {
 	Reports *chats.ReportLog
 	// Orchestrator runs the orchestrator chat. Nil: the routes answer 503.
 	Orchestrator *orchestrator.Controller
+	// TellOrchestrator delivers a chat's request to an orchestrator on
+	// this machine and says what became of it (Controller.Request).
+	TellOrchestrator   func(proto.ChatReport) (string, error)
+	requestLimiterOnce sync.Once
+	requestLimiter     *requestLimiter
 	// Inbox is the inbox store behind POST /inbox/{name}. Nil: 503.
 	Inbox *inbox.Store
 	// Artifacts keeps each chat's published artifacts for the pane's chip
@@ -247,6 +252,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/panes/{pane_id}/agent-event", s.handleAgentEvent)
 	r.Post("/panes/{pane_id}/inbox/wait", s.handleInboxWait)
 	r.Post("/panes/{pane_id}/inbox/read", s.handleInboxRead)
+	r.Post("/panes/{pane_id}/inbox/request", s.handleInboxRequest)
 	// The artifact strip (artifacts.go): the chat's own tools, signed
 	// like the inbox channel; the app's remove and the limit, behind the
 	// bearer.

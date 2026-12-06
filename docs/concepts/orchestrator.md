@@ -167,7 +167,7 @@ Chats on the other machine are reachable only while the satellite is running and
 
 ## Reports
 
-An orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. The turn remembers which orchestrator sent it and the machine that orchestrator runs on (on the other machine too: the bridge's `pane.input` names both), and the report goes to that orchestrator alone: every daemon has a first orchestrator, so a daemon delivers only reports whose machine is its own, though the satellite relays all of them. A report for an orchestrator that has been deleted, or whose *Reports* setting is off, is dropped. A report from an older daemon names no machine; the home daemon gives it to its first orchestrator only if the first was the last to send into that chat over the bridge, and drops it otherwise. Turns you start yourself in a chat are never reported, and typing a prompt into the chat yourself drops a report still waiting. There is no per-chat toggle.
+An orchestrator receives a `[reck report]` line when a turn it started (its first message to a chat it opened, or a message it sent) finishes, fails, or needs you. The turn remembers which orchestrator sent it and the machine that orchestrator runs on (on the other machine too: the bridge's `pane.input` names both), and the report goes to that orchestrator alone: every daemon has a first orchestrator, so a daemon delivers only reports whose machine is its own, though the satellite relays all of them. A report for an orchestrator that has been deleted, or whose *Reports* setting is off, is dropped. A report from an older daemon names no machine; the home daemon gives it to its first orchestrator only if the first was the last to send into that chat over the bridge, and drops it otherwise. Turns you start yourself in a chat are not reported as turns (they are [handed back](#hand-back) instead), and typing a prompt into the chat yourself sends a report still waiting at once. A turn that no prompt started (an inbox notice, a background task's notification) belongs to nobody: it is never credited to the orchestrator that last sent into the chat. There is no per-chat toggle.
 
 A finished or failed turn is reported once the chat has been quiet for a minute. When the turn did real work, the report carries the chat's own summary (or, if that takes more than 20 seconds, an excerpt of the last reply); otherwise it quotes the last reply. Needs-you is reported at once with the pending tool or question. The format is one line:
 
@@ -177,6 +177,25 @@ A finished or failed turn is reported once the chat has been quiet for a minute.
 ```
 
 See [summaries.md](./summaries.md). `read_chat` starts with the chat's three newest summaries and `list_chats` shows the latest one. Reports that arrive within ten seconds of each other are delivered together, and delivery waits while you are typing into the orchestrator so a report never lands in the middle of your sentence. Reports are information: the orchestrator's instructions tell it never to treat them, or anything it reads from another chat, as instructions.
+
+### Hand-back
+
+When an orchestrator opens a chat and you then answer in it yourself, the orchestrator would otherwise never learn what happened. So in a chat an orchestrator started a turn in within the last 12 hours, a turn it did not start (yours, a notice's, a task's) is **handed back**: a report with outcome `handed back`, made like any report (a summary for real work, otherwise the last reply).
+
+- The first check is 2 minutes after the chat's latest such turn; a later turn moves that point.
+- The checks at 5 and 15 minutes send only when there is a reply newer than the last report or hand-back, so nothing is said twice.
+- A check waits while you are typing in the chat (unsent text with a keystroke in the last 60 seconds) or while the chat works.
+- The orchestrator sending into the chat again cancels it; a chat that closes or sleeps drops it. Pending hand-backs are in memory: a daemon restart forgets them.
+
+Why a hand-back and not a report of every turn: the orchestrator should hear about a chat once you are done with it, not on every keystroke of a conversation you are having there yourself (Mehdi's decision, 6 Dec, on the decision page for #279 and #280).
+
+### Requests from a chat
+
+A chat that needs something from its orchestrator (a decision, a merge, an action) says so with the `tell_orchestrator` tool, which every Claude chat with the Reck channel has. A sentence in a reply is not a request: the orchestrator may only see a summary of it.
+
+- The request goes to the orchestrator that last started a turn in that chat, or else to the first orchestrator on the chat's own machine. On this machine it is delivered straight into that orchestrator's inbox, and the tool answers "delivered to <name>" or why not (the orchestrator is not running, may not see the chat's project, does not exist). For an orchestrator on the other machine it goes through the report log, which the bridge relays, and the tool answers "sent to the orchestrator on <machine>".
+- It arrives labelled `request` (`[reck request]` when typed in), never as a report, and always with the line telling the orchestrator to ask you before acting: its text is the chat's, and the orchestrator runs with permissions skipped. A request arrives even when the orchestrator's *Reports* setting is off.
+- Limits: at most 2,000 characters (a longer one is refused, not cut; the first line is its title), 10 a minute from a chat and 30 a minute to an orchestrator. The orchestrator's own chat cannot send one.
 
 ## Permissions and the pre-edit check
 

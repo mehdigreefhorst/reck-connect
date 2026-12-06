@@ -802,7 +802,7 @@ type ChatReport struct {
 	ChatID   string `json:"chat_id"`
 	Project  string `json:"project"`
 	ChatName string `json:"chat_name"`
-	Outcome  string `json:"outcome"` // "finished" | "needs you" | "failed"
+	Outcome  string `json:"outcome"` // "finished" | "needs you" | "failed" | "handed back" | "request" (#280)
 	// Summary is what the chat did: its own summary of the turn
 	// (SummaryKind "summary"), its last reply when the turn was short
 	// ("reply"), an excerpt of its last reply when the summary could not
@@ -1332,4 +1332,17 @@ type InboxPermissionRequest struct {
 type InboxReadResponse struct {
 	Messages   []InboxMessage `json:"messages"`
 	Permission string         `json:"permission"`
+}
+
+// InboxRequestRequest is the body of POST /panes/{id}/inbox/request: a
+// chat's request for its orchestrator (the tell_orchestrator tool, #280).
+type InboxRequestRequest struct {
+	Text string `json:"text"`
+}
+
+// InboxRequestResponse says what became of a request: Delivered, and in
+// Result a sentence for the chat (where it went, or why it did not).
+type InboxRequestResponse struct {
+	Delivered bool   `json:"delivered"`
+	Result    string `json:"result"`
 }

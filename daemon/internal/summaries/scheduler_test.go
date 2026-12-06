@@ -159,13 +159,10 @@ func (e *schedEnv) reply(name string, at time.Time, text string) {
 }
 
 func (e *schedEnv) stamp(name string, at time.Time) {
-	st, _ := os.Stat(filepath.Join(e.dir, name+".jsonl"))
 	e.update(name, func(v *PaneView) {
 		v.Activity.LastOutput = at
 		v.Activity.TranscriptMod = at
-		if st != nil {
-			v.TranscriptLen = st.Size()
-		}
+		v.EndedAt = at
 	})
 }
 

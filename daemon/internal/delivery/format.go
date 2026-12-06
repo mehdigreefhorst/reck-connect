@@ -31,7 +31,38 @@ func permissionLine(p inbox.Permission) string {
 	return askLine
 }
 
-func isReport(m inbox.Message) bool { return m.Sender == inbox.SenderReck }
+// RequestStatus is the Status of a chat's request to its orchestrator
+// (tell_orchestrator, #280). The daemon posts it like a report, but the
+// chat wrote it to be acted on: it is labelled a request and always
+// carries the ask line.
+const RequestStatus = "request"
+
+func isRequest(m inbox.Message) bool {
+	return m.Sender == inbox.SenderReck && m.Status == RequestStatus
+}
+
+func isReport(m inbox.Message) bool { return m.Sender == inbox.SenderReck && !isRequest(m) }
+
+func anyRequest(ms []inbox.Message) bool {
+	for _, m := range ms {
+		if isRequest(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// lineFor is the permission line for ms, none for reports alone. A
+// request asks even in a chat that may act.
+func lineFor(ms []inbox.Message, p inbox.Permission) (string, bool) {
+	switch {
+	case allReports(ms):
+		return "", false
+	case anyRequest(ms):
+		return askLine, true
+	}
+	return permissionLine(p), true
+}
 
 func allReports(ms []inbox.Message) bool {
 	for _, m := range ms {
@@ -45,6 +76,8 @@ func allReports(ms []inbox.Message) bool {
 // where names a message's inbox for a reader: the inbox name, or "direct".
 func where(m inbox.Message) string {
 	switch {
+	case isRequest(m):
+		return "request"
 	case isReport(m):
 		return "report"
 	case inbox.IsPersonal(m.Inbox):
@@ -78,8 +111,8 @@ func summary(ms []inbox.Message) string {
 	for _, k := range keys {
 		n := counts[k]
 		switch k {
-		case "report":
-			parts = append(parts, plural(n, "report"))
+		case "report", "request":
+			parts = append(parts, plural(n, k))
 		case "direct":
 			parts = append(parts, fmt.Sprintf("%d direct", n))
 		default:
@@ -106,9 +139,12 @@ func notice(ms []inbox.Message, p inbox.Permission) Notice {
 		inboxes[where(m)] = true
 	}
 	meta["inbox"] = strings.Join(sortedKeys(inboxes), ",")
-	if !allReports(ms) {
-		content += " " + permissionLine(p)
+	if line, ok := lineFor(ms, p); ok {
+		content += " " + line
 		meta["permission"] = string(p)
+		if line == askLine {
+			meta["permission"] = string(inbox.PermissionAsk)
+		}
 	}
 	if len(ms) == 1 {
 		m := ms[0]
@@ -144,7 +180,7 @@ func sortedKeys(m map[string]bool) []string {
 var (
 	escapeRe = regexp.MustCompile(`\x1b\[[0-9;?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?`)
 	ctrlRe   = regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f]`)
-	markerRe = regexp.MustCompile(`\[reck (inbox|report)\]`)
+	markerRe = regexp.MustCompile(`\[reck (inbox|report|request)\]`)
 )
 
 // unmark neutralises Reck's markers in a sender's one-line field.
@@ -167,11 +203,13 @@ func cleanBody(s string) string {
 func typedText(ms []inbox.Message, p inbox.Permission) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "[reck inbox] %s.", summary(ms))
-	if !allReports(ms) {
-		b.WriteString(" " + permissionLine(p))
+	if line, ok := lineFor(ms, p); ok {
+		b.WriteString(" " + line)
 	}
 	for _, m := range ms {
-		if isReport(m) {
+		if isRequest(m) {
+			fmt.Fprintf(&b, "\n[reck request] %s: %s", unmark(m.From), unmark(m.Title))
+		} else if isReport(m) {
 			fmt.Fprintf(&b, "\n[reck report] %s: %s", unmark(m.From), unmark(m.Title))
 		} else {
 			fmt.Fprintf(&b, "\n[reck inbox] %s from %s: %s", where(m), unmark(m.From), unmark(m.Title))
