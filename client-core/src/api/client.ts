@@ -52,6 +52,7 @@ import type {
   InboxPermission,
   InboxPermissionRequest,
   InboxSubscribeRequest,
+  InboxWaitRequest,
 } from "@proto/proto";
 
 export interface ClientConfig {
@@ -1123,6 +1124,16 @@ export class ApiClient {
   async setInboxPermission(chatId: string, mode: InboxPermission): Promise<void> {
     const body: InboxPermissionRequest = { chat_id: chatId, mode };
     await this.fetchText("/inboxes/permission", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  /** How long a chat waits after a message before it is told: for one named inbox or one sender key. 0 is the default. */
+  async setInboxWait(target: { inbox: string } | { sender: string }, seconds: number): Promise<void> {
+    const body: InboxWaitRequest = { ...target, seconds };
+    await this.fetchText("/inboxes/wait", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

@@ -861,6 +861,16 @@ describe("ApiClient", () => {
       expect(bodyOf(calls[0])).toEqual(req);
     });
 
+    it("sets the wait of an inbox or a sender key", async () => {
+      const calls = capture({});
+      await client().setInboxWait({ inbox: "decision-pages" }, 1);
+      await client().setInboxWait({ sender: "snd-1" }, 0);
+      expect(calls[0].url).toBe("http://x:7315/inboxes/wait");
+      expect(calls[0].init?.method).toBe("POST");
+      expect(bodyOf(calls[0])).toEqual({ inbox: "decision-pages", seconds: 1 });
+      expect(bodyOf(calls[1])).toEqual({ sender: "snd-1", seconds: 0 });
+    });
+
     it("opens a new chat and resumes a closed one", async () => {
       const calls = capture({ pane_id: "pp" });
       expect(await client().openChat("web")).toEqual({ pane_id: "pp" });
