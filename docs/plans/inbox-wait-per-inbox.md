@@ -168,3 +168,15 @@ already manage**:
 Same as #274 and #278: one install and daemon restart, with Mehdi's go. Then
 the orchestrator sets the two waits. The Mac app shows the value after its
 next rebuild.
+
+## Decisions (Mehdi, decision page, 6 Dec)
+
+These replace the proposals above where they differ.
+
+- **A setting per inbox**, settable in the Reck Connect app as well as by the orchestrator. The
+  app's Inbox view has a wait dropdown per named inbox and one per sender key. The user may set
+  any key's wait, their own included, through `POST /inboxes/wait`. The orchestrator's
+  `set_inbox_wait` only changes its own inboxes and keys.
+- **Reports wait 1 s** (`inbox.ReportWait`). A report never interrupts the orchestrator mid-turn.
+- **A floor of 1 s:** waits run from 1 to 300 s. In the API, 0 means "back to the default".
+- **Restart now** for #274 and #278 (done, 6 Dec 12:18), and again when this is merged.

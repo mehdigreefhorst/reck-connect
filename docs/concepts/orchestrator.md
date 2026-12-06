@@ -28,7 +28,7 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 | Setting | Effect | Applies |
 |---|---|---|
 | Projects | All projects, or only those you tick, per machine (the station's and this Mac's projects are listed) | next tool call |
-| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `create_inbox`, `pause_inbox`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `create_inbox`, `pause_inbox`, `set_inbox_wait`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
 | Reports | Whether it receives the reports of the chats it started | next report |
 | Launch | Its own model, effort and remote control (*as the shared settings say*, on, off), over the shared launch settings | next start |
 | Extra instructions | Text added to the shared role prompt for this orchestrator only | next start |
@@ -123,6 +123,7 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `unarchive_project` | Restore an archived project |
 | `list_inboxes` | This machine's inboxes: subscribers, paused or not, last message, and the sender keys (never the keys themselves) |
 | `create_inbox` / `pause_inbox` | Make a named inbox; refuse its posts for a while, or take them again |
+| `set_inbox_wait` | How long a chat waits after a message before it is told: per named inbox, or per sender key for what it posts to chats' own inboxes. Only its own inboxes and its own keys |
 | `subscribe_chat` / `unsubscribe_chat` | A chat on this machine, or the orchestrator itself (`me`), starts or stops getting an inbox |
 | `set_inbox_permission` | Whether a chat asks you before acting on its inbox messages (`ask`, the default) or acts (`act`) |
 | `add_sender` / `revoke_sender` | Make a sender key, shown once in the chat, or revoke one |

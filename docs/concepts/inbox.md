@@ -27,9 +27,12 @@ flowchart LR
 
 ## Delivery
 
-After the first unread message for a chat, Reck waits **10 seconds**, then sends **one notice**
-for all of them ("3 new: 2 in git-hub, 1 report"). Why wait: a burst of messages (three issues
-filed at once) should cost the chat one turn, not three.
+After an unread message for a chat, Reck waits a moment, then sends **one notice** for all of
+them ("3 new: 2 in git-hub, 1 report"). Why wait: a burst of messages (three issues filed at once)
+should cost the chat one turn, not three. How long is a setting (#279, see
+[the reference](../reference/inbox.md#what-the-chats-see)): per named inbox, and per sender key for
+what it posts to a chat's own inbox. Reports wait 1 s, and anything unset waits 10 s. With mixed
+waits, the earliest deadline wins.
 
 - **Claude chats** get the notice as a Claude Code **channel event**, through the Reck plugin
   (`reck@reck`, the server is `reck-stationd channel`). It arrives as a hidden event, not as text
@@ -65,7 +68,11 @@ something. For the selected one:
 - the chats that get it, with how much each has unread;
 - each chat's ask-or-act setting, which you can change;
 - a picker to add a chat, and Remove to take one out;
-- its recent messages, with who has read each.
+- its recent messages, with who has read each;
+- for a named inbox, its wait before a chat is told.
+
+Below that, every sender key is listed with its own wait: the wait for what that key posts to a
+chat's own inbox, for example a decision page's "I'm done".
 
 It refreshes every 10 seconds while open. Creating inboxes and sender keys stays with the
 orchestrator's tools, because a key is shown once, which belongs in a chat, not a list.

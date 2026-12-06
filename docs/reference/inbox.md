@@ -135,10 +135,22 @@ outbox:
 
 ## What the chats see
 
-Reck waits **10 seconds** after the first message for a chat, so that what arrives close together
-reaches it as one notice ("3 new: 2 in git-hub, 1 report"). Why 10 and not longer: a burst from the
-forge arrives within a fraction of a second, and a hand-over by dragging an issue on the hub board
-should show up while the user still watches (45 s looked like a missed notice, #273). The chat then reads all of them at once.
+Reck waits a moment after a message before it tells the chat, so that what arrives close together
+reaches it as one notice ("3 new: 2 in git-hub, 1 report"). The wait is a setting (#279):
+- a **named inbox** has its own wait;
+- a message to a **chat's own inbox** takes the wait of the **sender key** that posted it, because
+  the key says what kind of message it is (a decision page's "I'm done", a forge);
+- the daemon's own **reports** to the orchestrator wait **1 second**. They never interrupt it in
+  the middle of a turn anyway;
+- anything unset waits **10 seconds**.
+
+Settings run from 1 to 300 seconds, in the Mac app's Inbox view or with the orchestrator's
+`set_inbox_wait`. The orchestrator may only change its own inboxes and its own keys, so it cannot
+slow down another orchestrator's chats or the user's own keys. When one chat has messages with
+different waits, the earliest deadline wins and everything waiting goes in one notice: the wait
+exists to batch, not to delay. Why 10 seconds by default and not longer: a burst from the forge
+arrives within a fraction of a second, and a hand-over by dragging an issue on the hub board should
+show up while the user still watches (45 s looked like a missed notice, #273). The chat then reads all of them at once.
 A Claude chat gets the notice as a channel event and reads the messages with its `read_inbox`
 tool. A chat without the channel, such as Codex, has the messages typed into it, each as one line
 (`[reck inbox] git-hub from git-hub: Issue #42 assigned — http://127.0.0.1:3000/… (inb-17)`) with its body below, the
