@@ -781,6 +781,14 @@ export class ApiClient {
     );
   }
 
+  /** Put a Claude pane to sleep now; 409 when it is working or waiting on a prompt. */
+  sleepPane(projectId: string, paneId: string) {
+    return this.fetch<void>(
+      `/projects/${encodeURIComponent(projectId)}/panes/${encodeURIComponent(paneId)}/sleep`,
+      { method: "POST" },
+    );
+  }
+
   /** Whether this daemon hibernates idle Claude panes. */
   getHibernationSettings(init?: RequestInit) {
     return this.fetch<HibernationSettings>("/settings/hibernation", init);
