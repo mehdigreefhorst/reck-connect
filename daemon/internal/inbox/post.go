@@ -1,14 +1,10 @@
 package inbox
 
 import (
-	"bufio"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -235,69 +231,17 @@ func hasControl(v string) bool {
 	})
 }
 
-func (s *Store) logPath() string { return filepath.Join(s.dir, "log.jsonl") }
-
-// openLog reads the log into memory and opens it for appending.
-func (s *Store) openLog() error {
-	f, err := os.OpenFile(s.logPath(), os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
-	if err != nil {
-		return fmt.Errorf("inbox: %w", err)
-	}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
-	for sc.Scan() {
-		var m Message
-		if json.Unmarshal(sc.Bytes(), &m) != nil {
-			continue // a torn last line from a crash mid-write
-		}
-		s.msgs = append(s.msgs, m)
-		if n, err := strconv.Atoi(strings.TrimPrefix(m.ID, "inb-")); err == nil && n > s.next {
-			s.next = n
-		}
-	}
-	if err := sc.Err(); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("inbox: read log: %w", err)
-	}
-	// A crash mid-write can leave a last line without its newline; end it,
-	// so the next message starts a line of its own.
-	if st, err := f.Stat(); err == nil && st.Size() > 0 {
-		last := make([]byte, 1)
-		if _, err := f.ReadAt(last, st.Size()-1); err == nil && last[0] != '\n' {
-			_, _ = f.Write([]byte{'\n'})
-		}
-	}
-	s.log = f
-	return nil
-}
-
-// Close closes the message log.
+// Close closes the store's files (the file backend's log).
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.log.Close()
+	return s.b.close()
 }
 
+// appendLocked stores m and adds it to memory; on failure neither.
 func (s *Store) appendLocked(m Message) error {
-	line, err := json.Marshal(m)
-	if err != nil {
+	if err := s.b.appendLog(m); err != nil {
 		return err
-	}
-	st, err := s.log.Stat()
-	if err != nil {
-		return fmt.Errorf("inbox: write log: %w", err)
-	}
-	// On any failure cut the file back, so a half-written line cannot glue
-	// itself to the next message and lose both on the next start.
-	undo := func(err error) error {
-		_ = s.log.Truncate(st.Size())
-		return fmt.Errorf("inbox: write log: %w", err)
-	}
-	if _, err := s.log.Write(append(line, '\n')); err != nil {
-		return undo(err)
-	}
-	if err := s.log.Sync(); err != nil {
-		return undo(err)
 	}
 	s.msgs = append(s.msgs, m)
 	return nil

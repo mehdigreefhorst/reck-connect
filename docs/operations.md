@@ -259,17 +259,19 @@ named another session than the one the pane is bound to.
 
 ## The station's database (reck.db)
 
-The station keeps its projects, chats (the session index) and artifact
-strips in one SQLite file, `~/.config/reck/reck.db`, next to `projects.toml`. The Mac
+The station keeps its projects, chats (the session index), artifact
+strips, orchestrators, the inbox and every chat report in one SQLite file, `~/.config/reck/reck.db`, next to `projects.toml`. The Mac
 does not have one; it keeps `projects.toml` and the JSON session files.
 Design: `docs/superpowers/specs/2026-12-06-reck-database-design.md`.
 
 **First start after the upgrade.** The daemon imports `projects.toml`,
-every `sessions/<project>.json` and every `artifacts/<project>/<session>.json`
-once, then renames each to
+every `sessions/<project>.json`, every `artifacts/<project>/<session>.json`
+and `inbox/state.json` + `inbox/log.jsonl` once, then renames each to
 `<name>.imported-YYYYMMDD`. The renamed files are the backup; nothing is
 deleted. The log says `reck.db: imported projects.toml` and
-`reck.db: imported session files` and `reck.db: imported artifact files`.
+`reck.db: imported session files`, `reck.db: imported artifact files` and
+`reck.db: imported the inbox`. Reports are written to the `reports` table as they
+come (the in-memory ring peers poll is unchanged).
 A chip taken off a strip keeps its row, marked removed. A session file that does not parse is
 logged (`session file could not be read`), left in place and not imported.
 A `projects.toml` that an install script writes later is ignored: the
@@ -283,7 +285,8 @@ applied.
 **If reck.db cannot be opened** (a corrupt file, a full disk, a failed
 upgrade) the daemon still starts, logs at Error level
 `reck.db unavailable; running without it`, and runs without resume and
-without the artifact strip. Projects
+without the artifact strip; an inbox that was imported is off (POST /inbox
+answers 503) rather than started empty. Projects
 then come from `projects.toml`, or read-only from its newest imported copy.
 
 **Rollback.** Stop the daemon, then run `ops/rollback-db.sh` (`--dry-run`

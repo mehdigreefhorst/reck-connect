@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/proto"
 	"io"
 	"log/slog"
@@ -220,5 +221,50 @@ func TestOpenStorage_DegradedHasNoArtifactStrip(t *testing.T) {
 	os.Mkdir(filepath.Join(cfgDir, "reck.db"), 0o700)
 	if st := openStorage(quietLogger(), true, "station", configPath, sessDir); st.Artifacts != nil {
 		t.Fatal("a degraded station would write artifact files a later start never reads")
+	}
+}
+
+func withInboxFiles(t *testing.T, sessDir string) string {
+	t.Helper()
+	dir := filepath.Join(filepath.Dir(sessDir), "inbox")
+	s, err := inbox.Open(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateInbox("issues"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	return dir
+}
+
+func TestOpenStorage_StationImportsTheInbox(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := withInboxFiles(t, sessDir)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	s := inboxStore(quietLogger(), st, sessDir, "station")
+	if s == nil || s.Inbox("issues") == nil {
+		t.Fatal("the imported inbox is missing")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state.json")); !os.IsNotExist(err) {
+		t.Fatal("state.json not renamed")
+	}
+}
+
+func TestInboxStore_LocalKeepsFilesDegradedAfterImportIsOff(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := withInboxFiles(t, sessDir)
+	local := openStorage(quietLogger(), false, "local:abcd1234", configPath, sessDir)
+	if s := inboxStore(quietLogger(), local, sessDir, "local:abcd1234"); s == nil || s.Inbox("issues") == nil {
+		t.Fatal("local mode lost its inbox files")
+	}
+	// Imported once, then the database is gone: the files are not the
+	// truth any more, so the inbox is off rather than starting empty.
+	os.Rename(filepath.Join(dir, "state.json"), filepath.Join(dir, "state.json.imported-20261207"))
+	os.Rename(filepath.Join(dir, "log.jsonl"), filepath.Join(dir, "log.jsonl.imported-20261207"))
+	degraded := storage{Projects: local.Projects, Degraded: true}
+	if s := inboxStore(quietLogger(), degraded, sessDir, "station"); s != nil {
+		t.Fatal("a degraded station started an empty inbox beside the imported one")
 	}
 }

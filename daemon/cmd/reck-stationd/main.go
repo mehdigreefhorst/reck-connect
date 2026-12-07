@@ -634,7 +634,7 @@ func main() {
 	// ids; the orchestrator controller exists on every daemon. Its Run
 	// keeps the orchestrator running once a satellite has opened it here.
 	srv.Machine = machine
-	srv.Inbox = openInbox(logger, mgr, machine)
+	srv.Inbox = openInbox(logger, st, mgr, machine)
 	if srv.Inbox != nil {
 		srv.InboxHub = startDelivery(srv.Inbox, mgr, machine, channelsOn)
 	}
@@ -646,6 +646,9 @@ func main() {
 		srv.ArtifactSettings = artifacts.NewSettingsStore(filepath.Join(filepath.Dir(sessions.DefaultDir()), "artifacts-settings.json"))
 	}
 	srv.Reports = chats.NewReportLog()
+	if st.DB != nil {
+		chats.StoreReports(srv.Reports, st.DB, machine)
+	}
 	reports := srv.Reports
 	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
 	sched.Lifetime = ctx
@@ -1050,15 +1053,9 @@ func runSummaryScheduler(ctx context.Context, sched *summaries.Scheduler) {
 // chat's subscriptions and permission under its chat id when the chat moves
 // to a new session. Best-effort: without it POST /inbox answers 503 and
 // everything else runs as before.
-func openInbox(logger *slog.Logger, mgr *pty.Manager, machine string) *inbox.Store {
-	sessDir := sessions.DefaultDir()
-	if sessDir == "" {
-		return nil
-	}
-	dir := filepath.Join(filepath.Dir(sessDir), "inbox")
-	store, err := inbox.Open(dir, nil)
-	if err != nil {
-		logger.Warn("inbox unavailable", "err", err, "dir", dir)
+func openInbox(logger *slog.Logger, st storage, mgr *pty.Manager, machine string) *inbox.Store {
+	store := inboxStore(logger, st, sessions.DefaultDir(), machine)
+	if store == nil {
 		return nil
 	}
 	mgr.OnSessionSwitch(func(projectID, from, to string) {
@@ -1068,7 +1065,7 @@ func openInbox(logger *slog.Logger, mgr *pty.Manager, machine string) *inbox.Sto
 			logger.Warn("inbox: move chat on session switch", "err", err, "project", projectID)
 		}
 	})
-	logger.Info("inbox ready", "dir", dir)
+	logger.Info("inbox ready", "reck_db", st.DB != nil)
 	return store
 }
 
