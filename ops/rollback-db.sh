@@ -17,6 +17,8 @@ set -euo pipefail
 DRY=0
 [ "${1:-}" = "--dry-run" ] && DRY=1
 CFG="${HOME}/.config/reck"
+# The station's orchestrator state lives under its projects root.
+ORCH_STATE="${RECK_ORCH_STATE:-${HOME}/projects/.orchestrator-state}"
 BIN="${HOME}/.local/bin/reck-stationd"
 STAMP="$(date +%s)"
 
@@ -36,7 +38,9 @@ fi
 
 echo "==> restoring imported files"
 # Newest copy per original name: sort the copies, keep the last per name.
-find "$CFG" -name '*.imported-[0-9]*' -type f 2>/dev/null | sort | while read -r copy; do
+dirs=()
+for d in "$CFG" "$ORCH_STATE"; do [ -d "$d" ] && dirs+=("$d"); done
+[ "${#dirs[@]}" -gt 0 ] && find "${dirs[@]}" -name '*.imported-[0-9]*' -type f 2>/dev/null | sort | while read -r copy; do
   orig="${copy%.imported-*}"
   newest="$(ls -1 "$orig".imported-[0-9]* 2>/dev/null | sort | tail -n 1)"
   [ "$copy" = "$newest" ] || continue

@@ -11,7 +11,7 @@ import (
 // An orchestrator's credential and placed chats are files only its owner
 // can read, and removing the orchestrator deletes them from disk.
 func TestOrchestratorFiles_OwnerOnlyAndDeletedOnRemoval(t *testing.T) {
-	e := newEnv(t)
+	e := newFileEnv(t)
 	info, err := e.ctl.Create("Research")
 	if err != nil {
 		t.Fatal(err)

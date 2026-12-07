@@ -43,11 +43,25 @@ func loadRegistry(folder string) ([]entry, error) {
 		}
 		return []entry{lockedEntry(first)}, fmt.Errorf("%w: %v (copy kept at %s)", errRegistryDamaged, err, backup)
 	}
+	decoded := make([]entry, 0, len(body.Orchestrators))
+	for _, item := range body.Orchestrators {
+		if e, ok := decodeEntry(item); ok {
+			decoded = append(decoded, e)
+		}
+	}
+	return normalizeEntries(decoded), nil
+}
+
+// normalizeEntries applies the list's rules to what was read: the first
+// orchestrator at the front (unadopted and named when it is missing),
+// never closed; bad or repeated ids skipped; names cleaned; every other
+// entry adopted.
+func normalizeEntries(decoded []entry) []entry {
+	first := entry{ID: FirstID, Name: firstName}
 	out := []entry{first}
 	seen := map[string]bool{}
-	for _, item := range body.Orchestrators {
-		e, ok := decodeEntry(item)
-		if !ok || !ValidID(e.ID) || e.ID == "" || seen[e.ID] {
+	for _, e := range decoded {
+		if !ValidID(e.ID) || e.ID == "" || seen[e.ID] {
 			continue
 		}
 		seen[e.ID] = true
@@ -66,7 +80,7 @@ func loadRegistry(folder string) ([]entry, error) {
 		e.Adopted = true
 		out = append(out, e)
 	}
-	return out, nil
+	return out
 }
 
 // decodeEntry reads one entry field by field, so one bad field does not
@@ -90,6 +104,7 @@ func decodeEntry(item json.RawMessage) (entry, bool) {
 	field("session_id", &e.SessionID)
 	field("adopted", &e.Adopted)
 	field("closed", &e.Closed)
+	field("hidden", &e.Hidden)
 	if raw, ok := fields["permissions"]; ok && string(raw) != "null" {
 		var p Permissions
 		if json.Unmarshal(raw, &p) != nil || p.Validate() != nil {

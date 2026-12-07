@@ -44,7 +44,7 @@ func (c *Controller) newInstance(id string) (*instance, error) {
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator %s: token: %w", id, err)
 	}
-	view, err := NewView(filepath.Join(c.state, viewFileName(id)))
+	view, err := c.store.newView(id)
 	if err != nil {
 		return nil, fmt.Errorf("orchestrator %s: view state: %w", id, err)
 	}
@@ -88,10 +88,13 @@ func (c *Controller) forget(id string) error {
 	if id == FirstID {
 		return ErrFirstOrchestrator
 	}
-	for _, name := range []string{tokenFile(id), viewFileName(id)} {
-		if err := os.Remove(filepath.Join(c.state, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
+	// The list's end first: a token left behind costs nothing once the
+	// orchestrator is gone, the other way round it would come back.
+	if err := c.store.forgetView(id); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(c.state, tokenFile(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

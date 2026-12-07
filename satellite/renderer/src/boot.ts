@@ -119,6 +119,7 @@ import type { StripArtifact } from "./ui/artifact-strip";
 import { ORCH_ARTIFACT_LIMIT_EVENT } from "./ui/artifact-setting";
 import {
   gatherOrchestratorArtifacts,
+  mergeStrips,
   type OrchStripArtifact,
   type OrchStripSource,
 } from "./orchestrate/artifacts";
@@ -688,6 +689,17 @@ export async function boot(splash?: StartupSplashController) {
     );
   }
   /**
+   * An orchestrator's chips: from its daemon's reck.db where it keeps one,
+   * with the chips of chats on other machines (which that database does
+   * not hold) gathered here; else all gathered here.
+   */
+  function orchestratorChips(paneId: string, sources: readonly OrchStripSource[]): OrchStripArtifact[] {
+    const fromDb = orch?.stripFor(paneId);
+    if (!fromDb) return orchestratorStrip(sources);
+    const elsewhere = sources.filter((s) => s.host !== primaryHost);
+    return mergeStrips(fromDb, elsewhere.length > 0 ? orchestratorStrip(elsewhere) : [], orchArtifactLimit);
+  }
+  /**
    * What a pane's strip shows. In the Orchestrate view an orchestrator's
    * strip gathers its chats' artifacts and the chats beside it show their
    * own, both from the chats lists; elsewhere the project poll's.
@@ -695,7 +707,8 @@ export async function boot(splash?: StartupSplashController) {
   function stripArtifacts(paneId: string): readonly StripArtifact[] {
     if (!orchOpen()) return paneArtifacts.get(paneId);
     const sources = orch?.artifactSourcesFor(paneId);
-    return sources ? orchestratorStrip(sources) : chatArtifacts.get(paneId);
+    if (!sources) return chatArtifacts.get(paneId);
+    return orchestratorChips(paneId, sources);
   }
   /**
    * Take a chip off chats' strips: hidden at once, back if a daemon
@@ -2152,7 +2165,7 @@ export async function boot(splash?: StartupSplashController) {
     onArtifactRemove: (paneId, artifact) => {
       const sources = orchOpen() ? orch?.artifactSourcesFor(paneId) : null;
       if (sources) {
-        const chip = orchestratorStrip(sources).find((a) => a.url === artifact.url);
+        const chip = orchestratorChips(paneId, sources).find((a) => a.url === artifact.url);
         removeStripArtifact(artifact.url, chip?.sources ?? []);
         return;
       }
@@ -3883,6 +3896,7 @@ export async function boot(splash?: StartupSplashController) {
   const orchSettings = await loadOrchestrateSettings();
   orch = new OrchestrateController({
     home: primaryHost,
+    onStrip: () => layout.refresh(),
     hosts: () => enabledHosts(),
     api: (h) => apiForHost(h),
     setTree: (tree) => layout.setTree(tree, { persist: false }),

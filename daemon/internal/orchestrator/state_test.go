@@ -12,7 +12,7 @@ import (
 // folder of their own, beside the panes' working folder and never inside
 // it, so an orchestrator does not find every token in its own cwd.
 func TestState_OutsideThePanesFolder(t *testing.T) {
-	e := newEnv(t)
+	e := newFileEnv(t)
 	info, err := e.ctl.Create("Research")
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestState_OutsideThePanesFolder(t *testing.T) {
 // A folder from before the state folder: its files move, keeping their
 // contents (so running panes keep their tokens), and no copy stays behind.
 func TestState_MigratesOldFiles(t *testing.T) {
-	e := newEnv(t)
+	e := newFileEnv(t)
 	info, err := e.ctl.Create("Research")
 	if err != nil {
 		t.Fatal(err)

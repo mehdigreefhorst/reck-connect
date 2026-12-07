@@ -67,3 +67,18 @@ describe("gatherOrchestratorArtifacts", () => {
     expect(JSON.stringify(list)).toBe(frozen);
   });
 });
+
+describe("mergeStrips", () => {
+  it("adds the chips of chats on other machines to the daemon's, one per artifact, newest first, capped", async () => {
+    const { mergeStrips } = await import("./artifacts");
+    const station = chat("p1", "Reck", "RE");
+    const mac = { ...chat("p9", "Notes", "NO"), host: "local" as const };
+    const fromDb = gatherOrchestratorArtifacts([{ source: station, artifacts: [art("A", "A", 10), art("B", "B", 30)] }], 0);
+    const fromMac = gatherOrchestratorArtifacts([{ source: mac, artifacts: [art("C", "C", 20), art("A", "A", 40)] }], 0);
+    const got = mergeStrips(fromDb, fromMac, 3);
+    expect(titles(got)).toEqual(["A", "B", "C"]);
+    expect(got[0].sources.map((x) => x.paneId)).toEqual(["p9", "p1"]);
+    expect(got[0].tag).toBe("NO");
+    expect(titles(mergeStrips(fromDb, fromMac, 2))).toEqual(["A", "B"]);
+  });
+});

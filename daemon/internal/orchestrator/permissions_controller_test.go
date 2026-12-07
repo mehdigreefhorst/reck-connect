@@ -13,7 +13,7 @@ import (
 )
 
 func TestController_PermissionsDefaultsAndPersist(t *testing.T) {
-	e := newEnv(t)
+	e := newFileEnv(t)
 	info, err := e.ctl.Create("Ops")
 	if err != nil {
 		t.Fatal(err)

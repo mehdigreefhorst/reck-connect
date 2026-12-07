@@ -56,6 +56,8 @@ import type {
   OrchestratorNameRequest,
   OrchestratorPermissions,
   OrchViewRemoveRequest,
+  OrchArtifactsResponse,
+  OrchPanelRequest,
   InboxesResponse,
   InboxMessagesResponse,
   InboxPermission,
@@ -1280,6 +1282,23 @@ export class ApiClient {
       method: "POST",
       body: JSON.stringify(body),
     });
+  }
+
+  /**
+   * Tell the daemon which chats this app's side panel shows for an
+   * orchestrator (the first when `orchestrator` is absent). 503 on a
+   * daemon without reck.db.
+   */
+  putOrchestratorPanel(chatIds: string[], orchestrator?: string) {
+    const body: OrchPanelRequest = { chat_ids: chatIds };
+    if (orchestrator) body.orchestrator = orchestrator;
+    return this.fetch<unknown>("/orchestrator/panel", { method: "PUT", body: JSON.stringify(body) });
+  }
+
+  /** An orchestrator's artifact strip, one query on the daemon's reck.db. */
+  orchestratorArtifacts(orchestrator?: string) {
+    const q = orchestrator ? `?orchestrator=${encodeURIComponent(orchestrator)}` : "";
+    return this.fetch<OrchArtifactsResponse>(`/orchestrator/artifacts${q}`);
   }
 
   /** URL of the orchestrator channel. The token goes via `wsSubprotocols()`. */

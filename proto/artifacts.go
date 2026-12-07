@@ -49,3 +49,33 @@ type ArtifactsResponse struct {
 	// artifact was on the strip.
 	Removed bool `json:"removed,omitempty"`
 }
+
+// OrchArtifact is one chip on an orchestrator's strip: an artifact of a
+// chat in its panel (or its own chat), with every such chat that holds it.
+type OrchArtifact struct {
+	URL       string    `json:"url"`
+	Title     string    `json:"title"`
+	Slug      string    `json:"slug,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// Sources are the chats holding it, the newest publisher first.
+	Sources []OrchArtifactSource `json:"sources"`
+}
+
+// OrchArtifactSource is one chat holding an orchestrator strip's chip.
+type OrchArtifactSource struct {
+	ChatID    string    `json:"chat_id"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// OrchArtifactsResponse is the body of GET /orchestrator/artifacts.
+type OrchArtifactsResponse struct {
+	Artifacts []OrchArtifact `json:"artifacts"`
+}
+
+// OrchPanelRequest is the body of PUT /orchestrator/panel: the chats the
+// app's side panel shows for an orchestrator, placed or awake.
+type OrchPanelRequest struct {
+	// Orchestrator is whose panel; empty means the first's.
+	Orchestrator string   `json:"orchestrator,omitempty"`
+	ChatIDs      []string `json:"chat_ids"`
+}

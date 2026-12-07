@@ -290,6 +290,29 @@ export interface PaneArtifact {
   updated_at: string;
 }
 
+/** One chip on an orchestrator's strip (GET /orchestrator/artifacts). */
+export interface OrchArtifact extends PaneArtifact {
+  /** The chats holding it, the newest publisher first. */
+  sources: OrchArtifactSource[];
+}
+
+export interface OrchArtifactSource {
+  chat_id: string;
+  /** RFC 3339. */
+  updated_at: string;
+}
+
+export interface OrchArtifactsResponse {
+  artifacts: OrchArtifact[];
+}
+
+/** Body of PUT /orchestrator/panel: the chats the app's panel shows. */
+export interface OrchPanelRequest {
+  /** Whose panel; empty means the first's. */
+  orchestrator?: string;
+  chat_ids: string[];
+}
+
 /** Body of GET and PUT /settings/artifacts. */
 export interface ArtifactSettings {
   /** How many artifacts one chat keeps on its strip; the oldest drops off. */

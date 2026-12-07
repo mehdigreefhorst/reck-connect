@@ -246,6 +246,8 @@ func (s *Server) Router() *chi.Mux {
 	r.Get("/orchestrator/settings", s.handleOrchestratorSettingsGet)
 	r.Put("/orchestrator/settings", s.handleOrchestratorSettingsPut)
 	r.Post("/orchestrator/view/remove", s.handleOrchestratorViewRemove)
+	r.Put("/orchestrator/panel", s.handleOrchestratorPanel)
+	r.Get("/orchestrator/artifacts", s.handleOrchestratorArtifacts)
 	r.Get("/orchestrator/list", s.handleOrchestratorList)
 	r.Post("/orchestrator/create", s.handleOrchestratorCreate)
 	r.Patch("/orchestrator/{id}", s.handleOrchestratorRename)

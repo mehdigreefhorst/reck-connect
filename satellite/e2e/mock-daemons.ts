@@ -16,6 +16,7 @@ import type {
   OrchestratorPermissions,
   OrchViewEntry,
   OrchViewMessage,
+  OrchArtifact,
   Pane,
   PaneArtifact,
   Project,
@@ -58,6 +59,12 @@ export interface MockDaemonOptions {
   windows?: Record<string, ChatWindowResponse>;
   /** Projects list each Claude pane's session_id, as the daemon does. */
   paneSessions?: boolean;
+  /**
+   * Set: the daemon keeps reck.db. GET /orchestrator/artifacts answers this
+   * strip and PUT /orchestrator/panel is accepted. Unset: both answer 503,
+   * as a daemon without reck.db does.
+   */
+  orchestratorStrip?: OrchArtifact[];
 }
 
 export interface MockDaemon {
@@ -308,6 +315,14 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       started.add(id);
       if (id === "main") view = { ...view, pane_id: ORCH_PANE };
       return { project_id: ORCH_PROJECT, pane_id: paneOf(id), orchestrator: id };
+    }
+    if (p === "/orchestrator/panel" && method === "PUT") {
+      if (!opts.orchestratorStrip) return new Reply(503, "no reck.db\n");
+      return {};
+    }
+    if (p === "/orchestrator/artifacts" && method === "GET") {
+      if (!opts.orchestratorStrip) return new Reply(503, "no reck.db\n");
+      return { artifacts: opts.orchestratorStrip };
     }
     if (method === "POST" && p === "/orchestrator/view/remove") {
       const id = (body as { chat_id?: string } | null)?.chat_id;
