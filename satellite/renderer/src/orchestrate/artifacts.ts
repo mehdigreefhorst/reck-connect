@@ -93,3 +93,29 @@ export function chipsFromDaemon(list: readonly OrchArtifact[], sources: readonly
     return chip(artifact, from.length > 0 ? from : [own]);
   });
 }
+
+/**
+ * The daemon's chips plus those gathered here from chats its reck.db does
+ * not hold (chats on another machine): one chip per artifact, the newer
+ * publish giving the chip and its credit first, newest first, at most
+ * `limit` (0 = all).
+ */
+export function mergeStrips(
+  fromDaemon: readonly OrchStripArtifact[],
+  gathered: readonly OrchStripArtifact[],
+  limit: number,
+): OrchStripArtifact[] {
+  const byUrl = new Map<string, OrchStripArtifact>();
+  for (const c of [...fromDaemon, ...gathered]) {
+    const seen = byUrl.get(c.url);
+    if (!seen) {
+      byUrl.set(c.url, c);
+      continue;
+    }
+    const [newer, older] = time(c) > time(seen) ? [c, seen] : [seen, c];
+    const sources = [...newer.sources, ...older.sources.filter((s) => !newer.sources.includes(s))];
+    byUrl.set(c.url, chip(newer, sources));
+  }
+  const chips = Array.from(byUrl.values()).sort((x, y) => time(y) - time(x));
+  return limit > 0 ? chips.slice(0, limit) : chips;
+}

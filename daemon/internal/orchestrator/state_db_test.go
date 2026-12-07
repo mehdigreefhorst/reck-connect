@@ -208,3 +208,20 @@ func TestSetPanel_WithoutTheDatabase(t *testing.T) {
 		t.Fatalf("files strip: %v", err)
 	}
 }
+
+// A list held in memory after a failed read is the first alone; saving it
+// (the user's next rename) must not mark the others removed. Only Remove
+// removes.
+func TestDBState_AShortListSavedRemovesNothing(t *testing.T) {
+	e := newDBEnv(t)
+	if _, err := e.ctl.Create("Two"); err != nil {
+		t.Fatal(err)
+	}
+	st := dbState{d: e.db, machine: "station"}
+	if err := st.saveList([]entry{{ID: FirstID, Name: "Boss"}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := e.newController(t).List(); len(l) != 2 || l[0].Name != "Boss" {
+		t.Fatalf("list after saving a short one = %+v", l)
+	}
+}

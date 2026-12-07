@@ -483,6 +483,22 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.c.stripFor("p_a")).toBeNull();
     });
 
+    it("asks a daemon without reck.db once a minute, not on every poll", async () => {
+      const s = setup();
+      const no = Object.assign(new Error("503 no reck.db"), { status: 503 });
+      const st = withRoutes(s, async () => { throw no; });
+      st.putOrchestratorPanel.mockImplementation(async () => { throw no; });
+      await s.c.open();
+      s.view({}, true);
+      for (let i = 0; i < 4; i++) { await s.c.refresh(); await flush(); }
+      expect(st.putOrchestratorPanel).toHaveBeenCalledTimes(1);
+      expect(st.orchestratorArtifacts).toHaveBeenCalledTimes(1);
+      s.setNow(T0 + 1000 + 61_000);
+      await s.c.refresh();
+      await flush();
+      expect(st.putOrchestratorPanel).toHaveBeenCalledTimes(2);
+    });
+
     it("falls back to gathering when the daemon has no strip route", async () => {
       const s = setup();
       withRoutes(s, async () => { throw new Error("503"); });

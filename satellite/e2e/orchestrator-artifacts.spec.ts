@@ -122,17 +122,20 @@ test("the orchestrator's strip shows at most its limit, the newest", async ({ pa
 });
 
 // Step 3 of the Reck database: a station with reck.db answers the strip
-// with one query; the app shows it as is and tells the daemon its panel.
-test("with reck.db the orchestrator's strip comes from the daemon, and the app sends its panel", async ({ page }) => {
+// with one query; the app shows it, adds the chips of Mac chats (which that
+// database does not hold) and tells the daemon its panel.
+test("with reck.db the orchestrator's strip comes from the daemon, Mac chats added, and the app sends its panel", async ({ page }) => {
   const fromDb: OrchArtifact = {
     ...art("FROMDB000001", "Only in the database", 40),
-    sources: [{ chat_id: N1.id, updated_at: new Date(Date.UTC(2026, 11, 6, 12, 40)).toISOString() }],
+    sources: [{ chat_id: A1.id, updated_at: new Date(Date.UTC(2026, 11, 6, 12, 40)).toISOString() }],
   };
   await boot(page, undefined, [fromDb]);
-  await expect(chipTitles(page)).toHaveText([fromDb.title], { timeout: 15_000 });
-  // Credited to the Mac chat it came from: its tag, outlined as on its tab.
-  await expect(orchStrip(page).locator(".artifact-chip-tag")).toHaveText(["be"]);
-  await expect(orchStrip(page).locator(".artifact-chip-tag")).toHaveAttribute("data-host", "local");
+  // The station's own gathered chips (ALPHA_*, OWN) are not shown: the
+  // database is the truth for station chats. BETA is the Mac chat's.
+  await expect(chipTitles(page)).toHaveText([fromDb.title, BETA.title], { timeout: 15_000 });
+  const tags = orchStrip(page).locator(".artifact-chip-tag");
+  await expect(tags).toHaveText(["al", "be"]);
+  await expect(tags.nth(1)).toHaveAttribute("data-host", "local");
   const panels = () => station.requests.filter((r) => r.method === "PUT" && r.path === "/orchestrator/panel");
   await expect.poll(() => panels().length).toBeGreaterThan(0);
   const last = panels().at(-1)!.body as { chat_ids: string[] };

@@ -62,9 +62,11 @@ func (s dbState) saveList(entries []entry) error {
 	return tx.Commit()
 }
 
+// saveListTx writes the entries. It never marks a row missing from them
+// removed: after a failed read the list in memory is the first alone, and
+// saving it must not lose the others. Only forgetView (Remove) removes.
 func saveListTx(tx *sql.Tx, machine string, entries []entry, now time.Time) error {
 	ms := db.NowMs(now)
-	keep := map[string]bool{}
 	for i, e := range entries {
 		var perms any
 		if e.Permissions != nil {
@@ -82,28 +84,6 @@ func saveListTx(tx *sql.Tx, machine string, entries []entry, now time.Time) erro
 			machine, e.ID, e.Name, nullable(e.SessionID), e.Adopted, e.Closed, e.Hidden, perms, i, ms)
 		if err != nil {
 			return fmt.Errorf("orchestrator: save %s: %w", e.ID, err)
-		}
-		keep[e.ID] = true
-	}
-	rows, err := tx.Query(`SELECT id FROM orchestrators WHERE machine = ? AND removed_at IS NULL`, machine)
-	if err != nil {
-		return err
-	}
-	var gone []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		if !keep[id] {
-			gone = append(gone, id)
-		}
-	}
-	rows.Close()
-	for _, id := range gone {
-		if _, err := tx.Exec(`UPDATE orchestrators SET removed_at = ? WHERE machine = ? AND id = ?`, ms, machine, id); err != nil {
-			return err
 		}
 	}
 	return nil
@@ -182,10 +162,22 @@ func savePlacedTx(tx *sql.Tx, machine, id string, placed []string, now time.Time
 	return err
 }
 
-// forgetView clears a removed orchestrator's panel; its own row stays.
+// forgetView is a removed orchestrator's end in reck.db: its row stays,
+// marked removed, and its panel goes.
 func (s dbState) forgetView(id string) error {
-	_, err := s.d.W.Exec(`DELETE FROM orchestrator_chats WHERE machine = ? AND orchestrator_id = ?`, s.machine, id)
-	return err
+	tx, err := s.d.W.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE orchestrators SET removed_at = ? WHERE machine = ? AND id = ? AND removed_at IS NULL`,
+		db.NowMs(time.Now()), s.machine, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM orchestrator_chats WHERE machine = ? AND orchestrator_id = ?`, s.machine, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func nullable(s string) any {

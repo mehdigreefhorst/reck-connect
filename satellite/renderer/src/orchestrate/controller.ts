@@ -95,6 +95,9 @@ const MISSED_POLLS_BEFORE_DROP = 3;
  */
 const REOPEN_MIN_MS = 10_000;
 
+/** How long a daemon without the panel routes is left alone. */
+const ROUTES_RECHECK_MS = 60_000;
+
 /** How long a Show waits for its chat to turn up in the lists. */
 const SHOW_WAIT_MS = 20_000;
 
@@ -124,6 +127,12 @@ export class OrchestrateController {
   /** Per orchestrator: its strip as its daemon's reck.db gives it. */
   private strips = new Map<string, OrchArtifact[]>();
   private stripLoading = new Set<string>();
+  /**
+   * Until when the home daemon is taken to have no panel or strip routes
+   * (it answered 503 or 404: a Mac daemon, an older one). Asked again
+   * after that, so a station that gains reck.db is noticed.
+   */
+  private routesMissingUntil = 0;
   /** A chats list has arrived: before it, a panel would be sent empty. */
   private chatsLoaded = false;
 
@@ -557,7 +566,13 @@ export class OrchestrateController {
    * routes answers an error: its strips are then gathered here, as before.
    */
   private syncDaemon(): void {
-    if (!this.chatsLoaded) return;
+    if (!this.chatsLoaded || this.now() < this.routesMissingUntil) return;
+    const missing = (e: unknown): boolean => {
+      const status = (e as { status?: number } | null)?.status;
+      if (status !== 503 && status !== 404) return false;
+      this.routesMissingUntil = this.now() + ROUTES_RECHECK_MS;
+      return true;
+    };
     const api = this.deps.api(this.deps.home);
     for (const o of this.orchs.filter((e) => e.paneId && !e.closed && !e.hidden)) {
       const target = o.id === FIRST_ORCHESTRATOR_ID ? undefined : o.id;
@@ -565,7 +580,11 @@ export class OrchestrateController {
       const key = [...ids].sort().join("\n");
       if (api.putOrchestratorPanel && this.sentPanel.get(o.id) !== key) {
         this.sentPanel.set(o.id, key);
-        api.putOrchestratorPanel(ids, target).catch(() => this.sentPanel.delete(o.id));
+        api.putOrchestratorPanel(ids, target).catch((e: unknown) => {
+          // Sent again on the next change, or after the recheck time.
+          missing(e);
+          this.sentPanel.delete(o.id);
+        });
       }
       if (!api.orchestratorArtifacts || this.stripLoading.has(o.id)) continue;
       this.stripLoading.add(o.id);
@@ -576,7 +595,8 @@ export class OrchestrateController {
           this.strips.set(o.id, r.artifacts ?? []);
           if (JSON.stringify(r.artifacts ?? []) !== before) this.deps.onStrip?.();
         })
-        .catch(() => {
+        .catch((e: unknown) => {
+          missing(e);
           if (this.strips.delete(o.id)) this.deps.onStrip?.();
         })
         .finally(() => this.stripLoading.delete(o.id));

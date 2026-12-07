@@ -88,10 +88,15 @@ func (c *Controller) forget(id string) error {
 	if id == FirstID {
 		return ErrFirstOrchestrator
 	}
+	// The list's end first: a token left behind costs nothing once the
+	// orchestrator is gone, the other way round it would come back.
+	if err := c.store.forgetView(id); err != nil {
+		return err
+	}
 	if err := os.Remove(filepath.Join(c.state, tokenFile(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return c.store.forgetView(id)
+	return nil
 }
 
 // livePane is the pane with id if it is a running orchestrator pane.

@@ -14,6 +14,8 @@ setup() {
   mkdir -p "$HOME/.config/reck/artifacts/p1"
   echo chips > "$HOME/.config/reck/artifacts/p1/s1.json.imported-20261207"
   echo kept > "$HOME/.config/reck/sessions/b.json"
+  mkdir -p "$HOME/projects/.orchestrator-state"
+  echo list > "$HOME/projects/.orchestrator-state/orchestrators.json.imported-20261207"
   echo newer > "$HOME/.config/reck/sessions/b.json.imported-20261206"
   echo db > "$HOME/.config/reck/reck.db"
   echo wal > "$HOME/.config/reck/reck.db-wal"
@@ -49,6 +51,7 @@ setup inactive
 bash "$here/rollback-db.sh" >/dev/null
 [ "$(cat "$HOME/.config/reck/projects.toml")" = old ] || fail "projects.toml not restored from the newest copy"
 [ "$(cat "$HOME/.config/reck/sessions/a.json")" = a ] || fail "a.json not restored"
+[ "$(cat "$HOME/projects/.orchestrator-state/orchestrators.json")" = list ] || fail "the orchestrator list was not restored"
 [ "$(cat "$HOME/.config/reck/artifacts/p1/s1.json")" = chips ] || fail "an artifact file in a project folder was not restored"
 [ "$(cat "$HOME/.config/reck/sessions/b.json")" = kept ] || fail "an existing b.json was overwritten"
 [ -f "$HOME/.config/reck/sessions/b.json.imported-20261206" ] || fail "the copy that could not be restored was removed"
@@ -56,4 +59,12 @@ bash "$here/rollback-db.sh" >/dev/null
 [ ! -e "$HOME/.config/reck/reck.db-wal" ] || fail "reck.db-wal still in place"
 ls "$HOME/.config/reck/" | grep -q '^reck.db.rolledback-' || fail "reck.db not kept aside"
 [ "$(cat "$HOME/.local/bin/reck-stationd")" = prev ] || fail "binary not restored"
+echo PASS
+
+# Without an orchestrator state folder (a station that never ran one) the
+# rest is still restored.
+setup inactive
+rm -rf "$HOME/projects"
+bash "$here/rollback-db.sh" >/dev/null || fail "a missing orchestrator folder stopped the rollback"
+[ -f "$HOME/.config/reck/projects.toml" ] || fail "projects.toml not restored without an orchestrator folder"
 echo PASS
