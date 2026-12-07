@@ -14,11 +14,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -101,10 +102,13 @@ type Store struct {
 	b   backend
 	now func() time.Time
 
-	mu   sync.Mutex
-	st   state
-	msgs []Message // the whole log, oldest first
-	next int
+	mu sync.Mutex
+	st state
+	// saved is a copy of the state as last stored: what a failed save
+	// puts back, without reading the store that just failed.
+	saved state
+	msgs  []Message // the whole log, oldest first
+	next  int
 
 	onPosted func(chatIDs []string)
 	standIns func(chatID string) []string // see standin.go
@@ -143,6 +147,7 @@ func openStore(b backend, now func() time.Time) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{b: b, now: now, st: withMaps(st)}
+	s.saved = cloneState(s.st)
 	msgs, err := b.loadLog()
 	if err != nil {
 		_ = b.close()
@@ -182,20 +187,28 @@ func withMaps(st state) state {
 }
 
 // saveLocked stores the state durably. If that fails, the in-memory state
-// is put back to what is stored, so a change that was not saved is not in
-// effect either. Caller holds s.mu.
+// is put back to the copy last stored, so a change that was not saved is
+// not in effect either. Caller holds s.mu.
 func (s *Store) saveLocked() error {
 	if err := s.b.saveState(s.st); err != nil {
-		s.reloadLocked()
+		s.st = cloneState(s.saved)
 		return fmt.Errorf("inbox: save: %w", err)
 	}
+	s.saved = cloneState(s.st)
 	return nil
 }
 
-// reloadLocked puts the state back to what is stored.
-func (s *Store) reloadLocked() {
-	st, _ := s.b.loadState()
-	s.st = withMaps(st)
+// cloneState is a deep copy of st (every field is plain data).
+func cloneState(st state) state {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		panic(fmt.Sprintf("inbox: copy state: %v", err)) // only plain data: cannot happen
+	}
+	var out state
+	if err := json.Unmarshal(raw, &out); err != nil {
+		panic(fmt.Sprintf("inbox: copy state: %v", err))
+	}
+	return withMaps(out)
 }
 
 // CreateInbox adds a named inbox. Names are lower case letters, digits

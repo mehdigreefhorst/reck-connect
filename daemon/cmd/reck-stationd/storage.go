@@ -199,5 +199,5 @@ func inboxStore(logger *slog.Logger, st storage, sessDir, machine string) *inbox
 
 func importedBefore(dir string) bool {
 	m, _ := filepath.Glob(filepath.Join(dir, "state.json.imported-*"))
-	return len(m) > 0
+	return len(m) > 0 || inbox.MovedToDB(dir)
 }

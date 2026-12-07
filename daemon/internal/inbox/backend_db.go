@@ -271,12 +271,12 @@ func (b dbBackend) loadLog() ([]Message, error) {
 }
 
 func (b dbBackend) appendLog(m Message) error {
-	return insertMessage(b.d.W, b.machine, m)
+	return insertMessage(b.d.W, b.machine, m, "")
 }
 
 func insertMessage(e interface {
 	Exec(string, ...any) (sql.Result, error)
-}, machine string, m Message) error {
+}, machine string, m Message, onConflict string) error {
 	seq, err := strconv.Atoi(strings.TrimPrefix(m.ID, "inb-"))
 	if err != nil {
 		return fmt.Errorf("inbox: message id %q: %w", m.ID, err)
@@ -286,7 +286,7 @@ func insertMessage(e interface {
 		turn = db.NowMs(m.TurnAt)
 	}
 	_, err = e.Exec(`INSERT INTO inbox_messages(machine, id, seq, inbox, sender, sender_chat, status, from_name, title, body, url, ref, at, turn_at)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, machine, m.ID, seq, m.Inbox, m.Sender, nullStr(m.SenderChat), nullStr(m.Status),
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) `+onConflict, machine, m.ID, seq, m.Inbox, m.Sender, nullStr(m.SenderChat), nullStr(m.Status),
 		m.From, m.Title, nullStr(m.Body), nullStr(m.URL), nullStr(m.Ref), db.NowMs(m.At), turn)
 	if err != nil {
 		return fmt.Errorf("inbox: write message: %w", err)

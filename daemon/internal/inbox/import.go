@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
@@ -23,8 +25,17 @@ func ImportFiles(d *db.DB, machine, dir string, now time.Time) (int, error) {
 		return 0, nil
 	}
 	done, err := d.Imported("inbox", statePath)
-	if err != nil || done {
+	if err != nil {
 		return 0, err
+	}
+	if done {
+		// A crash after the commit left the files under their names.
+		return 0, renameImported(now, statePath, logPath)
+	}
+	// Marked before the commit: a degraded start must not take these
+	// files for the live inbox once reck.db may hold it.
+	if err := os.WriteFile(filepath.Join(dir, movedMarker), []byte("the inbox lives in reck.db\n"), 0o600); err != nil {
+		return 0, fmt.Errorf("inbox import: %w", err)
 	}
 	fb := &fileBackend{dir: dir}
 	st, err := fb.loadState()
@@ -50,7 +61,10 @@ func ImportFiles(d *db.DB, machine, dir string, now time.Time) (int, error) {
 		return 0, fmt.Errorf("inbox import: %w", err)
 	}
 	for _, m := range msgs {
-		if err := insertMessage(tx, machine, m); err != nil {
+		if !validMessageID(m.ID) {
+			continue // a hand-edited line: one bad line must not stop reck.db
+		}
+		if err := insertMessage(tx, machine, m, "ON CONFLICT DO NOTHING"); err != nil {
 			return 0, fmt.Errorf("inbox import: %w", err)
 		}
 	}
@@ -58,10 +72,30 @@ func ImportFiles(d *db.DB, machine, dir string, now time.Time) (int, error) {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
+		_ = os.Remove(filepath.Join(dir, movedMarker))
 		return 0, err
 	}
+	return 1, renameImported(now, statePath, logPath)
+}
+
+// movedMarker, in the inbox folder, says its files were imported.
+const movedMarker = "MOVED-TO-RECK-DB"
+
+// MovedToDB reports whether the inbox in dir was moved into reck.db.
+func MovedToDB(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, movedMarker))
+	return err == nil
+}
+
+func validMessageID(id string) bool {
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "inb-"))
+	return err == nil && n > 0 && strings.HasPrefix(id, "inb-")
+}
+
+// renameImported renames each imported file that is still there.
+func renameImported(now time.Time, paths ...string) error {
 	var notRenamed []error
-	for _, p := range []string{statePath, logPath} {
+	for _, p := range paths {
 		if _, err := os.Stat(p); err != nil {
 			continue
 		}
@@ -69,5 +103,5 @@ func ImportFiles(d *db.DB, machine, dir string, now time.Time) (int, error) {
 			notRenamed = append(notRenamed, fmt.Errorf("inbox import: %s: %w: %v", p, db.ErrImportedNotRenamed, err))
 		}
 	}
-	return 1, errors.Join(notRenamed...)
+	return errors.Join(notRenamed...)
 }
