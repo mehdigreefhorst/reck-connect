@@ -435,6 +435,65 @@ describe("OrchestrateController: slow daemons and races", () => {
     expect(s.c.artifactSourcesFor("p_a")).toBeNull();
   });
 
+  describe("the panel and the strip from the daemon (reck.db)", () => {
+    const flush = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setTimeout(r, 0)); };
+    const withRoutes = (s: ReturnType<typeof setup>, artifacts: () => Promise<unknown>) => {
+      const st = s.station as Record<string, unknown>;
+      st.putOrchestratorPanel = vi.fn(async () => ({}));
+      st.orchestratorArtifacts = vi.fn(artifacts);
+      return st as unknown as { putOrchestratorPanel: ReturnType<typeof vi.fn>; orchestratorArtifacts: ReturnType<typeof vi.fn> };
+    };
+
+    it("sends its panel's chats once per change, not on every poll", async () => {
+      const s = setup();
+      const st = withRoutes(s, async () => ({ artifacts: [] }));
+      await s.c.open();
+      s.view({}, true);
+      await s.c.refresh();
+      await s.c.refresh();
+      await flush();
+      expect(st.putOrchestratorPanel).toHaveBeenCalledTimes(1);
+      expect(st.putOrchestratorPanel).toHaveBeenCalledWith([A, B, L], undefined);
+      s.chats.station.pop();
+      await s.c.refresh();
+      await flush();
+      expect(st.putOrchestratorPanel).toHaveBeenCalledTimes(2);
+      expect(st.putOrchestratorPanel).toHaveBeenLastCalledWith([A, L], undefined);
+    });
+
+    it("shows the daemon's chips, credited to the chats in its panel", async () => {
+      const s = setup();
+      withRoutes(s, async () => ({
+        artifacts: [{
+          url: "https://claude.ai/artifact/AAAAAAAAAAAA", title: "Plan", updated_at: new Date(T0).toISOString(),
+          sources: [
+            { chat_id: B, updated_at: new Date(T0).toISOString() },
+            { chat_id: "station|__reck_orchestrator__|s:me", updated_at: new Date(T0 - 1).toISOString() },
+          ],
+        }],
+      }));
+      await s.c.open();
+      s.view({}, true);
+      await s.c.refresh();
+      await flush();
+      const chips = s.c.stripFor("p_orch")!;
+      expect(chips).toHaveLength(1);
+      expect(chips[0]).toMatchObject({ title: "Plan", tag: "ws", from: "Web Shop / b" });
+      expect(chips[0].sources.map((x) => x.paneId)).toEqual(["p_b", "p_orch"]);
+      expect(s.c.stripFor("p_a")).toBeNull();
+    });
+
+    it("falls back to gathering when the daemon has no strip route", async () => {
+      const s = setup();
+      withRoutes(s, async () => { throw new Error("503"); });
+      await s.c.open();
+      s.view({}, true);
+      await s.c.refresh();
+      await flush();
+      expect(s.c.stripFor("p_orch")).toBeNull();
+    });
+  });
+
   describe("more than one orchestrator", () => {
     const OB = "o-0000000b";
     const two = (s: ReturnType<typeof setup>) => {

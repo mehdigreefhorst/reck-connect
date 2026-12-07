@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import type { PaneArtifact } from "../../proto/proto";
+import type { OrchArtifact, PaneArtifact } from "../../proto/proto";
 import {
   installApp,
   mockChat as chat,
@@ -37,12 +37,13 @@ test.afterEach(async () => {
   for (const d of open.splice(0)) await d.close();
 });
 
-async function boot(page: Page, limit?: number) {
+async function boot(page: Page, limit?: number, orchestratorStrip?: OrchArtifact[]) {
   station = await startMockDaemon({
     machine: "station",
     projects: PROJECTS,
     chats: [A1],
     artifacts: { [A1.pane_id!]: [ALPHA_NEW, ALPHA_OLD], [ORCH_PANE]: [OWN] },
+    orchestratorStrip,
   });
   local = await startMockDaemon({ machine: LOCAL, projects: PROJECTS, chats: [N1], artifacts: { [N1.pane_id!]: [BETA] } });
   open.push(station, local);
@@ -118,4 +119,22 @@ test("the chats beside the orchestrator show their own strips", async ({ page })
 test("the orchestrator's strip shows at most its limit, the newest", async ({ page }) => {
   await boot(page, 2);
   await expect(chipTitles(page)).toHaveText([ALPHA_NEW.title, BETA.title], { timeout: 15_000 });
+});
+
+// Step 3 of the Reck database: a station with reck.db answers the strip
+// with one query; the app shows it as is and tells the daemon its panel.
+test("with reck.db the orchestrator's strip comes from the daemon, and the app sends its panel", async ({ page }) => {
+  const fromDb: OrchArtifact = {
+    ...art("FROMDB000001", "Only in the database", 40),
+    sources: [{ chat_id: N1.id, updated_at: new Date(Date.UTC(2026, 11, 6, 12, 40)).toISOString() }],
+  };
+  await boot(page, undefined, [fromDb]);
+  await expect(chipTitles(page)).toHaveText([fromDb.title], { timeout: 15_000 });
+  // Credited to the Mac chat it came from: its tag, outlined as on its tab.
+  await expect(orchStrip(page).locator(".artifact-chip-tag")).toHaveText(["be"]);
+  await expect(orchStrip(page).locator(".artifact-chip-tag")).toHaveAttribute("data-host", "local");
+  const panels = () => station.requests.filter((r) => r.method === "PUT" && r.path === "/orchestrator/panel");
+  await expect.poll(() => panels().length).toBeGreaterThan(0);
+  const last = panels().at(-1)!.body as { chat_ids: string[] };
+  expect([...last.chat_ids].sort()).toEqual([A1.id, N1.id].sort());
 });

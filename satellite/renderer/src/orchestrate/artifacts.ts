@@ -4,7 +4,7 @@
 // leaves the chat's strip, and a chip a chat dismisses leaves both.
 // Pure: the caller hands it each chat's current artifacts.
 
-import type { PaneArtifact } from "@proto/proto";
+import type { OrchArtifact, PaneArtifact } from "@proto/proto";
 import type { HostRef } from "../host";
 import type { StripArtifact } from "../ui/artifact-strip";
 
@@ -18,6 +18,8 @@ export interface OrchStripSource {
   projectName: string;
   /** The chat's title. */
   title: string;
+  /** The chat's id, to match the daemon's strip to the panel. */
+  chatId?: string;
 }
 
 /** A chip on the orchestrator's strip, with the chats it came from. */
@@ -54,15 +56,40 @@ export function gatherOrchestratorArtifacts(
   }
   const chips = Array.from(byUrl.values()).map(({ artifact, sources: from }) => {
     const ordered = [...from].sort((x, y) => y.at - x.at).map((f) => f.source);
-    const first = ordered[0];
-    return {
-      ...artifact,
-      tag: first.projectTag || undefined,
-      tagHost: first.projectTag ? first.host : undefined,
-      from: first.projectName ? `${first.projectName} / ${first.title}` : first.title,
-      sources: ordered,
-    };
+    return chip(artifact, ordered);
   });
   chips.sort((x, y) => time(y) - time(x));
   return limit > 0 ? chips.slice(0, limit) : chips;
+}
+
+/** A chip credited to `sources`, the newest publisher first. */
+function chip(artifact: PaneArtifact, sources: OrchStripSource[]): OrchStripArtifact {
+  const first = sources[0];
+  return {
+    ...artifact,
+    tag: first.projectTag || undefined,
+    tagHost: first.projectTag ? first.host : undefined,
+    from: first.projectName ? `${first.projectName} / ${first.title}` : first.title,
+    sources,
+  };
+}
+
+/**
+ * The orchestrator's chips as its daemon's strip query gives them (one per
+ * artifact, newest first), credited to the chats of `sources` by chat id.
+ * A chat the panel no longer shows, and the orchestrator's own chat, are
+ * credited to `own` (sources[0]), whose strip a removal then reaches.
+ */
+export function chipsFromDaemon(list: readonly OrchArtifact[], sources: readonly OrchStripSource[]): OrchStripArtifact[] {
+  const own = sources[0];
+  const byChat = new Map(sources.slice(1).filter((x) => x.chatId).map((x) => [x.chatId as string, x]));
+  return list.map((a) => {
+    const from: OrchStripSource[] = [];
+    for (const src of a.sources) {
+      const s = byChat.get(src.chat_id) ?? own;
+      if (!from.includes(s)) from.push(s);
+    }
+    const { sources: _ignored, ...artifact } = a;
+    return chip(artifact, from.length > 0 ? from : [own]);
+  });
 }

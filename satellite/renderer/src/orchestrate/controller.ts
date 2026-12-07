@@ -4,9 +4,9 @@
 
 import { applyChatFates, chatsToSettle, type ChatFate, type ChatFateApi, type CloseRow } from "./close-chats";
 import type { ApiClient } from "@client-core/api/client";
-import type { Chat, OrchViewMessage, Stoplight } from "@proto/proto";
+import type { Chat, OrchArtifact, OrchViewMessage, Stoplight } from "@proto/proto";
 import type { HostRef } from "../host";
-import type { OrchStripSource } from "./artifacts";
+import { chipsFromDaemon, type OrchStripArtifact, type OrchStripSource } from "./artifacts";
 import type { TreeNode } from "../layout/split-tree";
 import {
   buildOrchTree,
@@ -50,7 +50,7 @@ export type OrchApi = Pick<
   ApiClient,
   "openOrchestrator" | "resetOrchestrator" | "removeFromOrchestrateView" | "listChats"
 > &
-  Partial<Pick<ApiClient, "listOrchestrators" | "setFrontOrchestrator">>;
+  Partial<Pick<ApiClient, "listOrchestrators" | "setFrontOrchestrator" | "putOrchestratorPanel" | "orchestratorArtifacts">>;
 
 export interface OrchDeps {
   /** The host the orchestrator runs on. */
@@ -77,6 +77,8 @@ export interface OrchDeps {
   /** Each host's chats, as they arrive. */
   onChats?: (host: HostRef, chats: Chat[]) => void;
   onState?: (s: OrchState) => void;
+  /** An orchestrator's strip came from its daemon: repaint the strips. */
+  onStrip?: () => void;
   now?: () => number;
 }
 
@@ -117,6 +119,13 @@ export class OrchestrateController {
   private pendingShow: { chatId: string; until: number } | null = null;
   private settings: OrchSettings;
   private lastAutoReopen = new Map<string, number>();
+  /** Per orchestrator: the panel last sent to its daemon (sorted ids). */
+  private sentPanel = new Map<string, string>();
+  /** Per orchestrator: its strip as its daemon's reck.db gives it. */
+  private strips = new Map<string, OrchArtifact[]>();
+  private stripLoading = new Set<string>();
+  /** A chats list has arrived: before it, a panel would be sent empty. */
+  private chatsLoaded = false;
 
   constructor(private readonly deps: OrchDeps) {
     this.settings = { ...deps.initial };
@@ -315,6 +324,7 @@ export class OrchestrateController {
       if (r.status === "fulfilled") {
         this.missed[h] = 0;
         this.chats[h] = r.value.chats;
+        this.chatsLoaded = true;
       } else {
         // The last list stands for a slow answer or two. A daemon that
         // stays away has no chats we could attach to.
@@ -497,15 +507,7 @@ export class OrchestrateController {
   artifactSourcesFor(paneId: string): OrchStripSource[] | null {
     const o = this.orchs.find((x) => x.paneId === paneId);
     if (!o) return null;
-    const tabs =
-      this.opened && o.id === this.current().id
-        ? this.tabs
-        : buildOrchTabs({
-            chats: this.chats,
-            placed: o.placed,
-            hidden: this.hiddenIn(o.id),
-            ownChatsOnly: o.ownChatsOnly,
-          });
+    const tabs = this.panelTabs(o);
     const own: OrchStripSource = {
       host: this.deps.home,
       projectId: ORCHESTRATOR_PROJECT_ID,
@@ -525,8 +527,60 @@ export class OrchestrateController {
           projectTag: t.projectTag,
           projectName: t.projectName,
           title: t.title,
+          chatId: t.chatId,
         })),
     ];
+  }
+
+  /** The chats an orchestrator's panel shows. */
+  private panelTabs(o: OrchEntry): OrchTab[] {
+    return this.opened && o.id === this.current().id
+      ? this.tabs
+      : buildOrchTabs({ chats: this.chats, placed: o.placed, hidden: this.hiddenIn(o.id), ownChatsOnly: o.ownChatsOnly });
+  }
+
+  /**
+   * An orchestrator pane's strip as its daemon's reck.db gives it, or null
+   * where the daemon has no strip route (a Mac daemon, an older one): the
+   * caller then gathers it from the chats' own strips.
+   */
+  stripFor(paneId: string): OrchStripArtifact[] | null {
+    const o = this.orchs.find((x) => x.paneId === paneId);
+    const list = o ? this.strips.get(o.id) : undefined;
+    const sources = list ? this.artifactSourcesFor(paneId) : null;
+    return list && sources ? chipsFromDaemon(list, sources) : null;
+  }
+
+  /**
+   * Tells the home daemon what each orchestrator's panel shows (only when
+   * it changed) and asks for each one's strip. A daemon without the
+   * routes answers an error: its strips are then gathered here, as before.
+   */
+  private syncDaemon(): void {
+    if (!this.chatsLoaded) return;
+    const api = this.deps.api(this.deps.home);
+    for (const o of this.orchs.filter((e) => e.paneId && !e.closed && !e.hidden)) {
+      const target = o.id === FIRST_ORCHESTRATOR_ID ? undefined : o.id;
+      const ids = this.panelTabs(o).map((t) => t.chatId);
+      const key = [...ids].sort().join("\n");
+      if (api.putOrchestratorPanel && this.sentPanel.get(o.id) !== key) {
+        this.sentPanel.set(o.id, key);
+        api.putOrchestratorPanel(ids, target).catch(() => this.sentPanel.delete(o.id));
+      }
+      if (!api.orchestratorArtifacts || this.stripLoading.has(o.id)) continue;
+      this.stripLoading.add(o.id);
+      api
+        .orchestratorArtifacts(target)
+        .then((r) => {
+          const before = JSON.stringify(this.strips.get(o.id) ?? null);
+          this.strips.set(o.id, r.artifacts ?? []);
+          if (JSON.stringify(r.artifacts ?? []) !== before) this.deps.onStrip?.();
+        })
+        .catch(() => {
+          if (this.strips.delete(o.id)) this.deps.onStrip?.();
+        })
+        .finally(() => this.stripLoading.delete(o.id));
+    }
   }
 
   /** The project a pane shown in this view belongs to. */
@@ -571,6 +625,7 @@ export class OrchestrateController {
     if (shown) tree = activate(tree, orchTabId(shown.chatId));
     if (!mine || JSON.stringify(tree) !== JSON.stringify(current)) this.deps.setTree(tree);
     if (shown) this.deps.raiseWindow(shown.paneId);
+    this.syncDaemon();
   }
 
   /** The tab a pending Show asks for, once its chat is listed. */

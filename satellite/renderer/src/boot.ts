@@ -695,7 +695,9 @@ export async function boot(splash?: StartupSplashController) {
   function stripArtifacts(paneId: string): readonly StripArtifact[] {
     if (!orchOpen()) return paneArtifacts.get(paneId);
     const sources = orch?.artifactSourcesFor(paneId);
-    return sources ? orchestratorStrip(sources) : chatArtifacts.get(paneId);
+    if (!sources) return chatArtifacts.get(paneId);
+    // From the daemon's reck.db where it keeps one, else gathered here.
+    return orch?.stripFor(paneId) ?? orchestratorStrip(sources);
   }
   /**
    * Take a chip off chats' strips: hidden at once, back if a daemon
@@ -2152,7 +2154,7 @@ export async function boot(splash?: StartupSplashController) {
     onArtifactRemove: (paneId, artifact) => {
       const sources = orchOpen() ? orch?.artifactSourcesFor(paneId) : null;
       if (sources) {
-        const chip = orchestratorStrip(sources).find((a) => a.url === artifact.url);
+        const chip = (orch?.stripFor(paneId) ?? orchestratorStrip(sources)).find((a) => a.url === artifact.url);
         removeStripArtifact(artifact.url, chip?.sources ?? []);
         return;
       }
@@ -3883,6 +3885,7 @@ export async function boot(splash?: StartupSplashController) {
   const orchSettings = await loadOrchestrateSettings();
   orch = new OrchestrateController({
     home: primaryHost,
+    onStrip: () => layout.refresh(),
     hosts: () => enabledHosts(),
     api: (h) => apiForHost(h),
     setTree: (tree) => layout.setTree(tree, { persist: false }),
