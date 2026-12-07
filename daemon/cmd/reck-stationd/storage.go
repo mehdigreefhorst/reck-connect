@@ -10,6 +10,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
 )
 
@@ -97,6 +98,20 @@ func openStorage(logger *slog.Logger, station bool, machine, configPath, sessDir
 			logger.Warn("reck.db: artifact file could not be read; left in place, not imported", "file", f)
 		}
 	}
+	if dir := inboxDir(sessDir); dir != "" {
+		n, err := inbox.ImportFiles(d, machine, dir, now)
+		if errors.Is(err, db.ErrImportedNotRenamed) {
+			logger.Warn("reck.db: inbox files imported but not renamed; they are no longer read", "err", err)
+			err = nil
+		}
+		if err != nil {
+			_ = d.Close()
+			return fallback(logger, configPath, path, err)
+		}
+		if n > 0 {
+			logger.Info("reck.db: imported the inbox")
+		}
+	}
 	logger.Info("reck.db ready", "path", path)
 	return storage{DB: d, Projects: config.DBProjects(d, machine), Sessions: sessions.NewDBStore(d, machine),
 		Artifacts: artifacts.NewDBStore(d, machine)}
@@ -145,4 +160,44 @@ func newestImported(configPath string) string {
 	}
 	sort.Strings(m)
 	return m[len(m)-1]
+}
+
+// inboxDir is where the inbox files live: beside the sessions folder.
+func inboxDir(sessDir string) string {
+	if sessDir == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(sessDir), "inbox")
+}
+
+// inboxStore opens the inbox: in reck.db on the station, in its files
+// otherwise. A degraded station whose inbox was imported before has no
+// inbox (POST /inbox answers 503) rather than an empty one beside it.
+// Nil when there is none.
+func inboxStore(logger *slog.Logger, st storage, sessDir, machine string) *inbox.Store {
+	dir := inboxDir(sessDir)
+	if dir == "" {
+		return nil
+	}
+	var s *inbox.Store
+	var err error
+	switch {
+	case st.DB != nil:
+		s, err = inbox.OpenDB(st.DB, machine, nil)
+	case st.Degraded && importedBefore(dir):
+		logger.Warn("inbox off: it lives in reck.db, which is unavailable", "dir", dir)
+		return nil
+	default:
+		s, err = inbox.Open(dir, nil)
+	}
+	if err != nil {
+		logger.Warn("inbox unavailable", "err", err, "dir", dir)
+		return nil
+	}
+	return s
+}
+
+func importedBefore(dir string) bool {
+	m, _ := filepath.Glob(filepath.Join(dir, "state.json.imported-*"))
+	return len(m) > 0
 }
