@@ -1,8 +1,11 @@
 package orchestrator
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,5 +167,44 @@ func TestLoadRegistry_HiddenSurvivesAReload(t *testing.T) {
 	}
 	if l := e.newController(t).List(); !l[1].Hidden {
 		t.Fatal("hidden lost on reload")
+	}
+}
+
+func TestSetPanel_ShownRowsBesidePlacedOnes(t *testing.T) {
+	e := newDBEnv(t)
+	e.ctl.ViewFor(FirstID).Place("c|placed")
+	if err := e.ctl.SetPanel(FirstID, []string{"c|placed", "c|awake"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ctl.SetPanel(FirstID, []string{"c|other"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := e.db.R.Query(`SELECT chat_id, placed, shown FROM orchestrator_chats ORDER BY chat_id`)
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var id string
+		var p, s int
+		rows.Scan(&id, &p, &s)
+		got = append(got, fmt.Sprintf("%s:%d%d", id, p, s))
+	}
+	if strings.Join(got, " ") != "c|other:01 c|placed:10" {
+		t.Fatalf("panel rows = %v", got)
+	}
+	if p := e.newController(t).ViewFor(FirstID).Placed(); len(p) != 1 || p[0] != "c|placed" {
+		t.Fatalf("the app's panel changed what was placed: %v", p)
+	}
+	if err := e.ctl.SetPanel("o-00000000", nil); !errors.Is(err, ErrUnknownOrchestrator) {
+		t.Fatalf("unknown: %v", err)
+	}
+}
+
+func TestSetPanel_WithoutTheDatabase(t *testing.T) {
+	e := newFileEnv(t)
+	if err := e.ctl.SetPanel(FirstID, []string{"c|x"}); !errors.Is(err, ErrNoDatabase) {
+		t.Fatalf("files: %v", err)
+	}
+	if _, err := e.ctl.ArtifactStrip(FirstID, 10); !errors.Is(err, ErrNoDatabase) {
+		t.Fatalf("files strip: %v", err)
 	}
 }

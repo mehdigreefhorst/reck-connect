@@ -13,6 +13,7 @@ import (
 
 	"nhooyr.io/websocket"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
@@ -323,4 +324,62 @@ func (s *Server) handleOrchestratorMCP(w nethttp.ResponseWriter, r *nethttp.Requ
 		return
 	}
 	c.MCPHandler().ServeHTTP(w, r)
+}
+
+// handleOrchestratorPanel serves PUT /orchestrator/panel: the app says
+// which chats its side panel shows for an orchestrator.
+func (s *Server) handleOrchestratorPanel(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	var req proto.OrchPanelRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	if !orchestrator.ValidID(req.Orchestrator) {
+		nethttp.Error(w, "orchestrator is not an orchestrator id", nethttp.StatusBadRequest)
+		return
+	}
+	if err := c.SetPanel(orchestratorIDOrFirst(req.Orchestrator), req.ChatIDs); err != nil {
+		writeOrchestratorDBError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{})
+}
+
+// handleOrchestratorArtifacts serves GET /orchestrator/artifacts
+// ?orchestrator=<id>: its artifact strip, one query on reck.db.
+func (s *Server) handleOrchestratorArtifacts(w nethttp.ResponseWriter, r *nethttp.Request) {
+	c, ok := s.orchestratorOr503(w)
+	if !ok {
+		return
+	}
+	id := r.URL.Query().Get("orchestrator")
+	if !orchestrator.ValidID(id) {
+		nethttp.Error(w, "orchestrator is not an orchestrator id", nethttp.StatusBadRequest)
+		return
+	}
+	limit := artifacts.DefaultMaxPerOrchestrator
+	if s.ArtifactSettings != nil {
+		limit = s.ArtifactSettings.Get().MaxPerOrchestrator
+	}
+	list, err := c.ArtifactStrip(orchestratorIDOrFirst(id), limit)
+	if err != nil {
+		writeOrchestratorDBError(w, err)
+		return
+	}
+	writeJSON(w, proto.OrchArtifactsResponse{Artifacts: list})
+}
+
+func writeOrchestratorDBError(w nethttp.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, orchestrator.ErrNoDatabase):
+		nethttp.Error(w, err.Error(), nethttp.StatusServiceUnavailable)
+	case errors.Is(err, orchestrator.ErrUnknownOrchestrator):
+		nethttp.Error(w, err.Error(), nethttp.StatusNotFound)
+	default:
+		slog.Warn("orchestrator: panel or strip failed", "err", err)
+		nethttp.Error(w, "the orchestrator's panel could not be read or saved", nethttp.StatusInternalServerError)
+	}
 }

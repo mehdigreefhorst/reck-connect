@@ -645,3 +645,32 @@ func TestSettingsRoute_ChatStart(t *testing.T) {
 		}
 	}
 }
+
+func TestOrchestratorPanelAndStripRoutes_WithoutTheDatabase(t *testing.T) {
+	s, _ := newServerWithReporting(t)
+	withOrchestrator(t, s)
+	srv := httptest.NewServer(newTestHandler(t, s))
+	defer srv.Close()
+	req, _ := nethttp.NewRequest("PUT", srv.URL+"/orchestrator/panel", strings.NewReader(`{"chat_ids":["station|p1|s:a"]}`))
+	resp, err := nethttp.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 503 {
+		t.Fatalf("panel without reck.db: want 503, got %d", resp.StatusCode)
+	}
+	for path, want := range map[string]int{
+		"/orchestrator/artifacts":                        503,
+		"/orchestrator/artifacts?orchestrator=o-0000000": 400,
+	} {
+		resp, err := nethttp.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("GET %s: want %d, got %d", path, want, resp.StatusCode)
+		}
+	}
+}
