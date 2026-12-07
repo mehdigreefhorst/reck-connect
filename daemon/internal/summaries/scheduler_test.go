@@ -65,7 +65,7 @@ type schedEnv struct {
 func newSchedEnv(t *testing.T) *schedEnv {
 	t.Helper()
 	e := &schedEnv{t: t, clock: &fakeClock{now: schedBase}, runner: &fakeRunner{text: "Did X. Decisions for you: none"}, dir: t.TempDir()}
-	e.store = NewStore(filepath.Join(e.dir, "summaries"))
+	e.store = testStore(t, filepath.Join(e.dir, "summaries"))
 	e.sched = &Scheduler{
 		Panes: func() []PaneView {
 			e.mu.Lock()

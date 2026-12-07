@@ -24,6 +24,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/codexhooks"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
 	httpsrv "github.com/rudie-verweij/reck-connect/daemon/internal/http"
@@ -650,7 +651,7 @@ func main() {
 		chats.StoreReports(srv.Reports, st.DB, machine)
 	}
 	reports := srv.Reports
-	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
+	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, st.DB, func(r proto.ChatReport) { reports.Add(r) })
 	sched.Lifetime = ctx
 	srv.Summaries = sched
 	srv.SummarySettings = summarySettings
@@ -996,7 +997,7 @@ const summaryTick = 15 * time.Second
 // newSummaryScheduler builds the chat summaries scheduler: its store
 // under ~/.config/reck/summaries, forks started through the pane
 // launcher, and the sweep of forks a previous run left behind.
-func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, report func(proto.ChatReport)) (*summaries.Scheduler, *summaries.SettingsStore) {
+func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, d *db.DB, report func(proto.ChatReport)) (*summaries.Scheduler, *summaries.SettingsStore) {
 	stateDir := filepath.Dir(sessions.DefaultDir())
 	projectsDir, err := sessions.DefaultClaudeProjectsDir()
 	if err != nil {
@@ -1024,7 +1025,7 @@ func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, 
 		Panes:       func() []summaries.PaneView { return chats.SummaryViews(mgr, machine) },
 		ResumeArgv:  chats.ResumeArgvFor(mgr),
 		Closed:      chats.ClosedSummaryView(mgr, machine),
-		Store:       summaries.NewStore(filepath.Join(stateDir, "summaries")),
+		Store:       summaryStore(d, machine, stateDir),
 		Forker:      forker,
 		Report:      func(r proto.ChatReport) { report(r) },
 		Settings:    settings.Get,

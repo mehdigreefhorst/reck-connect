@@ -45,16 +45,25 @@ type Entry struct {
 	Slot string `json:"slot,omitempty"`
 }
 
-// Store keeps summaries as one append-only JSON-lines file per session:
-// <dir>/<projectID>/<sessionID>.jsonl.
+// Store keeps a chat's summaries: one append-only JSON-lines file per
+// session (<dir>/<projectID>/<sessionID>.jsonl, the Mac) or the summaries
+// table in reck.db (the station). Listing shows the newest keepPerSession;
+// the files are also trimmed to them, the database keeps every one.
 type Store struct {
-	dir   string
-	mu    sync.Mutex
-	files map[string]*sync.Mutex
+	b backend
 }
 
+// backend stores the entries; the Store validates ids first.
+type backend interface {
+	append(projectID, sessionID string, e Entry) error
+	// entries returns the session's entries, oldest first.
+	entries(projectID, sessionID string) ([]Entry, error)
+	removeProject(projectID string) error
+}
+
+// NewStore is the file store in dir.
 func NewStore(dir string) *Store {
-	return &Store{dir: dir, files: map[string]*sync.Mutex{}}
+	return &Store{b: &fileBackend{dir: dir, files: map[string]*sync.Mutex{}}}
 }
 
 // validID refuses ids that could leave the store's directory.
@@ -65,17 +74,33 @@ func validID(id string) error {
 	return nil
 }
 
-func (s *Store) path(projectID, sessionID string) (string, error) {
+func validIDs(projectID, sessionID string) error {
 	if err := validID(projectID); err != nil {
-		return "", err
+		return err
 	}
-	if err := validID(sessionID); err != nil {
-		return "", err
-	}
-	return filepath.Join(s.dir, projectID, sessionID+".jsonl"), nil
+	return validID(sessionID)
 }
 
-func (s *Store) lockFor(path string) *sync.Mutex {
+// Append adds one entry to the session's summaries.
+func (s *Store) Append(projectID, sessionID string, e Entry) error {
+	if err := validIDs(projectID, sessionID); err != nil {
+		return err
+	}
+	return s.b.append(projectID, sessionID, e)
+}
+
+// fileBackend: one JSON-lines file per session.
+type fileBackend struct {
+	dir   string
+	mu    sync.Mutex
+	files map[string]*sync.Mutex
+}
+
+func (s *fileBackend) path(projectID, sessionID string) string {
+	return filepath.Join(s.dir, projectID, sessionID+".jsonl")
+}
+
+func (s *fileBackend) lockFor(path string) *sync.Mutex {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m, ok := s.files[path]
@@ -86,12 +111,8 @@ func (s *Store) lockFor(path string) *sync.Mutex {
 	return m
 }
 
-// Append adds one entry to the session's file.
-func (s *Store) Append(projectID, sessionID string, e Entry) error {
-	path, err := s.path(projectID, sessionID)
-	if err != nil {
-		return err
-	}
+func (s *fileBackend) append(projectID, sessionID string, e Entry) error {
+	path := s.path(projectID, sessionID)
 	raw, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -114,6 +135,14 @@ func (s *Store) Append(projectID, sessionID string, e Entry) error {
 		return err
 	}
 	return s.trimLocked(path)
+}
+
+func (s *fileBackend) entries(projectID, sessionID string) ([]Entry, error) {
+	path := s.path(projectID, sessionID)
+	l := s.lockFor(path)
+	l.Lock()
+	defer l.Unlock()
+	return readLocked(path)
 }
 
 // readLocked returns the file's entries in file order (oldest first).
@@ -140,7 +169,7 @@ func readLocked(path string) ([]Entry, error) {
 
 // trimLocked rewrites the file down to the newest keepPerSession entries
 // once it holds more than trimAfter.
-func (s *Store) trimLocked(path string) error {
+func (s *fileBackend) trimLocked(path string) error {
 	entries, err := readLocked(path)
 	if err != nil || len(entries) <= trimAfter {
 		return err
@@ -162,17 +191,21 @@ func (s *Store) trimLocked(path string) error {
 	return os.Rename(tmp, path)
 }
 
+func (s *fileBackend) removeProject(projectID string) error {
+	err := os.RemoveAll(filepath.Join(s.dir, projectID))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 // List returns up to limit entries older than before (zero = from the
 // newest), newest first. Only the newest keepPerSession are visible.
 func (s *Store) List(projectID, sessionID string, before time.Time, limit int) ([]Entry, error) {
-	path, err := s.path(projectID, sessionID)
-	if err != nil {
+	if err := validIDs(projectID, sessionID); err != nil {
 		return nil, err
 	}
-	l := s.lockFor(path)
-	l.Lock()
-	entries, err := readLocked(path)
-	l.Unlock()
+	entries, err := s.b.entries(projectID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -221,9 +254,5 @@ func (s *Store) RemoveProject(projectID string) error {
 	if err := validID(projectID); err != nil {
 		return err
 	}
-	err := os.RemoveAll(filepath.Join(s.dir, projectID))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return s.b.removeProject(projectID)
 }
