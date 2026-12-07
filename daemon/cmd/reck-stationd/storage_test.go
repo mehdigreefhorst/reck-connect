@@ -283,3 +283,21 @@ func TestOpenStorage_StationImportsSummaries(t *testing.T) {
 		t.Fatalf("imported summaries: %+v %v", got, err)
 	}
 }
+
+func TestSettingsBlob_StationImportsLocalKeepsTheFile(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	path := filepath.Join(filepath.Dir(sessDir), "summaries-settings.json")
+	os.WriteFile(path, []byte(`{"enabled":true}`), 0o600)
+	if raw, err := settingsBlob(quietLogger(), nil, "local:abcd", "summaries-settings", path).Load(); err != nil || string(raw) != `{"enabled":true}` {
+		t.Fatalf("local: %s %v", raw, err)
+	}
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	b := settingsBlob(quietLogger(), st.DB, "station", "summaries-settings", path)
+	if raw, err := b.Load(); err != nil || string(raw) != `{"enabled":true}` {
+		t.Fatalf("station: %s %v", raw, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("the file is still live")
+	}
+}

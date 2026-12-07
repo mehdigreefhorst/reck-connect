@@ -225,3 +225,48 @@ func TestDBState_AShortListSavedRemovesNothing(t *testing.T) {
 		t.Fatalf("list after saving a short one = %+v", l)
 	}
 }
+
+func TestDBSettings_KeptInReckDBAndImportedOnce(t *testing.T) {
+	e := newDBEnv(t)
+	s := e.ctl.Settings()
+	s.Prompt = "be brief"
+	if err := e.ctl.SetSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.ctl.Folder(), settingsFile)); !os.IsNotExist(err) {
+		t.Fatal("settings written to the file on reck.db")
+	}
+	if got := e.newController(t).Settings(); got.Prompt != "be brief" {
+		t.Fatalf("after a restart: %+v", got)
+	}
+}
+
+func TestDBSettings_TheFileIsImported(t *testing.T) {
+	e := newFileEnv(t)
+	s := e.ctl.Settings()
+	s.Prompt = "from the file"
+	if err := e.ctl.SetSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	e.db = openTestDB(t)
+	if got := e.newController(t).Settings(); got.Prompt != "from the file" {
+		t.Fatalf("imported: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(e.ctl.Folder(), settingsFile)); !os.IsNotExist(err) {
+		t.Fatal("settings.json not renamed")
+	}
+}
+
+func TestDBSettings_FailedSaveChangesNothing(t *testing.T) {
+	e := newDBEnv(t)
+	if err := e.ctl.SetSettings(Settings{UsePaneDefaults: true, Prompt: "FIRST"}); err != nil {
+		t.Fatal(err)
+	}
+	e.db.W.Exec(`CREATE TRIGGER refuse BEFORE UPDATE ON settings BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+	if err := e.ctl.SetSettings(Settings{UsePaneDefaults: true, Prompt: "SECOND"}); err == nil {
+		t.Fatal("want the save error")
+	}
+	if got := e.ctl.Settings().Prompt; got != "FIRST" {
+		t.Fatalf("settings after a failed save: %q", got)
+	}
+}

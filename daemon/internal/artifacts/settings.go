@@ -6,8 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"sync"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/settingsdb"
 )
 
 const (
@@ -54,16 +55,22 @@ func (s Settings) Validate() error {
 
 // SettingsStore holds the settings and their file.
 type SettingsStore struct {
-	path string
-	mu   sync.Mutex
-	cur  Settings
+	b   settingsdb.Blob
+	mu  sync.Mutex
+	cur Settings
 }
 
 // NewSettingsStore loads path. A missing file gives the defaults; an
 // unreadable or invalid one gives the defaults and is logged.
 func NewSettingsStore(path string) *SettingsStore {
-	st := &SettingsStore{path: path, cur: DefaultSettings()}
-	raw, err := os.ReadFile(path)
+	return NewSettingsStoreOn(settingsdb.File(path))
+}
+
+// NewSettingsStoreOn loads the settings kept in b (a file, or a reck.db
+// row), as NewSettingsStore does.
+func NewSettingsStoreOn(b settingsdb.Blob) *SettingsStore {
+	st := &SettingsStore{b: b, cur: DefaultSettings()}
+	raw, err := b.Load()
 	if errors.Is(err, os.ErrNotExist) {
 		return st
 	}
@@ -77,7 +84,7 @@ func NewSettingsStore(path string) *SettingsStore {
 		err = s.Validate()
 	}
 	if err != nil {
-		slog.Warn("artifacts: settings unreadable, using defaults", "path", path, "err", err)
+		slog.Warn("artifacts: settings unreadable, using defaults", "in", b.String(), "err", err)
 		return st
 	}
 	st.cur = s
@@ -117,34 +124,9 @@ func (st *SettingsStore) setLocked(s Settings) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(st.path), 0o700); err != nil {
-		return err
-	}
-	tmp := st.path + ".tmp"
-	if err := writeSynced(tmp, raw); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, st.path); err != nil {
+	if err := st.b.Save(raw); err != nil {
 		return err
 	}
 	st.cur = s
 	return nil
-}
-
-// writeSynced writes raw to file and flushes it to disk, so a rename over
-// the real name cannot expose an empty file after a crash.
-func writeSynced(file string, raw []byte) error {
-	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(raw); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/settingsdb"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 )
 
@@ -229,4 +230,21 @@ func summaryStore(d *db.DB, machine, stateDir string) *summaries.Store {
 		return summaries.NewDBStore(d, machine)
 	}
 	return summaries.NewStore(filepath.Join(stateDir, "summaries"))
+}
+
+// settingsBlob is where a settings document is kept: a row of reck.db's
+// settings table on the station (the file at path imported once), the
+// file otherwise.
+func settingsBlob(logger *slog.Logger, d *db.DB, machine, key, path string) settingsdb.Blob {
+	if d == nil {
+		return settingsdb.File(path)
+	}
+	if _, err := settingsdb.ImportFile(d, machine, key, path, time.Now()); err != nil {
+		if !errors.Is(err, db.ErrImportedNotRenamed) {
+			logger.Warn("reck.db: settings import failed; using the file", "file", path, "err", err)
+			return settingsdb.File(path)
+		}
+		logger.Warn("reck.db: settings imported but not renamed; the file is no longer read", "err", err)
+	}
+	return settingsdb.Row(d, machine, key)
 }

@@ -62,7 +62,7 @@ func (c *Controller) rememberAppExtras(extras []string) {
 	}
 	next := c.settings.normalized()
 	next.LastAppExtras = extras
-	if err := SaveSettings(c.folder, next); err != nil {
+	if err := SaveSettingsTo(c.settingsBlob, next); err != nil {
 		slog.Warn("orchestrator: remember the app's launch flags", "err", err)
 		return
 	}

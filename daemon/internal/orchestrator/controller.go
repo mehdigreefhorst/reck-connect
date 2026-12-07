@@ -22,6 +22,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/settingsdb"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -82,6 +83,8 @@ type Controller struct {
 
 	settingsMu sync.Mutex
 	settings   Settings
+	// settingsBlob is where the settings are kept (settings_store.go).
+	settingsBlob settingsdb.Blob
 
 	timingMu                   sync.Mutex
 	earlyExit, backoffBase     time.Duration
@@ -105,7 +108,8 @@ func New(cfg Config) (*Controller, error) {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return nil, fmt.Errorf("orchestrator: create folder: %w", err)
 	}
-	settings, err := LoadSettings(folder)
+	settingsBlob := pickSettingsBlob(cfg, folder)
+	settings, err := LoadSettingsFrom(settingsBlob, folder)
 	if err != nil {
 		// A damaged settings file must not cost the user their
 		// orchestrator; the defaults apply until settings are saved.
@@ -125,7 +129,7 @@ func New(cfg Config) (*Controller, error) {
 		// permissions are saved; the file is left as it is.
 		slog.Warn("orchestrator: list unreadable, starting the first only, with nothing allowed", "err", err)
 	}
-	c := &Controller{cfg: cfg, folder: folder, state: state, settings: settings, insts: map[string]*instance{},
+	c := &Controller{cfg: cfg, folder: folder, state: state, settings: settings, settingsBlob: settingsBlob, insts: map[string]*instance{},
 		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase, store: store,
 		saveList: func(_ string, entries []entry) error { return store.saveList(entries) }}
 	c.listHeld = err != nil
@@ -424,7 +428,7 @@ func (c *Controller) SetSettings(s Settings) error {
 	if err := c.cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", c.folder, s.EffectivePrompt()); err != nil {
 		return fmt.Errorf("orchestrator: apply prompt: %w", err)
 	}
-	if err := SaveSettings(c.folder, s); err != nil {
+	if err := SaveSettingsTo(c.settingsBlob, s); err != nil {
 		if rerr := c.cfg.Manager.EnsureHiddenProject(ProjectID, "Orchestrator", c.folder, c.settings.EffectivePrompt()); rerr != nil {
 			slog.Error("orchestrator: put back prompt after failed save", "err", rerr)
 		}

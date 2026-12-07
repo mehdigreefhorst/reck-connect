@@ -295,7 +295,7 @@ func TestSettings_LoadInvalidFallsBackToDefaults(t *testing.T) {
 }
 
 func TestSetSettings_FailedSaveChangesNothing(t *testing.T) {
-	e := newEnv(t)
+	e := newFileEnv(t) // a read-only folder fails the file
 	if err := e.ctl.SetSettings(Settings{UsePaneDefaults: true, Prompt: "FIRST"}); err != nil {
 		t.Fatal(err)
 	}
