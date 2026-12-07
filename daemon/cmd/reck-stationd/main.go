@@ -638,12 +638,12 @@ func main() {
 	if srv.Inbox != nil {
 		srv.InboxHub = startDelivery(srv.Inbox, mgr, machine, channelsOn)
 	}
-	// Without a state directory (no HOME) the strip is off, rather than
-	// writing next to wherever the daemon was started.
-	if sessionsDir := sessions.DefaultDir(); sessionsDir != "" {
-		stateDir := filepath.Dir(sessionsDir)
-		srv.Artifacts = artifacts.NewStore(filepath.Join(stateDir, "artifacts"))
-		srv.ArtifactSettings = artifacts.NewSettingsStore(filepath.Join(stateDir, "artifacts-settings.json"))
+	// The strip's store comes from storage (files on the Mac, reck.db on
+	// the station). Without a state directory (no HOME) the strip is off,
+	// rather than writing next to wherever the daemon was started.
+	if st.Artifacts != nil {
+		srv.Artifacts = st.Artifacts
+		srv.ArtifactSettings = artifacts.NewSettingsStore(filepath.Join(filepath.Dir(sessions.DefaultDir()), "artifacts-settings.json"))
 	}
 	srv.Reports = chats.NewReportLog()
 	reports := srv.Reports

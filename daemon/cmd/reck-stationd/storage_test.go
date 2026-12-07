@@ -1,6 +1,10 @@
 package main
 
 import (
+	"time"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
+	"github.com/rudie-verweij/reck-connect/proto"
 	"io"
 	"log/slog"
 	"os"
@@ -165,5 +169,56 @@ func TestOpenStorage_HealthyStationIsNotDegraded(t *testing.T) {
 	}
 	if openStorage(quietLogger(), false, "local:x", configPath, sessDir).Degraded {
 		t.Fatal("local mode marked degraded")
+	}
+}
+
+// withArtifactFile gives chat one/sid-1 a chip in the file store, where
+// main keeps it: <state>/artifacts, beside the sessions dir.
+func withArtifactFile(t *testing.T, sessDir string) string {
+	t.Helper()
+	dir := filepath.Join(filepath.Dir(sessDir), "artifacts")
+	if _, err := artifacts.NewStore(dir).Upsert("one", "sid-1",
+		proto.PaneArtifact{URL: "https://claude.ai/artifact/AAAAAAAAAAAA", Title: "A"}, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestOpenStorage_StationImportsArtifacts(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := withArtifactFile(t, sessDir)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	got, err := st.Artifacts.List("one", "sid-1", 0)
+	if err != nil || len(got) != 1 || got[0].Title != "A" {
+		t.Fatalf("imported chips = %+v, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "one", "sid-1.json")); !os.IsNotExist(err) {
+		t.Fatal("artifact file not renamed")
+	}
+	var n int
+	st.DB.R.QueryRow(`SELECT count(*) FROM chat_artifacts`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("chat_artifacts rows = %d", n)
+	}
+}
+
+func TestOpenStorage_LocalArtifactsStayFiles(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := withArtifactFile(t, sessDir)
+	st := openStorage(quietLogger(), false, "local:abcd1234", configPath, sessDir)
+	if got, _ := st.Artifacts.List("one", "sid-1", 0); len(got) != 1 {
+		t.Fatalf("local chips = %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "one", "sid-1.json")); err != nil {
+		t.Fatal("local mode moved the artifact file")
+	}
+}
+
+func TestOpenStorage_DegradedHasNoArtifactStrip(t *testing.T) {
+	cfgDir, configPath, sessDir := stationDir(t)
+	os.Mkdir(filepath.Join(cfgDir, "reck.db"), 0o700)
+	if st := openStorage(quietLogger(), true, "station", configPath, sessDir); st.Artifacts != nil {
+		t.Fatal("a degraded station would write artifact files a later start never reads")
 	}
 }
