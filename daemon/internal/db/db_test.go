@@ -2,6 +2,7 @@ package db
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -56,12 +57,26 @@ func tableExists(t *testing.T, d *DB, name string) bool {
 	return n == 1
 }
 
+// latest is the newest embedded migration.
+func latest(t *testing.T) int {
+	t.Helper()
+	sub, err := fs.Sub(embedded, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := loadSteps(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return steps[len(steps)-1].version
+}
+
 func TestOpen_FreshFileAppliesAllMigrations(t *testing.T) {
 	dir := t.TempDir()
 	d := open(t, filepath.Join(dir, "reck.db"), Options{})
 	defer d.Close()
-	if v := version(t, d); v != 1 {
-		t.Fatalf("version = %d, want 1", v)
+	if v := version(t, d); v != latest(t) {
+		t.Fatalf("version = %d, want %d", v, latest(t))
 	}
 	for _, tbl := range []string{"projects", "chats", "imports", "schema_migrations"} {
 		if !tableExists(t, d, tbl) {
@@ -79,8 +94,8 @@ func TestOpen_IsIdempotent(t *testing.T) {
 	open(t, p, Options{}).Close()
 	d := open(t, p, Options{})
 	defer d.Close()
-	if v := version(t, d); v != 1 {
-		t.Fatalf("version = %d", v)
+	if v := version(t, d); v != latest(t) {
+		t.Fatalf("version = %d, want %d", v, latest(t))
 	}
 	if b := backups(t, dir); len(b) != 0 {
 		t.Errorf("reopen without pending steps made a backup: %v", b)

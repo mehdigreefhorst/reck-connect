@@ -91,7 +91,7 @@ func (s *Server) recordArtifactEvent(pane *pty.Pane, agent string, kind events.K
 		_, err = s.Artifacts.Upsert(pane.ProjectID, sid,
 			proto.PaneArtifact{URL: change.URL, Title: change.Title, Slug: change.Slug}, s.artifactMax(), at)
 	case artifacts.OpRemove:
-		_, _, err = s.Artifacts.Remove(pane.ProjectID, sid, change.Ref)
+		_, _, err = s.Artifacts.Remove(pane.ProjectID, sid, change.Ref, at)
 	}
 	if err != nil {
 		slog.Warn("artifacts: recording a tool call failed", "pane", pane.ID, "err", err)
@@ -216,7 +216,7 @@ func (s *Server) removeArtifact(w nethttp.ResponseWriter, pane *pty.Pane, sid, r
 		nethttp.Error(w, "artifact is required: its link, slug or id", nethttp.StatusBadRequest)
 		return
 	}
-	list, removed, err := s.Artifacts.Remove(pane.ProjectID, sid, ref)
+	list, removed, err := s.Artifacts.Remove(pane.ProjectID, sid, ref, time.Now())
 	if err != nil {
 		slog.Warn("artifacts: remove failed", "pane", pane.ID, "err", err)
 		nethttp.Error(w, "the artifact could not be removed", nethttp.StatusInternalServerError)

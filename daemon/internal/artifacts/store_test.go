@@ -49,66 +49,76 @@ func put(t *testing.T, s *Store, url, title, slug string, max int, at time.Time)
 }
 
 func TestStore_NewestFirstAndRepublishMovesToFront(t *testing.T) {
-	s := NewStore(t.TempDir())
-	put(t, s, urlA, "A", "slug-a", 20, t0)
-	put(t, s, urlB, "B", "slug-b", 20, t0.Add(time.Minute))
-	got := put(t, s, urlA, "A v2", "", 20, t0.Add(2*time.Minute))
-	if !eq(titles(got), []string{"A v2", "B"}) {
-		t.Fatalf("order = %v", titles(got))
-	}
-	if got[0].Slug != "slug-a" {
-		t.Errorf("a republish without a slug keeps the stored one, got %q", got[0].Slug)
-	}
-	if !got[0].UpdatedAt.Equal(t0.Add(2 * time.Minute)) {
-		t.Errorf("updated_at = %v", got[0].UpdatedAt)
-	}
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		s := mk()
+		put(t, s, urlA, "A", "slug-a", 20, t0)
+		put(t, s, urlB, "B", "slug-b", 20, t0.Add(time.Minute))
+		got := put(t, s, urlA, "A v2", "", 20, t0.Add(2*time.Minute))
+		if !eq(titles(got), []string{"A v2", "B"}) {
+			t.Fatalf("order = %v", titles(got))
+		}
+		if got[0].Slug != "slug-a" {
+			t.Errorf("a republish without a slug keeps the stored one, got %q", got[0].Slug)
+		}
+		if !got[0].UpdatedAt.Equal(t0.Add(2 * time.Minute)) {
+			t.Errorf("updated_at = %v", got[0].UpdatedAt)
+		}
+	})
 }
 
 func TestStore_SameSlugIsOneArtifact(t *testing.T) {
-	s := NewStore(t.TempDir())
-	put(t, s, urlA, "A", "slug-a", 20, t0)
-	got := put(t, s, urlB, "A moved", "slug-a", 20, t0)
-	if len(got) != 1 || got[0].URL != urlB {
-		t.Fatalf("got %+v", got)
-	}
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		s := mk()
+		put(t, s, urlA, "A", "slug-a", 20, t0)
+		got := put(t, s, urlB, "A moved", "slug-a", 20, t0)
+		if len(got) != 1 || got[0].URL != urlB {
+			t.Fatalf("got %+v", got)
+		}
+	})
 }
 
 func TestStore_DefaultTitleDoesNotReplaceARealOne(t *testing.T) {
-	s := NewStore(t.TempDir())
-	put(t, s, urlA, "Usage dashboard", "", 20, t0)
-	got := put(t, s, urlA, DefaultTitle, "", 20, t0)
-	if got[0].Title != "Usage dashboard" {
-		t.Fatalf("title = %q", got[0].Title)
-	}
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		s := mk()
+		put(t, s, urlA, "Usage dashboard", "", 20, t0)
+		got := put(t, s, urlA, DefaultTitle, "", 20, t0)
+		if got[0].Title != "Usage dashboard" {
+			t.Fatalf("title = %q", got[0].Title)
+		}
+	})
 }
 
 func TestStore_CapDropsTheOldest(t *testing.T) {
-	s := NewStore(t.TempDir())
-	put(t, s, urlA, "A", "", 2, t0)
-	put(t, s, urlB, "B", "", 2, t0)
-	got := put(t, s, urlC, "C", "", 2, t0)
-	if !eq(titles(got), []string{"C", "B"}) {
-		t.Fatalf("order = %v", titles(got))
-	}
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		s := mk()
+		put(t, s, urlA, "A", "", 2, t0)
+		put(t, s, urlB, "B", "", 2, t0)
+		got := put(t, s, urlC, "C", "", 2, t0)
+		if !eq(titles(got), []string{"C", "B"}) {
+			t.Fatalf("order = %v", titles(got))
+		}
+	})
 }
 
 func TestStore_RemoveByURLSlugOrID(t *testing.T) {
-	for _, ref := range []string{urlA, urlA + "#c-x", "slug-a", "AAAAAAAAAAAA"} {
-		s := NewStore(t.TempDir())
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		for _, ref := range []string{urlA, urlA + "#c-x", "slug-a", "AAAAAAAAAAAA"} {
+			s := mk()
+			put(t, s, urlA, "A", "slug-a", 20, t0)
+			put(t, s, urlB, "B", "slug-b", 20, t0)
+			got, removed, err := s.Remove("p1", "sess", ref, t0.Add(time.Hour))
+			if err != nil || !removed || !eq(titles(got), []string{"B"}) {
+				t.Errorf("Remove(%q) = %v, %v, %v", ref, titles(got), removed, err)
+			}
+		}
+		s := mk()
 		put(t, s, urlA, "A", "slug-a", 20, t0)
-		put(t, s, urlB, "B", "slug-b", 20, t0)
-		got, removed, err := s.Remove("p1", "sess", ref)
-		if err != nil || !removed || !eq(titles(got), []string{"B"}) {
-			t.Errorf("Remove(%q) = %v, %v, %v", ref, titles(got), removed, err)
+		for _, ref := range []string{"", "nope", urlB} {
+			if got, removed, err := s.Remove("p1", "sess", ref, t0.Add(time.Hour)); err != nil || removed || len(got) != 1 {
+				t.Errorf("Remove(%q) = %v, %v, %v", ref, titles(got), removed, err)
+			}
 		}
-	}
-	s := NewStore(t.TempDir())
-	put(t, s, urlA, "A", "slug-a", 20, t0)
-	for _, ref := range []string{"", "nope", urlB} {
-		if got, removed, err := s.Remove("p1", "sess", ref); err != nil || removed || len(got) != 1 {
-			t.Errorf("Remove(%q) = %v, %v, %v", ref, titles(got), removed, err)
-		}
-	}
+	})
 }
 
 func TestStore_SurvivesAReloadAndKeepsChatsApart(t *testing.T) {
@@ -140,7 +150,7 @@ func TestStore_RemovingTheLastDeletesTheFile(t *testing.T) {
 	if _, err := os.Stat(file); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Remove("p1", "sess", urlA); err != nil {
+	if _, _, err := s.Remove("p1", "sess", urlA, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
@@ -149,28 +159,32 @@ func TestStore_RemovingTheLastDeletesTheFile(t *testing.T) {
 }
 
 func TestStore_ListIsACopy(t *testing.T) {
-	s := NewStore(t.TempDir())
-	put(t, s, urlA, "A", "", 20, t0)
-	got, _ := s.List("p1", "sess", 0)
-	got[0].Title = "changed"
-	if again, _ := s.List("p1", "sess", 0); again[0].Title != "A" {
-		t.Fatalf("stored list was changed through a returned one")
-	}
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		s := mk()
+		put(t, s, urlA, "A", "", 20, t0)
+		got, _ := s.List("p1", "sess", 0)
+		got[0].Title = "changed"
+		if again, _ := s.List("p1", "sess", 0); again[0].Title != "A" {
+			t.Fatalf("stored list was changed through a returned one")
+		}
+	})
 }
 
 func TestStore_RefusesBadInput(t *testing.T) {
-	s := NewStore(t.TempDir())
-	if _, err := s.Upsert("p1", "sess", proto.PaneArtifact{URL: "https://evil.example/artifact/AAAAAAAA"}, 20, t0); err == nil {
-		t.Error("a non-artifact URL was stored")
-	}
-	for _, id := range []string{"", "..", "a/b", `a\b`} {
-		if _, err := s.List(id, "sess", 0); err == nil {
-			t.Errorf("project id %q accepted", id)
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		s := mk()
+		if _, err := s.Upsert("p1", "sess", proto.PaneArtifact{URL: "https://evil.example/artifact/AAAAAAAA"}, 20, t0); err == nil {
+			t.Error("a non-artifact URL was stored")
 		}
-		if _, err := s.List("p1", id, 0); err == nil {
-			t.Errorf("session id %q accepted", id)
+		for _, id := range []string{"", "..", "a/b", `a\b`} {
+			if _, err := s.List(id, "sess", 0); err == nil {
+				t.Errorf("project id %q accepted", id)
+			}
+			if _, err := s.List("p1", id, 0); err == nil {
+				t.Errorf("session id %q accepted", id)
+			}
 		}
-	}
+	})
 }
 
 func TestStore_AnUnreadableFileIsNotOverwritten(t *testing.T) {
@@ -219,38 +233,42 @@ func TestStore_ACorruptFileIsMovedAsideAndTheChatStartsEmpty(t *testing.T) {
 }
 
 func TestStore_EventsOutOfOrderStillEndNewestFirst(t *testing.T) {
-	s := NewStore(t.TempDir())
-	// B was published after A, but its event arrives first (A was spooled).
-	put(t, s, urlB, "B", "", 20, t0.Add(time.Minute))
-	got := put(t, s, urlA, "A", "", 20, t0)
-	if !eq(titles(got), []string{"B", "A"}) {
-		t.Fatalf("order = %v", titles(got))
-	}
-	// A late replay of an older publish of B changes neither place, time nor title.
-	got = put(t, s, urlB, "B old", "slug-b", 20, t0.Add(-time.Minute))
-	if !eq(titles(got), []string{"B", "A"}) || !got[0].UpdatedAt.Equal(t0.Add(time.Minute)) {
-		t.Fatalf("after a stale replay = %+v", got)
-	}
-	// It may still fill in what was missing.
-	if got[0].Slug != "slug-b" {
-		t.Fatalf("slug not filled from the older event: %+v", got[0])
-	}
-	// An older artifact does not push a newer one out of a full list.
-	got = put(t, s, urlC, "C", "", 2, t0.Add(-time.Hour))
-	if !eq(titles(got), []string{"B", "A"}) {
-		t.Fatalf("an old event displaced a newer chip: %v", titles(got))
-	}
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		s := mk()
+		// B was published after A, but its event arrives first (A was spooled).
+		put(t, s, urlB, "B", "", 20, t0.Add(time.Minute))
+		got := put(t, s, urlA, "A", "", 20, t0)
+		if !eq(titles(got), []string{"B", "A"}) {
+			t.Fatalf("order = %v", titles(got))
+		}
+		// A late replay of an older publish of B changes neither place, time nor title.
+		got = put(t, s, urlB, "B old", "slug-b", 20, t0.Add(-time.Minute))
+		if !eq(titles(got), []string{"B", "A"}) || !got[0].UpdatedAt.Equal(t0.Add(time.Minute)) {
+			t.Fatalf("after a stale replay = %+v", got)
+		}
+		// It may still fill in what was missing.
+		if got[0].Slug != "slug-b" {
+			t.Fatalf("slug not filled from the older event: %+v", got[0])
+		}
+		// An older artifact does not push a newer one out of a full list.
+		got = put(t, s, urlC, "C", "", 2, t0.Add(-time.Hour))
+		if !eq(titles(got), []string{"B", "A"}) {
+			t.Fatalf("an old event displaced a newer chip: %v", titles(got))
+		}
+	})
 }
 
 func TestStore_ListAppliesALoweredLimit(t *testing.T) {
-	s := NewStore(t.TempDir())
-	put(t, s, urlA, "A", "", 20, t0)
-	put(t, s, urlB, "B", "", 20, t0.Add(time.Second))
-	put(t, s, urlC, "C", "", 20, t0.Add(2*time.Second))
-	got, err := s.List("p1", "sess", 2)
-	if err != nil || !eq(titles(got), []string{"C", "B"}) {
-		t.Fatalf("limited list = %v, %v", titles(got), err)
-	}
+	eachStore(t, func(t *testing.T, mk func() *Store) {
+		s := mk()
+		put(t, s, urlA, "A", "", 20, t0)
+		put(t, s, urlB, "B", "", 20, t0.Add(time.Second))
+		put(t, s, urlC, "C", "", 20, t0.Add(2*time.Second))
+		got, err := s.List("p1", "sess", 2)
+		if err != nil || !eq(titles(got), []string{"C", "B"}) {
+			t.Fatalf("limited list = %v, %v", titles(got), err)
+		}
+	})
 }
 
 func TestSettings(t *testing.T) {

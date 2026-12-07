@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
@@ -17,6 +18,8 @@ type storage struct {
 	DB       *db.DB // nil when not used (local mode) or unavailable
 	Projects config.ProjectStore
 	Sessions *sessions.Store // nil means no session index: resume flows off
+	// Artifacts is the strip store; nil turns the strip off.
+	Artifacts *artifacts.Store
 	// Degraded: the station could not use reck.db and runs on a copy of
 	// the project list that may be old. Held chats it does not recognise
 	// are then left running, not stopped.
@@ -31,12 +34,16 @@ type storage struct {
 // point at), and from then on keeps both in tables.
 //
 // If reck.db cannot be opened or an import fails, the station runs the
-// way it did without a session index: projects from projects.toml, or,
+// way it did without a session index (and without the artifact strip): projects from projects.toml, or,
 // once that has been imported, read-only from its imported copy, and no
 // sessions. It never runs on a database it could not bring up to date.
 func openStorage(logger *slog.Logger, station bool, machine, configPath, sessDir string) storage {
 	if !station {
-		return storage{Projects: config.FileProjects(configPath), Sessions: fileSessions(logger, sessDir)}
+		st := storage{Projects: config.FileProjects(configPath), Sessions: fileSessions(logger, sessDir)}
+		if dir := artifactsDir(sessDir); dir != "" {
+			st.Artifacts = artifacts.NewStore(dir)
+		}
+		return st
 	}
 	path := filepath.Join(filepath.Dir(configPath), "reck.db")
 	d, err := db.Open(path, db.Options{})
@@ -73,8 +80,35 @@ func openStorage(logger *slog.Logger, station bool, machine, configPath, sessDir
 			logger.Warn("reck.db: session file could not be read; left in place, not imported", "file", f)
 		}
 	}
+	if dir := artifactsDir(sessDir); dir != "" {
+		rep, err := artifacts.ImportFiles(d, machine, dir, now)
+		if errors.Is(err, db.ErrImportedNotRenamed) {
+			logger.Warn("reck.db: artifact files imported but not renamed; they are no longer read", "err", err)
+			err = nil
+		}
+		if err != nil {
+			_ = d.Close()
+			return fallback(logger, configPath, path, err)
+		}
+		if rep.Files > 0 {
+			logger.Info("reck.db: imported artifact files", "files", rep.Files, "chips", rep.Rows)
+		}
+		for _, f := range rep.Skipped {
+			logger.Warn("reck.db: artifact file could not be read; left in place, not imported", "file", f)
+		}
+	}
 	logger.Info("reck.db ready", "path", path)
-	return storage{DB: d, Projects: config.DBProjects(d, machine), Sessions: sessions.NewDBStore(d, machine)}
+	return storage{DB: d, Projects: config.DBProjects(d, machine), Sessions: sessions.NewDBStore(d, machine),
+		Artifacts: artifacts.NewDBStore(d, machine)}
+}
+
+// artifactsDir is where the file store keeps the strips: <state>/artifacts,
+// beside the sessions dir. Without one (no HOME) the strip is off.
+func artifactsDir(sessDir string) string {
+	if sessDir == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(sessDir), "artifacts")
 }
 
 func fileSessions(logger *slog.Logger, sessDir string) *sessions.Store {

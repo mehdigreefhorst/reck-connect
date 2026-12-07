@@ -11,6 +11,8 @@ setup() {
   echo old > "$HOME/.config/reck/projects.toml.imported-20261206"
   echo older > "$HOME/.config/reck/projects.toml.imported-20261201"
   echo a > "$HOME/.config/reck/sessions/a.json.imported-20261206"
+  mkdir -p "$HOME/.config/reck/artifacts/p1"
+  echo chips > "$HOME/.config/reck/artifacts/p1/s1.json.imported-20261207"
   echo kept > "$HOME/.config/reck/sessions/b.json"
   echo newer > "$HOME/.config/reck/sessions/b.json.imported-20261206"
   echo db > "$HOME/.config/reck/reck.db"
@@ -47,6 +49,7 @@ setup inactive
 bash "$here/rollback-db.sh" >/dev/null
 [ "$(cat "$HOME/.config/reck/projects.toml")" = old ] || fail "projects.toml not restored from the newest copy"
 [ "$(cat "$HOME/.config/reck/sessions/a.json")" = a ] || fail "a.json not restored"
+[ "$(cat "$HOME/.config/reck/artifacts/p1/s1.json")" = chips ] || fail "an artifact file in a project folder was not restored"
 [ "$(cat "$HOME/.config/reck/sessions/b.json")" = kept ] || fail "an existing b.json was overwritten"
 [ -f "$HOME/.config/reck/sessions/b.json.imported-20261206" ] || fail "the copy that could not be restored was removed"
 [ ! -e "$HOME/.config/reck/reck.db" ] || fail "reck.db still in place"
