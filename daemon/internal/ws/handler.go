@@ -238,14 +238,18 @@ func (h *Handler) readPump(ctx context.Context, conn *websocket.Conn, pane *pty.
 			// signal we get.
 			agentHooked := pane.Kind == proto.PaneKindClaude || pane.Kind == proto.PaneKindCodex
 			if len(bytes) == 1 && bytes[0] == 0x1b && agentHooked && pane.AgentState() == proto.AgentStateWorking {
-				pane.RecordEvent(events.Event{
+				ev := events.Event{
 					ID:        events.NewID(),
 					PaneID:    pane.ID,
 					ProjectID: pane.ProjectID,
 					Agent:     "user",
 					Kind:      events.KindUserInterrupt,
 					At:        time.Now().UTC(),
-				})
+				}
+				pane.RecordEvent(ev)
+				// The chat's journal ends the turn here (the reporter
+				// ignores interrupts).
+				h.Manager.NotifyPaneEvent(pane, ev)
 			}
 		case "resize":
 			var m proto.ResizeMessage

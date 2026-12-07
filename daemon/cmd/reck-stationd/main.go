@@ -412,6 +412,7 @@ func main() {
 	// Projects and the session index: projects.toml and JSON files on the
 	// Mac, reck.db on the station (imported from the files once).
 	st := openStorage(logger, mode == agent.ModeStation, machine, *configPath, sessions.DefaultDir())
+	var chatJournal *journal.Journal // the station's; closed before reck.db
 	reg, warns, err := st.Projects.Load()
 	if err != nil {
 		logger.Error("config load failed", "err", err, "path", *configPath)
@@ -660,7 +661,8 @@ func main() {
 	var journalHook func(*pty.Pane, events.Event)
 	if st.DB != nil {
 		// Every prompt, reply and turn, in reck.db (the station only).
-		journalHook = chats.NewJournalHook(journal.New(st.DB), machine)
+		chatJournal = journal.New(st.DB)
+		journalHook = chats.NewJournalHook(chatJournal, machine)
 	}
 	mgr.OnPaneEvent(chats.BothPaneEvents(chats.NewEventReporter(mgr, sched, machine), journalHook))
 	startBackground(func(ctx context.Context) { runSummaryScheduler(ctx, sched) })
@@ -884,6 +886,9 @@ func main() {
 		logger.Info("pane-launcher stopped")
 	}
 	// Last: shutting panes down still records their sessions.
+	if chatJournal != nil {
+		chatJournal.Close() // writes what is queued
+	}
 	if st.DB != nil {
 		_ = st.DB.Close()
 	}

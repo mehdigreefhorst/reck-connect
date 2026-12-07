@@ -209,6 +209,7 @@ type Pane struct {
 	unsubmittedAt time.Time
 	// turn: who submitted the last prompt; see turn_origin.go.
 	turn      turnOriginState
+	typed     []typedSend // Reck's sends, for its prompt hooks (typed.go); guarded by mu
 	startedAt time.Time
 	launchEnv []string
 	// earlyRetry is the one-shot resume fallback (resume_fallback.go).

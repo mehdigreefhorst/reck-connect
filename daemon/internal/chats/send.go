@@ -114,6 +114,7 @@ func SendToPane(m *pty.Manager, pane *pty.Pane, text string, opts SendOptions) (
 		var working bool
 		err = Submit(NewPaneTypist(m, pane), text, SubmitOptions{
 			Budget: opts.SubmitBudget,
+			Sender: sendSender(opts),
 			LockBy: deadline,
 			// Decided under the input lock: another writer may have held it
 			// for seconds, during which the chat could start a turn, go to
@@ -222,3 +223,11 @@ func (t *PaneTypist) Deliver(b []byte) error { return t.m.DeliverInput(t.Pane, b
 
 // Exited reports that the pane's agent has gone for good.
 func (t *PaneTypist) Exited() bool { return t.State() == proto.PaneStateExited }
+
+// sendSender is who a Send's text is from, for the chat's journal.
+func sendSender(opts SendOptions) string {
+	if opts.ByUser || opts.Orchestrator.ID == "" {
+		return "user"
+	}
+	return OrchestratorSender(opts.Orchestrator, "")
+}

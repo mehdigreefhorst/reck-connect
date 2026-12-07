@@ -21,15 +21,35 @@ type Event struct {
 	At   time.Time // when it happened (a replayed event's own time)
 	// Sender of a prompt: user, orchestrator:<id>, system.
 	Sender string
-	// Text: the prompt (user_prompt) or the reply (stop, stop_failure).
+	// Text is the prompt (user_prompt).
 	Text string
+	// Reply gives the reply text of a stop; run on the journal's worker,
+	// so a slow transcript read delays no hook. Nil: none.
+	Reply func() string
+	// Fresh: the pane had no turn running when this prompt was submitted,
+	// so a turn the journal still has open ended unseen (an interrupt).
+	Fresh bool
+	// Replayed: spooled while no daemon was up, applied late.
+	Replayed bool
 }
 
-// Journal keeps each chat's running turn in memory; the rows in reck.db.
+// maxQueued bounds the prompts waiting behind a running turn (as the
+// pane bounds its open turns).
+const maxQueued = 8
+
+// queueSize bounds the events waiting for the worker.
+const queueSize = 1024
+
+// Journal records on a worker goroutine of its own; each chat's running
+// turn lives there in memory, the rows in reck.db.
 type Journal struct {
 	d     *db.DB
-	mu    sync.Mutex
-	chats map[string]*chatState
+	chats map[string]*chatState // the worker's only
+
+	mu     sync.Mutex // guards closed and sends on queue
+	closed bool
+	queue  chan func()
+	done   chan struct{}
 }
 
 type chatState struct {
@@ -42,6 +62,8 @@ type chatState struct {
 	firstSeen time.Time
 	// lastEnded is the turn the next prompt answers, until it does.
 	lastEnded int64
+	// newest is the latest event time applied; older replays are skipped.
+	newest time.Time
 }
 
 type openTurn struct {
@@ -51,17 +73,66 @@ type openTurn struct {
 }
 
 func New(d *db.DB) *Journal {
-	return &Journal{d: d, chats: map[string]*chatState{}}
+	j := &Journal{d: d, chats: map[string]*chatState{}, queue: make(chan func(), queueSize), done: make(chan struct{})}
+	go func() {
+		defer close(j.done)
+		for job := range j.queue {
+			job()
+		}
+	}()
+	return j
 }
 
-// Event records e for the chat.
+// Event queues e for the chat; it never waits for the database. With the
+// queue full the event is dropped and logged.
 func (j *Journal) Event(chatID string, e Event) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if j.closed {
+		return
+	}
+	select {
+	case j.queue <- func() { j.apply(chatID, e) }:
+	default:
+		slog.Warn("journal: queue full; a chat event is not recorded", "chat", chatID, "kind", e.Kind)
+	}
+}
+
+// Flush waits until every event queued before it is recorded.
+func (j *Journal) Flush() {
+	ch := make(chan struct{})
+	j.mu.Lock()
+	if j.closed {
+		j.mu.Unlock()
+		return
+	}
+	j.queue <- func() { close(ch) }
+	j.mu.Unlock()
+	<-ch
+}
+
+// Close records what is queued and stops the worker.
+func (j *Journal) Close() {
+	j.mu.Lock()
+	if !j.closed {
+		j.closed = true
+		close(j.queue)
+	}
+	j.mu.Unlock()
+	<-j.done
+}
+
+func (j *Journal) apply(chatID string, e Event) {
 	s := j.chats[chatID]
 	if s == nil {
 		s = &chatState{}
 		j.chats[chatID] = s
+	}
+	if e.Replayed && e.At.Before(s.newest) {
+		return // the chat has moved on: applying it would shift its turns
+	}
+	if e.At.After(s.newest) {
+		s.newest = e.At
 	}
 	var err error
 	switch e.Kind {
@@ -107,6 +178,19 @@ func (j *Journal) prompt(chatID string, s *chatState, e Event) error {
 		return err
 	}
 	defer tx.Rollback()
+	closing := s.open != nil && (e.Fresh || len(s.queued) >= maxQueued)
+	if closing {
+		// The pane runs no turn: the open one (and any queued) ended
+		// unseen, by an interrupt or a crash.
+		ids := append([]int64{s.open.id}, s.queued...)
+		for _, id := range ids {
+			if _, err := tx.Exec(`UPDATE turns SET ended_at = ?, outcome = 'interrupted', started_at = coalesce(started_at, ?),
+				permission_wait_ms = permission_wait_ms + ? WHERE id = ?`, db.NowMs(e.At), db.NowMs(e.At), s.open.waitTotal(e.At), id); err != nil {
+				return err
+			}
+		}
+	}
+	running := s.open != nil && !closing
 	answers := s.lastEnded
 	if s.open != nil {
 		answers = s.open.id
@@ -118,7 +202,7 @@ func (j *Journal) prompt(chatID string, s *chatState, e Event) error {
 		}
 	}
 	var started any
-	if s.open == nil {
+	if !running {
 		started = db.NowMs(e.At)
 	}
 	id, err := insertTurn(tx, chatID, e.Sender, started)
@@ -131,10 +215,10 @@ func (j *Journal) prompt(chatID string, s *chatState, e Event) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if s.open != nil {
+	if running {
 		s.queued = append(s.queued, id)
 	} else {
-		s.open = &openTurn{id: id}
+		s.open, s.queued = &openTurn{id: id}, nil
 	}
 	s.lastEnded, s.firstSeen = 0, time.Time{}
 	return nil
@@ -144,6 +228,15 @@ func (j *Journal) end(chatID string, s *chatState, e Event) error {
 	if s.open == nil && e.Kind == events.KindUserInterrupt {
 		s.firstSeen = time.Time{}
 		return nil
+	}
+	reply := ""
+	if e.Reply != nil && e.Kind != events.KindUserInterrupt {
+		reply = e.Reply()
+	}
+	if s.open == nil && s.firstSeen.IsZero() && s.lastEnded != 0 {
+		// A second Stop with nothing since the first: a Stop hook that
+		// kept the turn going. It is the same turn, ending later.
+		return j.extend(chatID, s.lastEnded, e, reply)
 	}
 	tx, err := j.d.W.Begin()
 	if err != nil {
@@ -163,18 +256,12 @@ func (j *Journal) end(chatID string, s *chatState, e Event) error {
 		}
 		turn = &openTurn{id: id}
 	}
-	waitMs := turn.waitMs
-	if !turn.waitFrom.IsZero() {
-		if d := e.At.Sub(turn.waitFrom).Milliseconds(); d > 0 {
-			waitMs += d
-		}
-	}
 	if _, err := tx.Exec(`UPDATE turns SET ended_at = ?, outcome = ?, permission_wait_ms = ? WHERE id = ?`,
-		db.NowMs(e.At), outcomeOf(e.Kind), waitMs, turn.id); err != nil {
+		db.NowMs(e.At), outcomeOf(e.Kind), turn.waitTotal(e.At), turn.id); err != nil {
 		return err
 	}
-	if e.Text != "" && e.Kind != events.KindUserInterrupt {
-		if err := insertMessage(tx, chatID, turn.id, "reply", "agent", e.Text, e.At); err != nil {
+	if reply != "" {
+		if err := insertMessage(tx, chatID, turn.id, "reply", "agent", reply, e.At); err != nil {
 			return err
 		}
 	}
@@ -192,6 +279,34 @@ func (j *Journal) end(chatID string, s *chatState, e Event) error {
 		s.queued = s.queued[1:]
 	}
 	return nil
+}
+
+// waitTotal is the turn's permission wait up to at.
+func (o *openTurn) waitTotal(at time.Time) int64 {
+	w := o.waitMs
+	if !o.waitFrom.IsZero() {
+		if d := at.Sub(o.waitFrom).Milliseconds(); d > 0 {
+			w += d
+		}
+	}
+	return w
+}
+
+func (j *Journal) extend(chatID string, turnID int64, e Event, reply string) error {
+	tx, err := j.d.W.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE turns SET ended_at = ?, outcome = ? WHERE id = ?`, db.NowMs(e.At), outcomeOf(e.Kind), turnID); err != nil {
+		return err
+	}
+	if reply != "" {
+		if err := insertMessage(tx, chatID, turnID, "reply", "agent", reply, e.At); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func outcomeOf(k events.Kind) string {
