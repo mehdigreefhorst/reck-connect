@@ -26,9 +26,11 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
 	httpsrv "github.com/rudie-verweij/reck-connect/daemon/internal/http"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/journal"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/launcher"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/mountprobe"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
@@ -655,7 +657,12 @@ func main() {
 	sched.Lifetime = ctx
 	srv.Summaries = sched
 	srv.SummarySettings = summarySettings
-	mgr.OnPaneEvent(chats.NewEventReporter(mgr, sched, machine))
+	var journalHook func(*pty.Pane, events.Event)
+	if st.DB != nil {
+		// Every prompt, reply and turn, in reck.db (the station only).
+		journalHook = chats.NewJournalHook(journal.New(st.DB), machine)
+	}
+	mgr.OnPaneEvent(chats.BothPaneEvents(chats.NewEventReporter(mgr, sched, machine), journalHook))
 	startBackground(func(ctx context.Context) { runSummaryScheduler(ctx, sched) })
 	if root, rerr := orchestratorRoot(mode); rerr != nil {
 		logger.Warn("orchestrator unavailable", "err", rerr)
