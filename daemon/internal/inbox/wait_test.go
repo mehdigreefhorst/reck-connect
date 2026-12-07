@@ -131,6 +131,7 @@ func TestWaitFor_ReportsAndRevokedSenders(t *testing.T) {
 }
 
 func TestWaitFor_HandEditedStateFallsBack(t *testing.T) {
+	t.Setenv("RECK_INBOX_BACKEND", "") // edits state.json by hand
 	s, key, c, dir := withIssues(t)
 	_ = s.Subscribe("issues", chatA)
 	s.Close()

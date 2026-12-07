@@ -14,11 +14,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"strconv"
 	"regexp"
 	"slices"
 	"strings"
@@ -100,12 +98,11 @@ type state struct {
 
 // Store is the daemon's inbox store. Safe for concurrent use.
 type Store struct {
-	dir string
+	b   backend
 	now func() time.Time
 
 	mu   sync.Mutex
 	st   state
-	log  *os.File
 	msgs []Message // the whole log, oldest first
 	next int
 
@@ -113,108 +110,92 @@ type Store struct {
 	standIns func(chatID string) []string // see standin.go
 }
 
+// backend is where the store keeps its state and its message log: two
+// files in a directory (the Mac), or reck.db (the station).
+type backend interface {
+	// loadState returns the stored state; a store with none yet gives
+	// the zero state.
+	loadState() (state, error)
+	saveState(st state) error
+	// loadLog returns every message, oldest first.
+	loadLog() ([]Message, error)
+	// appendLog stores m durably, or nothing of it.
+	appendLog(m Message) error
+	close() error
+}
+
 // Open loads (or creates) the store in dir.
 func Open(dir string, now func() time.Time) (*Store, error) {
+	b, err := openFileBackend(dir)
+	if err != nil {
+		return nil, err
+	}
+	return openStore(b, now)
+}
+
+func openStore(b backend, now func() time.Time) (*Store, error) {
 	if now == nil {
 		now = time.Now
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("inbox: %w", err)
-	}
-	s := &Store{dir: dir, now: now, st: state{Inboxes: map[string]*Inbox{}, Permissions: map[string]Permission{}}}
-	raw, err := os.ReadFile(s.statePath())
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return nil, fmt.Errorf("inbox: %w", err)
-	default:
-		if err := json.Unmarshal(raw, &s.st); err != nil {
-			return nil, fmt.Errorf("inbox: parse %s: %w", s.statePath(), err)
-		}
-		if s.st.Inboxes == nil {
-			s.st.Inboxes = map[string]*Inbox{}
-		}
-		if s.st.Permissions == nil {
-			s.st.Permissions = map[string]Permission{}
-		}
-	}
-	if s.st.Read == nil {
-		s.st.Read = map[string]map[string]int{}
-	}
-	if s.st.Formerly == nil {
-		s.st.Formerly = map[string][]string{}
-	}
-	if err := s.openLog(); err != nil {
+	st, err := b.loadState()
+	if err != nil {
+		_ = b.close()
 		return nil, err
+	}
+	s := &Store{b: b, now: now, st: withMaps(st)}
+	msgs, err := b.loadLog()
+	if err != nil {
+		_ = b.close()
+		return nil, err
+	}
+	s.msgs = msgs
+	for _, m := range msgs {
+		if n, err := strconv.Atoi(strings.TrimPrefix(m.ID, "inb-")); err == nil && n > s.next {
+			s.next = n
+		}
 	}
 	if !s.st.ReadSince {
 		s.startReadAtTheEnd()
 		if err := s.saveLocked(); err != nil {
+			_ = b.close()
 			return nil, err
 		}
 	}
 	return s, nil
 }
 
-func (s *Store) statePath() string { return filepath.Join(s.dir, "state.json") }
-
-// saveLocked writes state.json atomically and durably. If it fails, the
-// in-memory state is reloaded from disk, so a change that was not saved is
-// not in effect either. Caller holds s.mu.
-func (s *Store) saveLocked() error {
-	if err := s.writeStateLocked(); err != nil {
-		s.reloadLocked()
-		return fmt.Errorf("inbox: save: %w", err)
-	}
-	return nil
-}
-
-func (s *Store) writeStateLocked() error {
-	raw, err := json.MarshalIndent(s.st, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := s.statePath() + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.statePath()); err != nil {
-		return err
-	}
-	// The rename is durable only once the directory is synced.
-	d, err := os.Open(s.dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
-
-// reloadLocked puts the state back to what is on disk.
-func (s *Store) reloadLocked() {
-	st := state{Inboxes: map[string]*Inbox{}, Permissions: map[string]Permission{}}
-	if raw, err := os.ReadFile(s.statePath()); err == nil {
-		_ = json.Unmarshal(raw, &st)
-	}
+// withMaps gives st the maps the store writes into.
+func withMaps(st state) state {
 	if st.Inboxes == nil {
 		st.Inboxes = map[string]*Inbox{}
 	}
 	if st.Permissions == nil {
 		st.Permissions = map[string]Permission{}
 	}
-	s.st = st
+	if st.Read == nil {
+		st.Read = map[string]map[string]int{}
+	}
+	if st.Formerly == nil {
+		st.Formerly = map[string][]string{}
+	}
+	return st
+}
+
+// saveLocked stores the state durably. If that fails, the in-memory state
+// is put back to what is stored, so a change that was not saved is not in
+// effect either. Caller holds s.mu.
+func (s *Store) saveLocked() error {
+	if err := s.b.saveState(s.st); err != nil {
+		s.reloadLocked()
+		return fmt.Errorf("inbox: save: %w", err)
+	}
+	return nil
+}
+
+// reloadLocked puts the state back to what is stored.
+func (s *Store) reloadLocked() {
+	st, _ := s.b.loadState()
+	s.st = withMaps(st)
 }
 
 // CreateInbox adds a named inbox. Names are lower case letters, digits

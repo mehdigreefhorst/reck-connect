@@ -26,8 +26,13 @@ const (
 	orch  = "station|__reck_orchestrator__|s:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 )
 
+// open opens the store kept in dir: its files, or with
+// RECK_INBOX_BACKEND=db a reck.db inside dir, so a reopen finds it.
 func open(t *testing.T, dir string, c *clock) *Store {
 	t.Helper()
+	if os.Getenv("RECK_INBOX_BACKEND") == "db" {
+		return openDBStore(t, dir, "station", c)
+	}
 	s, err := Open(dir, c.now)
 	if err != nil {
 		t.Fatal(err)
@@ -300,6 +305,7 @@ func TestSubscribe(t *testing.T) {
 // A crash mid-write leaves a torn last line. It is skipped, and the next
 // message still gets a line of its own.
 func TestLog_TornLastLine(t *testing.T) {
+	t.Setenv("RECK_INBOX_BACKEND", "") // the files themselves
 	s, key, c, dir := withIssues(t)
 	if _, err := s.Post("issues", key, msg("whole")); err != nil {
 		t.Fatal(err)
@@ -364,6 +370,7 @@ func TestPost_DuplicateIsPerSender(t *testing.T) {
 
 // Review fix: a failed save leaves memory as it was on disk.
 func TestAddSender_FailedSaveIsNotKept(t *testing.T) {
+	t.Setenv("RECK_INBOX_BACKEND", "") // the files themselves
 	if os.Getuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
@@ -383,20 +390,22 @@ func TestAddSender_FailedSaveIsNotKept(t *testing.T) {
 
 // Review fix: a failed append leaves no trace and does not spoil the next.
 func TestPost_FailedAppendLeavesNoTrace(t *testing.T) {
+	t.Setenv("RECK_INBOX_BACKEND", "") // the files themselves
 	s, key, c, dir := withIssues(t)
 	if _, err := s.Post("issues", key, msg("one")); err != nil {
 		t.Fatal(err)
 	}
-	good := s.log
+	fb := s.b.(*fileBackend)
+	good := fb.log
 	bad, err := os.Open(filepath.Join(dir, "log.jsonl")) // read-only: writes fail
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.log = bad
+	fb.log = bad
 	if _, err := s.Post("issues", key, msg("lost")); err == nil {
 		t.Fatal("want the write error")
 	}
-	s.log = good
+	fb.log = good
 	_ = bad.Close()
 	res, err := s.Post("issues", key, msg("two"))
 	if err != nil || res.ID != "inb-2" {
