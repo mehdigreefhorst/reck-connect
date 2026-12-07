@@ -24,10 +24,13 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/codexhooks"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/config"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/delivery"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/hooks"
 	httpsrv "github.com/rudie-verweij/reck-connect/daemon/internal/http"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/journal"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/launcher"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/mountprobe"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/orchestrator"
@@ -409,6 +412,7 @@ func main() {
 	// Projects and the session index: projects.toml and JSON files on the
 	// Mac, reck.db on the station (imported from the files once).
 	st := openStorage(logger, mode == agent.ModeStation, machine, *configPath, sessions.DefaultDir())
+	var chatJournal *journal.Journal // the station's; closed before reck.db
 	reg, warns, err := st.Projects.Load()
 	if err != nil {
 		logger.Error("config load failed", "err", err, "path", *configPath)
@@ -650,11 +654,17 @@ func main() {
 		chats.StoreReports(srv.Reports, st.DB, machine)
 	}
 	reports := srv.Reports
-	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, func(r proto.ChatReport) { reports.Add(r) })
+	sched, summarySettings := newSummaryScheduler(logger, mgr, machine, st.DB, func(r proto.ChatReport) { reports.Add(r) })
 	sched.Lifetime = ctx
 	srv.Summaries = sched
 	srv.SummarySettings = summarySettings
-	mgr.OnPaneEvent(chats.NewEventReporter(mgr, sched, machine))
+	var journalHook func(*pty.Pane, events.Event)
+	if st.DB != nil {
+		// Every prompt, reply and turn, in reck.db (the station only).
+		chatJournal = journal.New(st.DB)
+		journalHook = chats.NewJournalHook(chatJournal, machine)
+	}
+	mgr.OnPaneEvent(chats.BothPaneEvents(chats.NewEventReporter(mgr, sched, machine), journalHook))
 	startBackground(func(ctx context.Context) { runSummaryScheduler(ctx, sched) })
 	if root, rerr := orchestratorRoot(mode); rerr != nil {
 		logger.Warn("orchestrator unavailable", "err", rerr)
@@ -876,6 +886,9 @@ func main() {
 		logger.Info("pane-launcher stopped")
 	}
 	// Last: shutting panes down still records their sessions.
+	if chatJournal != nil {
+		chatJournal.Close() // writes what is queued
+	}
 	if st.DB != nil {
 		_ = st.DB.Close()
 	}
@@ -996,7 +1009,7 @@ const summaryTick = 15 * time.Second
 // newSummaryScheduler builds the chat summaries scheduler: its store
 // under ~/.config/reck/summaries, forks started through the pane
 // launcher, and the sweep of forks a previous run left behind.
-func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, report func(proto.ChatReport)) (*summaries.Scheduler, *summaries.SettingsStore) {
+func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, d *db.DB, report func(proto.ChatReport)) (*summaries.Scheduler, *summaries.SettingsStore) {
 	stateDir := filepath.Dir(sessions.DefaultDir())
 	projectsDir, err := sessions.DefaultClaudeProjectsDir()
 	if err != nil {
@@ -1024,7 +1037,7 @@ func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, 
 		Panes:       func() []summaries.PaneView { return chats.SummaryViews(mgr, machine) },
 		ResumeArgv:  chats.ResumeArgvFor(mgr),
 		Closed:      chats.ClosedSummaryView(mgr, machine),
-		Store:       summaries.NewStore(filepath.Join(stateDir, "summaries")),
+		Store:       summaryStore(d, machine, stateDir),
 		Forker:      forker,
 		Report:      func(r proto.ChatReport) { report(r) },
 		Settings:    settings.Get,

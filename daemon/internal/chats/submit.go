@@ -62,6 +62,9 @@ type SubmitOptions struct {
 	// belong here, so nothing can change between them and the paste. Its
 	// result replaces Confirm; an error stops Submit with nothing typed.
 	Ready func() (confirm bool, err error)
+	// Sender, if set, is who the text is from (user, orchestrator:<id>,
+	// system): the chat's prompt hook is matched to it by text.
+	Sender string
 	// LockBy: give up with ErrChatBusy if another writer still holds the
 	// input lock then. Zero waits as long as it takes.
 	LockBy time.Time
@@ -102,6 +105,11 @@ func Submit(t Typist, text string, o SubmitOptions) error {
 
 	if err := t.Deliver([]byte(pasteStart + text + pasteEnd)); err != nil {
 		return writeFailed(t, "typing the message", err)
+	}
+	if n, ok := t.(interface {
+		NoteTyped(text, sender string, at time.Time)
+	}); ok && o.Sender != "" {
+		n.NoteTyped(text, o.Sender, o.Now())
 	}
 	o.Sleep(SubmitGap)
 	before := t.EventsSeen()

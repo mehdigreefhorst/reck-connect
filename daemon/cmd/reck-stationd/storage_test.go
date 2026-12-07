@@ -5,6 +5,7 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
 	"io"
 	"log/slog"
@@ -266,5 +267,19 @@ func TestInboxStore_LocalKeepsFilesDegradedAfterImportIsOff(t *testing.T) {
 	degraded := storage{Projects: local.Projects, Degraded: true}
 	if s := inboxStore(quietLogger(), degraded, sessDir, "station"); s != nil {
 		t.Fatal("a degraded station started an empty inbox beside the imported one")
+	}
+}
+
+func TestOpenStorage_StationImportsSummaries(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := filepath.Join(filepath.Dir(sessDir), "summaries")
+	if err := summaries.NewStore(dir).Append("p1", "sid", summaries.Entry{At: time.Now(), Kind: "summary", Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	got, err := summaryStore(st.DB, "station", filepath.Dir(sessDir)).List("p1", "sid", time.Time{}, 10)
+	if err != nil || len(got) != 1 || got[0].Text != "hello" {
+		t.Fatalf("imported summaries: %+v %v", got, err)
 	}
 }

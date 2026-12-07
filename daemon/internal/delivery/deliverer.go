@@ -287,7 +287,7 @@ func (d *Deliverer) typeIn(chatID string, t Target, pending []inbox.Message) {
 		return
 	}
 	err := chats.Submit(t, typedText(pending, d.cfg.Store.Permission(chatID)), chats.SubmitOptions{
-		Sleep: d.cfg.Pause, Now: d.cfg.Now,
+		Sleep: d.cfg.Pause, Now: d.cfg.Now, Sender: "system",
 		Ready: func() (bool, error) {
 			if d.holdReason(t) != "" {
 				return false, errHeld

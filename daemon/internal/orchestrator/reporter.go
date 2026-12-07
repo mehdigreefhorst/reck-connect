@@ -185,7 +185,7 @@ func (r *Reporter) flush() {
 	// the orchestrator started a turn or was left with a stuck message.
 	// With no turn in progress the orchestrator must show it took the batch.
 	err := chats.Submit(t, strings.Join(lines, "\n"), chats.SubmitOptions{
-		Sleep: r.cfg.Pause, Now: r.cfg.Now,
+		Sleep: r.cfg.Pause, Now: r.cfg.Now, Sender: "system",
 		Ready: func() (bool, error) {
 			if r.holdReason(t) != "" {
 				return false, errHeld

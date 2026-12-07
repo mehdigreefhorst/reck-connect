@@ -17,7 +17,7 @@ func entryAt(i int) Entry {
 }
 
 func TestStore_AppendListNewestFirst(t *testing.T) {
-	s := NewStore(t.TempDir())
+	s := testStore(t, t.TempDir())
 	for i := 0; i < 3; i++ {
 		if err := s.Append("p1", "sid", entryAt(i)); err != nil {
 			t.Fatal(err)
@@ -43,7 +43,7 @@ func TestStore_AppendListNewestFirst(t *testing.T) {
 }
 
 func TestStore_ListBeforePaginates(t *testing.T) {
-	s := NewStore(t.TempDir())
+	s := testStore(t, t.TempDir())
 	for i := 0; i < 5; i++ {
 		if err := s.Append("p1", "sid", entryAt(i)); err != nil {
 			t.Fatal(err)
@@ -77,7 +77,7 @@ func TestStore_TrimsTo100(t *testing.T) {
 }
 
 func TestStore_RejectsPathEscape(t *testing.T) {
-	s := NewStore(t.TempDir())
+	s := testStore(t, t.TempDir())
 	for _, c := range [][2]string{{"../x", "sid"}, {"p1", "../sid"}, {"p/1", "sid"}, {"p1", "a/b"}, {"", "sid"}, {"p1", ""}, {"..", "sid"}} {
 		if err := s.Append(c[0], c[1], entryAt(0)); err == nil {
 			t.Errorf("Append(%q, %q) should be refused", c[0], c[1])
@@ -90,7 +90,7 @@ func TestStore_RejectsPathEscape(t *testing.T) {
 
 func TestStore_ConcurrentAppends(t *testing.T) {
 	dir := t.TempDir()
-	s := NewStore(dir)
+	s := NewStore(dir) // reads the file itself
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Add(1)

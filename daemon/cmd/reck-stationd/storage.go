@@ -12,6 +12,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 )
 
 // storage is where the daemon keeps projects and sessions.
@@ -112,6 +113,24 @@ func openStorage(logger *slog.Logger, station bool, machine, configPath, sessDir
 			logger.Info("reck.db: imported the inbox")
 		}
 	}
+	if sessDir != "" {
+		dir := filepath.Join(filepath.Dir(sessDir), "summaries")
+		rep, err := summaries.ImportFiles(d, machine, dir, now)
+		if errors.Is(err, db.ErrImportedNotRenamed) {
+			logger.Warn("reck.db: summary files imported but not renamed; they are no longer read", "err", err)
+			err = nil
+		}
+		if err != nil {
+			_ = d.Close()
+			return fallback(logger, configPath, path, err)
+		}
+		if rep.Files > 0 {
+			logger.Info("reck.db: imported summary files", "files", rep.Files, "summaries", rep.Rows)
+		}
+		for _, f := range rep.Skipped {
+			logger.Warn("reck.db: summary file could not be read; left in place, not imported", "file", f)
+		}
+	}
 	logger.Info("reck.db ready", "path", path)
 	return storage{DB: d, Projects: config.DBProjects(d, machine), Sessions: sessions.NewDBStore(d, machine),
 		Artifacts: artifacts.NewDBStore(d, machine)}
@@ -200,4 +219,14 @@ func inboxStore(logger *slog.Logger, st storage, sessDir, machine string) *inbox
 func importedBefore(dir string) bool {
 	m, _ := filepath.Glob(filepath.Join(dir, "state.json.imported-*"))
 	return len(m) > 0 || inbox.MovedToDB(dir)
+}
+
+// summaryStore keeps the chats' summaries in reck.db on the station, in
+// files under stateDir otherwise (and on a degraded station: summaries
+// written then stay in files the next healthy start imports).
+func summaryStore(d *db.DB, machine, stateDir string) *summaries.Store {
+	if d != nil {
+		return summaries.NewDBStore(d, machine)
+	}
+	return summaries.NewStore(filepath.Join(stateDir, "summaries"))
 }

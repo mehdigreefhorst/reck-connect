@@ -260,17 +260,18 @@ named another session than the one the pane is bound to.
 ## The station's database (reck.db)
 
 The station keeps its projects, chats (the session index), artifact
-strips, orchestrators, the inbox and every chat report in one SQLite file, `~/.config/reck/reck.db`, next to `projects.toml`. The Mac
+strips, orchestrators, the inbox, every chat report, the chats' summaries and
+every prompt, reply and turn (`messages`, `turns`) in one SQLite file, `~/.config/reck/reck.db`, next to `projects.toml`. The Mac
 does not have one; it keeps `projects.toml` and the JSON session files.
 Design: `docs/superpowers/specs/2026-12-06-reck-database-design.md`.
 
 **First start after the upgrade.** The daemon imports `projects.toml`,
 every `sessions/<project>.json`, every `artifacts/<project>/<session>.json`
-and `inbox/state.json` + `inbox/log.jsonl` once, then renames each to
+`inbox/state.json` + `inbox/log.jsonl` and every `summaries/<project>/<session>.jsonl` once, then renames each to
 `<name>.imported-YYYYMMDD`. The renamed files are the backup; nothing is
 deleted. The log says `reck.db: imported projects.toml` and
 `reck.db: imported session files`, `reck.db: imported artifact files` and
-`reck.db: imported the inbox`. Reports are written to the `reports` table as they
+`reck.db: imported the inbox` and `reck.db: imported summary files`. Reports are written to the `reports` table as they
 come (the in-memory ring peers poll is unchanged).
 A chip taken off a strip keeps its row, marked removed. A session file that does not parse is
 logged (`session file could not be read`), left in place and not imported.
