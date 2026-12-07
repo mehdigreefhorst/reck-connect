@@ -143,7 +143,7 @@ func findArtifact(tx *sql.Tx, a proto.PaneArtifact) (int64, proto.PaneArtifact, 
 	return id, s, true, nil
 }
 
-func (b dbBackend) remove(projectID, sessionID, ref string) ([]proto.PaneArtifact, bool, error) {
+func (b dbBackend) remove(projectID, sessionID, ref string, at time.Time) ([]proto.PaneArtifact, bool, error) {
 	chat := ChatID(b.machine, projectID, sessionID)
 	ref = strings.TrimSpace(ref)
 	tx, err := b.d.W.Begin()
@@ -156,16 +156,19 @@ func (b dbBackend) remove(projectID, sessionID, ref string) ([]proto.PaneArtifac
 		return nil, false, err
 	}
 	removed := false
-	now := db.NowMs(time.Now())
+	ms := db.NowMs(at)
 	for _, e := range live {
 		if !matches(e, ref) {
 			continue
 		}
-		if _, err := tx.Exec(`UPDATE chat_artifacts SET removed_at = ?
-			WHERE chat_id = ? AND artifact_id = (SELECT id FROM artifacts WHERE url = ?)`, now, chat, e.URL); err != nil {
+		res, err := tx.Exec(`UPDATE chat_artifacts SET removed_at = ?1
+			WHERE chat_id = ?2 AND updated_at <= ?1 AND artifact_id = (SELECT id FROM artifacts WHERE url = ?3)`, ms, chat, e.URL)
+		if err != nil {
 			return nil, false, fmt.Errorf("artifacts: remove %s: %w", e.URL, err)
 		}
-		removed = true
+		if n, _ := res.RowsAffected(); n > 0 {
+			removed = true
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, err

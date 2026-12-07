@@ -18,7 +18,7 @@ type Store struct {
 type backend interface {
 	list(projectID, sessionID string, limit int) ([]proto.PaneArtifact, error)
 	upsert(projectID, sessionID string, a proto.PaneArtifact, limit int, at time.Time) ([]proto.PaneArtifact, error)
-	remove(projectID, sessionID, ref string) ([]proto.PaneArtifact, bool, error)
+	remove(projectID, sessionID, ref string, at time.Time) ([]proto.PaneArtifact, bool, error)
 }
 
 // NewStore keeps the lists as files under dir.
@@ -67,13 +67,15 @@ func (s *Store) Upsert(projectID, sessionID string, a proto.PaneArtifact, limit 
 	return s.b.upsert(projectID, sessionID, a, limit, at)
 }
 
-// Remove takes the artifact ref names off the chat's list. ref is its
-// URL, its slug, or the id at the end of its URL.
-func (s *Store) Remove(projectID, sessionID, ref string) ([]proto.PaneArtifact, bool, error) {
+// Remove takes the artifact ref names off the chat's list at time `at`.
+// ref is its URL, its slug, or the id at the end of its URL. A removal
+// replayed late keeps its own time; in reck.db one older than the chip's
+// newest publish hides nothing.
+func (s *Store) Remove(projectID, sessionID, ref string, at time.Time) ([]proto.PaneArtifact, bool, error) {
 	if err := checkIDs(projectID, sessionID); err != nil {
 		return nil, false, err
 	}
-	return s.b.remove(projectID, sessionID, ref)
+	return s.b.remove(projectID, sessionID, ref, at)
 }
 
 // merge is the entry for one artifact given what is stored and what just

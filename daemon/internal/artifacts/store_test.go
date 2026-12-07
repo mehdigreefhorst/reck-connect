@@ -106,7 +106,7 @@ func TestStore_RemoveByURLSlugOrID(t *testing.T) {
 			s := mk()
 			put(t, s, urlA, "A", "slug-a", 20, t0)
 			put(t, s, urlB, "B", "slug-b", 20, t0)
-			got, removed, err := s.Remove("p1", "sess", ref)
+			got, removed, err := s.Remove("p1", "sess", ref, t0.Add(time.Hour))
 			if err != nil || !removed || !eq(titles(got), []string{"B"}) {
 				t.Errorf("Remove(%q) = %v, %v, %v", ref, titles(got), removed, err)
 			}
@@ -114,7 +114,7 @@ func TestStore_RemoveByURLSlugOrID(t *testing.T) {
 		s := mk()
 		put(t, s, urlA, "A", "slug-a", 20, t0)
 		for _, ref := range []string{"", "nope", urlB} {
-			if got, removed, err := s.Remove("p1", "sess", ref); err != nil || removed || len(got) != 1 {
+			if got, removed, err := s.Remove("p1", "sess", ref, t0.Add(time.Hour)); err != nil || removed || len(got) != 1 {
 				t.Errorf("Remove(%q) = %v, %v, %v", ref, titles(got), removed, err)
 			}
 		}
@@ -150,7 +150,7 @@ func TestStore_RemovingTheLastDeletesTheFile(t *testing.T) {
 	if _, err := os.Stat(file); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Remove("p1", "sess", urlA); err != nil {
+	if _, _, err := s.Remove("p1", "sess", urlA, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {

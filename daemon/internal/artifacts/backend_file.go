@@ -154,7 +154,7 @@ func (s *fileBackend) upsert(projectID, sessionID string, a proto.PaneArtifact, 
 	return append([]proto.PaneArtifact(nil), next...), nil
 }
 
-func (s *fileBackend) remove(projectID, sessionID, ref string) ([]proto.PaneArtifact, bool, error) {
+func (s *fileBackend) remove(projectID, sessionID, ref string, _ time.Time) ([]proto.PaneArtifact, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list, file, err := s.load(projectID, sessionID)

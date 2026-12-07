@@ -11,7 +11,7 @@ func TestDBStore_RemovedKeptAndLateReplayDoesNotRevive(t *testing.T) {
 	d := openTestDB(t)
 	s := NewDBStore(d, "m1")
 	put(t, s, urlA, "A", "slug-a", 20, t0)
-	if _, removed, err := s.Remove("p1", "sess", urlA); err != nil || !removed {
+	if _, removed, err := s.Remove("p1", "sess", urlA, t0.Add(time.Minute)); err != nil || !removed {
 		t.Fatalf("remove: %v %v", removed, err)
 	}
 	got := put(t, s, urlA, "A", "slug-a", 20, t0) // the same publish, replayed
@@ -27,7 +27,7 @@ func TestDBStore_RemovedKeptAndLateReplayDoesNotRevive(t *testing.T) {
 func TestDBStore_NewerPublishRevives(t *testing.T) {
 	s := NewDBStore(openTestDB(t), "m1")
 	put(t, s, urlA, "A", "", 20, t0)
-	if _, _, err := s.Remove("p1", "sess", urlA); err != nil {
+	if _, _, err := s.Remove("p1", "sess", urlA, t0.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	got := put(t, s, urlA, "A again", "", 20, time.Now().Add(time.Hour))
@@ -75,5 +75,23 @@ func TestDBStore_MachinesApart(t *testing.T) {
 	put(t, NewDBStore(d, "m1"), urlA, "A", "", 20, t0)
 	if got, err := NewDBStore(d, "m2").List("p1", "sess", 0); err != nil || len(got) != 0 {
 		t.Fatalf("m2 sees m1's chip: %v %v", got, err)
+	}
+}
+
+// Hook events replayed late keep their own times: a removal at T1 and a
+// republish at T2 > T1 end with the chip shown, whatever the wall clock
+// says when the replay runs.
+func TestDBStore_ReplayedRemoveUsesItsOwnTime(t *testing.T) {
+	s := NewDBStore(openTestDB(t), "m1")
+	put(t, s, urlA, "A", "", 20, t0)
+	if _, removed, err := s.Remove("p1", "sess", urlA, t0.Add(time.Minute)); err != nil || !removed {
+		t.Fatalf("remove: %v %v", removed, err)
+	}
+	if got := put(t, s, urlA, "A", "", 20, t0.Add(2*time.Minute)); len(got) != 1 {
+		t.Fatalf("a republish after a replayed removal stayed hidden: %v", got)
+	}
+	// A stale removal (older than the newest publish) hides nothing.
+	if _, removed, err := s.Remove("p1", "sess", urlA, t0.Add(90*time.Second)); err != nil || removed {
+		t.Fatalf("stale remove = %v %v", removed, err)
 	}
 }
