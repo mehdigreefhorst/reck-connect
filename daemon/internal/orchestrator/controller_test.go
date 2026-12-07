@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"encoding/json"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,9 @@ type env struct {
 	cfg    string
 	starts string
 	ctl    *Controller
+	// db is set when the env keeps its state in reck.db
+	// (RECK_ORCH_BACKEND=db runs every test that way).
+	db *db.DB
 
 	makeMgr func() *pty.Manager
 }
@@ -69,6 +73,9 @@ func newEnv(t *testing.T) *env {
 				Sessions:   store,
 			})
 		}}
+	if os.Getenv("RECK_ORCH_BACKEND") == "db" {
+		e.db = openTestDB(t)
+	}
 	e.mgr = e.newManager(t)
 	e.ctl = e.newController(t)
 	return e
@@ -90,7 +97,7 @@ func (e *env) newManager(t *testing.T) *pty.Manager {
 
 func (e *env) newController(t *testing.T) *Controller {
 	t.Helper()
-	c, err := New(Config{Manager: e.mgr, Root: e.root, DaemonURL: "http://127.0.0.1:7315", HookCommand: "/opt/reck/reck-stationd", Machine: "station"})
+	c, err := New(Config{Manager: e.mgr, Root: e.root, DaemonURL: "http://127.0.0.1:7315", HookCommand: "/opt/reck/reck-stationd", Machine: "station", DB: e.db})
 	if err != nil {
 		t.Fatal(err)
 	}

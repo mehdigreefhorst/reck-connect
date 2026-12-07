@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"sync"
 
@@ -11,7 +12,8 @@ import (
 // View is what the orchestrator has put in the Orchestrate view: the
 // placed chats, kept across restarts, and the latest "show" request.
 type View struct {
-	path string
+	// persist stores the placed chats; nil keeps them in memory only.
+	persist func(placed []string) error
 
 	mu       sync.Mutex
 	placed   []string
@@ -27,7 +29,13 @@ type viewFile struct {
 // NewView loads the view stored at path. A missing or damaged file is an
 // empty view.
 func NewView(path string) (*View, error) {
-	v := &View{path: path}
+	v := &View{persist: func(placed []string) error {
+		raw, err := json.Marshal(viewFile{Placed: placed})
+		if err != nil {
+			return err
+		}
+		return writeFileAtomic(path, raw, 0o600)
+	}}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -58,9 +66,12 @@ func contains(list []string, s string) bool {
 // saveLocked persists the placed set; a failed write only costs the
 // placement after a restart, so it is not surfaced.
 func (v *View) saveLocked() {
-	raw, err := json.Marshal(viewFile{Placed: v.placed})
-	if err == nil {
-		_ = writeFileAtomic(v.path, raw, 0o600)
+	if v.persist == nil {
+		return
+	}
+	placed := append([]string(nil), v.placed...)
+	if err := v.persist(placed); err != nil {
+		slog.Warn("orchestrator: saving the placed chats failed", "err", err)
 	}
 }
 

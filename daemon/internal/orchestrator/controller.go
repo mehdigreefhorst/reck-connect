@@ -11,6 +11,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"log/slog"
 	"net/http"
 	"os"
@@ -41,6 +42,9 @@ type Config struct {
 	HookCommand string
 	// Machine is this daemon's machine id, as it appears in chat ids.
 	Machine string
+	// DB, when set (the station), keeps the list of orchestrators and
+	// their placed chats in reck.db; the files are imported once.
+	DB *db.DB
 	// Summaries, when set, gives the tools each chat's stored summaries.
 	Summaries chats.SummarySource
 	// ReportInbox, when set, takes each report for an orchestrator, by
@@ -64,6 +68,8 @@ type Controller struct {
 	mcp    http.Handler
 	mu     sync.Mutex // serialises starts, restarts, resets, create and remove
 
+	// store keeps the list and the placed chats: files, or reck.db.
+	store stateStore
 	// saveList writes the list of orchestrators; tests make it fail.
 	saveList func(folder string, entries []entry) error
 
@@ -112,14 +118,16 @@ func New(cfg Config) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := loadRegistry(state)
+	store := pickStateStore(cfg, state)
+	entries, err := store.loadList()
 	if err != nil {
 		// The first orchestrator still runs, allowed nothing until its
 		// permissions are saved; the file is left as it is.
 		slog.Warn("orchestrator: list unreadable, starting the first only, with nothing allowed", "err", err)
 	}
 	c := &Controller{cfg: cfg, folder: folder, state: state, settings: settings, insts: map[string]*instance{},
-		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase, saveList: saveRegistry}
+		earlyExit: defaultEarlyExit, backoffBase: defaultBackoffBase, store: store,
+		saveList: func(_ string, entries []entry) error { return store.saveList(entries) }}
 	c.listHeld = err != nil
 	c.peers = NewPeers(c.Snapshot)
 	c.local = NewLocalBackend(cfg.Manager, localLister(cfg))
