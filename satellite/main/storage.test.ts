@@ -240,3 +240,18 @@ describe("storage.writeConfig / readConfig", () => {
     expect(hasConfigKey("station.token")).toBe(true);
   });
 });
+
+describe("settings file survives a write that is cut off (#333)", () => {
+  it("keeps the old values when writing fails halfway", () => {
+    mockState.userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "reck-storage-cut-"));
+    writeConfig("theme", "dark");
+    const real = fs.writeFileSync;
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation(((file: string, data: string) => {
+      real(file, data.slice(0, 10));
+      throw new Error("ENOSPC");
+    }) as unknown as typeof fs.writeFileSync);
+    expect(() => writeConfig("theme", "light")).toThrow("ENOSPC");
+    spy.mockRestore();
+    expect(readConfig("theme")).toBe("dark");
+  });
+});

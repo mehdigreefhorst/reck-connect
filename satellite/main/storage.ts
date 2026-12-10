@@ -161,7 +161,11 @@ function readBlob(): ConfigBlob {
 
 function writeBlob(blob: ConfigBlob) {
   fs.mkdirSync(CONFIG_DIR(), { recursive: true });
-  fs.writeFileSync(CONFIG_FILE(), JSON.stringify(blob, null, 2), "utf8");
+  // Write beside it, then rename: a write cut off halfway must not leave a
+  // file that reads as empty, or the next save would erase everything.
+  const tmp = `${CONFIG_FILE()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(blob, null, 2), "utf8");
+  fs.renameSync(tmp, CONFIG_FILE());
 }
 
 // Log once per process if we detect unavailable encryption, so the warning
