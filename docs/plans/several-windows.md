@@ -1,6 +1,6 @@
 # Plan: several Reck Connect windows
 
-Issue #332. Decided in three rounds on the [decision page](https://claude.ai/artifact/UCBjjLyeWYWBNxqQohBN9N) (source: `docs/decision-pages/multi-window-332.json`). Written 10 Dec 2026 against `origin/main` at eda5ea9, then revised after an independent review the same day (see the end). **Nothing is built until Mehdi says go on this plan.**
+Issue #332. Decided in three rounds on the [decision page](https://claude.ai/artifact/UCBjjLyeWYWBNxqQohBN9N) (source: `docs/decision-pages/multi-window-332.json`). Written 10 Dec 2026 against `origin/main` at eda5ea9, then revised after an independent review the same day (see the end). **Mehdi gave the go on 10 Dec 2026.**
 
 **In one line:** the Mac app can open more whole windows, each on its own project or orchestrator. They come back after a restart. The change is in the Mac app only: no daemon change, no daemon restart.
 
@@ -20,7 +20,7 @@ Issue #332. Decided in three rounds on the [decision page](https://claude.ai/art
 | After a restart | All windows return to their place, on this Mac only. Part of the first version |
 | Name | Follows what the window shows |
 
-**One edge to confirm with the go.** "Nowhere, mark the tab" was answered for an orchestrator whose window is closed. When Reck has **only one window**, and it is on a project, the plan keeps today's behaviour: Show switches that window to Orchestrate. The same when it is on another orchestrator: it switches tabs. Otherwise "show me that chat", asked from the phone, would stop working whenever Reck has a single window.
+**With one window, Show works as today** (Mehdi, with the go, 10 Dec 2026): it switches that window to the orchestrator and the chat. "Nowhere, mark the tab" holds once there are two or more windows.
 
 ## Where it stands today
 
