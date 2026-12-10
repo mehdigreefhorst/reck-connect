@@ -222,7 +222,7 @@ test.describe("orchestrator tab menus", () => {
     await expect(pinned).toHaveCount(2);
 
     await pinned.nth(1).click({ button: "right" });
-    await expect(page.locator(".context-menu button")).toHaveText(["Settings…", "New orchestrator…", "Hide orchestrator", "Close orchestrator"]);
+    await expect(page.locator(".context-menu button")).toHaveText(["Settings…", "Open in new window", "New orchestrator…", "Hide orchestrator", "Close orchestrator"]);
     await menuItem(page, "Settings…").click();
 
     const dialog = page.locator(".orch-dialog");

@@ -156,6 +156,9 @@
 | Path | Description |
 |---|---|
 | `satellite/main/main.ts` | Electron main: window creation, menu, IPC handlers (config, daemon, dialog, mount, rsync) |
+| `satellite/main/windows/registry.ts`, `ipc.ts` | Which Reck window shows which project or orchestrator; its IPC |
+| `satellite/main/windows/size-owners.ts`, `size-ipc.ts` | Which window sets the size of a chat shown in several; its IPC |
+| `satellite/main/windows/window-state.ts` | Checks the saved windows and places them on the screens there are |
 | `satellite/main/daemon-spawn.ts` | `startDaemon`, `stopDaemon`, `isDaemonRunning`, `findDaemonBinary`; `will-quit` SIGTERM fallback (graceful quit path is `confirmQuitWithLocalDaemon` in `main.ts`) |
 | `satellite/main/storage.ts` | `safeStorage`-backed config read/write; `CONFIG_KEYS` allowlist |
 | `satellite/main/ipc-validation.ts` | `checkExternalUrl`, `resolveInsideMountPoint` — input validation for IPC handlers |
@@ -173,6 +176,8 @@
 |---|---|
 | `satellite/renderer/src/main.ts` | Renderer entry point; mounts the app shell |
 | `satellite/renderer/src/boot.ts` | Boot sequence: reads config, picks mode, renders mode-chooser or main UI |
+| `satellite/renderer/src/this-window.ts` | What this window shows, and may show, next to the other Reck windows |
+| `satellite/renderer/src/terminal-share.ts` | Whose size a terminal follows, with its label and clicks |
 | `satellite/renderer/src/config.ts` | `reckAPI` type declaration (`Window.reckAPI`); typed wrappers around IPC |
 | `satellite/renderer/src/daemon/connection.ts` | Typed HTTP client layer for the daemon REST surface |
 | `satellite/renderer/src/daemon/mount-hint.ts` | Mount status polling and display |
@@ -212,6 +217,7 @@
 | `api/client.ts` | Typed HTTP client for daemon REST endpoints |
 | `api/ws.ts` | PTY WebSocket wrapper; emits typed events |
 | `terminal/terminal-pane.ts` | xterm.js pane component |
+| `terminal/query-filter.ts` | Swallows a program's queries in a terminal that must not answer them |
 | `terminal/osc-filter.ts` | Filters OSC escape sequences (e.g. OSC 777 approval prompts) |
 | `launch-args/tokenize.ts` | Parses Claude launch-arg strings |
 

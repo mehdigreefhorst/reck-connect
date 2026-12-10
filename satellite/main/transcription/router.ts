@@ -6,7 +6,7 @@
 // The embedded (local Whisper) engine runs entirely in the renderer worker
 // and does not touch this router.
 
-import { ipcMain, type BrowserWindow } from "electron";
+import { ipcMain } from "electron";
 import { readConfig } from "../storage";
 import { DeepgramSession } from "./deepgram";
 
@@ -22,23 +22,21 @@ export interface DeepgramStartResult {
   error?: string;
 }
 
-export function registerTranscriptionIpc(getWindow: () => BrowserWindow | null): void {
+export function registerTranscriptionIpc(): void {
   const sessions = new Map<number, DeepgramSession>();
   let nextId = 1;
-
-  const send = (payload: TranscriptionEvent): void => {
-    const win = getWindow();
-    if (win && !win.isDestroyed()) win.webContents.send("transcription:event", payload);
-  };
 
   ipcMain.handle(
     "transcription:deepgram:start",
     async (
-      _e,
+      { sender },
       sampleRate: unknown,
       language: unknown,
       endpointingMs: unknown,
     ): Promise<DeepgramStartResult> => {
+      const send = (payload: TranscriptionEvent): void => {
+        if (!sender.isDestroyed()) sender.send("transcription:event", payload);
+      };
       const rate =
         typeof sampleRate === "number" && sampleRate > 0 ? Math.round(sampleRate) : 16000;
       const lang =

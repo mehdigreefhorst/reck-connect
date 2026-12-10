@@ -15,7 +15,7 @@
 // returns the registered project, with no channel for progress or cancel. A
 // multi-minute clone behind that call would freeze the dialog.
 
-import { BrowserWindow, ipcMain } from "electron";
+import { ipcMain, type WebContents } from "electron";
 import { spawn, ChildProcess } from "node:child_process";
 import { redactGitCloneUrl, validateGitCloneUrl } from "./ipc-validation";
 import {
@@ -143,10 +143,10 @@ function sshArgs(remoteCmd: string): string[] {
   ];
 }
 
-export function registerGitCloneIpc(getWindow: () => BrowserWindow | null): void {
+export function registerGitCloneIpc(): void {
   ipcMain.handle(
     "git:clone",
-    async (_e, url: string, slug: string): Promise<CloneResult> => {
+    async (e, url: string, slug: string): Promise<CloneResult> => {
       try {
         assertValidSlug(slug);
       } catch (err) {
@@ -172,7 +172,7 @@ export function registerGitCloneIpc(getWindow: () => BrowserWindow | null): void
       const job: ActiveClone = { proc: null, slug, canceled: false };
       active = job;
       try {
-        return await runClone(job, check.url, getWindow);
+        return await runClone(job, check.url, e.sender);
       } finally {
         if (active === job) active = null;
       }
@@ -194,7 +194,7 @@ export function registerGitCloneIpc(getWindow: () => BrowserWindow | null): void
 async function runClone(
   job: ActiveClone,
   url: string,
-  getWindow: () => BrowserWindow | null,
+  sender: WebContents,
 ): Promise<CloneResult> {
   const { slug } = job;
 
@@ -238,7 +238,6 @@ async function runClone(
     }
 
     const result: CloneResult = await new Promise((resolve) => {
-      const win = getWindow();
       const proc = spawn("ssh", sshArgs(buildCloneCommand(url, remotePath(slug))), {
         stdio: ["ignore", "ignore", "pipe"],
       });
@@ -265,7 +264,7 @@ async function runClone(
         for (const line of parts) {
           stderrBuf += `${line}\n`;
           const prog = parseCloneProgressLine(line);
-          if (prog) win?.webContents.send("git:clone-progress", prog);
+          if (prog && !sender.isDestroyed()) sender.send("git:clone-progress", prog);
         }
       };
       const onExit = (code: number | null, signal: NodeJS.Signals | null) => {

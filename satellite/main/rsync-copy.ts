@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from "electron";
+import { ipcMain } from "electron";
 import { spawn, ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -195,7 +195,7 @@ function parseProgressLine(line: string): Progress | null {
   };
 }
 
-export function registerRsyncIpc(getWindow: () => BrowserWindow | null): void {
+export function registerRsyncIpc(): void {
   // an audit finding — the previous `rsync:checkCollision` handler
   // ran a `test -d` SSH preflight here and was the read half of a TOCTOU
   // race with the rsync write below. It has been removed; `rsync:toStation`
@@ -204,7 +204,7 @@ export function registerRsyncIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle(
     "rsync:toStation",
     async (
-      _e,
+      { sender },
       localPath: string,
       slug: string,
     ): Promise<{ ok: true } | { ok: false; error: string; code?: string }> => {
@@ -298,7 +298,6 @@ export function registerRsyncIpc(getWindow: () => BrowserWindow | null): void {
       try {
         const rsyncResult: { ok: true } | { ok: false; error: string } = await new Promise(
           (resolve) => {
-            const win = getWindow();
             let stderrBuf = "";
             const proc = spawn(findRsync(), args, { stdio: ["ignore", "pipe", "pipe"] });
             active = { proc, slug };
@@ -342,7 +341,7 @@ export function registerRsyncIpc(getWindow: () => BrowserWindow | null): void {
               carry = parts.pop() ?? "";
               for (const line of parts) {
                 const prog = parseProgressLine(line);
-                if (prog) win?.webContents.send("rsync:progress", prog);
+                if (prog && !sender.isDestroyed()) sender.send("rsync:progress", prog);
               }
             };
             const onStderr = (chunk: Buffer) => {
