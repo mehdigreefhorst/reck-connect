@@ -74,7 +74,7 @@ sequenceDiagram
   end
 ```
 
-**Stale clicks.** `SelectSequence` only drops the window's own work; it does not undo a claim main already granted. So `selectProject` takes its sequence number before it claims, and when a granted claim turns out stale or its load fails, the window tells main what it actually shows. As the safety net, main refuses `layout:save` from a window that does not hold that project.
+**Stale clicks.** A claim is a synchronous call: the window has its answer before the next click exists, so an old answer can't overtake a newer click (changed while building; the first plan had it asynchronous, with clean-up). As the safety net, main refuses `layout:save` from a window that does not hold that project.
 
 **One gate for orchestrators.** The selected orchestrator changes in four places today: the Orchestrate button, a tab click (which changes the tree first), a Show, and a silent fallback when the selected one is hidden, closed or deleted. All go through one `changeSelected(id)` in the controller that claims before the tree changes. The fallback is the first free visible orchestrator, else the New Window rule.
 
@@ -89,7 +89,7 @@ sequenceDiagram
 | Poll daemons, show chats, receive the orchestrator view | every window |
 | Push station projects to the Mac daemon | every window, as now. Each window learns from its own push that the Mac daemon is ready, and the push is skipped when nothing changed |
 | Mac bridge and chat-report relay | the lead only |
-| Turn a Show into an action | the lead hears it, main routes it |
+| Turn a Show into an action | each window hears it and asks main, which lets one act |
 | Sync an orchestrator's panel list and strip | the window showing it |
 | Remount the project disk | main, with one guard and one cooldown for all windows |
 | Tell the daemon which orchestrator is in front | a window on Orchestrate, when it is clicked |
@@ -146,7 +146,7 @@ The follower's label reads "Sized for <window name>. Click to fit this window".
 
 ### 5. Show, marks and the keyboard
 
-- The lead passes each new Show to main. Main sends it to the window that holds that orchestrator, or stores a mark and tells every window. Deciding it in one place keeps a Show from landing in two windows or none.
+- Each window that hears a Show asks main whether it may act. Main says yes to the one that holds that orchestrator, or stores a mark and tells every window. Deciding it in one place keeps a Show from landing in two windows or none.
 - The window that gets it selects the chat's tab and comes forward. If another Reck window has the keyboard, it does so without taking it (`showInactive`, `moveTop`). If Reck is in the background, it behaves as today.
 - A mark is a dot on the orchestrator's tab and on the sidebar's Orchestrate button, also in a window opened later. Opening that orchestrator shows the chat and clears it. Marks are not kept across a restart.
 - **The mouse between windows.** When the pointer rests on a pane of another Reck window, main focuses that window, only if: a Reck window has focus, hover-to-focus is on, no button is held, and no dialog or menu is open. This needs its own path: today's hover code refuses as soon as its window has no focus. On a Mac, focusing a window also raises it, so a Reck window lying under another Reck window comes up when the pointer reaches its visible part.
