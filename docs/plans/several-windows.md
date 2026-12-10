@@ -142,7 +142,7 @@ The follower's label reads "Sized for <window name>. Click to fit this window".
 
 **In `client-core/src/terminal/terminal-pane.ts`** every path that fits or sends a size (`mount`, `onHello`, `refit`, `onResize`, the renderer swap, the font change) goes through one method that asks an optional `geometry` prop. Without the prop nothing changes, so the phone app is untouched. A follower sends no size and no Ctrl+L.
 
-**Answers versus typing.** They leave xterm through the same `onData`, and some look alike (Shift+F3 and a cursor report), so filtering there would eat keys. Instead a terminal that is not the answerer swallows the *questions*, with parser handlers for the device, cursor, mode and colour queries, the way `installOscFilter` already works. Nobody answers questions that come from a replay.
+**Answers versus typing.** They leave xterm through the same `onData`, and some look alike (Shift+F3 and a cursor report), so filtering there would eat keys. Instead a terminal that is not the answerer swallows the *questions*, with parser handlers for the device, cursor, mode and colour queries, the way `installOscFilter` already works. The answerer still answers questions that come from a replay, as today (changed while building: followers stay silent, so the answer arrives once).
 
 ### 5. Show, marks and the keyboard
 
