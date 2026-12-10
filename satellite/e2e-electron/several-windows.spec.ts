@@ -1,0 +1,161 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { Chat } from "../../proto/proto";
+import { mockProject, startMockDaemon, type MockDaemon } from "../e2e/mock-daemons";
+import { launchApp, type LaunchedApp } from "./harness";
+
+// Several Reck windows (#332) in the real app: what each may show, jumping
+// to the window that has it, closing, and one orchestrator per window.
+
+const PROJECTS = [mockProject("alpha", "alpha"), mockProject("beta", "beta")];
+const chat = (id: string): Chat =>
+  ({
+    id: `station|${id}|s:1`, machine: "station", project_id: id, project_name: id, name: `chat ${id}`, kind: "claude",
+    state: "running", awake: true, last_active_at: "2026-12-10T10:00:00Z", pane_id: `p_${id}`,
+  }) as Chat;
+
+let launched: LaunchedApp;
+let station: MockDaemon;
+let local: MockDaemon;
+
+type Api = {
+  config: { set(k: string, v: unknown): Promise<boolean>; get(k: string): Promise<unknown> };
+  layout: { save(id: string, t: unknown): Promise<boolean> };
+  windows: { open(c: unknown): Promise<string>; state(): { lead: boolean; count: number } };
+};
+const api = <T>(page: Page, fn: (a: Api) => T): Promise<Awaited<T>> =>
+  page.evaluate(`(${fn.toString()})(window.reckAPI)`) as Promise<Awaited<T>>;
+const titles = async () => Promise.all(launched.app.windows().map((w) => w.title()));
+const clickProject = (page: Page, id: string) => page.locator(`.rail-item[data-project-id="${id}"]`).click();
+const focusedTitle = () =>
+  launched.app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.getTitle() ?? null);
+
+/** Right-click a project and open it in its own window. */
+async function openInNewWindow(page: Page, id: string): Promise<Page> {
+  const next = launched.app.waitForEvent("window");
+  await page.locator(`.rail-item[data-project-id="${id}"]`).click({ button: "right" });
+  await page.getByText("Open in new window").click();
+  const win = await next;
+  await win.waitForLoadState("domcontentloaded");
+  return win;
+}
+
+/** The first orchestrator asks to show alpha's chat, as the daemon passes it on. */
+function pushShow(): void {
+  station.pushView({
+    orchestrators: [
+      { id: "main", name: "Orchestrator", first: true, stoplight: "gray", placed: [], show: { seq: 5, chat_id: "station|alpha|s:1" } },
+      { id: "o-2", name: "Research", first: false, stoplight: "gray", placed: [] },
+    ],
+  } as never);
+}
+
+test.beforeEach(async () => {
+  const chats = PROJECTS.map((p) => chat(p.id));
+  station = await startMockDaemon({
+    machine: "station", projects: PROJECTS, chats, extraOrchestrators: [{ id: "o-2", name: "Research" }],
+  });
+  local = await startMockDaemon({ machine: "local:mac", projects: [], chats: [] });
+  // Linux test boxes have no keychain; the mocks' token is no secret.
+  launched = await launchApp(process.platform === "linux" ? { args: ["--password-store=basic"] } : {});
+  if (process.platform === "linux") {
+    await launched.app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption(true));
+  }
+  await launched.window.evaluate(
+    async ({ url, port }) => {
+      const a = (window as unknown as { reckAPI: Api }).reckAPI;
+      await a.config.set("station.token", "e2e-station");
+      await a.config.set("settings", { station: { enabled: true, url }, local: { enabled: true, port, autoStart: false } });
+    },
+    { url: station.url, port: local.port },
+  );
+  await launched.window.reload();
+  await expect.poll(() => launched.window.title()).toBe("alpha");
+});
+
+test.afterEach(async () => {
+  await launched?.close();
+  await station?.close();
+  await local?.close();
+});
+
+test("a project opens in its own window; picking it elsewhere jumps to that window", async () => {
+  const a = launched.window;
+  const b = await openInNewWindow(a, "beta");
+  await expect.poll(titles).toEqual(["alpha", "beta"]);
+  await clickProject(a, "beta");
+  await expect.poll(focusedTitle).toBe("beta");
+  expect(await a.title()).toBe("alpha");
+  expect(await api(a, (x) => x.windows.state())).toMatchObject({ lead: true, count: 2 });
+  expect(await api(b, (x) => x.windows.state())).toMatchObject({ lead: false, count: 2 });
+});
+
+test("opening this window's own project elsewhere moves it, and this one takes a free project", async () => {
+  await openInNewWindow(launched.window, "alpha");
+  await expect.poll(titles).toEqual(["beta", "alpha"]);
+});
+
+test("a window keeps its project over a reload", async () => {
+  const b = await openInNewWindow(launched.window, "beta");
+  await expect.poll(() => b.title()).toBe("beta");
+  await b.reload();
+  await expect.poll(() => b.title()).toBe("beta");
+  expect(await launched.window.title()).toBe("alpha");
+});
+
+test("only the window that shows a project may save its layout", async () => {
+  const a = launched.window;
+  const b = await openInNewWindow(a, "beta");
+  await expect.poll(() => b.title()).toBe("beta");
+  expect(await api(a, (x) => x.layout.save("beta", null))).toBe(false);
+  expect(await api(b, (x) => x.layout.save("beta", null))).toBe(true);
+});
+
+test("closing one window leaves the other, which then leads", async () => {
+  const a = launched.window;
+  const b = await openInNewWindow(a, "beta");
+  await expect.poll(() => b.title()).toBe("beta");
+  await launched.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find((w) => w.getTitle() === "alpha")!.close(),
+  );
+  await expect.poll(() => launched.app.windows().length).toBe(1);
+  expect(await api(b, (x) => x.windows.state())).toMatchObject({ lead: true, count: 1 });
+  await clickProject(b, "alpha");
+  await expect.poll(() => b.title()).toBe("alpha");
+});
+
+test("each window has its own orchestrator; a Show moves only the right one", async () => {
+  const a = launched.window;
+  const b = await openInNewWindow(a, "beta");
+  await expect.poll(() => b.title()).toBe("beta");
+  await a.getByRole("button", { name: "Orchestrate" }).first().click();
+  await expect.poll(() => a.title()).toBe("Orchestrator");
+  await b.getByRole("button", { name: "Orchestrate" }).first().click();
+  await expect.poll(() => b.title()).toBe("Research");
+  // The other's tab jumps there instead of switching.
+  await b.locator(".tab-pinned", { hasText: "Orchestrator" }).click();
+  await expect.poll(focusedTitle).toBe("Orchestrator");
+  expect(await b.title()).toBe("Research");
+});
+
+test("with several windows and none on it, a Show only marks the orchestrator", async () => {
+  const a = launched.window;
+  const b = await openInNewWindow(a, "beta");
+  await expect.poll(() => b.title()).toBe("beta");
+  // The channel's first view is old news; wait until it is in.
+  await expect.poll(() => station.channelMessages.length).toBeGreaterThan(1);
+  pushShow();
+  await expect(a.locator(".rail-orchestrate-marked")).toHaveCount(1);
+  await expect(b.locator(".rail-orchestrate-marked")).toHaveCount(1);
+  expect(await titles()).toEqual(["alpha", "beta"]);
+  await a.locator(".rail-orchestrate").click();
+  await expect.poll(() => a.title()).toBe("Orchestrator");
+  await expect(a.locator(".tab.active", { hasText: "chat alpha" })).toHaveCount(1);
+  await expect(b.locator(".rail-orchestrate-marked")).toHaveCount(0);
+});
+
+test("with one window, a Show switches it, as before", async () => {
+  await expect.poll(() => station.channelMessages.length).toBeGreaterThan(0);
+  pushShow();
+  await expect.poll(() => launched.window.title()).toBe("Orchestrator");
+  await expect(launched.window.locator(".tab.active", { hasText: "chat alpha" })).toHaveCount(1);
+});
