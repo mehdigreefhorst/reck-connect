@@ -367,6 +367,7 @@ declare global {
       /** Saves one project's layout; refused unless this window shows it. */
       layout: { save(projectId: string, tree: unknown): Promise<boolean> };
       windows: Partial<import("./this-window").WindowsBridge> & {
+        term?: import("./terminal-share").TermSizeBridge;
         detachPane(
           paneId: string,
           meta: { projectId: string; host: import("./host").HostRef; title?: string },

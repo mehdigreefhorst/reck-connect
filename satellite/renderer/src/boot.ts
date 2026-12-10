@@ -167,6 +167,7 @@ import {
   saveOrchestrateSettings,
 } from "./config";
 import { OrchestrateController, type OrchState } from "./orchestrate/controller";
+import { createTerminalShare } from "./terminal-share";
 import { ThisWindow } from "./this-window";
 import { OrchTabActions } from "./orchestrate/tab-actions";
 import { orchestratorSettingsOpener } from "./ui/orchestrator-dialog";
@@ -1488,6 +1489,7 @@ export async function boot(splash?: StartupSplashController) {
     onResetOrchestrator: (tabId) => {
       void orch?.reset(tabId).catch((e) => console.error("[orchestrate] reset failed", e));
     },
+    terminalShare: createTerminalShare(window.reckAPI.windows.term) ?? undefined,
     isTabMarked: (tabId) => {
       const id = orchestratorOfTab(tabId);
       return id !== null && thisWindow.state.marks.includes(id);

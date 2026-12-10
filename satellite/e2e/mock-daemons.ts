@@ -77,6 +77,8 @@ export interface MockDaemon {
   channelMessages: unknown[];
   /** Input the satellite wrote into a pane's PTY, decoded. */
   paneInputs: string[];
+  /** Sizes the satellite gave a pane, as "pane colsxrows", in order. */
+  paneResizes: string[];
   pushView(v: Partial<OrchViewMessage>): void;
   setChats(chats: Chat[]): void;
   /** Replace a pane's artifacts, as a publish in its chat would. */
@@ -154,6 +156,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
   const channelMessages: unknown[] = [];
   const channels = new Set<WebSocket>();
   const paneInputs: string[] = [];
+  const paneResizes: string[] = [];
   let view: OrchViewMessage = {
     type: "view",
     machine: opts.machine,
@@ -427,7 +430,11 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     }
     ws.on("message", (d) => {
       try {
-        const m = JSON.parse(String(d)) as { type?: string; data?: string };
+        const m = JSON.parse(String(d)) as { type?: string; data?: string; cols?: number; rows?: number };
+        if (m.type === "resize") {
+          const id = decodeURIComponent(/^\/ws\/[^/]+\/([^/?]+)/.exec(req.url ?? "")?.[1] ?? "");
+          paneResizes.push(`${id} ${m.cols}x${m.rows}`);
+        }
         if (m.type === "input" && typeof m.data === "string") {
           const text = Buffer.from(m.data, "base64").toString("latin1");
           paneInputs.push(text);
@@ -456,6 +463,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     unhandled,
     channelMessages,
     paneInputs,
+    paneResizes,
     pushView(v) {
       view = { ...view, ...v };
       for (const ws of channels) ws.send(JSON.stringify(withOrchestrators(view)));
@@ -532,6 +540,7 @@ export async function installApp(
           }),
           windows: group({
             // One Reck window: no bridge to others (this-window.ts).
+            term: undefined,
             state: undefined,
             claim: undefined,
             routeShow: undefined,

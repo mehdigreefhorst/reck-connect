@@ -53,6 +53,7 @@ test.beforeEach(async () => {
   const chats = PROJECTS.map((p) => chat(p.id));
   station = await startMockDaemon({
     machine: "station", projects: PROJECTS, chats, extraOrchestrators: [{ id: "o-2", name: "Research" }],
+    paneReplay: "hello\r\n\x1b[6n", // it also asks where the cursor is
   });
   local = await startMockDaemon({ machine: "local:mac", projects: [], chats: [] });
   // Linux test boxes have no keychain; the mocks' token is no secret.
@@ -158,4 +159,44 @@ test("with one window, a Show switches it, as before", async () => {
   pushShow();
   await expect.poll(() => launched.window.title()).toBe("Orchestrator");
   await expect(launched.window.locator(".tab.active", { hasText: "chat alpha" })).toHaveCount(1);
+});
+
+test("a chat live in two windows has one size: the window clicked last sets it", async () => {
+  const a = launched.window;
+  const b = await openInNewWindow(a, "beta");
+  await expect.poll(() => b.title()).toBe("beta");
+  await launched.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find((w) => w.getTitle() === "beta")!.setSize(900, 700),
+  );
+  await expect.poll(() => station.paneResizes.some((r) => r.startsWith("p_alpha "))).toBe(true);
+  const sizeInA = station.paneResizes.filter((r) => r.startsWith("p_alpha ")).at(-1);
+  const answers = () => station.paneInputs.filter((t) => /^\x1b\[\d+;\d+R$/.test(t)).length;
+
+  // b opens Orchestrate, where alpha's chat is live too.
+  await b.locator(".rail-orchestrate").click();
+  await expect.poll(() => b.title()).toBe("Orchestrator");
+  await b.locator(".tab", { hasText: "chat alpha" }).first().click();
+  const label = (p: Page) => p.locator(".pane-size-label:visible");
+  await expect(label(b)).toHaveText("Sized for alpha. Click to fit this window");
+  await expect(label(a)).toHaveCount(0);
+  const before = answers();
+  station.paneInputs.length = 0;
+  // Focusing the follower must not resize the chat.
+  await b.bringToFront();
+  await b.waitForTimeout(800);
+  expect(station.paneResizes.filter((r) => r.startsWith("p_alpha ")).at(-1)).toBe(sizeInA);
+  expect(station.paneInputs.filter((t) => t === "\x0c")).toEqual([]);
+  expect(before).toBeGreaterThan(0);
+
+  await label(b).click();
+  await expect(label(a)).toHaveText("Sized for Orchestrator. Click to fit this window");
+  await expect(label(b)).toHaveCount(0);
+  await expect.poll(() => station.paneResizes.filter((r) => r.startsWith("p_alpha ")).at(-1)).not.toBe(sizeInA);
+
+  // Closing the owner hands the size back.
+  await launched.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find((w) => w.getTitle() === "Orchestrator")!.close(),
+  );
+  await expect(label(a)).toHaveCount(0);
+  await expect.poll(() => station.paneResizes.filter((r) => r.startsWith("p_alpha ")).at(-1)).toBe(sizeInA);
 });

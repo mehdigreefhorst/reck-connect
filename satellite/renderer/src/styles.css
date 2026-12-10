@@ -1313,6 +1313,25 @@ html, body, #app {
 
 .pane-terminal.hidden { display: none; }
 
+/* A chat live in two windows, sized for the other one (#332). */
+.pane-terminal.reck-follows { overflow: auto; }
+.pane-size-label {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 3px 10px;
+  border: 1px solid var(--app-border-strong);
+  border-radius: 10px;
+  background: var(--app-bg);
+  color: var(--wes-rose);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 /* Hide xterm's native scrollbar — it renders as a white strip on dark mode.
    Hide only the CHROME (scrollbar-width / ::-webkit-scrollbar); do NOT force
    `overflow: hidden`, which suppresses xterm's wheel → scroll → onScroll

@@ -19,6 +19,7 @@ import {
   stepZoom,
 } from "./content-zoom";
 import { pinPageZoom } from "./page-zoom";
+import { registerSizeIpc } from "./windows/size-ipc";
 import { registerWindowIpc } from "./windows/ipc";
 import { WindowRegistry, type WindowContent } from "./windows/registry";
 import { registerRsyncIpc } from "./rsync-copy";
@@ -280,6 +281,8 @@ function createWindow(content?: WindowContent): string {
     },
     backgroundColor: bgColor,
     titleBarStyle: "hiddenInset",
+    // The click that brings a window forward also counts in it (#332).
+    acceptFirstMouse: true,
     trafficLightPosition: trafficLightPositionFor(NAV_HEIGHT),
   });
   reckWindows.set(id, win);
@@ -429,6 +432,8 @@ function createPaneWindow(
     },
     backgroundColor: bgColor,
     titleBarStyle: "hiddenInset",
+    // The click that brings a window forward also counts in it (#332).
+    acceptFirstMouse: true,
     trafficLightPosition: trafficLightPositionFor(POPUP_HEADER_HEIGHT),
   });
 
@@ -1400,6 +1405,7 @@ ipcMain.handle("window:raise", (e, args: { paneId?: unknown }): { ok: boolean } 
 
 // --- IPC: several Reck windows (#332) ---
 
+registerSizeIpc();
 registerWindowIpc({
   registry,
   idOf: windowIdOf,
