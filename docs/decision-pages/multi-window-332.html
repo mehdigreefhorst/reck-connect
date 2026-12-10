@@ -70,8 +70,21 @@ h2{font-size:20px;margin:36px 0 12px}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid var(--slab);outline-offset:2px}
 /* The note box with its microphone in the bottom right corner, as in a chat input. */
 .noterow{position:relative}
-.mic{z-index:1;touch-action:manipulation;position:absolute;right:8px;bottom:14px;width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid var(--line);background:var(--chip);color:var(--ink);cursor:pointer;padding:0}
-.mic svg{width:18px;height:18px}
+.mic,.pic{z-index:1;touch-action:manipulation;position:absolute;right:8px;bottom:14px;width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid var(--line);background:var(--chip);color:var(--ink);cursor:pointer;padding:0}
+.mic svg,.pic svg{width:18px;height:18px}
+/* The picture button sits left of the microphone; only where the app lets the page store pictures. */
+.pic{right:52px}.pic[hidden]{display:none}
+.has-pics textarea{padding-right:96px}
+.card.dropping{outline:2px dashed var(--tint);outline-offset:3px}
+.shots{display:flex;flex-wrap:wrap;gap:8px}.shots:not(:empty){margin-top:8px}
+.shot>.vis{display:block;height:96px;width:auto;min-width:96px;max-width:100%;margin:0;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:#fff}
+.trail .shot>.vis{height:56px;min-width:56px}
+.vis-box.full.shot>.vis{object-fit:contain;border:0}
+/* the whole small picture opens full screen; its corner icon says so */
+.shot:not(.full) .vis-full{inset:0;width:100%;height:100%;min-width:0;border:0;background:none;align-items:flex-end;justify-content:flex-end;padding:4px;color:#fff;filter:drop-shadow(0 0 2px #000)}
+.shot:not(.full) .vis-icon{width:18px;height:18px}
+.shot-x{position:absolute;top:-6px;right:-6px;z-index:3;width:32px;height:32px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 18px/1 system-ui;cursor:pointer;padding:0}
+.vis-box.full .shot-x{display:none}
 .mic.hint{background:var(--tint);border-color:var(--tint);color:var(--bg)}
 .state.hint{color:var(--ink);font-weight:600}
 .mic[aria-pressed=true]{background:var(--tint);border-color:var(--tint);color:var(--bg);box-shadow:0 0 0 4px color-mix(in srgb,var(--tint) 24%,transparent)}
@@ -135,7 +148,7 @@ iframe.vis-h{display:block;width:100%;height:80px;border:1px solid var(--line);b
 .speed-pos{min-width:3.2rem;text-align:center;font-variant-numeric:tabular-nums}
 .speed-readout{min-width:3.6rem;text-align:right;font-variant-numeric:tabular-nums;opacity:.85}
 .speed-slider{width:8rem;accent-color:var(--tint);cursor:pointer}
-@media(pointer:coarse){.speed-bar button{min-width:40px;min-height:44px}.line-play,.mic{width:44px;height:44px}textarea{padding-right:60px}}
+@media(pointer:coarse){.speed-bar button{min-width:40px;min-height:44px}.line-play,.mic,.pic{width:44px;height:44px}.pic{right:60px}textarea{padding-right:60px}.has-pics textarea{padding-right:112px}.shot-x{width:36px;height:36px}}
 @media(max-width:560px){.speed-slider{display:none}.speed-bar{gap:.25rem;padding:.2rem .5rem}}
 
 /* The sentence being read, and on top of it the word being spoken, a darker tone of the same colour. */
@@ -3816,14 +3829,14 @@ globalThis["mermaid"] = globalThis.__esbuild_esm_mermaid_nm["mermaid"].default;
 /* build.py puts the questions JSON in this slot. */
 const SPEC=/*SPEC*/{
  "title": "Several Reck windows (#332)",
- "heading": "Several Reck windows: round 2",
+ "heading": "Several Reck windows: round 3",
  "asker": "the reck-connect chat",
  "decider": "Mehdi",
  "language": "en",
  "chat": "11e0abb7-372b-4522-8e3b-493eac2ba225",
  "url": "https://claude.ai/artifact/UCBjjLyeWYWBNxqQohBN9N",
  "slug": "dc368ac2-99ac-495b-845b-43c5f641c969",
- "status": "Round 2, 10 Dec 2026. Round 1 is settled, further down. Nothing is built yet. Issue: github.com/mehdigreefhorst/reck-connect/issues/332.",
+ "status": "Round 3, 10 Dec 2026. Rounds 1 and 2 are settled, further down. After this I write the plan. Nothing is built yet. Issue: github.com/mehdigreefhorst/reck-connect/issues/332.",
  "questions": [
   {
    "id": "mw332-use",
@@ -4073,7 +4086,8 @@ const SPEC=/*SPEC*/{
      "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:118px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cstyle>.l{position:relative}.l input{position:absolute;opacity:0}.l label{cursor:pointer;display:block}.l pre{font:10px/1.5 ui-monospace,Menlo,monospace;color:#f5f2ea;margin:0;padding:10px 12px;white-space:pre}.l .na{width:214px;height:130px}.l .wi{width:372px;height:130px}.l .w{transition:border-color .15s}\n.l pre.small{font-size:5.4px}.x{display:none}#wa:checked~.s .w:nth-child(1),#wb:checked~.s .w:nth-child(2){border-color:#d4683a}#wa:checked~.s .x.a,#wb:checked~.s .x.b{display:block}#wa:focus-visible~.s .w:nth-child(1),#wb:focus-visible~.s .w:nth-child(2){outline:2px solid #e8875c}\u003c/style>\u003cdiv class=\"l\">\u003cdiv class=\"s\">\u003cdiv class=\"w na\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>Orchestrate, Claude 1\u003c/span>\u003c/div>\u003cpre class=\"\">The deploy is ready. I checked\nthe three services and all of\nthem answer. Shall I merge the\nchange now, or wait for your\nreview first?\u003c/pre>\u003c/div>\u003cdiv class=\"w wi\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>CyborgStudio, Claude 1\u003c/span>\u003c/div>\u003cpre class=\"\">The deploy is ready. I checked\nthe three services and all of\nthem answer. Shall I merge the\nchange now, or wait for your\nreview first?\u003c/pre>\u003c/div>\u003cdiv class=\"cap\">Option 2. Both always wrap for the narrower window. Clicking changes nothing.\u003c/div>\u003c/div>\u003c/div>",
      "alt": "Option 2: both windows wrap at the narrower width; the wide one has an empty strip on the right"
     }
-   ]
+   ],
+   "settled": "The text wraps for the window you clicked last. The other window gets a small label saying why it is narrower, and a click on it fits the chat to that window."
   },
   {
    "id": "mw332-orchtabs",
@@ -4092,7 +4106,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:118px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cdiv class=\"s\">\u003cdiv class=\"w\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>Session 10 Dec\u003c/span>\u003c/div>\u003cdiv class=\"b\">\u003cdiv class=\"m\">\u003cdiv class=\"on\">◆\u003c/div>\u003cdiv>CS\u003c/div>\u003cdiv>RC\u003c/div>\u003c/div>\u003cdiv class=\"p\">\u003cb>\u003cspan style=\"opacity:.5\">Orchestrator\u003c/span> &nbsp; Session 10 Dec\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003cdiv class=\"p\">\u003cb>Its chats\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003c/div>\u003c/div>\u003cdiv class=\"cap\">All tabs kept: clicking Orchestrator jumps to the window that shows it\u003c/div>\u003c/div>",
     "alt": "A window showing the Session 10 Dec orchestrator, with the main orchestrator's tab still visible beside it"
-   }
+   },
+   "settled": "Keep the tabs; clicking one that another window shows jumps to that window."
   },
   {
    "id": "mw332-front",
@@ -4111,7 +4126,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "mermaid": "flowchart TB\n  R[A chat's report] --> S[The orchestrator that gave the work]\n  H[Notice from outside] --> V[Every visible orchestrator]\n  G[Glasses] --> L[List of open orchestrators]\n  C[Window you clicked last] -->|goes first| L",
     "alt": "Reports go to the orchestrator that gave the work, outside notices to every visible orchestrator, and the glasses list all open orchestrators with the last clicked one first"
-   }
+   },
+   "settled": "The glasses always list the main orchestrator first. That is a change in the glasses bridge, not in Reck, so it goes there. For your day review, in front stays the orchestrator you clicked last."
   },
   {
    "id": "mw332-keyboard",
@@ -4126,7 +4142,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "Typing follows your mouse, so showing a chat never takes the keyboard. Round 3 asks about moving the mouse between windows."
   },
   {
    "id": "mw332-noorch",
@@ -4142,7 +4159,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "Your note stopped halfway, so round 3 asks again."
   },
   {
    "id": "mw332-newwin",
@@ -4168,7 +4186,8 @@ const SPEC=/*SPEC*/{
      "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:118px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cdiv class=\"s\">\u003cdiv class=\"n\">\u003cdiv class=\"new\">New Window \u003cspan>›\u003c/span>\u003c/div>\u003cdiv>Show All Windows\u003c/div>\u003cdiv>Hide\u003c/div>\u003cdiv>Quit\u003c/div>\u003c/div>\u003cdiv class=\"n\">\u003cdiv>Orchestrator\u003c/div>\u003cdiv>Session 10 Dec\u003c/div>\u003cdiv>CyborgStudio\u003c/div>\u003cdiv>Reck\u003c/div>\u003c/div>\u003c/div>",
      "alt": "The Dock menu with a New Window submenu listing orchestrators and projects"
     }
-   ]
+   ],
+   "settled": "It opens on the first project no window has open yet. If every project is open, it shows the project list with nothing selected."
   },
   {
    "id": "mw332-dockonly",
@@ -4188,6 +4207,42 @@ const SPEC=/*SPEC*/{
    "visual": {
     "image": "img/mw332-open-dock-menu.png",
     "alt": "Mehdi's picture: the Dock menu of the Reck icon, with Reck Connect Satellite, Options, Show All Windows, Hide and Quit"
+   },
+   "settled": "The Dock menu, plus right-click on a project or an orchestrator tab. No shortcut."
+  },
+  {
+   "id": "mw332-mouse",
+   "group": "Round 3: two loose ends",
+   "q": "When your mouse moves from one Reck window to the other, should typing move with it, without a click?",
+   "ctx": "You said typing should happen where your mouse is, as it does now. Today that works between the panes of one window. Between two windows, a Mac normally wants a click first. Reck can do it without the click. It would only do so between Reck windows: coming from Chrome, you still click. Only clicking changes how wide a chat's text is, so moving the mouse never makes the text jump.",
+   "sug": "Yes, between Reck windows. Then two windows feel like one.",
+   "opts": [
+    "Yes, between Reck windows",
+    "No, I click the other window first"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ]
+  },
+  {
+   "id": "mw332-closedorch",
+   "group": "Round 3: two loose ends",
+   "q": "An orchestrator shows you a chat, but its window is closed. Where does it appear?",
+   "ctx": "Your note stopped at: when we close the window, we don't. I read it as: closing a window doesn't close the orchestrator, which stays as a tab in the Orchestrate view. So if another window has Orchestrate open, that window can switch to this orchestrator's tab. If every open window holds a project, there is no Orchestrate view to use.",
+   "sug": "In a window that has Orchestrate open, by switching to that tab. If there is none, in a new window.",
+   "opts": [
+    "In a window with Orchestrate open, else a new window",
+    "Always in a new window",
+    "Nowhere: mark the tab, and I open it myself"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "visual": {
+    "mermaid": "flowchart TB\n  A[Its window is closed] --> B{Another window on Orchestrate?}\n  B -->|yes| C[Switch to its tab there]\n  B -->|no| D[Open a new window]",
+    "alt": "If another window has Orchestrate open, it switches to that orchestrator's tab; otherwise a new window opens"
    }
   }
  ],
@@ -4197,7 +4252,7 @@ const SPEC=/*SPEC*/{
  },
  "built": {
   "skill": "decision-page",
-  "version": "6fdc5fb",
+  "version": "ed32d6c",
   "checked": "current"
  }
 }/*END*/||{title:"Decisions",questions:[]};
@@ -4303,6 +4358,7 @@ function clampScale(s){return Math.min(ZOOM_MAX,Math.max(ZOOM_MIN,s))}
 function builtLine(b){if(!b||!b.version)return"Built by decision-page, version not recorded.";
   const s={current:", current with main",older:", OLDER than main: this page may lack recent fixes",unverified:", not checked against main",checkout:", from a repo checkout"}[b.checked]||"";
   return"Built by decision-page "+b.version+s+"."}
+const PIC=`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5L5 20"/></svg>`;
 const FINISH2=`<div class="finish" id="finish2"><button type="button" class="tell" id="tell2">I'm done</button><span id="tell2-state" role="status"></span></div>`;
 
 function card(it,n){
@@ -4315,7 +4371,7 @@ function card(it,n){
   if(it.sug)h+=`<p class="sug" id="g-${id}"><b>${esc(LB.suggestion)}:</b> ${esc(it.sug)}</p>`;
   if(it.settled)return h+`<p class="done"><b>${esc(LB.settled)}:</b> ${esc(it.settled)}</p><ul class="trail" id="h-${id}" hidden></ul></section>`;
   if(opts.length)h+=`<div class="opts" id="o-${id}" role="group" aria-label="${esc(LB.options)}">${opts.map((o,i)=>`<button type="button" data-id="${id}" data-i="${i}" aria-pressed="false"><span>${esc(o)}</span></button>`).join("")}</div>`;
-  return h+`<div class="noterow"><label class="sr" for="t-${id}">Note</label><textarea id="t-${id}" data-id="${id}" placeholder="Note (optional)"></textarea><button type="button" class="mic" data-id="${id}" aria-pressed="false" aria-label="Dictate a note" title="Dictate a note">${MIC}</button></div>
+  return h+`<div class="noterow"><label class="sr" for="t-${id}">Note</label><textarea id="t-${id}" data-id="${id}" placeholder="Note (optional)"></textarea><button type="button" class="mic" data-id="${id}" aria-pressed="false" aria-label="Dictate a note" title="Dictate a note">${MIC}</button><button type="button" class="pic" data-id="${id}" aria-label="Add a picture" title="Add a picture (or paste or drop one)" hidden>${PIC}</button></div><div class="shots" id="p-${id}"></div>
 <div class="state" id="s-${id}"></div><ul class="trail" id="h-${id}" hidden></ul></section>`;
 }
 
@@ -4364,13 +4420,22 @@ function clampRate(r){
   return Math.round(Math.round(bounded/RATE_STEP)*RATE_STEP*100)/100;
 }
 
+/* A picture on an answer is the id of a file stored with the page (issue #66), shown at /_blob/<id>.
+   Only a well-formed id gets through: anything else read from the log could become another address. */
+function pics(v){return Array.isArray(v)?[...new Set(v.filter(p=>typeof p==="string"&&/^[A-Za-z0-9_-]{8,64}$/.test(p)))]:[]}
+/* At most six megapixels: a whole-screen Retina screenshot stays sharp, a photo stays quick to read. */
+const PIC_PIXELS=6e6;
+function picSize(w,h){const k=Math.min(1,Math.sqrt(PIC_PIXELS/(w*h)));return {w:Math.max(1,Math.round(w*k)),h:Math.max(1,Math.round(h*k))}}
+/* Small pictures, each opening on the full-screen board; with a question id, each with a × to take it off. */
+function shots(list,id){return list.map((p,i)=>`<span class="vis-box shot"><img class="vis" draggable="false" src="/_blob/${p}" alt="Picture ${i+1}"><button type="button" class="vis-full" aria-label="Full screen: picture ${i+1}">${EXPAND_ICON}</button>${id?`<button type="button" class="shot-x" data-id="${id}" data-pic="${p}" aria-label="Take off picture ${i+1}">×</button>`:""}</span>`).join("")}
+
 /* The log is append-only: fold it into, per question, every answer in order, the current one, and what was done. */
 function fold(entries){
   const st=Object.create(null),str=v=>typeof v==="string"?v:"";
   for(const e of entries){
     if(!e||typeof e.qid!=="string"||typeof e.at!=="number")continue;
     const s=st[e.qid]||(st[e.qid]={answers:[],outcomes:[],cur:null});
-    if(e.kind==="answer")s.answers.push({id:e.id,at:e.at,updatedAt:typeof e.updatedAt==="number"?e.updatedAt:e.at,choice:str(e.choice)||null,note:str(e.note)});
+    if(e.kind==="answer")s.answers.push({id:e.id,at:e.at,updatedAt:typeof e.updatedAt==="number"?e.updatedAt:e.at,choice:str(e.choice)||null,note:str(e.note),pics:pics(e.pics)});
     else if(e.kind==="outcome")s.outcomes.push({id:e.id,at:e.at,re:str(e.re),status:str(e.status),to:str(e.to),result:str(e.result),where:str(e.where)});
   }
   const byTime=(a,b)=>a.at-b.at||(a.id<b.id?-1:1);
@@ -4391,7 +4456,7 @@ function needsNew(mine,st,choice){
   return !!(choiceChange&&mine.choice!=null);
 }
 
-const api={items,card,sentences,lines,words,wordAt,clampRate,fold,needsNew,doneAfter,splitDiagram,builtLine,doneTone,zoomAt,clampScale,target,doneStateFrom};
+const api={items,card,sentences,lines,words,wordAt,clampRate,fold,needsNew,doneAfter,splitDiagram,builtLine,doneTone,zoomAt,clampScale,target,doneStateFrom,pics,picSize};
 globalThis.DP=api;
 if(typeof document==="undefined")return;
 
@@ -4406,12 +4471,14 @@ const after=doneAfter(items);
 list.innerHTML=items.map((it,i)=>{const h=it.group!==group?`<h2>${esc(group=it.group)}</h2>`:"";return h+card(it,i+1)+(it.id===after?FINISH2:"")}).join("");
 $("built").textContent=builtLine(SPEC.built);
 
-const work={};          /* what is on screen per question: {choice, note} */
+const work={};          /* what is on screen per question: {choice, note, pics} */
 let folded={};          /* the log, folded */
 const mine={};          /* the entry this page load wrote per question */
 const writing={},queued={},timers={},dirty={};   /* dirty: on screen but not saved (a write failed) */
 let db=null,uid="owner";
-const answered=a=>!!a&&(!!a.choice||!!(a.note&&a.note.trim()));
+let assets=null;         /* where pictures are stored; null where the app doesn't offer it */
+const up={};            /* pictures being added, per question */
+const answered=a=>!!a&&(!!a.choice||!!(a.note&&a.note.trim())||!!(a.pics&&a.pics.length));
 const when=ms=>new Date(ms).toLocaleString([],{hour:"2-digit",minute:"2-digit",day:"numeric",month:"short"});
 const warn=m=>{const w=$("warn");w.textContent=m;w.hidden=false};
 const say=(id,m)=>{const s=$("s-"+id);if(s)s.textContent=m};
@@ -4419,10 +4486,12 @@ const NO_SAVE="Saving isn't available in this view, so answers stay on this scre
 
 function trail(id){
   const ul=$("h-"+id),st=folded[id];if(!ul)return;
+  if(full&&ul.contains(full.box))return;   /* one of its pictures is open full screen */
   const earlier=st?st.answers.slice(0,-1):[],outs=st?st.outcomes:[];
   ul.textContent="";ul.hidden=!(earlier.length||outs.length);
   const li=t=>{const el=document.createElement("li");el.textContent=t;ul.appendChild(el);return el};
-  earlier.forEach(a=>li(when(a.at)+" · earlier answer: "+(a.choice||"no choice")+(a.note.trim()?" · "+a.note.trim():"")));
+  earlier.forEach(a=>{const el=li(when(a.at)+" · earlier answer: "+(a.choice||"no choice")+(a.note.trim()?" · "+a.note.trim():""));
+    if(a.pics.length)el.insertAdjacentHTML("beforeend",`<div class="shots">${shots(a.pics)}</div>`)});
   outs.forEach(o=>{const el=li(when(o.at)+" · "+(o.status||"outcome")+(o.where?" ("+o.where+")":"")+(o.result?" · "+o.result:""));
     if(/^https:\/\//.test(o.to)){const a=document.createElement("a");a.href=o.to;a.rel="noopener";a.textContent=o.to.replace(/^https:\/\//,"");el.append(" · ",a)}});
 }
@@ -4431,8 +4500,10 @@ function paint(id){
   const a=work[id]||{},st=folded[id];
   document.querySelectorAll(`.opts button[data-id="${id}"]`).forEach(b=>b.setAttribute("aria-pressed",String(it.opts[+b.dataset.i]===a.choice)));
   const t=$("t-"+id);if(document.activeElement!==t&&!(dictOn&&dictId===id))t.value=a.note||"";
+  const ps=$("p-"+id),key=(a.pics||[]).join();   /* only when they change: one may be open full screen */
+  if(ps.dataset.key!==key&&!(full&&ps.contains(full.box))){ps.dataset.key=key;ps.innerHTML=shots(a.pics||[],id)}
   $("c-"+id).classList.toggle("answered",answered(a));
-  if(!writing[id]&&!timers[id]&&!dirty[id])say(id,st&&st.cur?"Saved "+when(st.cur.updatedAt):"");
+  if(!writing[id]&&!timers[id]&&!dirty[id]&&!up[id])say(id,st&&st.cur?"Saved "+when(st.cur.updatedAt):"");
 }
 function openCount(){return countable.filter(i=>!answered(work[i.id])).length}
 function count(){const left=openCount(),n=countable.length;$("open").textContent=left;$("prog").style.width=(n?(n-left)/n*100:0)+"%"}
@@ -4444,7 +4515,7 @@ async function save(id){
   writing[id]=true;say(id,"Saving…");
   const it=byId[id],a=work[id]||{},now=Date.now(),fresh=needsNew(mine[id],folded[id],a.choice);
   const entry=fresh?{id:id+"-"+now.toString(36),at:now}:mine[id];
-  const body={kind:"answer",qid:id,at:entry.at,updatedAt:now,by:uid,page:SPEC.url||"",choice:a.choice||null,note:a.note||"",
+  const body={kind:"answer",qid:id,at:entry.at,updatedAt:now,by:uid,page:SPEC.url||"",choice:a.choice||null,note:a.note||"",...(a.pics&&a.pics.length?{pics:a.pics}:{}),
     /* the question as it stands on screen now, so a later rewording cannot change what was decided */
     shown:{q:it.q,ctx:it.ctx||"",sug:it.sug||"",opts:it.opts||[],group:it.group||"",for:it.for||"",concerns:it.concerns||[],link:it.link||null}};
   try{await db.doc("entries/"+entry.id).set(body);mine[id]={id:entry.id,at:entry.at,choice:body.choice};writing[id]=false;dirty[id]=false;say(id,"Saved "+when(now))}
@@ -4459,7 +4530,36 @@ function noteChanged(id,value){
   work[id]={...(work[id]||{}),note:value};say(id,"Typing…");clearTimeout(timers[id]);
   timers[id]=setTimeout(()=>{timers[id]=null;count();save(id)},900);
 }
-api.choose=choose;api.noteChanged=noteChanged;
+/* Pictures (issue #66). Each is redrawn before it is stored: smaller, and without the place a photo was
+   taken. Its id joins the answer once it is stored, into whatever the answer is by then. */
+const PIC_MS=60000;
+async function redraw(file){
+  const bmp=await createImageBitmap(file),{w,h}=picSize(bmp.width,bmp.height),c=new OffscreenCanvas(w,h),g=c.getContext("2d");
+  g.fillStyle="#fff";g.fillRect(0,0,w,h);g.drawImage(bmp,0,0,w,h);bmp.close();   /* white: see-through turns black in a JPEG */
+  const png=file.type==="image/png"?await c.convertToBlob({type:"image/png"}):null;
+  return png&&png.size<1e6?png:c.convertToBlob({type:"image/jpeg",quality:.85});
+}
+const PIC_WHY={quota_or_state:"the page's storage is full",rate_limited:"too many at once, try again in a minute",timeout:"it took too long"};
+async function addPics(id,files){
+  const images=[...files].filter(f=>/^image\//.test(f.type));
+  if(!images.length){say(id,"Only pictures can be added.");return}
+  if(!assets){say(id,"This app doesn't let the page store pictures.");return}
+  up[id]=(up[id]||0)+1;let failed="";
+  for(const f of images){
+    say(id,"Adding the picture…");
+    let blob,timer;
+    try{blob=await redraw(f)}catch(e){failed="That picture can't be read here. Use PNG, JPEG, GIF or WebP.";continue}
+    try{
+      const late=new Promise((_,no)=>{timer=setTimeout(()=>no({code:"timeout"}),PIC_MS)});
+      const {id:pic}=await Promise.race([assets.upload(blob),late]);
+      const a=work[id]||{};work[id]={...a,pics:pics([...(a.pics||[]),pic])};paint(id);count();save(id)}
+    catch(e){const code=e&&e.code||"error";failed="Couldn't add the picture: "+(PIC_WHY[code]||code)+"."}
+    finally{clearTimeout(timer)}
+  }
+  up[id]--;if(failed)say(id,failed);
+}
+function dropPic(id,pic){const a=work[id]||{};work[id]={...a,pics:(a.pics||[]).filter(p=>p!==pic)};paint(id);count();save(id)}
+api.choose=choose;api.noteChanged=noteChanged;api.addPics=addPics;api.dropPic=dropPic;
 
 /* ---------- reading aloud ----------
    sess   = what is being listened to: {ids, i, auto}. auto: started from the playbar, so an answer moves on.
@@ -4686,11 +4786,30 @@ list.addEventListener("click",e=>{
   const b=e.target.closest("button");if(!b)return;const id=b.dataset.id;
   if(b.classList.contains("line-play")){if(longDone){longDone=false;return}if(tts)playCard(id);return}
   if(b.classList.contains("mic")){micClick(id);return}
+  if(b.classList.contains("pic")){picker.dataset.id=id;picker.click();return}
+  if(b.classList.contains("shot-x")){dropPic(id,b.dataset.pic);return}
   if(!b.closest(".opts"))return;
   const picked=choose(id,byId[id].opts[+b.dataset.i]);
   if(tts&&sess&&sess.auto&&curId()===id&&picked)step(1);   /* answered: straight on to the next question */
 });
 list.addEventListener("input",e=>{const t=e.target.closest("textarea");if(t)noteChanged(t.dataset.id,t.value)});
+/* Three ways in for a picture: the button, paste in the note box, drop on the card. The list of types
+   makes an iPhone hand over a JPEG and not its own HEIC. */
+const picker=document.createElement("input");
+picker.type="file";picker.multiple=true;picker.accept="image/png,image/jpeg,image/gif,image/webp";picker.className="sr";picker.tabIndex=-1;picker.setAttribute("aria-label","Picture files");
+document.body.appendChild(picker);
+picker.addEventListener("change",()=>{const files=[...picker.files];picker.value="";if(files.length)addPics(picker.dataset.id,files)});
+const noteOf=el=>{const c=el&&el.closest&&el.closest(".card"),t=c&&c.querySelector("textarea");return t?{card:c,id:t.dataset.id}:null};
+list.addEventListener("paste",e=>{
+  const d=e.clipboardData,files=[...(d&&d.files||[])].filter(f=>/^image\//.test(f.type)),n=noteOf(e.target);if(!files.length||!n)return;
+  const text=d.getData("text/plain").trim();if(text&&!/^https?:\/\/\S+$/.test(text))return;   /* Word and Excel offer both: the text is meant */
+  e.preventDefault();addPics(n.id,files)});
+/* A file dropped anywhere else is swallowed: the browser would leave the page for it. */
+const hasFiles=e=>!!e.dataTransfer&&[...e.dataTransfer.types].includes("Files");
+const dropping=c=>document.querySelectorAll(".card.dropping").forEach(x=>x!==c&&x.classList.remove("dropping"));
+document.addEventListener("dragover",e=>{if(!hasFiles(e))return;e.preventDefault();const n=assets&&noteOf(e.target);dropping(n&&n.card);if(n)n.card.classList.add("dropping")});
+document.addEventListener("dragleave",e=>{if(!e.relatedTarget)dropping()});
+document.addEventListener("drop",e=>{if(!hasFiles(e))return;e.preventDefault();dropping();const n=noteOf(e.target);if(n)addPics(n.id,e.dataTransfer.files)});
 bars.forEach(bar=>{
   bar.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||!tts)return;if(longDone&&b.dataset.act==="toggle"){longDone=false;return}
     ({toggle,stop:stopAll,prev:()=>step(-1),next:()=>step(1),slower:()=>setRate(rate-RATE_STEP),faster:()=>setRate(rate+RATE_STEP),reset:()=>setRate(RATE_DEFAULT)})[b.dataset.act]()});
@@ -4768,6 +4887,7 @@ async function tellChat(left){
 /* The done line is written first, so the record stands even if the call never comes back; what the call
    did follows as a second line (done-result), which also says which app this was (the raw user agent). */
 async function done(){
+  if(Object.values(up).some(n=>n>0))return {tone:"wait",text:"A picture is still being added. Press again in a moment."};
   const now=Date.now(),left=openCount(),id="done-"+now.toString(36);
   let logged=false;
   if(db){try{await db.doc("entries/"+id).set({kind:"done",qid:"general",at:now,by:uid,page:SPEC.url||"",open:left});logged=true}catch(e){}}
@@ -4889,7 +5009,7 @@ function paintBoard(){full.pic.style.transform=`translate(${full.t.x}px,${full.t
 /* fitted: the whole picture on screen with room for Close and the bar, at most 3× its page size */
 function fitBoard(){
   const b=full.box.getBoundingClientRect(),w=full.pic.offsetWidth||1,h=full.pic.offsetHeight||1;
-  full.fit=Math.min((b.width-32)/w,(b.height-140)/h,3);full.s=full.fit;full.t={x:0,y:0};paintBoard();
+  full.fit=Math.min((b.width-32)/w,(b.height-140)/h,Math.max(3,(full.pic.naturalWidth||0)/w));full.s=full.fit;full.t={x:0,y:0};paintBoard();
 }
 function zoomBoard(s2,P){
   s2=full.fit*clampScale(s2/full.fit);
@@ -4936,8 +5056,9 @@ items.forEach(i=>paint(i.id));count();
 
 (async()=>{
   const use=async n=>{try{return typeof claude==="undefined"?null:await claude.use(n)}catch(e){return null}};
-  const [d,user,t,dc,m]=await Promise.all(["db","user","tts","dictation","mcp"].map(use));
+  const [d,user,t,dc,m,as]=await Promise.all(["db","user","tts","dictation","mcp","assets"].map(use));
   mcp=m;
+  if(d&&as){assets=as;list.classList.add("has-pics");document.querySelectorAll(".pic").forEach(b=>b.hidden=false)}
 
   claudeV=t;devV=deviceVoice();
   const voice=t||devV;
@@ -4972,6 +5093,7 @@ items.forEach(i=>paint(i.id));count();
   $("view").textContent="In this view: answers "+(d?"are saved":"are NOT saved")
     +" · read-aloud: "+(t?"Claude's voice"+(devV?" (above 1.5× this device's voice)":""):voice?"this device's own voice (Claude's voice isn't offered in this app or browser)":"not available here")
     +" · dictation: "+(dc?"available":"not offered here, but your keyboard's microphone key works in the note boxes")
+    +" · pictures in notes: "+(assets?"available":"not offered here")
     +" · I'm done tells "+ASKER+": "+(m?"yes, through the connector":"no, this app gives the page no connector")
     +".";
   if(user){try{uid=(await user.id())||"owner"}catch(e){}}
@@ -4983,7 +5105,7 @@ items.forEach(i=>paint(i.id));count();
     folded=fold(snap.docs.filter(x=>x.exists!==false).map(x=>({...(x.data()||{}),id:x.id})));
     items.forEach(it=>{const id=it.id,st=folded[id];
       /* never pull the log over an answer that is being typed, written, or failed to save */
-      if(st&&st.cur&&!writing[id]&&!timers[id]&&!dirty[id])work[id]={choice:st.cur.choice,note:st.cur.note};
+      if(st&&st.cur&&!writing[id]&&!timers[id]&&!dirty[id])work[id]={choice:st.cur.choice,note:st.cur.note,pics:st.cur.pics};
       paint(id)});
     count();
     mirrorDone(snap.docs.filter(x=>x.exists!==false).map(x=>({...(x.data()||{}),id:x.id})));
