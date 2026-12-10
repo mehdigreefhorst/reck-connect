@@ -33,6 +33,8 @@ export interface OrchTabActionsDeps {
   /** The orchestrator's settings pop-up; resolves once it is closed. */
   openSettings: (o: { id: string; name: string; first: boolean }) => Promise<void>;
   showMenu: (x: number, y: number, items: ContextMenuItem[]) => void;
+  /** Show orchestrator `id` in a window of its own. */
+  openInNewWindow?: (id: string) => void;
   /** Tell the user something went wrong. */
   report: (message: string) => void;
 }
@@ -44,6 +46,7 @@ function message(e: unknown): string {
 export class OrchTabActions {
   private readonly handlers: OrchMenuHandlers = {
     settings: (id) => void this.settings(id),
+    newWindow: (id) => this.deps.openInNewWindow?.(id),
     create: () => void this.create(),
     close: (id) => void this.close(id),
     open: (id) => void this.open(id),

@@ -15,11 +15,14 @@ export interface RailOrchestrateState {
   active: boolean;
   /** The orchestrator pane's stoplight; "gray" shows no dot. */
   stoplight: Stoplight;
+  /** An orchestrator no window shows asked to show a chat (#332). */
+  marked?: boolean;
   /** Tooltip while disabled. */
   disabledReason?: string;
 }
 
 const ORCHESTRATE_LABEL = "Orchestrate";
+const MARKED_LABEL = "An orchestrator has a chat to show you";
 
 export interface RailProps {
   root: HTMLElement;
@@ -34,6 +37,7 @@ export interface RailProps {
   onReorder?: (newIds: string[]) => void;
   onRequestDelete?: (projectId: string, projectName: string) => void;
   onOpenInFinder?: (projectId: string) => void;
+  onOpenInNewWindow?: (projectId: string) => void;
   /**
    * Toggle a project's archived state. `archived` is the DESIRED new state:
    * true to archive, false to unarchive. Invoked
@@ -449,9 +453,10 @@ export class Rail {
 
   private syncOrchestrate() {
     if (!this.props.onOrchestrate) return;
-    const { enabled, active, stoplight, disabledReason } = this.orchestrate;
-    const title = enabled ? ORCHESTRATE_LABEL : (disabledReason ?? ORCHESTRATE_LABEL);
+    const { enabled, active, stoplight, marked, disabledReason } = this.orchestrate;
+    const title = marked ? MARKED_LABEL : enabled ? ORCHESTRATE_LABEL : (disabledReason ?? ORCHESTRATE_LABEL);
     this.props.root.classList.toggle("rail-orchestrate-active", active);
+    this.props.root.classList.toggle("rail-orchestrate-marked", marked === true);
     const btn = this.orchestrateEl;
     if (btn) {
       btn.disabled = !enabled;
@@ -645,6 +650,12 @@ export class Rail {
       const isArchived = row?.lastArchived ?? archived;
       const rowName = row?.lastName ?? p.name;
       showContextMenu(e.clientX, e.clientY, [
+        {
+          id: "new-window",
+          label: "Open in new window",
+          disabled: isArchived,
+          onSelect: () => this.props.onOpenInNewWindow?.(p.id),
+        },
         { id: "open", label: "Open in Finder", onSelect: () => this.props.onOpenInFinder?.(p.id) },
         {
           id: "archive",

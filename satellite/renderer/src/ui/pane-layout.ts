@@ -233,6 +233,10 @@ export interface PaneLayoutCallbacks {
    */
   onOrchestratorContextMenu?: (tabId: string | null, x: number, y: number) => void;
   /**
+   * This orchestrator asked to show a chat while no window showed it (#332).
+   */
+  isTabMarked?: (tabId: string) => boolean;
+  /**
    * A pinned orchestrator tab's name was edited in place (double-click).
    * `name` is trimmed and not empty. Without it the name cannot be edited.
    */
@@ -1129,7 +1133,8 @@ export class PaneLayout {
         "tab" +
         (t.id === leaf.activeTabId ? " active" : "") +
         (t.ended ? " tab-ended" : "") +
-        (t.pinned ? " tab-pinned" : "");
+        (t.pinned ? " tab-pinned" : "") +
+        (t.pinned && this.cb.isTabMarked?.(t.id) ? " tab-marked" : "");
       tabEl.setAttribute("data-tab-id", t.id);
       // Hibernated pane: the daemon stopped its process to save memory.
       // The tab stays, with a sleep icon and a dimmer name, so sleeping
