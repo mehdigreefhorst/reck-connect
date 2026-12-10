@@ -3829,14 +3829,14 @@ globalThis["mermaid"] = globalThis.__esbuild_esm_mermaid_nm["mermaid"].default;
 /* build.py puts the questions JSON in this slot. */
 const SPEC=/*SPEC*/{
  "title": "Several Reck windows (#332)",
- "heading": "Several Reck windows: round 3",
+ "heading": "Several Reck windows",
  "asker": "the reck-connect chat",
  "decider": "Mehdi",
  "language": "en",
  "chat": "11e0abb7-372b-4522-8e3b-493eac2ba225",
  "url": "https://claude.ai/artifact/UCBjjLyeWYWBNxqQohBN9N",
  "slug": "dc368ac2-99ac-495b-845b-43c5f641c969",
- "status": "Round 3, 10 Dec 2026. Rounds 1 and 2 are settled, further down. After this I write the plan. Nothing is built yet. Issue: github.com/mehdigreefhorst/reck-connect/issues/332.",
+ "status": "All settled, 10 Dec 2026. The plan is being reviewed; building waits for your go. Issue: github.com/mehdigreefhorst/reck-connect/issues/332.",
  "questions": [
   {
    "id": "mw332-use",
@@ -4223,7 +4223,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "Yes: typing follows the mouse between Reck windows, without a click."
   },
   {
    "id": "mw332-closedorch",
@@ -4243,7 +4244,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "mermaid": "flowchart TB\n  A[Its window is closed] --> B{Another window on Orchestrate?}\n  B -->|yes| C[Switch to its tab there]\n  B -->|no| D[Open a new window]",
     "alt": "If another window has Orchestrate open, it switches to that orchestrator's tab; otherwise a new window opens"
-   }
+   },
+   "settled": "Nowhere: the orchestrator's tab gets a mark, and you open it yourself."
   }
  ],
  "notify": {
