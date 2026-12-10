@@ -3816,14 +3816,14 @@ globalThis["mermaid"] = globalThis.__esbuild_esm_mermaid_nm["mermaid"].default;
 /* build.py puts the questions JSON in this slot. */
 const SPEC=/*SPEC*/{
  "title": "Several Reck windows (#332)",
- "heading": "Several Reck windows: round 1",
+ "heading": "Several Reck windows: round 2",
  "asker": "the reck-connect chat",
  "decider": "Mehdi",
  "language": "en",
  "chat": "11e0abb7-372b-4522-8e3b-493eac2ba225",
  "url": "https://claude.ai/artifact/UCBjjLyeWYWBNxqQohBN9N",
  "slug": "dc368ac2-99ac-495b-845b-43c5f641c969",
- "status": "Round 1, 10 Dec 2026. Nothing is planned or built yet. Issue: github.com/mehdigreefhorst/reck-connect/issues/332.",
+ "status": "Round 2, 10 Dec 2026. Round 1 is settled, further down. Nothing is built yet. Issue: github.com/mehdigreefhorst/reck-connect/issues/332.",
  "questions": [
   {
    "id": "mw332-use",
@@ -3840,7 +3840,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "Two screens, one window on each."
   },
   {
    "id": "mw332-content",
@@ -3866,7 +3867,8 @@ const SPEC=/*SPEC*/{
      "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:92px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cdiv class=\"s\">\u003cdiv class=\"w\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>Orchestrate\u003c/span>\u003c/div>\u003cdiv class=\"b\">\u003cdiv class=\"m\">\u003cdiv class=\"on\">◆\u003c/div>\u003cdiv>CS\u003c/div>\u003cdiv>RC\u003c/div>\u003c/div>\u003cdiv class=\"p\">\u003cb>Orchestrator\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003cdiv class=\"p\">\u003cb>Chats\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003c/div>\u003c/div>\u003cdiv class=\"w\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>CyborgStudio\u003c/span>\u003c/div>\u003cdiv class=\"b\">\u003cdiv class=\"p\">\u003cb>Claude 1\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003cdiv class=\"p\">\u003cb>Claude 2\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003c/div>\u003c/div>\u003cdiv class=\"cap\">A whole window, and a project-only window\u003c/div>\u003c/div>",
      "alt": "A whole Reck window beside a window holding only the CyborgStudio project, without a sidebar"
     }
-   ]
+   ],
+   "settled": "A whole Reck window, each with its own sidebar state."
   },
   {
    "id": "mw332-orch",
@@ -3881,7 +3883,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "Yes, each window its own orchestrator. Checked: reports still go to the orchestrator that started the work, whatever windows are open. The one thing to fix is which orchestrator counts as in front; round 2 asks."
   },
   {
    "id": "mw332-samechat",
@@ -3901,7 +3904,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:92px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cdiv class=\"s\">\u003cdiv class=\"w\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>Orchestrate\u003c/span>\u003c/div>\u003cdiv class=\"b\">\u003cdiv class=\"m\">\u003cdiv class=\"on\">◆\u003c/div>\u003cdiv>CS\u003c/div>\u003cdiv>RC\u003c/div>\u003c/div>\u003cdiv class=\"p\">\u003cb>Orchestrator\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003cdiv class=\"p\">\u003cb>Claude 1\u003c/b>\u003cdiv class=\"c\">Open in the CyborgStudio window\u003cbr>\u003cspan class=\"k\">Show here\u003c/span>\u003c/div>\u003c/div>\u003c/div>\u003c/div>\u003cdiv class=\"w\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>CyborgStudio\u003c/span>\u003c/div>\u003cdiv class=\"b\">\u003cdiv class=\"m\">\u003cdiv>◆\u003c/div>\u003cdiv class=\"on\">CS\u003c/div>\u003cdiv>RC\u003c/div>\u003c/div>\u003cdiv class=\"p\">\u003cb>Claude 1\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003c/div>\u003c/div>\u003c/div>",
     "alt": "Claude 1 is live in the CyborgStudio window; the Orchestrate window shows a card with a Show here button"
-   }
+   },
+   "settled": "You switched from the card to live in both, if it feels right. Round 2 shows how it would look."
   },
   {
    "id": "mw332-sameproject",
@@ -3917,7 +3921,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "Jump to the window that has it."
   },
   {
    "id": "mw332-show",
@@ -3937,7 +3942,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "mermaid": "flowchart TB\n  A[Orchestrator shows a chat] --> B{Project open in a window?}\n  B -->|yes| C[That window]\n  B -->|no| D[Beside the orchestrator]",
     "alt": "An orchestrator shows a chat: if its project is open in a window it appears there, otherwise beside the orchestrator"
-   }
+   },
+   "settled": "Always beside the orchestrator, as today. Round 2 asks about the keyboard, and what happens when no window shows that orchestrator."
   },
   {
    "id": "mw332-restore",
@@ -3953,7 +3959,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "All windows come back in their place."
   },
   {
    "id": "mw332-close",
@@ -3969,7 +3976,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "Closing a window only takes it away; closing the last one quits."
   },
   {
    "id": "mw332-open",
@@ -3989,7 +3997,8 @@ const SPEC=/*SPEC*/{
    "visual": {
     "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:92px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cdiv class=\"s\">\u003cdiv class=\"n\">\u003cdiv class=\"new\">Open in new window \u003cspan>⇧⌘N\u003c/span>\u003c/div>\u003cdiv>Rename…\u003c/div>\u003cdiv>Archive\u003c/div>\u003c/div>\u003c/div>",
     "alt": "Proposal: a project's right-click menu with Open in new window at the top"
-   }
+   },
+   "settled": "From the Dock icon's right-click menu. Round 2 asks whether that is the only way, and what opens."
   },
   {
    "id": "mw332-name",
@@ -4004,7 +4013,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "It names itself after the project or orchestrator it shows."
   },
   {
    "id": "mw332-where",
@@ -4019,7 +4029,8 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
-   ]
+   ],
+   "settled": "On this Mac only."
   },
   {
    "id": "mw332-first",
@@ -4035,7 +4046,149 @@ const SPEC=/*SPEC*/{
    "for": "Reck Connect",
    "concerns": [
     "Reck Connect"
+   ],
+   "settled": "Remembering the windows is part of the first version."
+  },
+  {
+   "id": "mw332-livefeel",
+   "group": "Round 2: one chat, live twice",
+   "q": "With one chat live in two windows, which of these feels right?",
+   "ctx": "You wanted both to just work as usual. They can, with one limit: a chat has one width for everyone. I checked what Reck does now, and it would go wrong: the text breaks in the window you are not using. Two ways fix that; you can click the windows in the first picture. In option one, the text wraps for the window you click, and the other shows the same text, smaller or with a margin. Each change makes Claude redraw, so expect a short flicker. In option two, both always use the narrower width, so nothing moves, but the wider window has an empty strip. I have not tried either on a real Mac yet, so the first build would let you feel it.",
+   "sug": "Option 1: it fills the window you type in. A chat that is hidden behind another tab doesn't count, so most of the time you notice nothing.",
+   "opts": [
+    "Option 1: wraps for the window I click",
+    "Option 2: always the narrower width",
+    "Neither: one window at a time, with the Show here card"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "visual": [
+    {
+     "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:118px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cstyle>.l{position:relative}.l input{position:absolute;opacity:0}.l label{cursor:pointer;display:block}.l pre{font:10px/1.5 ui-monospace,Menlo,monospace;color:#f5f2ea;margin:0;padding:10px 12px;white-space:pre}.l .na{width:214px;height:130px}.l .wi{width:372px;height:130px}.l .w{transition:border-color .15s}\n.l pre.small{font-size:5.4px}.x{display:none}#wa:checked~.s .w:nth-child(1),#wb:checked~.s .w:nth-child(2){border-color:#d4683a}#wa:checked~.s .x.a,#wb:checked~.s .x.b{display:block}#wa:focus-visible~.s .w:nth-child(1),#wb:focus-visible~.s .w:nth-child(2){outline:2px solid #e8875c}\u003c/style>\u003cdiv class=\"l\">\u003cinput type=\"radio\" name=\"w\" id=\"wa\">\u003cinput type=\"radio\" name=\"w\" id=\"wb\" checked>\u003cdiv class=\"s\">\u003clabel for=\"wa\" class=\"w na\">\u003cdiv class=\"t\">\u003cspan>Orchestrate, Claude 1\u003c/span>\u003c/div>\u003cdiv class=\"x a\">\u003cpre class=\"\">The deploy is ready. I checked\nthe three services and all of\nthem answer. Shall I merge the\nchange now, or wait for your\nreview first?\u003c/pre>\u003c/div>\u003cdiv class=\"x b\">\u003cpre class=\"small\">The deploy is ready. I checked the three services and all\nof them answer. Shall I merge the change now, or wait for\nyour review first?\u003c/pre>\u003c/div>\u003c/label>\u003clabel for=\"wb\" class=\"w wi\">\u003cdiv class=\"t\">\u003cspan>CyborgStudio, Claude 1\u003c/span>\u003c/div>\u003cdiv class=\"x a\">\u003cpre class=\"\">The deploy is ready. I checked\nthe three services and all of\nthem answer. Shall I merge the\nchange now, or wait for your\nreview first?\u003c/pre>\u003c/div>\u003cdiv class=\"x b\">\u003cpre class=\"\">The deploy is ready. I checked the three services and all\nof them answer. Shall I merge the change now, or wait for\nyour review first?\u003c/pre>\u003c/div>\u003c/label>\u003cdiv class=\"cap\">Option 1. Click either window: the text wraps for the one you clicked.\u003c/div>\u003c/div>\u003c/div>",
+     "alt": "Option 1, clickable: the same chat in a narrow and a wide window; the text wraps for the clicked one and the other shows it smaller or with a margin"
+    },
+    {
+     "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:118px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cstyle>.l{position:relative}.l input{position:absolute;opacity:0}.l label{cursor:pointer;display:block}.l pre{font:10px/1.5 ui-monospace,Menlo,monospace;color:#f5f2ea;margin:0;padding:10px 12px;white-space:pre}.l .na{width:214px;height:130px}.l .wi{width:372px;height:130px}.l .w{transition:border-color .15s}\n.l pre.small{font-size:5.4px}.x{display:none}#wa:checked~.s .w:nth-child(1),#wb:checked~.s .w:nth-child(2){border-color:#d4683a}#wa:checked~.s .x.a,#wb:checked~.s .x.b{display:block}#wa:focus-visible~.s .w:nth-child(1),#wb:focus-visible~.s .w:nth-child(2){outline:2px solid #e8875c}\u003c/style>\u003cdiv class=\"l\">\u003cdiv class=\"s\">\u003cdiv class=\"w na\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>Orchestrate, Claude 1\u003c/span>\u003c/div>\u003cpre class=\"\">The deploy is ready. I checked\nthe three services and all of\nthem answer. Shall I merge the\nchange now, or wait for your\nreview first?\u003c/pre>\u003c/div>\u003cdiv class=\"w wi\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>CyborgStudio, Claude 1\u003c/span>\u003c/div>\u003cpre class=\"\">The deploy is ready. I checked\nthe three services and all of\nthem answer. Shall I merge the\nchange now, or wait for your\nreview first?\u003c/pre>\u003c/div>\u003cdiv class=\"cap\">Option 2. Both always wrap for the narrower window. Clicking changes nothing.\u003c/div>\u003c/div>\u003c/div>",
+     "alt": "Option 2: both windows wrap at the narrower width; the wide one has an empty strip on the right"
+    }
    ]
+  },
+  {
+   "id": "mw332-orchtabs",
+   "group": "Round 2: orchestrators in several windows",
+   "q": "In a window that shows an orchestrator, do the other orchestrators' tabs stay visible?",
+   "ctx": "Today all orchestrators are tabs in one view. With one per window, you can keep every tab in each window, where clicking a tab that another window already shows jumps to that window, as with projects. Or each window shows only its own orchestrator, which is calmer, but switching goes through another window.",
+   "sug": "Keep the tabs, and jump if another window has that one.",
+   "opts": [
+    "Keep the tabs, jump to the window that has it",
+    "Only its own orchestrator's tab"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "visual": {
+    "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:118px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cdiv class=\"s\">\u003cdiv class=\"w\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>Session 10 Dec\u003c/span>\u003c/div>\u003cdiv class=\"b\">\u003cdiv class=\"m\">\u003cdiv class=\"on\">◆\u003c/div>\u003cdiv>CS\u003c/div>\u003cdiv>RC\u003c/div>\u003c/div>\u003cdiv class=\"p\">\u003cb>\u003cspan style=\"opacity:.5\">Orchestrator\u003c/span> &nbsp; Session 10 Dec\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003cdiv class=\"p\">\u003cb>Its chats\u003c/b>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003cu>\u003c/u>\u003c/div>\u003c/div>\u003c/div>\u003cdiv class=\"cap\">All tabs kept: clicking Orchestrator jumps to the window that shows it\u003c/div>\u003c/div>",
+    "alt": "A window showing the Session 10 Dec orchestrator, with the main orchestrator's tab still visible beside it"
+   }
+  },
+  {
+   "id": "mw332-front",
+   "group": "Round 2: orchestrators in several windows",
+   "q": "When two orchestrators are open in two windows, which one do your glasses list first?",
+   "ctx": "You asked me to check this. Each chat's report goes back to the orchestrator that gave it the work, so two open windows don't mix them up. Notices from outside, such as the hub's, already go to every visible orchestrator, and that stays. The plan for the glasses lists every open orchestrator and puts the one in front first. Today in front means the last tab you clicked. With two windows, both would claim it, so Reck must pick one. The picture shows where everything goes. This is a change in the Mac app only.",
+   "sug": "The orchestrator in the window you clicked last. Clicking a project window changes nothing.",
+   "opts": [
+    "The orchestrator window I clicked last",
+    "Always the main orchestrator"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "visual": {
+    "mermaid": "flowchart TB\n  R[A chat's report] --> S[The orchestrator that gave the work]\n  H[Notice from outside] --> V[Every visible orchestrator]\n  G[Glasses] --> L[List of open orchestrators]\n  C[Window you clicked last] -->|goes first| L",
+    "alt": "Reports go to the orchestrator that gave the work, outside notices to every visible orchestrator, and the glasses list all open orchestrators with the last clicked one first"
+   }
+  },
+  {
+   "id": "mw332-keyboard",
+   "group": "Round 2: orchestrators in several windows",
+   "q": "When an orchestrator shows you a chat, may it take the keyboard from your other window?",
+   "ctx": "Today, showing a chat brings Reck to the front and puts the keyboard there. With two windows on two screens, you could be typing in your project window while the orchestrator shows something on the other screen. Your next letters would then land in the wrong chat.",
+   "sug": "No. The chat appears on its screen, and the keyboard stays where you are typing.",
+   "opts": [
+    "No, the keyboard stays where I type",
+    "Yes, as today"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ]
+  },
+  {
+   "id": "mw332-noorch",
+   "group": "Round 2: orchestrators in several windows",
+   "q": "What if an orchestrator shows a chat and no window is showing that orchestrator?",
+   "ctx": "You want it always beside the orchestrator, so some window has to show that orchestrator. This happens when you closed its window, or ask from your phone or glasses while both windows hold projects. Taking over a window hides the project in it, though nothing is lost. Opening a new window hides nothing, but adds one.",
+   "sug": "Open a new window for that orchestrator.",
+   "opts": [
+    "Open a new window for it",
+    "Use the window I used last",
+    "Use a window that shows another orchestrator, else a new one"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ]
+  },
+  {
+   "id": "mw332-newwin",
+   "group": "Round 2: opening a window",
+   "q": "When you choose New Window in the Dock menu, what should open?",
+   "ctx": "The new window has to start somewhere. The first picture is a window with the sidebar open and nothing selected, so you pick there. The second puts the choice in the Dock menu itself, which saves a click but makes that menu long when you have many projects.",
+   "sug": "A window with nothing selected, where you pick.",
+   "opts": [
+    "A window where I pick",
+    "The Dock menu lists projects and orchestrators",
+    "A window on Orchestrate"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "visual": [
+    {
+     "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:118px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cdiv class=\"s\">\u003cdiv class=\"w\">\u003cdiv class=\"t\">\u003ci>\u003c/i>\u003ci>\u003c/i>\u003ci>\u003c/i>\u003cspan>New window\u003c/span>\u003c/div>\u003cdiv class=\"b\">\u003cdiv class=\"r\">\u003cdiv>◆ Orchestrate\u003c/div>\u003cdiv>CyborgStudio\u003c/div>\u003cdiv>Reck\u003c/div>\u003c/div>\u003cdiv class=\"p\">\u003cdiv class=\"c\">Pick a project or an orchestrator on the left\u003c/div>\u003c/div>\u003c/div>\u003c/div>\u003c/div>",
+     "alt": "A new window with the sidebar open and nothing selected yet"
+    },
+    {
+     "html": "\u003cstyle>*{box-sizing:border-box}body{margin:0}.s{font:13px system-ui;background:#26241f;color:#f5f2ea;border-radius:12px;padding:18px;display:flex;gap:16px;flex-wrap:wrap;justify-content:center}\n.w{background:#141413;border:1px solid #3a3937;border-radius:10px;overflow:hidden;width:330px;box-shadow:0 8px 24px #0008}.t{display:flex;align-items:center;gap:6px;padding:8px 10px;background:#1c1b19;border-bottom:1px solid #2a2927;font-weight:600}\n.t i{width:10px;height:10px;border-radius:50%;background:#555}.t span{margin-left:6px}.b{display:flex;height:170px}.r{width:118px;border-right:1px solid #2a2927;padding:8px;color:#b5b3a9}.r div{padding:4px 6px;border-radius:5px;margin-bottom:2px}.on{background:#d4683a44;color:#f5f2ea!important}\n.m{width:34px;border-right:1px solid #2a2927;padding:8px 5px;color:#b5b3a9;font-size:11px;text-align:center}.m div{padding:4px 0;border-radius:5px;margin-bottom:4px}\n.p{flex:1;border-right:1px solid #2a2927;padding:8px;min-width:0}.p:last-child{border:0}.p b{display:block;color:#e8875c;margin-bottom:6px}.p u{display:block;height:6px;border-radius:3px;background:#3a3937;margin:7px 0;width:85%}.p u+u{width:60%}\n.c{border:1px dashed #555;border-radius:8px;padding:14px 10px;text-align:center;color:#b5b3a9;margin-top:22px}.k{display:inline-block;margin-top:10px;background:#d4683a;color:#141413;font-weight:600;border-radius:6px;padding:5px 12px}\n.n{background:#1c1b19;border:1px solid #3a3937;border-radius:8px;padding:6px;width:250px}.n div{padding:7px 10px;border-radius:5px;display:flex;justify-content:space-between}.n div:hover{background:#d4683a33}.n .new{color:#e8875c;font-weight:600}.cap{width:100%;text-align:center;color:#b5b3a9}\u003c/style>\u003cdiv class=\"s\">\u003cdiv class=\"n\">\u003cdiv class=\"new\">New Window \u003cspan>›\u003c/span>\u003c/div>\u003cdiv>Show All Windows\u003c/div>\u003cdiv>Hide\u003c/div>\u003cdiv>Quit\u003c/div>\u003c/div>\u003cdiv class=\"n\">\u003cdiv>Orchestrator\u003c/div>\u003cdiv>Session 10 Dec\u003c/div>\u003cdiv>CyborgStudio\u003c/div>\u003cdiv>Reck\u003c/div>\u003c/div>\u003c/div>",
+     "alt": "The Dock menu with a New Window submenu listing orchestrators and projects"
+    }
+   ]
+  },
+  {
+   "id": "mw332-dockonly",
+   "group": "Round 2: opening a window",
+   "q": "Is the Dock menu the only way to open a new window?",
+   "ctx": "You wrote: only if we right-click the app icon in the bottom bar. The picture is the one you sent. I read it as: a New Window line in that menu, no keyboard shortcut, and no right-click on a project. The usual alternative is a second place in the File menu at the top of the screen, for when the Dock is hidden.",
+   "sug": "Yes, the Dock menu only, as you wrote.",
+   "opts": [
+    "Yes, the Dock menu only",
+    "The Dock menu and the File menu, no shortcut",
+    "The Dock menu and Shift Command N"
+   ],
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "visual": {
+    "image": "img/mw332-open-dock-menu.png",
+    "alt": "Mehdi's picture: the Dock menu of the Reck icon, with Reck Connect Satellite, Options, Show All Windows, Hide and Quit"
+   }
   }
  ],
  "notify": {
