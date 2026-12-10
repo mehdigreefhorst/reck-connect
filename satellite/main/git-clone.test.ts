@@ -76,16 +76,17 @@ const { registerGitCloneIpc, parseCloneProgressLine, classifyCloneFailure, build
   await import("./git-clone");
 
 const sent: Array<{ channel: string; payload: unknown }> = [];
-const fakeWindow = {
-  webContents: {
+const fakeEvent = {
+  sender: {
+    isDestroyed: () => false,
     send: (channel: string, payload: unknown) => sent.push({ channel, payload }),
   },
 } as unknown as import("electron").BrowserWindow;
 
-registerGitCloneIpc(() => fakeWindow);
+registerGitCloneIpc();
 
 const clone = (url: string, slug: string) =>
-  handlers.get("git:clone")!(null, url, slug) as Promise<{
+  handlers.get("git:clone")!(fakeEvent, url, slug) as Promise<{
     ok: boolean;
     error?: string;
     code?: string;
