@@ -627,7 +627,12 @@ const ORCH_RATIO_MIN = 0.1;
 const ORCH_RATIO_MAX = 0.9;
 
 export async function loadOrchestrateSettings(): Promise<OrchestrateSettings> {
-  const raw = await window.reckAPI.config.get<Partial<OrchestrateSettings>>("orchestrate");
+  return cleanOrchestrateSettings(await window.reckAPI.config.get("orchestrate"));
+}
+
+/** Orchestrate settings from the settings file, with the defaults for what is wrong. */
+export function cleanOrchestrateSettings(value: unknown): OrchestrateSettings {
+  const raw = value as Partial<OrchestrateSettings> | null;
   const d = DEFAULT_ORCHESTRATE_SETTINGS;
   if (!raw || typeof raw !== "object") return { ...d };
   const ratio =

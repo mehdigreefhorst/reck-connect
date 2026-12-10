@@ -3,6 +3,7 @@
 // newer click can never be overtaken by the answer to an older one.
 
 import { ipcMain, type WebContents } from "electron";
+import { checkView, type WindowView } from "./window-state";
 import { checkContent, type WindowContent, type WindowRegistry } from "./registry";
 
 export interface WindowIpcDeps {
@@ -14,6 +15,8 @@ export interface WindowIpcDeps {
   open: (content?: WindowContent) => string;
   /** Something about the windows changed: tell them all. */
   changed: () => void;
+  viewOf: (id: string) => WindowView;
+  setView: (id: string, view: WindowView) => void;
   readLayouts: () => unknown;
   writeLayouts: (layouts: Record<string, unknown>) => void;
 }
@@ -29,7 +32,14 @@ function checkContents(raw: unknown): WindowContent[] {
 
 export function registerWindowIpc(d: WindowIpcDeps): void {
   ipcMain.on("windows:state", (e) => {
-    e.returnValue = d.registry.snapshot(d.idOf(e.sender) ?? "");
+    const id = d.idOf(e.sender) ?? "";
+    e.returnValue = { ...d.registry.snapshot(id), view: d.viewOf(id) };
+  });
+
+  ipcMain.on("windows:view", (e, raw: unknown) => {
+    const id = d.idOf(e.sender);
+    const view = checkView(raw);
+    if (id !== null && view !== null) d.setView(id, view);
   });
 
   ipcMain.on("windows:claim", (e, wanted: unknown, jump: unknown) => {

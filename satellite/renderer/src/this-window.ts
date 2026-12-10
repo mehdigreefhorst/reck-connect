@@ -25,9 +25,13 @@ export interface ClaimAnswer {
   show: string | null;
 }
 
+/** This window's own view settings, kept over a restart. */
+export type WindowView = Record<string, unknown>;
+
 /** The part of `reckAPI.windows` this uses; see preload.ts. */
 export interface WindowsBridge {
-  state(): WindowSnapshot;
+  state(): WindowSnapshot & { view?: WindowView | null };
+  saveView(view: WindowView): void;
   claim(wanted: WindowContent[], jump: boolean): ClaimAnswer;
   routeShow(orchestratorId: string, chatId: string): boolean;
   open(content: WindowContent): Promise<"opened" | "moved" | "elsewhere" | "refused">;
@@ -44,10 +48,13 @@ const ALONE: WindowSnapshot = {
 
 export class ThisWindow {
   private snapshot: WindowSnapshot;
+  private ownView: WindowView;
   private readonly listeners: Array<() => void> = [];
 
   constructor(private readonly bridge: Partial<WindowsBridge> | undefined) {
-    this.snapshot = bridge?.state?.() ?? ALONE;
+    const start = bridge?.state?.();
+    this.snapshot = start ?? ALONE;
+    this.ownView = start?.view ?? {};
     bridge?.onChanged?.((s) => {
       this.snapshot = s;
       for (const l of this.listeners) l();
@@ -56,6 +63,16 @@ export class ThisWindow {
 
   get state(): WindowSnapshot {
     return this.snapshot;
+  }
+
+  /** A view setting of this window; undefined when it never had one. */
+  view(key: string): unknown {
+    return this.ownView[key];
+  }
+
+  setView(key: string, value: unknown): void {
+    this.ownView = { ...this.ownView, [key]: value };
+    this.bridge?.saveView?.(this.ownView);
   }
 
   onChange(cb: () => void): void {

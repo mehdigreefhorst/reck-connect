@@ -56,11 +56,7 @@ test.beforeEach(async () => {
     paneReplay: "hello\r\n\x1b[6n", // it also asks where the cursor is
   });
   local = await startMockDaemon({ machine: "local:mac", projects: [], chats: [] });
-  // Linux test boxes have no keychain; the mocks' token is no secret.
-  launched = await launchApp(process.platform === "linux" ? { args: ["--password-store=basic"] } : {});
-  if (process.platform === "linux") {
-    await launched.app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption(true));
-  }
+  launched = await launchApp();
   await launched.window.evaluate(
     async ({ url, port }) => {
       const a = (window as unknown as { reckAPI: Api }).reckAPI;
@@ -199,4 +195,43 @@ test("a chat live in two windows has one size: the window clicked last sets it",
   );
   await expect(label(a)).toHaveCount(0);
   await expect.poll(() => station.paneResizes.filter((r) => r.startsWith("p_alpha ")).at(-1)).toBe(sizeInA);
+});
+
+test("after a quit every window comes back on what it showed, where it was", async () => {
+  const b = await openInNewWindow(launched.window, "beta");
+  await expect.poll(() => b.title()).toBe("beta");
+  await launched.window.locator(".rail-orchestrate").click();
+  await expect.poll(() => launched.window.title()).toBe("Orchestrator");
+  await launched.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find((w) => w.getTitle() === "beta")!.setBounds({ x: 300, y: 200, width: 900, height: 700 }),
+  );
+  await b.waitForTimeout(800);
+  const bounds = () =>
+    launched.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().find((w) => w.getTitle() === "beta")!.getBounds(),
+    );
+  const was = await bounds();
+  const { userDataDir } = launched;
+  await launched.app.close();
+
+  launched = await launchApp({ userDataDir });
+  await expect.poll(async () => (await titles()).sort(), { timeout: 15_000 }).toEqual(["Orchestrator", "beta"]);
+  const now = await bounds();
+  expect({ width: now.width, height: now.height }).toEqual({ width: was.width, height: was.height });
+  // A window manager may shift a restored window by its frame.
+  expect(Math.abs(now.x - was.x)).toBeLessThan(40);
+  expect(Math.abs(now.y - was.y)).toBeLessThan(40);
+});
+
+test("a window that was closed does not come back", async () => {
+  const b = await openInNewWindow(launched.window, "beta");
+  await expect.poll(() => b.title()).toBe("beta");
+  await launched.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find((w) => w.getTitle() === "beta")!.close(),
+  );
+  await expect.poll(() => launched.app.windows().length).toBe(1);
+  const { userDataDir } = launched;
+  await launched.app.close();
+  launched = await launchApp({ userDataDir });
+  await expect.poll(titles, { timeout: 15_000 }).toEqual(["alpha"]);
 });

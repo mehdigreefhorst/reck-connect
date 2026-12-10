@@ -40,3 +40,20 @@ describe("ThisWindow", () => {
     expect(seen).toHaveBeenCalledOnce();
   });
 });
+
+describe("this window's own view settings", () => {
+  it("come from main and go back as they change, the rest kept", () => {
+    const saveView = vi.fn();
+    const w = new ThisWindow({ state: () => ({ ...snap(), view: { railMode: "mini" } }), saveView });
+    expect(w.view("railMode")).toBe("mini");
+    expect(w.view("orchestrate")).toBeUndefined();
+    w.setView("orchestrate", { ratio: 0.5 });
+    expect(saveView).toHaveBeenCalledWith({ railMode: "mini", orchestrate: { ratio: 0.5 } });
+  });
+
+  it("are empty on its own", () => {
+    const w = new ThisWindow(undefined);
+    w.setView("railMode", "mini");
+    expect(w.view("railMode")).toBe("mini");
+  });
+});

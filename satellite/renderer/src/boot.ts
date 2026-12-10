@@ -164,6 +164,7 @@ import {
   saveTheme,
   type RailMode,
   loadOrchestrateSettings,
+  cleanOrchestrateSettings,
   saveOrchestrateSettings,
 } from "./config";
 import { OrchestrateController, type OrchState } from "./orchestrate/controller";
@@ -399,8 +400,12 @@ export async function boot(splash?: StartupSplashController) {
   // fully hidden. RAIL_MAX (240) is both the default and the maximum
   // width. Mode + expanded width persist independently so the rail
   // restores exactly as the user left it.
+  // Several Reck windows (#332): which one this is, what it may show.
+  const thisWindow = new ThisWindow(window.reckAPI.windows);
   const savedRailWidth = await loadRailWidth();
-  const savedRailMode = await loadRailMode();
+  const ownRailMode = thisWindow.view("railMode");
+  // This window's own; a new window starts as the last one changed.
+  const savedRailMode = ownRailMode === "mini" || ownRailMode === "expanded" ? ownRailMode : await loadRailMode();
   const railWiggle = await loadRailWiggle();
   // Drop prompt template (mutable — a Preferences save updates this in
   // place so newly-created panes pick it up without a reload).
@@ -457,6 +462,7 @@ export async function boot(splash?: StartupSplashController) {
     cancelWiggle(false);
     railMode = mode;
     void saveRailMode(mode);
+    thisWindow.setView("railMode", mode);
     appBar.setRailExpanded(mode === "expanded");
     // The crossfade between rows and avatars is pure CSS, keyed off
     // .rail-mini (per-element opacity/visibility transitions in
@@ -514,6 +520,7 @@ export async function boot(splash?: StartupSplashController) {
           rail.setMode("expanded");
           appBar.setRailExpanded(true);
           void saveRailMode("expanded");
+          thisWindow.setView("railMode", "expanded");
           railExpandedWidth = decision.width;
           railWidth = decision.width;
           applyGrid();
@@ -811,8 +818,6 @@ export async function boot(splash?: StartupSplashController) {
     if (tree === null || (tree !== undefined && isValidTreeNode(tree))) savedLayouts[projectId] = tree;
   }
 
-  // Several Reck windows (#332): which one this is, what it may show.
-  const thisWindow = new ThisWindow(window.reckAPI.windows);
   const startContent = thisWindow.state.content;
   const projectNameOverrides = await loadProjectNameOverrides();
   let projectOrder = await loadProjectOrder();
@@ -3973,7 +3978,8 @@ export async function boot(splash?: StartupSplashController) {
       marked: thisWindow.state.marks.length > 0,
     });
   }
-  const orchSettings = await loadOrchestrateSettings();
+  const ownOrch = thisWindow.view("orchestrate");
+  const orchSettings = ownOrch !== undefined ? cleanOrchestrateSettings(ownOrch) : await loadOrchestrateSettings();
   orch = new OrchestrateController({
     home: primaryHost,
     onStrip: () => layout.refresh(),
@@ -3997,7 +4003,10 @@ export async function boot(splash?: StartupSplashController) {
     // The same flags a regular Claude chat gets (machine default; the
     // hidden project has no per-project override).
     launchExtras: async () => (await resolveClaudeExtras(ORCHESTRATOR_PROJECT_ID)).tokens,
-    persist: (next) => void saveOrchestrateSettings(next),
+    persist: (next) => {
+      void saveOrchestrateSettings(next);
+      thisWindow.setView("orchestrate", next);
+    },
     initial: orchSettings,
     localMachine: () => localMachine,
     onChats: (host, chats) => {

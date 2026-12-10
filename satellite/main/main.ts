@@ -1,6 +1,6 @@
 // #300: first, so a boot check reports a main-process error instead of a modal box.
 import "./boot-check-guard";
-import { app, BrowserWindow, ipcMain, Menu, dialog, shell, clipboard, protocol, type WebContents } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, dialog, shell, clipboard, protocol, screen, type WebContents } from "electron";
 import path from "node:path";
 import { readConfig, writeConfig, hasConfigKey, isAllowedConfigKey } from "./storage";
 import {
@@ -19,6 +19,7 @@ import {
   stepZoom,
 } from "./content-zoom";
 import { pinPageZoom } from "./page-zoom";
+import { parseWindows, placeOn, type SavedWindow, type WindowView } from "./windows/window-state";
 import { registerSizeIpc } from "./windows/size-ipc";
 import { registerWindowIpc } from "./windows/ipc";
 import { WindowRegistry, type WindowContent } from "./windows/registry";
@@ -141,8 +142,55 @@ function sendToAll(channel: string, ...args: unknown[]): void {
   }
 }
 
+// --- The windows over a restart -----------------------------------------
+const WINDOWS_KEY = "windows"; // not in CONFIG_KEYS: only main writes it
+const SAVE_WINDOWS_AFTER_MS = 500;
+const windowViews = new Map<string, WindowView>();
+let saveWindowsTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Save the windows soon. */
+function saveWindowsSoon(): void {
+  if (saveWindowsTimer !== null) clearTimeout(saveWindowsTimer);
+  saveWindowsTimer = setTimeout(saveWindows, SAVE_WINDOWS_AFTER_MS);
+}
+
+function saveWindows(): void {
+  if (saveWindowsTimer !== null) clearTimeout(saveWindowsTimer);
+  saveWindowsTimer = null;
+  // Quitting closes them one by one: the list stays as it was before that.
+  if (quitConfirmed || bootCheck.active || reckWindows.size === 0) return;
+  const list: SavedWindow[] = [...reckWindows]
+    .filter(([, win]) => !win.isDestroyed())
+    .map(([id, win]) => ({
+      content: registry.contentOf(id),
+      bounds: win.getNormalBounds(),
+      fullScreen: win.isFullScreen(),
+      view: windowViews.get(id) ?? null,
+    }));
+  if (JSON.stringify(readConfig(WINDOWS_KEY)) === JSON.stringify(list)) return;
+  try {
+    writeConfig(WINDOWS_KEY, list);
+  } catch (e) {
+    console.warn("[windows] could not save the windows:", e);
+  }
+}
+
+/** Open the windows of last time, or one. */
+function restoreWindows(): void {
+  const saved = parseWindows(readConfig(WINDOWS_KEY));
+  if (saved.length === 0) {
+    createWindow();
+    return;
+  }
+  const main = screen.getPrimaryDisplay();
+  const others = screen.getAllDisplays().filter((d) => d.id !== main.id);
+  const areas = [main, ...others].map((d) => d.workArea);
+  for (const w of saved) createWindow(w.content, { ...w, bounds: placeOn(w.bounds, areas) });
+}
+
 /** Tell every Reck window how the windows stand now. */
 function windowsChanged(): void {
+  saveWindowsSoon();
   for (const [id, win] of reckWindows) {
     if (!win.isDestroyed()) win.webContents.send("windows:changed", registry.snapshot(id));
   }
@@ -194,6 +242,7 @@ async function confirmQuitWithLocalDaemon(
   if (quitConfirmed) return true;
   if (quitDialogOpen) return false; // another trigger is already prompting
   if (!isDaemonRunning("local")) {
+    saveWindows();
     quitConfirmed = true;
     return true;
   }
@@ -213,6 +262,7 @@ async function confirmQuitWithLocalDaemon(
       ? dialog.showMessageBox(target, opts)
       : dialog.showMessageBox(opts));
     if (res.response !== 1) return false;
+    saveWindows();
     quitConfirmed = true;
     try {
       await stopDaemon("local", getLocalPort());
@@ -261,7 +311,7 @@ function newWindowBounds(): Electron.BrowserWindowConstructorOptions {
 }
 
 /** Open a Reck window; without content it picks a project itself. Returns its id. */
-function createWindow(content?: WindowContent): string {
+function createWindow(content?: WindowContent, saved?: SavedWindow): string {
   // Pick the window's background to match the saved theme so the startup
   // splash doesn't flash cream-on-dark for dark-theme users. Falls back to
   // cream when nothing is stored yet (first launch).
@@ -270,7 +320,7 @@ function createWindow(content?: WindowContent): string {
 
   const id = `w${nextWindowNumber++}`;
   const win = new BrowserWindow({
-    ...newWindowBounds(),
+    ...(saved ? { ...saved.bounds, fullscreen: saved.fullScreen } : newWindowBounds()),
     minWidth: 450,
     minHeight: 600,
     title: "Reck Connect Satellite",
@@ -286,9 +336,14 @@ function createWindow(content?: WindowContent): string {
     trafficLightPosition: trafficLightPositionFor(NAV_HEIGHT),
   });
   reckWindows.set(id, win);
+  if (saved?.view) windowViews.set(id, saved.view);
   registry.add(id, content);
   windowsChanged();
   win.on("focus", () => registry.touch(id));
+  win.on("resize", saveWindowsSoon);
+  win.on("move", saveWindowsSoon);
+  win.on("enter-full-screen", saveWindowsSoon);
+  win.on("leave-full-screen", saveWindowsSoon);
 
   if (isDev) {
     win.loadURL("http://localhost:5173");
@@ -379,6 +434,7 @@ function createWindow(content?: WindowContent): string {
 
   win.on("closed", () => {
     reckWindows.delete(id);
+    windowViews.delete(id);
     registry.remove(id);
     windowsChanged();
     if (reckWindows.size > 0) return;
@@ -846,7 +902,7 @@ app.whenReady().then(async () => {
   app.dock?.setMenu(
     Menu.buildFromTemplate([{ label: "New Window", click: () => void createWindow() }]),
   );
-  createWindow();
+  restoreWindows();
 
   app.on("activate", () => {
     // Not `BrowserWindow.getAllWindows()`: popouts must not keep the app
@@ -1410,8 +1466,13 @@ registerWindowIpc({
   registry,
   idOf: windowIdOf,
   focus: focusWindow,
-  open: createWindow,
+  open: (content) => createWindow(content),
   changed: windowsChanged,
+  viewOf: (id) => windowViews.get(id) ?? null,
+  setView: (id, view) => {
+    windowViews.set(id, view);
+    saveWindowsSoon();
+  },
   readLayouts: () => readConfig("layouts_v2"),
   writeLayouts: (layouts) => writeConfig("layouts_v2", layouts),
 });

@@ -542,6 +542,7 @@ export async function installApp(
             // One Reck window: no bridge to others (this-window.ts).
             term: undefined,
             state: undefined,
+            saveView: undefined,
             claim: undefined,
             routeShow: undefined,
             open: undefined,

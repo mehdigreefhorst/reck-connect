@@ -562,6 +562,7 @@ contextBridge.exposeInMainWorld("reckAPI", {
     // Several Reck windows (#332). `state`, `claim` and `routeShow` are
     // synchronous, so a click never waits on an answer a newer click outran.
     state: () => ipcRenderer.sendSync("windows:state"),
+    saveView: (view: unknown) => ipcRenderer.send("windows:view", view),
     claim: (wanted: unknown[], jump: boolean) => ipcRenderer.sendSync("windows:claim", wanted, jump),
     routeShow: (orchestratorId: string, chatId: string) =>
       ipcRenderer.sendSync("windows:route-show", orchestratorId, chatId),
