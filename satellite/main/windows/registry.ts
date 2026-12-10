@@ -9,6 +9,22 @@ export type WindowContent =
 
 export type ClaimResult = { granted: true } | { granted: false; owner: string | null };
 
+export interface FirstClaim {
+  granted: WindowContent | null;
+  /** The window to bring forward when nothing was free. */
+  owner: string | null;
+  /** The chat a marked orchestrator asked to show. */
+  show: string | null;
+}
+
+export interface WindowSnapshot {
+  content: WindowContent;
+  lead: boolean;
+  count: number;
+  orchestratorsElsewhere: string[];
+  marks: string[];
+}
+
 export const NOTHING: WindowContent = { kind: "none" };
 
 const MAX_ID_LENGTH = 200;
@@ -33,6 +49,8 @@ export class WindowRegistry {
   private readonly windows = new Map<string, WindowContent>();
   /** Last used at the end. */
   private used: string[] = [];
+  /** Orchestrators that asked to show a chat while no window showed them. */
+  private readonly marks = new Map<string, string>();
 
   add(id: string, content: WindowContent = NOTHING): void {
     this.windows.set(id, content);
@@ -53,11 +71,9 @@ export class WindowRegistry {
     return { granted: true };
   }
 
-  /** Hand what `from` shows to `to`, leaving `from` with nothing. */
-  move(from: string, to: string): void {
-    const content = this.contentOf(from);
-    this.windows.set(from, NOTHING);
-    this.windows.set(to, content);
+  /** The window shows nothing any more: another may take what it had. */
+  release(id: string): void {
+    if (this.windows.has(id)) this.windows.set(id, NOTHING);
   }
 
   contentOf(id: string): WindowContent {
@@ -88,8 +104,53 @@ export class WindowRegistry {
     return this.used.at(-1) ?? null;
   }
 
-  /** What a new window opens on; null when every project is open already. */
-  firstFreeProject(projectIds: readonly string[]): string | null {
-    return projectIds.find((id) => this.ownerOf({ kind: "project", id }) === null) ?? null;
+  /**
+   * Give `id` the first free content of `wanted`. When all of it is taken
+   * the window keeps what it had, and `owner` is the window to jump to.
+   */
+  claimFirst(id: string, wanted: readonly WindowContent[]): FirstClaim {
+    for (const content of wanted) {
+      if (!this.claim(id, content).granted) continue;
+      return { granted: content, owner: null, show: this.takeMark(content) };
+    }
+    const owners = wanted.map((c) => this.ownerOf(c));
+    const owner = [...this.used].reverse().find((u) => owners.includes(u)) ?? null;
+    return { granted: null, owner, show: null };
+  }
+
+  /**
+   * May window `id` act on an orchestrator's "show this chat"? The window
+   * on that orchestrator may; so may the only window there is. With
+   * several windows and none on it, the orchestrator gets a mark instead.
+   */
+  routeShow(id: string, orchestratorId: string, chatId: string): boolean {
+    if (!this.windows.has(id)) return false;
+    const owner = this.ownerOf({ kind: "orchestrator", id: orchestratorId });
+    if (owner === id || (owner === null && this.windows.size === 1)) return true;
+    if (owner === null) this.marks.set(orchestratorId, chatId);
+    return false;
+  }
+
+  private takeMark(content: WindowContent): string | null {
+    if (content.kind !== "orchestrator") return null;
+    const chatId = this.marks.get(content.id) ?? null;
+    this.marks.delete(content.id);
+    return chatId;
+  }
+
+  /** What a window needs to know about itself and the others. */
+  snapshot(id: string): WindowSnapshot {
+    const others = [...this.windows].filter(([w]) => w !== id).map(([, c]) => c);
+    return {
+      content: this.contentOf(id),
+      lead: this.lead() === id,
+      count: this.windows.size,
+      orchestratorsElsewhere: others.flatMap((c) => (c.kind === "orchestrator" ? [c.id] : [])),
+      marks: [...this.marks.keys()],
+    };
+  }
+
+  maySaveLayout(id: string, projectId: string): boolean {
+    return this.windows.has(id) && this.ownerOf({ kind: "project", id: projectId }) === id;
   }
 }

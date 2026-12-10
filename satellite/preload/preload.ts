@@ -41,6 +41,15 @@ contextBridge.exposeInMainWorld("reckAPI", {
   config: {
     get: (key: string) => ipcRenderer.invoke("config:get", key),
     set: (key: string, value: unknown) => ipcRenderer.invoke("config:set", key, value),
+    /** Another Reck window changed a setting the windows share. */
+    onChanged: (cb: (key: string, value: unknown) => void) => {
+      ipcRenderer.on("config:changed", (_e, key: string, value: unknown) => cb(key, value));
+    },
+  },
+  layout: {
+    /** False when this window does not show the project. */
+    save: (projectId: string, tree: unknown): Promise<boolean> =>
+      ipcRenderer.invoke("layout:save", projectId, tree),
   },
   /**
    * Content zoom. Main owns the factor (View menu, persisted) and pushes it to
@@ -550,6 +559,16 @@ contextBridge.exposeInMainWorld("reckAPI", {
      */
     raise: (paneId?: string) =>
       ipcRenderer.invoke("window:raise", { paneId }) as Promise<{ ok: boolean }>,
+    // Several Reck windows (#332). `state`, `claim` and `routeShow` are
+    // synchronous, so a click never waits on an answer a newer click outran.
+    state: () => ipcRenderer.sendSync("windows:state"),
+    claim: (wanted: unknown[], jump: boolean) => ipcRenderer.sendSync("windows:claim", wanted, jump),
+    routeShow: (orchestratorId: string, chatId: string) =>
+      ipcRenderer.sendSync("windows:route-show", orchestratorId, chatId),
+    open: (content: unknown) => ipcRenderer.invoke("windows:open", content),
+    onChanged: (cb: (s: unknown) => void) => {
+      ipcRenderer.on("windows:changed", (_e, s: unknown) => cb(s));
+    },
     /**
      * Subscribe to popout-closed notifications. Returns an unsubscribe
      * thunk so callers can tear the listener down on dispose without

@@ -1,6 +1,6 @@
 // #300: first, so a boot check reports a main-process error instead of a modal box.
 import "./boot-check-guard";
-import { app, BrowserWindow, ipcMain, Menu, dialog, shell, clipboard, protocol } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, dialog, shell, clipboard, protocol, type WebContents } from "electron";
 import path from "node:path";
 import { readConfig, writeConfig, hasConfigKey, isAllowedConfigKey } from "./storage";
 import {
@@ -19,6 +19,8 @@ import {
   stepZoom,
 } from "./content-zoom";
 import { pinPageZoom } from "./page-zoom";
+import { registerWindowIpc } from "./windows/ipc";
+import { WindowRegistry, type WindowContent } from "./windows/registry";
 import { registerRsyncIpc } from "./rsync-copy";
 import { registerGitCloneIpc } from "./git-clone";
 import { registerStationFolderInspectIpc } from "./station-folder-inspect";
@@ -107,7 +109,51 @@ try {
   console.error("[satellite] failed to register reck-img scheme", err);
 }
 
-let mainWindow: BrowserWindow | null = null;
+// Every Reck window (#332), by the id the registry knows it by. All are
+// equal; closing the last one quits.
+const reckWindows = new Map<string, BrowserWindow>();
+const registry = new WindowRegistry();
+let nextWindowNumber = 1;
+
+function windowIdOf(sender: WebContents): string | null {
+  for (const [id, win] of reckWindows) {
+    if (!win.isDestroyed() && win.webContents === sender) return id;
+  }
+  return null;
+}
+
+/** The Reck window the user is in, or was in last. */
+function frontWindow(): BrowserWindow | null {
+  const id = registry.lastUsed();
+  const win = id === null ? undefined : reckWindows.get(id);
+  return win && !win.isDestroyed() ? win : null;
+}
+
+/** The window that sent a request (a popout included). */
+function senderWindow(sender: WebContents): BrowserWindow | null {
+  return BrowserWindow.fromWebContents(sender);
+}
+
+function sendToAll(channel: string, ...args: unknown[]): void {
+  for (const win of reckWindows.values()) {
+    if (!win.isDestroyed()) win.webContents.send(channel, ...args);
+  }
+}
+
+/** Tell every Reck window how the windows stand now. */
+function windowsChanged(): void {
+  for (const [id, win] of reckWindows) {
+    if (!win.isDestroyed()) win.webContents.send("windows:changed", registry.snapshot(id));
+  }
+}
+
+function focusWindow(id: string): void {
+  const win = reckWindows.get(id);
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
 
 // Detached pane popouts . Per-pane parent-less BrowserWindows
 // the user can drag to a second monitor and leave there. Keyed by pane id;
@@ -202,16 +248,28 @@ function getLocalPort(): number {
     : DEFAULT_LOCAL_PORT;
 }
 
-function createWindow() {
+const WINDOW_SIZE = { width: 1400, height: 900 };
+/** How far a new window sits from the one it was opened from. */
+const WINDOW_OFFSET = 32;
+
+function newWindowBounds(): Electron.BrowserWindowConstructorOptions {
+  const from = frontWindow();
+  if (!from) return WINDOW_SIZE;
+  const { x, y, width, height } = from.getNormalBounds();
+  return { x: x + WINDOW_OFFSET, y: y + WINDOW_OFFSET, width, height };
+}
+
+/** Open a Reck window; without content it picks a project itself. Returns its id. */
+function createWindow(content?: WindowContent): string {
   // Pick the window's background to match the saved theme so the startup
   // splash doesn't flash cream-on-dark for dark-theme users. Falls back to
   // cream when nothing is stored yet (first launch).
   const savedTheme = readConfig("theme");
   const bgColor = savedTheme === "dark" ? "#141413" : "#f7f4ed";
 
-  mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
+  const id = `w${nextWindowNumber++}`;
+  const win = new BrowserWindow({
+    ...newWindowBounds(),
     minWidth: 450,
     minHeight: 600,
     title: "Reck Connect Satellite",
@@ -224,14 +282,18 @@ function createWindow() {
     titleBarStyle: "hiddenInset",
     trafficLightPosition: trafficLightPositionFor(NAV_HEIGHT),
   });
+  reckWindows.set(id, win);
+  registry.add(id, content);
+  windowsChanged();
+  win.on("focus", () => registry.touch(id));
 
   if (isDev) {
-    mainWindow.loadURL("http://localhost:5173");
+    win.loadURL("http://localhost:5173");
   } else {
-    mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"));
+    win.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
 
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+  win.webContents.setWindowOpenHandler(({ url }) => {
     // The dictation tuning lab is a local same-origin page (dev: localhost;
     // prod: file:// sibling of index.html) — open it in its own window.
     if (url.includes("dictation-lab.html")) {
@@ -256,7 +318,7 @@ function createWindow() {
     return { action: "deny" };
   });
 
-  mainWindow.webContents.once("did-finish-load", () => {
+  win.webContents.once("did-finish-load", () => {
     void tickMount();
   });
 
@@ -267,7 +329,7 @@ function createWindow() {
   // which makes headless diagnosis of the History overlay impossible.
   // Dev-only; production renderers stay quiet on the main log.
   if (isDev) {
-    mainWindow.webContents.on(
+    win.webContents.on(
       "console-message",
       (_e, level, message, line, sourceId) => {
         // level: 0=log 1=warning 2=error 3=info(verbose). Forward the
@@ -281,15 +343,11 @@ function createWindow() {
     );
   }
 
-  // an earlier release: when the main window closes, tear down every detached
+  // an earlier release: when the last Reck window closes, tear down every detached
   // pane popout and quit the app — closing a popout's last sibling
   // (i.e. main) is the standard macOS "I'm done" gesture, and leaving
   // the popouts visible after the rest of the app is gone produces
-  // orphan windows the user can't reach the menu of. Clearing
-  // `mainWindow` first means the activate-handler guard below
-  // (`mainWindow === null || mainWindow.isDestroyed()`) correctly
-  // recreates the main window if the user re-activates the app from
-  // the dock.
+  // orphan windows the user can't reach the menu of.
   // Bug #2 S1: intercept window-X to prompt before tearing down the local
   // daemon. Without this hook, `closed` fires first (destroying the
   // window), then app.quit() → before-quit dialog would have no parent
@@ -301,32 +359,35 @@ function createWindow() {
   // Esc does not depend on the key reaching the page's own listeners (in
   // the installed app it did not). The renderer ignores it unless
   // Settings is open.
-  mainWindow.webContents.on("before-input-event", (_e, input) => {
+  win.webContents.on("before-input-event", (_e, input) => {
     if (input.type === "keyDown" && input.key === "Escape" && !input.meta && !input.control && !input.alt) {
-      mainWindow?.webContents.send("key:escape");
+      win.webContents.send("key:escape");
     }
   });
 
-  mainWindow.on("close", (e) => {
-    if (quitConfirmed) return;
+  win.on("close", (e) => {
+    // Only the last window's close is a quit; another just goes away.
+    if (quitConfirmed || reckWindows.size > 1) return;
     e.preventDefault();
     void (async () => {
-      if (await confirmQuitWithLocalDaemon(mainWindow)) {
-        mainWindow?.destroy();
-      }
+      if (await confirmQuitWithLocalDaemon(win)) win.destroy();
     })();
   });
 
-  mainWindow.on("closed", () => {
-    mainWindow = null;
+  win.on("closed", () => {
+    reckWindows.delete(id);
+    registry.remove(id);
+    windowsChanged();
+    if (reckWindows.size > 0) return;
     closeAllPopouts();
     closeAllFileViewers();
-    // Decision A: main close = app quit on every platform. The legacy
-    // `window-all-closed` handler below only quits on non-darwin; this
-    // explicit quit avoids the popout-only edge where main is gone but
-    // popouts kept the app alive on macOS.
+    // Decision A: the last window's close = app quit on every platform. The
+    // legacy `window-all-closed` handler below only quits on non-darwin; this
+    // explicit quit avoids the popout-only edge where the windows are gone
+    // but popouts kept the app alive on macOS.
     app.quit();
   });
+  return id;
 }
 
 /**
@@ -416,9 +477,7 @@ function createPaneWindow(
   const cleanup = () => {
     if (!paneWindows.has(paneId)) return;
     paneWindows.delete(paneId);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("pane:popout-closed", paneId);
-    }
+    sendToAll("pane:popout-closed", paneId);
   };
   win.on("closed", cleanup);
   win.webContents.on("render-process-gone", () => {
@@ -470,7 +529,7 @@ function buildMenu() {
           label: "Add Project…",
           accelerator: "CmdOrCtrl+N",
           click: () => {
-            mainWindow?.webContents.send("menu:add-project");
+            frontWindow()?.webContents.send("menu:add-project");
           },
         },
         { type: "separator" },
@@ -484,13 +543,14 @@ function buildMenu() {
             // is non-destructive — each host has its own enable toggle
             // — so the menu item just tells the renderer to switch to
             // the settings-view without touching persisted config.
-            mainWindow?.webContents.send("menu:preferences");
+            frontWindow()?.webContents.send("menu:preferences");
           },
         },
         {
           label: "Update Station Token…",
           click: () => {
-            if (!mainWindow) return;
+            const front = frontWindow();
+            if (!front) return;
             // Phase 2: prefer the new settings blob; fall back to legacy
             // `mode` so a half-migrated config (or pre-migration boot)
             // still routes correctly.
@@ -501,7 +561,7 @@ function buildMenu() {
             const legacyMode = readConfig("mode") as string | null;
             const isStationMode = settings ? stationEnabled : legacyMode === "station";
             if (!isStationMode) {
-              dialog.showMessageBox(mainWindow, {
+              dialog.showMessageBox(front, {
                 type: "info",
                 message: "Station token only applies in Station mode.",
                 detail:
@@ -509,13 +569,13 @@ function buildMenu() {
               });
               return;
             }
-            mainWindow.webContents.send("menu:update-token");
+            front.webContents.send("menu:update-token");
           },
         },
         {
           label: "Claude Code Launch…",
           click: () => {
-            mainWindow?.webContents.send("menu:claude-launch");
+            frontWindow()?.webContents.send("menu:claude-launch");
           },
         },
         { type: "separator" },
@@ -528,17 +588,18 @@ function buildMenu() {
         {
           label: "Quit Local Daemon…",
           click: async () => {
+            const front = frontWindow();
             if (!isDaemonRunning("local")) {
-              if (mainWindow) {
-                dialog.showMessageBox(mainWindow, {
+              if (front) {
+                dialog.showMessageBox(front, {
                   type: "info",
                   message: "Local daemon is not running.",
                 });
               }
               return;
             }
-            if (!mainWindow) return;
-            const res = await dialog.showMessageBox(mainWindow, {
+            if (!front) return;
+            const res = await dialog.showMessageBox(front, {
               type: "warning",
               buttons: ["Cancel", "Quit Daemon"],
               defaultId: 0,
@@ -549,7 +610,7 @@ function buildMenu() {
             });
             if (res.response === 1) {
               await stopDaemon("local", getLocalPort());
-              dialog.showMessageBox(mainWindow, {
+              dialog.showMessageBox(front, {
                 type: "info",
                 message: "Local daemon stopped.",
               });
@@ -719,9 +780,9 @@ app.whenReady().then(async () => {
 
   if (bootCheck.active) {
     // A boot check never starts the local daemon or touches anything else.
-    createWindow();
+    const bootWindow = createWindow();
     console.log("[boot-check] window created; waiting for the renderer");
-    const wc = mainWindow!.webContents;
+    const wc = reckWindows.get(bootWindow)!.webContents;
     let seen = "";
     const result = await runBootProbe(async () => {
       const st = (await wc.executeJavaScript(BOOT_STATE_SCRIPT)) as BootState;
@@ -777,17 +838,15 @@ app.whenReady().then(async () => {
   }
 
   buildMenu();
+  app.dock?.setMenu(
+    Menu.buildFromTemplate([{ label: "New Window", click: () => void createWindow() }]),
+  );
   createWindow();
 
   app.on("activate", () => {
-    // an earlier release: explicit `mainWindow` guard. The previous
-    // `BrowserWindow.getAllWindows().length === 0` check broke when
-    // popouts existed without a main window — dock-clicking the app
-    // wouldn't recreate main because the popouts kept the window count
-    // above zero. Tracking `mainWindow` directly (cleared in its own
-    // `closed` handler) makes the guard match the actual contract:
-    // "is the main window still around?"
-    if (mainWindow === null || mainWindow.isDestroyed()) createWindow();
+    // Not `BrowserWindow.getAllWindows()`: popouts must not keep the app
+    // from getting a Reck window back.
+    if (reckWindows.size === 0) createWindow();
   });
 });
 
@@ -798,7 +857,7 @@ app.on("before-quit", (e) => {
   if (quitConfirmed) return;
   e.preventDefault();
   void (async () => {
-    if (await confirmQuitWithLocalDaemon(mainWindow)) {
+    if (await confirmQuitWithLocalDaemon(frontWindow())) {
       app.quit();
     }
   })();
@@ -826,7 +885,7 @@ ipcMain.handle("config:get", (_e, key: unknown) => {
   return readConfig(key);
 });
 
-ipcMain.handle("config:set", (_e, key: unknown, value: unknown) => {
+ipcMain.handle("config:set", (e, key: unknown, value: unknown) => {
   if (!isAllowedConfigKey(key)) {
     console.warn(
       `[satellite] rejected config:set for unknown key: ${JSON.stringify(key)}`,
@@ -840,9 +899,24 @@ ipcMain.handle("config:set", (_e, key: unknown, value: unknown) => {
   // "couldn't save token" warning). The allowlist rejection above is the
   // only new failure mode introduced here, and it returns `false` per the
   // IPC contract (renderer treats falsy as "didn't save").
+  const before = JSON.stringify(readConfig(key));
   writeConfig(key, value);
+  if (JSON.stringify(value) !== before) tellOtherWindows(key, value, e.sender);
   return true;
 });
+
+/** Settings a window only reads at start: the others load again. */
+const RELOAD_KEYS: ReadonlySet<string> = new Set(["settings", "station.token"]);
+/** Settings the windows share live. */
+const SHARED_KEYS: ReadonlySet<string> = new Set(["theme", "projectOrder"]);
+
+function tellOtherWindows(key: string, value: unknown, sender: WebContents): void {
+  for (const win of reckWindows.values()) {
+    if (win.isDestroyed() || win.webContents === sender) continue;
+    if (RELOAD_KEYS.has(key)) win.webContents.reload();
+    else if (SHARED_KEYS.has(key)) win.webContents.send("config:changed", key, value);
+  }
+}
 
 // --- IPC: clipboard write ---
 // OSC 52 copy-on-select routes through here so the write goes via Electron's
@@ -902,9 +976,10 @@ ipcMain.handle("daemon:localToken", () => localDaemonToken());
 
 // --- IPC: folder picker for Add Project ---
 
-ipcMain.handle("dialog:pickFolder", async () => {
-  if (!mainWindow) return null;
-  const res = await dialog.showOpenDialog(mainWindow, {
+ipcMain.handle("dialog:pickFolder", async (e) => {
+  const win = senderWindow(e.sender);
+  if (!win) return null;
+  const res = await dialog.showOpenDialog(win, {
     properties: ["openDirectory", "createDirectory"],
     title: "Select a project folder",
   });
@@ -922,13 +997,14 @@ ipcMain.handle("dialog:pickFolder", async () => {
  * location. Where the file actually lands is the user's choice in the
  * native dialog, which is the security boundary here.
  */
-ipcMain.handle("dialog:saveCsv", async (_e, filename: unknown, content: unknown) => {
-  if (!mainWindow) return { ok: false, canceled: false, error: "no window" };
+ipcMain.handle("dialog:saveCsv", async (e, filename: unknown, content: unknown) => {
+  const win = senderWindow(e.sender);
+  if (!win) return { ok: false, canceled: false, error: "no window" };
   if (typeof filename !== "string" || typeof content !== "string") {
     return { ok: false, canceled: false, error: "invalid arguments" };
   }
   const suggested = path.basename(filename) || "reck-usage.csv";
-  const res = await dialog.showSaveDialog(mainWindow, {
+  const res = await dialog.showSaveDialog(win, {
     title: "Export usage data",
     defaultPath: path.join(app.getPath("downloads"), suggested),
     filters: [{ name: "CSV", extensions: ["csv"] }],
@@ -1024,7 +1100,7 @@ async function tickMount() {
         `[mount] ${Date.now()} tickMount transition ${mountState} -> ${next}`,
       );
       mountState = next;
-      mainWindow?.webContents.send("mount:status", mountState);
+      sendToAll("mount:status", mountState);
     }
   } finally {
     checkInFlight = false;
@@ -1091,27 +1167,41 @@ function runDiskutilUnmountForce(target: string): Promise<void> {
  */
 ipcMain.handle(
   "mount:forceRemount",
-  async (): Promise<{ ok: boolean; state: MountState; error?: string }> => {
-    const result = await performRemount({
-      kickstart: () => runLaunchctlKickstart(MOUNT_AGENT_LABEL),
-      unmountForce: () => runDiskutilUnmountForce(MOUNT_POINT),
-      sentinelPresent: () => {
-        try {
-          statSync(SENTINEL);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    });
-    // Seed lastMountOk so checkMount() returns green next time even if
-    // Finder hasn't probed the mount yet.
-    if (result.ok) lastMountOk = Date.now();
-    await tickMount();
-    return { ok: result.ok, state: mountState, error: result.error };
+  (): Promise<RemountResult> => {
+    // Every window asks after a network drop. A second kickstart would
+    // kill the first one's mount, so they share one.
+    if (remounting && Date.now() - remountAskedAt < REMOUNT_SHARED_MS) return remounting;
+    remountAskedAt = Date.now();
+    remounting = remount();
+    return remounting;
   },
 );
+
+type RemountResult = { ok: boolean; state: MountState; error?: string };
+const REMOUNT_SHARED_MS = 15_000;
+let remounting: Promise<RemountResult> | null = null;
+let remountAskedAt = 0;
+
+async function remount(): Promise<RemountResult> {
+  const result = await performRemount({
+    kickstart: () => runLaunchctlKickstart(MOUNT_AGENT_LABEL),
+    unmountForce: () => runDiskutilUnmountForce(MOUNT_POINT),
+    sentinelPresent: () => {
+      try {
+        statSync(SENTINEL);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  });
+  // Seed lastMountOk so checkMount() returns green next time even if
+  // Finder hasn't probed the mount yet.
+  if (result.ok) lastMountOk = Date.now();
+  await tickMount();
+  return { ok: result.ok, state: mountState, error: result.error };
+}
 
 // Tailscale-layer diagnosis: run `tailscale status --json` and map it to a
 // verdict so the renderer can tell the user whether THIS Mac is off the
@@ -1192,7 +1282,7 @@ ipcMain.handle("shell:openPath", async (_e, projectSlug: string) => {
 // `pane:detach` opens a parent-less BrowserWindow for `paneId` (or
 // focuses the existing one if a popout for that pane is already up).
 // `pane:reattach` closes the popout — the `closed` handler then sends
-// `pane:popout-closed` to mainWindow, which restores the slot in the
+// `pane:popout-closed` to every Reck window, which restores the slot in the
 // split tree.
 //
 // `paneId` is treated as opaque: it's the daemon's pane id (already
@@ -1285,34 +1375,53 @@ ipcMain.handle(
 // at. The orchestrator's "show this chat" uses it: Show is always
 // something the user asked for, possibly from another device. A pane
 // that lives in its own popout raises that window instead.
-ipcMain.handle("window:raise", (_e, args: { paneId?: unknown }): { ok: boolean } => {
+ipcMain.handle("window:raise", (e, args: { paneId?: unknown }): { ok: boolean } => {
   const check = checkRaisePaneId(args?.paneId);
   if (!check.ok) {
     console.warn(`[satellite] rejected window:raise for invalid paneId: ${JSON.stringify(args?.paneId)}`);
     return { ok: false };
   }
   const popout = check.paneId ? paneWindows.get(check.paneId) : undefined;
-  const win = popout && !popout.isDestroyed() ? popout : mainWindow;
+  const win = popout && !popout.isDestroyed() ? popout : senderWindow(e.sender);
   if (!win || win.isDestroyed()) return { ok: false };
   if (win.isMinimized()) win.restore();
+  if (BrowserWindow.getFocusedWindow()) {
+    // Reck has the keyboard: come forward without taking it from the
+    // window the user is typing in.
+    win.showInactive();
+    win.moveTop();
+    return { ok: true };
+  }
   win.show();
   win.focus();
   app.focus({ steal: true });
   return { ok: true };
 });
 
+// --- IPC: several Reck windows (#332) ---
+
+registerWindowIpc({
+  registry,
+  idOf: windowIdOf,
+  focus: focusWindow,
+  open: createWindow,
+  changed: windowsChanged,
+  readLayouts: () => readConfig("layouts_v2"),
+  writeLayouts: (layouts) => writeConfig("layouts_v2", layouts),
+});
+
 // --- IPC: rsync copy-to-station for "From existing folder…" flow ---
 
-registerRsyncIpc(() => mainWindow);
+registerRsyncIpc();
 // Clone-a-repo project creation (#162) — same station SSH transport as rsync.
-registerGitCloneIpc(() => mainWindow);
+registerGitCloneIpc();
 // Read-only inspection of a folder already at a new project's path, so the
 // Add-Project flow can offer to import it rather than refuse.
 registerStationFolderInspectIpc();
 
 // --- IPC: voice dictation (Deepgram cloud streaming; issue #67) ---
 
-registerTranscriptionIpc(() => mainWindow);
+registerTranscriptionIpc();
 
 // --- IPC: file-viewer popup + Cmd+click path linkifier ---
 //

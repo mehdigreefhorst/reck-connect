@@ -522,7 +522,21 @@ export async function installApp(
             stop: async () => ({ ok: true }),
             localToken: async () => "e2e-local",
           }),
+          layout: group({
+            save: async (projectId: string, tree: unknown) => {
+              const all = (store.get("layouts_v2") ?? {}) as Record<string, unknown>;
+              store.set("layouts_v2", { ...all, [projectId]: tree });
+              (w.__configSets as unknown[]).push(["layouts_v2", store.get("layouts_v2")]);
+              return true;
+            },
+          }),
           windows: group({
+            // One Reck window: no bridge to others (this-window.ts).
+            state: undefined,
+            claim: undefined,
+            routeShow: undefined,
+            open: undefined,
+            onChanged: undefined,
             raise: async (paneId?: string) => {
               (w.__raised as unknown[]).push(paneId ?? null);
               return { ok: true };
