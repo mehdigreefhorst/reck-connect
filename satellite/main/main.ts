@@ -1091,6 +1091,7 @@ import {
   type TailscaleVerdict,
 } from "./tailscale-status";
 import { performRemount } from "./mount-remount";
+import { shareRemount } from "./share-remount";
 
 const MOUNT_POINT = path.join(homedir(), "reck", "projects");
 const SENTINEL = path.join(MOUNT_POINT, ".reck-mount-sentinel");
@@ -1226,22 +1227,8 @@ function runDiskutilUnmountForce(target: string): Promise<void> {
  * handle if any, then re-runs sshfs — so this is the real "remount"
  * action, distinct from `mount:status` which is just observation.
  */
-ipcMain.handle(
-  "mount:forceRemount",
-  (): Promise<RemountResult> => {
-    // Every window asks after a network drop. A second kickstart would
-    // kill the first one's mount, so they share one.
-    if (remounting && Date.now() - remountAskedAt < REMOUNT_SHARED_MS) return remounting;
-    remountAskedAt = Date.now();
-    remounting = remount();
-    return remounting;
-  },
-);
-
 type RemountResult = { ok: boolean; state: MountState; error?: string };
-const REMOUNT_SHARED_MS = 15_000;
-let remounting: Promise<RemountResult> | null = null;
-let remountAskedAt = 0;
+ipcMain.handle("mount:forceRemount", shareRemount(remount, 15_000));
 
 async function remount(): Promise<RemountResult> {
   const result = await performRemount({
