@@ -172,3 +172,21 @@ func TestRoute_OnlyMainSubscribesOtherOrchestrators(t *testing.T) {
 		t.Fatal("permissions take chat ids, not orchestrator ids")
 	}
 }
+
+// Review: main's reach covers the inboxes it owns, not an ownerless one
+// another orchestrator is subscribed to (it would claim it from that one).
+func TestRoute_MainDoesNotClaimAnOwnerlessInboxOfAnother(t *testing.T) {
+	r := newRouteEnv(t)
+	if err := r.st.CreateInbox("legacy"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.st.Subscribe("legacy", r.sessChat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.main.SubscribeChat(context.Background(), "legacy", "me"); err == nil {
+		t.Fatal("main must not claim an ownerless inbox another orchestrator is on")
+	}
+	if owner := r.st.Inbox("legacy").Owner; owner != "" {
+		t.Fatalf("left unclaimed, owner %q", owner)
+	}
+}

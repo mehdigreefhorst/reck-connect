@@ -52,8 +52,10 @@ func (t *Tools) reachableInbox(st *inbox.Store, name string) (*inbox.Inbox, erro
 	if in == nil || in.Owner != "" && in.Owner != t.orchestratorID() {
 		return nil, errInboxNotYours
 	}
-	if t.isMain() {
-		// Main routes its inboxes to other orchestrators (#339).
+	if t.isMain() && in.Owner == FirstID {
+		// Main routes the inboxes it owns to other orchestrators (#339).
+		// An ownerless one another orchestrator is on stays refused, so
+		// main cannot claim it from under that one.
 		return in, nil
 	}
 	self, _ := t.self()
