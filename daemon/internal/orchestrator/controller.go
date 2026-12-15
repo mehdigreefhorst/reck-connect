@@ -500,6 +500,9 @@ func localLister(cfg Config) *chats.Lister {
 	return l
 }
 
+// ChatIDOf is orchestrator id's chat id, "" if it never ran (#339).
+func (c *Controller) ChatIDOf(id string) string { return c.chatIDFor(id) }
+
 // chatIDFor is orchestrator id's chat id: its running conversation, else
 // its last one; "" if it never ran.
 func (c *Controller) chatIDFor(id string) string {
