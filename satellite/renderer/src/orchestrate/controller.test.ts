@@ -736,4 +736,108 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: ORCH_TAB_ID });
     });
   });
+
+  // #332: several Reck windows, each on its own orchestrator.
+  describe("several windows", () => {
+    const OB = "o-0000000b";
+    const viewOf = (s: ReturnType<typeof setup>, seq: number, over: { main?: object; b?: object } = {}, first = false) =>
+      s.view({
+        orchestrators: [
+          { id: "main", name: "Orchestrator", first: true, pane_id: "p_orch", placed: [], ...over.main },
+          { id: OB, name: "Research", first: false, pane_id: "p_b", placed: [], show: { seq, chat_id: B }, ...over.b },
+        ] as unknown as OrchViewEntry[],
+      }, first);
+    const opened = async (over: Partial<OrchDeps>) => {
+      const s = setup(over);
+      const st = s.station as unknown as Record<string, unknown>;
+      st.setFrontOrchestrator = vi.fn(async () => ({}));
+      st.listOrchestrators = vi.fn(async () => ({
+        orchestrators: [
+          { id: "main", name: "Orchestrator", first: true },
+          { id: OB, name: "Research", first: false },
+        ],
+      }));
+      s.c.takeForOpen();
+      await s.c.open();
+      viewOf(s, 0, {}, true);
+      await s.c.refresh();
+      return { ...s, front: st.setFrontOrchestrator as ReturnType<typeof vi.fn> };
+    };
+    const activeLeft = (s: { tree: () => TreeNode | null }) => {
+      const t = s.tree()!;
+      return ((t.kind === "split" ? t.a : t) as LeafNode).activeTabId;
+    };
+    const free = (taken: string[] = []) =>
+      vi.fn((ids: string[]) => ({ id: ids.find((i) => !taken.includes(i)) ?? null, show: null as string | null }));
+
+    it("opens on the first orchestrator no other window shows", async () => {
+      const s = await opened({ claim: free(["main"]) , initial: { format: "split", ratio: 0.4 } });
+      // The list is not known before the first open: it settles after it.
+      expect(activeLeft(s)).toBe(orchestratorTabId(OB));
+    });
+
+    it("does not open when every orchestrator is taken", () => {
+      const s = setup({ claim: free(["main"]) });
+      expect(s.c.takeForOpen()).toBe(false);
+    });
+
+    it("refuses a tab another window shows, and stays where it was", async () => {
+      const s = await opened({ claim: free([OB]) });
+      expect(s.c.maySwitchTo(orchestratorTabId(OB))).toBe(false);
+      expect(s.c.maySwitchTo(orchTabId(A))).toBe(true);
+      expect(activeLeft(s)).toBe(ORCH_TAB_ID);
+    });
+
+    it("moves to a free orchestrator when its own is hidden, else leaves the view", async () => {
+      const taken: string[] = [];
+      const leave = vi.fn();
+      const s = await opened({ claim: free(taken), leave });
+      taken.push(OB);
+      viewOf(s, 0, { main: { hidden: true } });
+      expect(leave).toHaveBeenCalledOnce();
+    });
+
+    it("a Show another window must handle changes nothing here", async () => {
+      const s = await opened({ claim: free(), mayShow: () => false });
+      viewOf(s, 1);
+      await s.c.refresh();
+      expect(activeLeft(s)).toBe(ORCH_TAB_ID);
+      expect(s.deps.raiseWindow).not.toHaveBeenCalled();
+    });
+
+    it("a Show for this window's orchestrator shows the chat", async () => {
+      const s = await opened({ claim: free(), mayShow: (id) => id === OB });
+      viewOf(s, 1);
+      await s.c.refresh();
+      expect(activeLeft(s)).toBe(orchestratorTabId(OB));
+      expect(s.deps.raiseWindow).toHaveBeenCalledWith("p_b");
+    });
+
+    it("shows the marked chat when a marked orchestrator is opened", async () => {
+      const s = await opened({ claim: vi.fn((ids: string[]) => ({ id: ids[0], show: ids[0] === OB ? B : null })) });
+      const tree = s.tree() as SplitNode;
+      s.c.noteTree({ ...tree, a: { ...(tree.a as LeafNode), activeTabId: orchestratorTabId(OB) } });
+      await s.c.refresh();
+      expect(s.right().activeTabId).toBe(orchTabId(B));
+    });
+
+    it("a click tells the daemon again after another window was in front; a repaint does not", async () => {
+      const s = await opened({ claim: free() });
+      expect(s.front).toHaveBeenCalledTimes(1);
+      s.c.lostFront();
+      await s.c.refresh();
+      expect(s.front).toHaveBeenCalledTimes(1);
+      s.c.tellFront();
+      s.c.tellFront();
+      expect(s.front).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves the panel of an orchestrator another window shows to that window", async () => {
+      const put = vi.fn(async () => ({}));
+      const s = await opened({ claim: free([OB]), shownElsewhere: (id) => id === OB });
+      (s.station as unknown as Record<string, unknown>).putOrchestratorPanel = put;
+      await s.c.refresh();
+      expect(put.mock.calls.map((c) => (c as unknown[])[1])).toEqual([undefined]);
+    });
+  });
 });

@@ -34,7 +34,7 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 
 ### Menus
 
-- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *New orchestrator…* (asks for a name, then starts it), *Hide orchestrator*, *Close orchestrator* (greyed out on the first).
+- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *Open in new window*, *New orchestrator…* (asks for a name, then starts it), *Hide orchestrator*, *Close orchestrator* (greyed out on the first).
 - **Right-click the empty part of the bar that holds the orchestrator tabs:** *New orchestrator…*, *Show <name>* for each hidden orchestrator, and *Open <name>* for each closed one.
 - **Double-click an orchestrator's name** on its tab to rename it in place: Enter or clicking away saves, Escape cancels; an empty name is ignored.
 - In **Settings → Orchestrator → Orchestrators**, each row has *Change…* (the same pop-up) and, for a closed one, *Open*.
@@ -68,6 +68,18 @@ The view takes the place of a project. Each orchestrator has a tab pinned at the
 - A chat leaves the view when it goes to sleep, unless the orchestrator placed it.
 - A chat is the same pane in the view and under its project. Switching between the two re-attaches the terminal; a pane never has two terminals at once.
 - The view's format and split position are the view's own setting. Nothing is written to a project's saved layout.
+
+### Several windows
+
+The Mac app can have more than one window: **New Window** in the Dock menu, or *Open in new window* on a project or an orchestrator's tab. Each window shows its own project or orchestrator. All windows keep all orchestrator tabs; clicking one (or a project) that another window shows brings that window forward.
+
+| When an orchestrator shows a chat | What happens |
+|---|---|
+| One window | It switches to that orchestrator and the chat |
+| Several, one of which shows that orchestrator | That window selects the chat and comes forward, without taking the keyboard from another Reck window |
+| Several, none of which shows it | Nothing moves; the orchestrator's tab and the Orchestrate button get a dot. Opening the orchestrator shows the chat. Dots are not kept over a restart |
+
+Only one window, the oldest open one, carries the [bridge](#reaching-the-other-machine-the-bridge) and relays [reports](#reports): if every window did, each report would arrive twice. The others announce an empty machine name, which the daemon never asks to bridge. Why it is built this way: [the plan](../plans/several-windows.md).
 
 ## Home daemon
 

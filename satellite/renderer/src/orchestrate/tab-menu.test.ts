@@ -9,28 +9,30 @@ const handlers = (): OrchMenuHandlers => ({
   open: vi.fn(),
   hide: vi.fn(),
   show: vi.fn(),
+  newWindow: vi.fn(),
 });
 const actions = (items: ContextMenuItem[]) => items.filter((i): i is ContextMenuAction => !("separator" in i));
 
 describe("orchestratorTabMenu", () => {
-  it("offers exactly Settings…, New orchestrator…, Hide orchestrator, Close orchestrator, in that order", () => {
+  it("offers exactly Settings…, Open in new window, New orchestrator…, Hide orchestrator, Close orchestrator, in that order", () => {
     const h = handlers();
     const items = orchestratorTabMenu({ id: "o-0000000b", first: false }, h);
-    expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["Settings…", "New orchestrator…", "Hide orchestrator", "Close orchestrator"]);
+    expect(items.map((i) => ("label" in i ? i.label : "—"))).toEqual(["Settings…", "Open in new window", "New orchestrator…", "Hide orchestrator", "Close orchestrator"]);
     actions(items).forEach((i) => i.onSelect());
     expect(h.settings).toHaveBeenCalledWith("o-0000000b");
+    expect(h.newWindow).toHaveBeenCalledWith("o-0000000b");
     expect(h.create).toHaveBeenCalledOnce();
     expect(h.hide).toHaveBeenCalledWith("o-0000000b");
     expect(h.close).toHaveBeenCalledWith("o-0000000b");
-    expect(actions(items)[3].disabled).toBeFalsy();
+    expect(actions(items)[4].disabled).toBeFalsy();
   });
 
   it("greys out Close on the first orchestrator, but it can be hidden", () => {
     const items = actions(orchestratorTabMenu({ id: "main", first: true }, handlers()));
-    expect(items[2]).toMatchObject({ label: "Hide orchestrator" });
-    expect(items[2].disabled).toBeFalsy();
-    expect(items[3]).toMatchObject({ label: "Close orchestrator", disabled: true });
-    expect(items[3].title).toMatch(/first/i);
+    expect(items[3]).toMatchObject({ label: "Hide orchestrator" });
+    expect(items[3].disabled).toBeFalsy();
+    expect(items[4]).toMatchObject({ label: "Close orchestrator", disabled: true });
+    expect(items[4].title).toMatch(/first/i);
   });
 });
 

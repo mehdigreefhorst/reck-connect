@@ -6,6 +6,8 @@ import type { ContextMenuItem } from "../ui/context-menu";
 export interface OrchMenuHandlers {
   /** Open the orchestrator's settings pop-up. */
   settings: (id: string) => void;
+  /** Show the orchestrator in a window of its own. */
+  newWindow: (id: string) => void;
   /** Ask for a name and add an orchestrator. */
   create: () => void;
   /** Stop the orchestrator and hide its tab; it is kept. */
@@ -22,6 +24,7 @@ export interface OrchMenuHandlers {
 export function orchestratorTabMenu(o: { id: string; first: boolean }, h: OrchMenuHandlers): ContextMenuItem[] {
   return [
     { id: "settings", label: "Settings…", onSelect: () => h.settings(o.id) },
+    { id: "new-window", label: "Open in new window", onSelect: () => h.newWindow(o.id) },
     { id: "new", label: "New orchestrator…", onSelect: () => h.create() },
     { id: "hide", label: "Hide orchestrator", title: "Hides its tab; it keeps running and its notices go to the visible ones", onSelect: () => h.hide(o.id) },
     {

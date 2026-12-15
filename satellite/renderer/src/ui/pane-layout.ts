@@ -1,3 +1,4 @@
+import type { MakeTerminalShare } from "../terminal-share";
 import type { TreeNode, SplitNode, LeafNode, NavDir, Tab } from "../layout/split-tree";
 import { allLeaves, findLeaf, focusNav, setRatio } from "../layout/split-tree";
 import { TerminalPane } from "@client-core/terminal/terminal-pane";
@@ -232,6 +233,12 @@ export interface PaneLayoutCallbacks {
    * (x, y) is the pointer, in window coordinates.
    */
   onOrchestratorContextMenu?: (tabId: string | null, x: number, y: number) => void;
+  /**
+   * This orchestrator asked to show a chat while no window showed it (#332).
+   */
+  isTabMarked?: (tabId: string) => boolean;
+  /** Who sets the size of a chat live in several windows (#332). */
+  terminalShare?: MakeTerminalShare;
   /**
    * A pinned orchestrator tab's name was edited in place (double-click).
    * `name` is trimmed and not empty. Without it the name cannot be edited.
@@ -829,6 +836,7 @@ export class PaneLayout {
       }
       const term = new TerminalPane({
         wsUrl: this.cb.buildWsUrl(t.paneId, t.host),
+        sizeShare: this.cb.terminalShare?.(`${t.host}|${t.paneId}`),
         // Thunk, not a static array: the bearer token can rotate
         // mid-session (1008 → user pastes a new token in the
         // update-token dialog). Re-resolving on every reconnect
@@ -1129,7 +1137,8 @@ export class PaneLayout {
         "tab" +
         (t.id === leaf.activeTabId ? " active" : "") +
         (t.ended ? " tab-ended" : "") +
-        (t.pinned ? " tab-pinned" : "");
+        (t.pinned ? " tab-pinned" : "") +
+        (t.pinned && this.cb.isTabMarked?.(t.id) ? " tab-marked" : "");
       tabEl.setAttribute("data-tab-id", t.id);
       // Hibernated pane: the daemon stopped its process to save memory.
       // The tab stays, with a sleep icon and a dimmer name, so sleeping

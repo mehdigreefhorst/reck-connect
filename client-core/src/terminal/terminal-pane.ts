@@ -9,6 +9,7 @@ import {
   type PaneWSCloseInfo,
   type PaneWSState,
 } from "../api/ws";
+import { installQueryFilter, type QueryParser } from "./query-filter";
 import { createReplayGate, installOscFilter } from "./osc-filter";
 import type { Stoplight } from "@proto/proto";
 import { createOscLinkHandler } from "./web-link";
@@ -237,7 +238,35 @@ export interface TerminalPaneProps {
    * shared by every pane in the window; tests pass their own.
    */
   webglBudget?: WebglBudget;
+  /**
+   * Set where a chat can be live in several windows (#332): who sets its
+   * size. Without it this terminal always does.
+   */
+  sizeShare?: TerminalSizeShare;
 }
+
+export interface TerminalRole {
+  /** Another terminal sets this chat's size. */
+  follows: boolean;
+  /** That size, once known. */
+  size: { cols: number; rows: number } | null;
+  /** This terminal answers the program's queries. */
+  answers: boolean;
+}
+
+export interface TerminalSizeShare {
+  role(): TerminalRole;
+  onRole(cb: () => void): void;
+  /** This terminal, which sets the size, has fitted to it. */
+  sized(cols: number, rows: number): void;
+  shown(visible: boolean): void;
+  /** Called once, before the terminal connects. */
+  mounted(container: HTMLElement, hasSelection: () => boolean): void;
+  dispose(): void;
+}
+
+/** A follower's text gets no smaller than this; past it, it scrolls. */
+const MIN_FOLLOW_FONT_PX = 8;
 
 function themeFor(t: PaneTheme): ITheme {
   if (t === "light") {
@@ -359,6 +388,42 @@ export class TerminalPane implements WebglBudgetHolder {
   private webglRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private visible = true;
   private mounted = false;
+  /** The user's font size; a follower may draw smaller. */
+  private baseFontPx: number;
+
+  /** Another window sets this chat's size (#332). */
+  private follows(): boolean {
+    return this.props.sizeShare?.role().follows === true;
+  }
+
+  /** Give the terminal its grid: the container's, or the one it follows. */
+  private fitGrid(): void {
+    if (!this.follows()) {
+      if (this.term.options.fontSize !== this.baseFontPx) this.term.options.fontSize = this.baseFontPx;
+      this.fit.fit();
+      return;
+    }
+    const size = this.props.sizeShare?.role().size;
+    if (!size) return; // it comes with the next role
+    this.shrinkFontTo(size);
+    this.term.resize(size.cols, size.rows);
+    // Too big even so: keep the bottom, where the input line is, in sight.
+    this.container.scrollTop = this.container.scrollHeight;
+  }
+
+  private shrinkFontTo(size: { cols: number; rows: number }): void {
+    for (let px = this.baseFontPx; px >= MIN_FOLLOW_FONT_PX; px--) {
+      this.term.options.fontSize = px;
+      const room = this.fit.proposeDimensions();
+      if (!room || (room.cols >= size.cols && room.rows >= size.rows)) return;
+    }
+  }
+
+  private onRole(): void {
+    if (this.disposed) return;
+    this.container.classList.toggle("reck-follows", this.follows());
+    this.refit();
+  }
 
   // True while the container actually occupies pixels. Ancestor display:none
   // makes clientWidth/clientHeight both 0; fitting or sending resize in that
@@ -375,7 +440,10 @@ export class TerminalPane implements WebglBudgetHolder {
     const c = this.term.cols;
     const r = this.term.rows;
     if (c === this.lastSentCols && r === this.lastSentRows) return;
+    if (this.follows()) return;
     if (this.ws.getState() !== "open") return;
+    // The followers first, or new output lands on their old grid.
+    this.props.sizeShare?.sized(c, r);
     this.ws.send({ type: "resize", cols: c, rows: r });
     this.lastSentCols = c;
     this.lastSentRows = r;
@@ -464,6 +532,7 @@ export class TerminalPane implements WebglBudgetHolder {
     // hidden textarea focus (the native mobile-Safari "zoom into input"
     // behaviour only fires for inputs smaller than 16px).
     const fontSize = isIOS() ? IOS_FONT_SIZE_PX : DEFAULT_FONT_SIZE_PX;
+    this.baseFontPx = fontSize;
     this.term = new Terminal({
       fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace',
       fontSize,
@@ -522,6 +591,12 @@ export class TerminalPane implements WebglBudgetHolder {
       },
     });
 
+    const share = props.sizeShare;
+    if (share) {
+      installQueryFilter(this.term.parser as unknown as QueryParser, () => !share.role().answers);
+      share.onRole(() => this.onRole());
+    }
+
     // Shift+Enter → ESC + CR (0x1B 0x0D). Same byte sequence Claude
     // Code's `/terminal-setup` programs into VS Code/iTerm2 (verified
     // in the Claude Code CLI source: `sendSequence` arg is `"\x1B\r"`).
@@ -571,7 +646,7 @@ export class TerminalPane implements WebglBudgetHolder {
           targetRows = IOS_ROWS;
           this.term.resize(targetCols, targetRows);
         } else if (this.isLaidOut()) {
-          try { this.fit.fit(); } catch { /* container not measurable yet */ }
+          try { this.fitGrid(); } catch { /* container not measurable yet */ }
           targetCols = this.term.cols;
           targetRows = this.term.rows;
         } else {
@@ -626,7 +701,7 @@ export class TerminalPane implements WebglBudgetHolder {
         // Setsize → SIGWINCH a chance to land before the nudge is read.
         // Gated on `m.replay && !widthsMatch` so the normal same-width
         // reconnect path stays untouched.
-        if (m.replay && !widthsMatch) {
+        if (m.replay && !widthsMatch && !this.follows()) {
           setTimeout(() => {
             try {
               this.ws.send({ type: "input", data: encodeBytes(new Uint8Array([0x0c])) });
@@ -664,13 +739,15 @@ export class TerminalPane implements WebglBudgetHolder {
   mount() {
     this.term.open(this.container);
     this.mounted = true;
+    this.props.sizeShare?.mounted(this.container, () => this.term.hasSelection());
+    this.container.classList.toggle("reck-follows", this.follows());
     // Load WebGL before the first fit: the fit measures cells with the
     // active renderer, and a shown pane draws with WebGL.
     if (this.visible) this.loadWebgl("evict");
     if (isIOS()) {
       this.term.resize(IOS_COLS, IOS_ROWS);
     } else if (this.isLaidOut()) {
-      try { this.fit.fit(); } catch { /* DOM not measurable yet */ }
+      try { this.fitGrid(); } catch { /* DOM not measurable yet */ }
     }
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver(() => this.onResize());
@@ -702,6 +779,7 @@ export class TerminalPane implements WebglBudgetHolder {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.props.sizeShare?.dispose();
     this.cancelWebglRetry();
     this.dropWebgl();
     this.webglBudget.release(this);
@@ -728,6 +806,7 @@ export class TerminalPane implements WebglBudgetHolder {
     if (this.disposed) return;
     const changed = visible !== this.visible;
     this.visible = visible;
+    if (changed) this.props.sizeShare?.shown(visible);
     if (!this.mounted) return;
     if (!visible) {
       this.cancelWebglRetry();
@@ -870,7 +949,7 @@ export class TerminalPane implements WebglBudgetHolder {
     if (this.disposed) return;
     if (!isIOS() && this.isLaidOut()) {
       try {
-        this.fit.fit();
+        this.fitGrid();
         this.sendResizeIfChanged();
       } catch { /* not measurable */ }
     }
@@ -932,7 +1011,7 @@ export class TerminalPane implements WebglBudgetHolder {
       if (isIOS()) {
         this.term.resize(IOS_COLS, IOS_ROWS);
       } else if (this.isLaidOut()) {
-        this.fit.fit();
+        this.fitGrid();
       } else {
         this.scrollDebug("refit:skip(not-laid-out)");
         return false;
@@ -980,7 +1059,8 @@ export class TerminalPane implements WebglBudgetHolder {
    */
   setFontSize(px: number): void {
     const next = Math.max(1, Math.round(px));
-    if (this.term.options.fontSize === next) return;
+    if (this.baseFontPx === next) return;
+    this.baseFontPx = next;
     this.term.options.fontSize = next;
     this.refit();
   }
@@ -1096,7 +1176,7 @@ export class TerminalPane implements WebglBudgetHolder {
       if (isIOS()) {
         this.term.resize(IOS_COLS, IOS_ROWS);
       } else if (this.isLaidOut()) {
-        this.fit.fit();
+        this.fitGrid();
       } else {
         this.scrollDebug("onResize:skip(not-laid-out)");
         return;

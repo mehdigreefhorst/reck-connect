@@ -164,9 +164,12 @@ import {
   saveTheme,
   type RailMode,
   loadOrchestrateSettings,
+  cleanOrchestrateSettings,
   saveOrchestrateSettings,
 } from "./config";
-import { OrchestrateController } from "./orchestrate/controller";
+import { OrchestrateController, type OrchState } from "./orchestrate/controller";
+import { createTerminalShare } from "./terminal-share";
+import { ThisWindow } from "./this-window";
 import { OrchTabActions } from "./orchestrate/tab-actions";
 import { orchestratorSettingsOpener } from "./ui/orchestrator-dialog";
 import { promptForNameAndNotes } from "./ui/name-prompt-dialog";
@@ -175,7 +178,7 @@ import { showContextMenu } from "./ui/context-menu";
 import { OrchChannel } from "./orchestrate/channel";
 import { handleBridge, ReportRelay } from "./orchestrate/bridge";
 import { chatsToPanes } from "./orchestrate/pane-sleep-feed";
-import { ORCH_LEAF_LEFT } from "./orchestrate/tree";
+import { ORCH_LEAF_LEFT, orchestratorOfTab } from "./orchestrate/tree";
 import { ORCHESTRATOR_PROJECT_ID } from "./orchestrate/view-model";
 import {
   RAIL_COLLAPSE_AT,
@@ -397,8 +400,12 @@ export async function boot(splash?: StartupSplashController) {
   // fully hidden. RAIL_MAX (240) is both the default and the maximum
   // width. Mode + expanded width persist independently so the rail
   // restores exactly as the user left it.
+  // Several Reck windows (#332): which one this is, what it may show.
+  const thisWindow = new ThisWindow(window.reckAPI.windows);
   const savedRailWidth = await loadRailWidth();
-  const savedRailMode = await loadRailMode();
+  const ownRailMode = thisWindow.view("railMode");
+  // This window's own; a new window starts as the last one changed.
+  const savedRailMode = ownRailMode === "mini" || ownRailMode === "expanded" ? ownRailMode : await loadRailMode();
   const railWiggle = await loadRailWiggle();
   // Drop prompt template (mutable — a Preferences save updates this in
   // place so newly-created panes pick it up without a reload).
@@ -455,6 +462,7 @@ export async function boot(splash?: StartupSplashController) {
     cancelWiggle(false);
     railMode = mode;
     void saveRailMode(mode);
+    thisWindow.setView("railMode", mode);
     appBar.setRailExpanded(mode === "expanded");
     // The crossfade between rows and avatars is pure CSS, keyed off
     // .rail-mini (per-element opacity/visibility transitions in
@@ -512,6 +520,7 @@ export async function boot(splash?: StartupSplashController) {
           rail.setMode("expanded");
           appBar.setRailExpanded(true);
           void saveRailMode("expanded");
+          thisWindow.setView("railMode", "expanded");
           railExpandedWidth = decision.width;
           railWidth = decision.width;
           applyGrid();
@@ -637,6 +646,11 @@ export async function boot(splash?: StartupSplashController) {
     layout.setTheme(theme);
     void saveTheme(theme);
   }
+
+  window.reckAPI.config.onChanged?.((key, value) => {
+    if (key === "theme" && (value === "light" || value === "dark") && value !== theme) toggleTheme();
+    if (key === "projectOrder" && Array.isArray(value)) projectOrder = value;
+  });
 
   const appBar = new AppBar({
     root: navRoot,
@@ -798,6 +812,13 @@ export async function boot(splash?: StartupSplashController) {
       delete savedLayouts[projectId];
     }
   }
+  /** Another window may have changed this project's layout since boot. */
+  async function refreshSavedLayout(projectId: string): Promise<void> {
+    const tree = (await loadLayouts())[projectId];
+    if (tree === null || (tree !== undefined && isValidTreeNode(tree))) savedLayouts[projectId] = tree;
+  }
+
+  const startContent = thisWindow.state.content;
   const projectNameOverrides = await loadProjectNameOverrides();
   let projectOrder = await loadProjectOrder();
   let currentProjects: Project[] = [];
@@ -1096,6 +1117,7 @@ export async function boot(splash?: StartupSplashController) {
       if (railMode === "mini") setRailMode("expanded");
       void selectProject(projectId);
     },
+    onOpenInNewWindow: (projectId) => void openProjectInNewWindow(projectId),
     onExpand: () => setRailMode("expanded"),
     // Mirror of onExpand: an empty-area click on the expanded rail
     // retracts it, so clicking the sidebar toggles the mode either way.
@@ -1472,6 +1494,11 @@ export async function boot(splash?: StartupSplashController) {
     onResetOrchestrator: (tabId) => {
       void orch?.reset(tabId).catch((e) => console.error("[orchestrate] reset failed", e));
     },
+    terminalShare: createTerminalShare(window.reckAPI.windows.term) ?? undefined,
+    isTabMarked: (tabId) => {
+      const id = orchestratorOfTab(tabId);
+      return id !== null && thisWindow.state.marks.includes(id);
+    },
     onOrchestratorContextMenu: (tabId, x, y) => orchTabs?.onContextMenu(tabId, x, y),
     onRenameOrchestratorTab: (tabId, name) => void orchTabs?.rename(tabId, name),
     // Subprotocol-based bearer auth (see ApiClient.wsSubprotocols); the
@@ -1823,6 +1850,8 @@ export async function boot(splash?: StartupSplashController) {
       if (isRetrying()) return;
       const tree = layout.getTree();
       if (!tree) return;
+      // An orchestrator another window shows: that one came forward.
+      if (orchOpen() && orch?.maySwitchTo(tabId) === false) return;
       // Sampled before setTree: re-clicking the already-active tab reveals
       // nothing, so there's no pane to re-fit and the wiggle would just be
       // noise. Only a real switch nudges the divider.
@@ -2114,7 +2143,7 @@ export async function boot(splash?: StartupSplashController) {
           { projectId: detachProjectId, host: tab.host, title: tab.title },
           bounds,
         );
-        if (res.ok) layout.markDetached(paneId);
+        if (res.ok || res.reason === "already-detached") layout.markDetached(paneId);
       })();
     },
     onReattachPane: (paneId) => {
@@ -2860,7 +2889,7 @@ export async function boot(splash?: StartupSplashController) {
           { projectId: detachProjectId, host: tab.host, title: tab.title },
           bounds,
         );
-        if (res.ok) layout.markDetached(tab.paneId);
+        if (res.ok || res.reason === "already-detached") layout.markDetached(tab.paneId);
       })();
     },
     onJumpProject: (idx) => {
@@ -3016,13 +3045,19 @@ export async function boot(splash?: StartupSplashController) {
   // which we're changing here.
   function switchAwayFromArchived(projectId: string): void {
     if (currentProjectId !== projectId) return;
-    const nextActive = currentProjects.find(
-      (p) => p.id !== projectId && !p.archived,
-    );
-    if (nextActive) {
-      void selectProject(nextActive.id);
+    pickFreeProject(projectId);
+  }
+
+  /** Show the first project no Reck window has open, or nothing. */
+  function pickFreeProject(except?: string): void {
+    const ids = currentProjects.filter((p) => p.id !== except && !p.archived).map((p) => p.id);
+    const next = thisWindow.takeFirstProject(ids);
+    if (next !== null) {
+      void selectProject(next);
       return;
     }
+    thisWindow.takeNothing();
+    orch?.close();
     // Nothing else to show — clear the pane area (disposing the archived
     // project's terminals) and deselect. Null currentProjectId first so
     // onTreeChange doesn't persist the empty tree under the archived id.
@@ -3030,6 +3065,30 @@ export async function boot(splash?: StartupSplashController) {
     rail.select(null);
     layout.setTree(null, { persist: false });
     renderStatus();
+  }
+
+  async function openProjectInNewWindow(projectId: string): Promise<void> {
+    const res = await thisWindow.openInNewWindow({ kind: "project", id: projectId });
+    if (res === "moved") pickFreeProject(projectId);
+  }
+
+  async function openOrchestratorInNewWindow(id: string): Promise<void> {
+    const res = await thisWindow.openInNewWindow({ kind: "orchestrator", id });
+    if (res === "moved") orch?.movedOut();
+  }
+
+  /** What this window opens on: what it showed before, else a free project. */
+  async function showStartContent(): Promise<void> {
+    if (startContent.kind === "orchestrator") {
+      orch?.preselect(startContent.id);
+      await selectOrchestrate();
+      if (orchOpen()) return;
+    }
+    if (startContent.kind === "project") {
+      const p = currentProjects.find((x) => x.id === startContent.id);
+      if (p && !p.archived) return selectProject(p.id);
+    }
+    pickFreeProject();
   }
 
   // Root-cause fix for the stale grid after a cross-project switch:
@@ -3066,6 +3125,8 @@ export async function boot(splash?: StartupSplashController) {
    */
   async function selectOrchestrate(): Promise<void> {
     if (!orch || orchOpen()) return;
+    // Another window shows them all: that one came forward.
+    if (!orch.takeForOpen()) return;
     const previous = currentProjectId;
     ttsHandle?.stop();
     // Abort any project selection still in flight, exactly as a newer
@@ -3091,6 +3152,8 @@ export async function boot(splash?: StartupSplashController) {
 
   async function selectProject(projectId: string) {
     if (currentProjectId === projectId) return;
+    // Another window shows it: that one came forward (#332).
+    if (!thisWindow.takeProject(projectId)) return;
 
     // Stop any in-flight read-aloud: the pane being spoken is about to
     // unmount, and cancel/speak churn against a dying surface is one of
@@ -3235,6 +3298,8 @@ export async function boot(splash?: StartupSplashController) {
       paneContinue.update(h as HostRef, panes);
     }
 
+    await refreshSavedLayout(projectId);
+    if (mySeq !== selectSeq.current()) return;
     const saved = savedLayouts[projectId] ?? null;
     // "known": tabs already flagged ended stay as placeholders, but a
     // tab is not newly declared ended until the restore-retry budget
@@ -3520,7 +3585,14 @@ export async function boot(splash?: StartupSplashController) {
     return mountHint.apply(mountState);
   }
 
+  /** The window names itself after what it shows (Dock, Window menu). */
+  function syncTitle(): void {
+    const project = applyProjectOverrides(currentProjects).find((p) => p.id === currentProjectId);
+    document.title = (orchOpen() ? orch?.shownName() : project?.name) ?? "Reck Connect";
+  }
+
   function renderStatus() {
+    syncTitle();
     const displayedMount = refreshMountHint();
     statusBar.setInfo({
       projectName: orchOpen()
@@ -3688,6 +3760,7 @@ export async function boot(splash?: StartupSplashController) {
   // runs fire-and-forget so a slow/failing `/projects` can never throw out
   // of `onPollSuccess` and bounce CONN back to `reconnecting`. Auto-select,
   // splash advancement, and boot-ready all run in the success continuation.
+  let started = false;
   const projectRefresher = new ProjectRefresher<Project>({
     refresh: refreshProjects,
     onError: (msg) => {
@@ -3698,9 +3771,12 @@ export async function boot(splash?: StartupSplashController) {
     onResult: async (projects, { firstSuccess, firstNonEmpty }) => {
       // No project is selected while the Orchestrate view is open, or
       // while it is still starting: that is not a reason to pick one.
-      if (!currentProjectId && !orchOpen() && !orch?.isOpening() && projects.length > 0) {
+      // Once only: a window with every project open elsewhere stays on the
+      // list, and must not take one over when it comes free.
+      if (!started && !currentProjectId && !orchOpen() && !orch?.isOpening() && projects.length > 0) {
+        started = true;
         if (firstNonEmpty) splash?.step("layout");
-        await selectProject(projects[0].id);
+        await showStartContent();
       }
       if (firstSuccess) {
         window.clearTimeout(splashSafetyTimer);
@@ -3893,7 +3969,17 @@ export async function boot(splash?: StartupSplashController) {
   // The orchestrator's own pane is in no chat list, so its sleep state is
   // read from its project.
   let orchOwnPanes: Pane[] = [];
-  const orchSettings = await loadOrchestrateSettings();
+  let orchState: OrchState = { open: false, stoplight: "gray" };
+  function syncOrchestrateButton(): void {
+    rail.setOrchestrate({
+      enabled: true,
+      active: orchState.open,
+      stoplight: orchState.stoplight,
+      marked: thisWindow.state.marks.length > 0,
+    });
+  }
+  const ownOrch = thisWindow.view("orchestrate");
+  const orchSettings = ownOrch !== undefined ? cleanOrchestrateSettings(ownOrch) : await loadOrchestrateSettings();
   orch = new OrchestrateController({
     home: primaryHost,
     onStrip: () => layout.refresh(),
@@ -3901,6 +3987,10 @@ export async function boot(splash?: StartupSplashController) {
     api: (h) => apiForHost(h),
     setTree: (tree) => layout.setTree(tree, { persist: false }),
     getTree: () => layout.getTree(),
+    claim: (ids, jump) => thisWindow.claimOrchestrator(ids, jump),
+    leave: () => pickFreeProject(),
+    mayShow: (id, chatId) => thisWindow.mayShow(id, chatId),
+    shownElsewhere: (id) => thisWindow.state.orchestratorsElsewhere.includes(id),
     raiseWindow: (paneId) => void window.reckAPI.windows.raise(paneId),
     requestOpen: () => selectOrchestrate(),
     confirmReset: () =>
@@ -3913,7 +4003,10 @@ export async function boot(splash?: StartupSplashController) {
     // The same flags a regular Claude chat gets (machine default; the
     // hidden project has no per-project override).
     launchExtras: async () => (await resolveClaudeExtras(ORCHESTRATOR_PROJECT_ID)).tokens,
-    persist: (next) => void saveOrchestrateSettings(next),
+    persist: (next) => {
+      void saveOrchestrateSettings(next);
+      thisWindow.setView("orchestrate", next);
+    },
     initial: orchSettings,
     localMachine: () => localMachine,
     onChats: (host, chats) => {
@@ -3924,13 +4017,15 @@ export async function boot(splash?: StartupSplashController) {
       syncSleepingPanes();
     },
     onState: (state) => {
-      rail.setOrchestrate({ enabled: true, active: state.open, stoplight: state.stoplight });
+      orchState = state;
+      syncOrchestrateButton();
     },
   });
   const orchController = orch;
   orchTabs = new OrchTabActions({
     api: () => apiForHost(primaryHost),
     view: orchController,
+    openInNewWindow: (id) => void openOrchestratorInNewWindow(id),
     promptNew: promptForNameAndNotes,
     askChatFates,
     openSettings: orchestratorSettingsOpener({ api: () => apiForHost(primaryHost) }),
@@ -3940,7 +4035,8 @@ export async function boot(splash?: StartupSplashController) {
   const orchChannel = new OrchChannel({
     url: () => apiForHost(primaryHost).orchestratorWsUrl(),
     protocols: () => apiForHost(primaryHost).wsSubprotocols(),
-    machine: () => (orchHasLocalPeer ? (localMachine ?? "") : ""),
+    // Only one window may speak for this Mac, or every chat report arrives twice.
+    machine: () => (orchHasLocalPeer && thisWindow.state.lead ? (localMachine ?? "") : ""),
     onView: (view, first) => orch?.onView(view, first),
     // The home daemon reaches this Mac's local daemon through here. With
     // no second daemon enabled every request is answered "not connected".
@@ -3949,8 +4045,27 @@ export async function boot(splash?: StartupSplashController) {
   // The local daemon's chats report to the orchestrator too; this
   // satellite carries their reports across.
   const reportRelay = orchHasLocalPeer
-    ? new ReportRelay(apiForHost("local"), (reports) => orchChannel.sendReports(reports))
+    ? new ReportRelay(apiForHost("local"), (reports) =>
+        // The others read along and drop, so the next lead starts in the right place.
+        thisWindow.state.lead ? orchChannel.sendReports(reports) : true,
+      )
     : null;
+  let wasLead = thisWindow.state.lead;
+  let marksSeen = "";
+  thisWindow.onChange(() => {
+    if (thisWindow.state.lead !== wasLead) {
+      wasLead = thisWindow.state.lead;
+      orchChannel.announce();
+    }
+    const marks = thisWindow.state.marks.join();
+    if (marks === marksSeen) return;
+    marksSeen = marks;
+    syncOrchestrateButton();
+    if (orchOpen()) layout.refresh();
+  });
+  // The orchestrator last clicked is the one in front, over all windows.
+  window.addEventListener("blur", () => orchController.lostFront());
+  document.addEventListener("pointerdown", () => orchController.tellFront(), { capture: true });
   void learnLocalMachine().finally(() => orchChannel.start());
   window.setInterval(() => {
     void learnLocalMachine();

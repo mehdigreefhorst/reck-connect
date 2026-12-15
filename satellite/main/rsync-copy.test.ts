@@ -178,8 +178,8 @@ function listenerCount(proc: FakeChildProcess): {
   };
 }
 
-const fakeWindow = {
-  webContents: { send: vi.fn() },
+const fakeEvent = {
+  sender: { isDestroyed: () => false, send: vi.fn() },
 };
 
 /** True iff the spawn call is the `ssh ... mkdir <path>` reservation. */
@@ -201,14 +201,14 @@ describe("rsync-copy", () => {
   beforeEach(() => {
     handlers.clear();
     spawned.length = 0;
-    fakeWindow.webContents.send = vi.fn();
+    fakeEvent.sender.send = vi.fn();
     onSpawn = () => {
       /* default planner: succeed reservation/rollback immediately, leave
        * rsync calls for the test to drive. Each test override below
        * either replaces this entirely or wraps it. */
       // (no-op; tests install their own planner)
     };
-    registerRsyncIpc(() => fakeWindow as never);
+    registerRsyncIpc();
   });
 
   afterEach(() => {
@@ -267,7 +267,7 @@ describe("rsync-copy", () => {
         // unwraps the inner promise's value into the outer promise — which
         // would make us wait for the copy to finish before the test could
         // even drive the proc.)
-        const inflight = handler({}, "/Users/alice/src/demo", slug) as Promise<
+        const inflight = handler(fakeEvent, "/Users/alice/src/demo", slug) as Promise<
           { ok: true } | { ok: false; error: string; code?: string }
         >;
         // Swallow rejections so an early failure (e.g. `active` leak)
@@ -361,7 +361,7 @@ describe("rsync-copy", () => {
       // more data. The post-exit data MUST NOT translate into another
       // `rsync:progress` IPC send — the listener must already be gone.
       proc.pushStdout("    1,234,567  42% 5.0MB/s 0:00:30\n");
-      expect(fakeWindow.webContents.send).toHaveBeenCalledTimes(1);
+      expect(fakeEvent.sender.send).toHaveBeenCalledTimes(1);
 
       proc.finishOk();
       await inflight;
@@ -373,7 +373,7 @@ describe("rsync-copy", () => {
 
       // Still exactly one send — the post-exit chunk was ignored because
       // `finalize()` detached the listener.
-      expect(fakeWindow.webContents.send).toHaveBeenCalledTimes(1);
+      expect(fakeEvent.sender.send).toHaveBeenCalledTimes(1);
     });
 
     it("returns to baseline listener count across three serial copies", async () => {
@@ -405,13 +405,13 @@ describe("rsync-copy", () => {
       const sendsPerProc: number[] = [];
 
       for (const slug of ["obs-one", "obs-two", "obs-three"]) {
-        fakeWindow.webContents.send = vi.fn();
+        fakeEvent.sender.send = vi.fn();
         const { inflight, proc } = await startCopyAndGetRsyncProc(slug);
         proc.pushStdout("    1,000,000  50% 5.0MB/s 0:00:10\n");
         proc.finishOk();
         await inflight;
         sendsPerProc.push(
-          (fakeWindow.webContents.send as ReturnType<typeof vi.fn>).mock.calls.length,
+          (fakeEvent.sender.send as ReturnType<typeof vi.fn>).mock.calls.length,
         );
       }
 
@@ -430,7 +430,7 @@ describe("rsync-copy", () => {
     ): Promise<{ ok: true } | { ok: false; error: string; code?: string }> {
       const handler = handlers.get("rsync:toStation");
       if (!handler) throw new Error("rsync:toStation handler not registered");
-      return handler({}, localPath, slug) as Promise<
+      return handler(fakeEvent, localPath, slug) as Promise<
         { ok: true } | { ok: false; error: string; code?: string }
       >;
     }

@@ -60,6 +60,18 @@ export interface OrchDeps {
   api: (h: HostRef) => OrchApi;
   setTree: (t: TreeNode) => void;
   getTree: () => TreeNode | null;
+  /**
+   * Take the first of these orchestrators no other Reck window shows
+   * (#332); `jump` brings the other window forward when none is free.
+   * `show` is a chat it asked to show while no window showed it.
+   */
+  claim?: (ids: string[], jump: boolean) => { id: string | null; show: string | null };
+  /** Other windows show every orchestrator: this window must leave the view. */
+  leave?: () => void;
+  /** May this window act on orchestrator `id`'s Show of a chat? */
+  mayShow?: (id: string, chatId: string) => boolean;
+  /** Another Reck window shows orchestrator `id`. */
+  shownElsewhere?: (id: string) => boolean;
   /** Bring the app (or the pane's own window, if detached) to the front. */
   raiseWindow: (paneId?: string) => void;
   /** Switch the app to the Orchestrate view; ends by calling open(). */
@@ -161,12 +173,27 @@ export class OrchestrateController {
   /** The orchestrator last told to the daemon as in front. */
   private toldFront: string | null = null;
 
+  /** The orchestrator last painted: a repaint of the same one is no switch. */
+  private frontSeen: string | null = null;
+
+  /** Another window may have been in front since (#332). */
+  lostFront(): void {
+    this.toldFront = null;
+  }
+
+  /** The user clicked in this window: its orchestrator is in front. */
+  tellFront(): void {
+    if (this.opened) this.reportFront(this.selectedId());
+  }
+
   /** Tell the home daemon which orchestrator is in front, once per switch (#283). */
   private reportFront(id: string): void {
+    this.frontSeen = id;
     if (id === this.toldFront) return;
     this.toldFront = id;
     this.deps.api(this.deps.home).setFrontOrchestrator?.(id).catch((e: unknown) => {
       this.toldFront = null; // try again on the next render
+      this.frontSeen = null;
       console.warn("[orchestrate] could not tell the daemon which orchestrator is in front", e);
     });
   }
@@ -179,6 +206,76 @@ export class OrchestrateController {
     if (shown(want)) return want;
     if (shown(FIRST_ORCHESTRATOR_ID)) return FIRST_ORCHESTRATOR_ID;
     return this.orchs.find((o) => !o.hidden && !o.closed)?.id ?? FIRST_ORCHESTRATOR_ID;
+  }
+
+  /** The orchestrator this window holds among the windows; null outside the view. */
+  private held: string | null = null;
+
+  /** Take the first free one of `ids` for this window. */
+  private take(ids: string[], jump: boolean): string | null {
+    const got = this.deps.claim?.(ids, jump) ?? { id: ids[0] ?? null, show: null };
+    if (got.id === null) return null;
+    this.held = got.id;
+    if (got.show !== null) {
+      this.hiddenIn(got.id).delete(got.show);
+      this.pendingShow = { chatId: got.show, until: this.now() + SHOW_WAIT_MS };
+    }
+    return got.id;
+  }
+
+  /** This window's orchestrator first, then the others that have a tab. */
+  private candidates(): string[] {
+    const own = this.selectedId();
+    const rest = this.orchs.filter((o) => o.id !== own && !o.hidden && !o.closed).map((o) => o.id);
+    return [own, ...rest];
+  }
+
+  /** Hold the orchestrator to paint; false when other windows show them all. */
+  private hold(jump: boolean): boolean {
+    const ids = this.candidates();
+    if (ids[0] === this.held) return true;
+    const got = this.take(ids, jump);
+    if (got === null) return false;
+    if (got !== ids[0]) this.settings = { ...this.settings, selected: got };
+    return true;
+  }
+
+  /** Before opening the view: false when another window came forward instead. */
+  takeForOpen(): boolean {
+    const ids = this.candidates();
+    // Before the list is known, take the remembered one on trust.
+    const want = this.settings.selected;
+    if (want !== undefined && !this.entry(want)) ids.unshift(want);
+    const got = this.take(ids, true);
+    if (got === null) return false;
+    this.settings = { ...this.settings, selected: got };
+    return true;
+  }
+
+  /** This window's orchestrator moved to another window: show the next free one. */
+  movedOut(): void {
+    this.held = null;
+    this.render();
+  }
+
+  /** May the user switch to this tab? Not to an orchestrator another window shows. */
+  maySwitchTo(tabId: string): boolean {
+    const id = orchestratorOfTab(tabId);
+    return id === null || id === this.held || this.take([id], true) === id;
+  }
+
+  /** The name of the orchestrator on screen. */
+  shownName(): string {
+    return this.current().name;
+  }
+
+  shownId(): string {
+    return this.selectedId();
+  }
+
+  /** Show `id` when the view opens next. */
+  preselect(id: string): void {
+    this.settings = { ...this.settings, selected: id };
   }
 
   private current(): OrchEntry {
@@ -308,6 +405,7 @@ export class OrchestrateController {
     this.opened = false;
     this.opening = false;
     this.hover = false;
+    this.held = null;
     this.emit();
   }
 
@@ -395,7 +493,8 @@ export class OrchestrateController {
       // Also after a reconnect: a Show issued while the channel was down
       // is still something the user asked to see.
       this.showSeqs.set(o.id, seq);
-      this.select(o.id, false);
+      if (this.deps.mayShow?.(o.id, o.show.chat_id) === false) return;
+      if (!this.select(o.id, false)) return;
       void this.show(o.show.chat_id);
     }
   }
@@ -419,11 +518,14 @@ export class OrchestrateController {
   }
 
   /** Show orchestrator `id`'s chats beside it. */
-  private select(id: string, paint = true): void {
-    if (id === this.selectedId() || !this.orchs.some((o) => o.id === id)) return;
+  private select(id: string, paint = true): boolean {
+    if (id === this.selectedId()) return true;
+    if (!this.orchs.some((o) => o.id === id)) return false;
+    if (this.opened && id !== this.held && this.take([id], true) === null) return false;
     this.settings = { ...this.settings, selected: id };
     this.deps.persist(this.settings);
     if (paint) this.render();
+    return true;
   }
 
   private async show(chatId: string): Promise<void> {
@@ -478,7 +580,7 @@ export class OrchestrateController {
     const switcher = tree.kind === "split" && tree.id === ORCH_SPLIT ? tree.a : tree;
     if (switcher.kind === "leaf" && switcher.id === ORCH_LEAF_LEFT) {
       const id = orchestratorOfTab(switcher.activeTabId);
-      if (id !== null) this.select(id);
+      if (id !== null && !this.select(id)) this.render();
     }
     if (tree.kind !== "split" || tree.id !== ORCH_SPLIT) return;
     if (tree.ratio === this.settings.ratio) return;
@@ -574,7 +676,7 @@ export class OrchestrateController {
       return true;
     };
     const api = this.deps.api(this.deps.home);
-    for (const o of this.orchs.filter((e) => e.paneId && !e.closed && !e.hidden)) {
+    for (const o of this.orchs.filter((e) => e.paneId && !e.closed && !e.hidden && !this.deps.shownElsewhere?.(e.id))) {
       const target = o.id === FIRST_ORCHESTRATOR_ID ? undefined : o.id;
       const ids = this.panelTabs(o).map((t) => t.chatId);
       const key = [...ids].sort().join("\n");
@@ -616,8 +718,12 @@ export class OrchestrateController {
   private render(): void {
     const pinned = pinnedOf(this.orchs);
     if (!this.opened || pinned.length === 0) return;
+    if (!this.hold(false)) {
+      this.deps.leave?.();
+      return;
+    }
     const cur = this.current();
-    this.reportFront(cur.id);
+    if (cur.id !== this.frontSeen) this.reportFront(cur.id);
     const built = buildOrchTabs({
       chats: this.chats,
       placed: cur.placed,

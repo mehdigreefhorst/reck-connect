@@ -37,7 +37,7 @@ export interface LaunchedApp {
  * keeps the console clean.
  */
 export async function launchApp(
-  opts: { env?: NodeJS.ProcessEnv; args?: string[] } = {},
+  opts: { env?: NodeJS.ProcessEnv; args?: string[]; userDataDir?: string } = {},
 ): Promise<LaunchedApp> {
   const mainPath = path.resolve(__dirname, "..", "dist", "main", "main.js");
   if (!fs.existsSync(mainPath)) {
@@ -46,11 +46,15 @@ export async function launchApp(
     );
   }
 
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "reck-e2e-userdata-"));
+  const userDataDir = opts.userDataDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "reck-e2e-userdata-"));
   const homeDir = fs.mkdtempSync(path.join(os.tmpdir(), "reck-e2e-home-"));
 
+  const linuxArgs =
+    process.platform === "linux"
+      ? ["-r", path.join(__dirname, "linux-safe-storage.cjs"), "--password-store=basic"]
+      : [];
   const app = await electron.launch({
-    args: [mainPath, `--user-data-dir=${userDataDir}`, ...(opts.args ?? [])],
+    args: [...linuxArgs, mainPath, `--user-data-dir=${userDataDir}`, ...(opts.args ?? [])],
     env: {
       ...process.env,
       HOME: homeDir,
