@@ -91,11 +91,15 @@ func (c *Controller) Visible() []string {
 }
 
 // InboxStandIns names the chats that get the main orchestrator's named
-// inbox notices (#283): every visible orchestrator, main included when it
-// is visible. nil for any other chat, and while no orchestrator is
-// visible, so main then keeps them.
+// inbox notices while main is hidden (#283): every visible orchestrator.
+// nil for any other chat, while main is visible (#339: it keeps its own,
+// the others get only what they subscribe to), and while no orchestrator
+// is visible, so main then keeps them.
 func (c *Controller) InboxStandIns(chatID string) []string {
 	if chatID == "" || chatID != c.chatIDFor(FirstID) {
+		return nil
+	}
+	if e, ok := c.entryOf(FirstID); !ok || !e.Hidden {
 		return nil
 	}
 	var out []string
