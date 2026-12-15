@@ -3979,7 +3979,10 @@ export async function boot(splash?: StartupSplashController) {
     });
   }
   const ownOrch = thisWindow.view("orchestrate");
-  const orchSettings = ownOrch !== undefined ? cleanOrchestrateSettings(ownOrch) : await loadOrchestrateSettings();
+  const sharedOrch = await loadOrchestrateSettings();
+  // The tabs closed in each orchestrator's view are shared by the windows
+  // (#343), and kept out of a window's own view settings, which are small.
+  const orchSettings = ownOrch !== undefined ? { ...cleanOrchestrateSettings(ownOrch), closed: sharedOrch.closed } : sharedOrch;
   orch = new OrchestrateController({
     home: primaryHost,
     onStrip: () => layout.refresh(),
@@ -4005,7 +4008,7 @@ export async function boot(splash?: StartupSplashController) {
     launchExtras: async () => (await resolveClaudeExtras(ORCHESTRATOR_PROJECT_ID)).tokens,
     persist: (next) => {
       void saveOrchestrateSettings(next);
-      thisWindow.setView("orchestrate", next);
+      thisWindow.setView("orchestrate", { ...next, closed: undefined });
     },
     initial: orchSettings,
     localMachine: () => localMachine,
