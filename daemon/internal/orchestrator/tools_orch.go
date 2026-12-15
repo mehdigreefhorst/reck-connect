@@ -16,6 +16,8 @@ import (
 type orchestratorAdmin interface {
 	List() []Info
 	CreateWithNotes(name, notes string) (Info, error)
+	ChatIDOf(id string) string
+	InboxStandIns(chatID string) []string
 }
 
 // ListOrchestrators lists every orchestrator with its state.

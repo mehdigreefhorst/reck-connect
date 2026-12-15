@@ -52,6 +52,10 @@ func (t *Tools) reachableInbox(st *inbox.Store, name string) (*inbox.Inbox, erro
 	if in == nil || in.Owner != "" && in.Owner != t.orchestratorID() {
 		return nil, errInboxNotYours
 	}
+	if t.isMain() {
+		// Main routes its inboxes to other orchestrators (#339).
+		return in, nil
+	}
 	self, _ := t.self()
 	for _, c := range in.Subscribers {
 		if _, projectID, _, _, err := chats.ParseID(c); err == nil && hidden(projectID) && c != self {
@@ -72,6 +76,32 @@ func (t *Tools) claimInbox(st *inbox.Store, name string) (string, error) {
 		return "", errInboxNotYours
 	}
 	return name, nil
+}
+
+// isMain: the first orchestrator, which may route its inboxes to the
+// others (#339).
+func (t *Tools) isMain() bool { return t.orchestratorID() == FirstID }
+
+// subscriberChat is inboxChat that also takes an orchestrator id from
+// list_orchestrators (#339): its own for any orchestrator, any for main.
+func (t *Tools) subscriberChat(ctx context.Context, arg string, mustExist bool) (string, error) {
+	arg = strings.TrimSpace(arg)
+	if t.Orchestrators == nil {
+		return t.inboxChat(ctx, arg, mustExist)
+	}
+	for _, o := range t.Orchestrators.List() {
+		if o.ID != arg {
+			continue
+		}
+		if !t.isMain() && o.ID != t.orchestratorID() {
+			return "", errors.New("only the main orchestrator subscribes another orchestrator")
+		}
+		if id := t.Orchestrators.ChatIDOf(o.ID); id != "" {
+			return id, nil
+		}
+		return "", fmt.Errorf("orchestrator %s has not run yet, so it has no chat to subscribe", o.Name)
+	}
+	return t.inboxChat(ctx, arg, mustExist)
 }
 
 // orchestratorID owns this orchestrator's inboxes; tools made without one
@@ -284,7 +314,7 @@ func (t *Tools) SubscribeChat(ctx context.Context, name, chat string) (string, e
 	if err != nil {
 		return "", err
 	}
-	id, err := t.inboxChat(ctx, chat, true)
+	id, err := t.subscriberChat(ctx, chat, true)
 	if err != nil {
 		return "", err
 	}
@@ -303,7 +333,7 @@ func (t *Tools) UnsubscribeChat(ctx context.Context, name, chat string) (string,
 	if _, err := t.reachableInbox(st, name); err != nil {
 		return "", err
 	}
-	id, err := t.inboxChat(ctx, chat, false)
+	id, err := t.subscriberChat(ctx, chat, false)
 	if err != nil {
 		return "", err
 	}
