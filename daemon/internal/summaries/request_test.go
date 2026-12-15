@@ -106,9 +106,12 @@ func TestRequest_HandBackSkippedWhenTheChatToldItsOrchestrator(t *testing.T) {
 	e := newSchedEnv(t)
 	e.orchChat("c")
 	at := schedBase.Add(time.Minute)
+	// The user's turn starts, sends a request, then ends.
+	e.update("c", func(v *PaneView) { v.Origin, v.OriginAt = pty.OriginUser, at.Add(-30*time.Second) })
 	e.clock.set(at.Add(-10 * time.Second))
 	e.sched.Requested(e.get("c"), orchO1, "Mehdi chose B; told you")
-	e.userTurn("c", at, "Mehdi chose option B")
+	e.reply("c", at, "Mehdi chose option B")
+	e.sched.TurnEnded(e.get("c"), "finished")
 	e.tickAt(at.Add(2*time.Minute + time.Second))
 	if got := e.handbacks(); len(got) != 0 {
 		t.Fatalf("the request was the hand-back: %v", got)
@@ -119,5 +122,29 @@ func TestRequest_HandBackSkippedWhenTheChatToldItsOrchestrator(t *testing.T) {
 	e.tickAt(later.Add(2*time.Minute + time.Second))
 	if got := e.handbacks(); len(got) != 1 {
 		t.Fatalf("later turn handed back: %v", got)
+	}
+}
+
+// Review of #342: a request from a later turn is not the report of an
+// earlier one still owed.
+func TestRequest_ALaterTurnsRequestDoesNotCancelAnOwedReport(t *testing.T) {
+	e := newSchedEnv(t)
+	e.orchTurn("c")
+	e.work("c", schedBase.Add(10*time.Second), false)
+	e.sched.TurnEnded(e.get("c"), "finished")
+	// The user's turn starts before the report is due and sends a request.
+	userAt := schedBase.Add(20 * time.Second)
+	e.update("c", func(v *PaneView) { v.Origin, v.OriginAt = pty.OriginUser, userAt })
+	e.clock.set(userAt.Add(5 * time.Second))
+	e.sched.Requested(e.get("c"), orchO1, "a question of the user's turn")
+	e.tickAt(schedBase.Add(2 * time.Minute))
+	var reports int
+	for _, r := range e.reportList() {
+		if r.Outcome == "finished" {
+			reports++
+		}
+	}
+	if reports != 1 {
+		t.Fatalf("the orchestrator's own turn is still reported: %+v", e.reportList())
 	}
 }

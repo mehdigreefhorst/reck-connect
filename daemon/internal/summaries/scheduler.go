@@ -329,7 +329,7 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings
 		case !ok:
 			s.mu.Unlock()
 			continue
-		case p.outcome != "failed" && s.toldLocked(k, p.view.Orchestrator, p.originAt):
+		case p.outcome != "failed" && s.toldLocked(k, p.view.Orchestrator, p.originAt, s.covered[k]):
 			// The turn told its orchestrator itself (#341): that request
 			// was its report. A failure is still news.
 			delete(s.pending, k)
