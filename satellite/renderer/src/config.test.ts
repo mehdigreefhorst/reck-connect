@@ -564,6 +564,27 @@ describe("rail mode + wiggle persistence", () => {
     expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.42 });
   });
 
+  it("orchestrate view settings keep the chats closed in each orchestrator's view (#343)", async () => {
+    const closed = { main: ["station|web|p_1|s1"], "o-0123abcd": ["local:mbp|notes|p_2|"] };
+    await saveOrchestrateSettings({ format: "split", ratio: 0.42, closed });
+    expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.42, closed });
+  });
+
+  it("orchestrate view settings drop closed chats that make no sense", async () => {
+    const tooMany = Array.from({ length: 250 }, (_, i) => `station|web|p_${i}|`);
+    store.set("orchestrate", {
+      format: "split",
+      ratio: 0.42,
+      closed: { main: ["ok|1", 3, "", "x".repeat(600)], "../evil": ["a|b"], "o-0123abcd": "nope", "o-89abcdef": tooMany },
+    });
+    const got = await loadOrchestrateSettings();
+    expect(got.closed?.main).toEqual(["ok|1"]);
+    expect(Object.keys(got.closed ?? {}).sort()).toEqual(["main", "o-89abcdef"]);
+    expect(got.closed?.["o-89abcdef"]).toEqual(tooMany.slice(-200));
+    store.set("orchestrate", { format: "split", ratio: 0.42, closed: ["a"] });
+    expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.42 });
+  });
+
   it("orchestrate view settings coerce malformed values field by field", async () => {
     store.set("orchestrate", { format: "grid", ratio: 0.5 });
     expect(await loadOrchestrateSettings()).toEqual({ format: "split", ratio: 0.5 });

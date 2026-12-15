@@ -621,6 +621,8 @@ export interface OrchestrateSettings {
   ratio: number;
   /** The orchestrator last switched to; absent means the first. */
   selected?: string;
+  /** Per orchestrator: the chats closed in its view, oldest first (#343). */
+  closed?: Record<string, string[]>;
 }
 export const DEFAULT_ORCHESTRATE_SETTINGS: OrchestrateSettings = { format: "split", ratio: 0.42 };
 const ORCH_RATIO_MIN = 0.1;
@@ -641,7 +643,23 @@ export function cleanOrchestrateSettings(value: unknown): OrchestrateSettings {
       : d.ratio;
   const format = raw.format === "single" || raw.format === "split" ? raw.format : d.format;
   const selected = typeof raw.selected === "string" && ORCH_ID.test(raw.selected) ? raw.selected : undefined;
-  return selected ? { format, ratio, selected } : { format, ratio };
+  const closed = cleanClosedTabs(raw.closed);
+  return { format, ratio, ...(selected ? { selected } : {}), ...(closed ? { closed } : {}) };
+}
+
+/** Closed tabs kept per orchestrator (controller.ts MAX_CLOSED_TABS). */
+const MAX_CLOSED_TABS = 200;
+const MAX_CHAT_ID_LENGTH = 500;
+
+function cleanClosedTabs(raw: unknown): Record<string, string[]> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, string[]> = {};
+  for (const [id, list] of Object.entries(raw)) {
+    if (!ORCH_ID.test(id) || !Array.isArray(list)) continue;
+    const chats = list.filter((c): c is string => typeof c === "string" && c !== "" && c.length <= MAX_CHAT_ID_LENGTH);
+    if (chats.length > 0) out[id] = chats.slice(-MAX_CLOSED_TABS);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** An orchestrator id as the daemon makes them. */
@@ -650,6 +668,8 @@ const ORCH_ID = /^(main|o-[0-9a-f]{8})$/;
 export async function saveOrchestrateSettings(s: OrchestrateSettings) {
   const out: OrchestrateSettings = { format: s.format, ratio: s.ratio };
   if (s.selected && ORCH_ID.test(s.selected)) out.selected = s.selected;
+  const closed = cleanClosedTabs(s.closed);
+  if (closed) out.closed = closed;
   await window.reckAPI.config.set("orchestrate", out);
 }
 

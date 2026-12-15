@@ -39,7 +39,12 @@ export interface OrchSettings {
   ratio: number;
   /** The orchestrator last switched to; absent means the first. */
   selected?: string;
+  /** Per orchestrator: the chats closed in its view, oldest first (#343). */
+  closed?: Record<string, string[]>;
 }
+
+/** Closed tabs kept per orchestrator; the oldest go first. */
+export const MAX_CLOSED_TABS = 200;
 
 export interface OrchState {
   open: boolean;
@@ -127,8 +132,6 @@ export class OrchestrateController {
   private refreshing: Promise<void> | null = null;
   /** Each orchestrator's last Show sequence; absent until its first view. */
   private showSeqs = new Map<string, number>();
-  /** Per orchestrator: chats closed in its view, until active after the time held. */
-  private hidden = new Map<string, Map<string, number>>();
   private tabs: OrchTab[] = [];
   private hover = false;
   private pendingShow: { chatId: string; until: number } | null = null;
@@ -217,7 +220,7 @@ export class OrchestrateController {
     if (got.id === null) return null;
     this.held = got.id;
     if (got.show !== null) {
-      this.hiddenIn(got.id).delete(got.show);
+      this.unhide(got.id, got.show);
       this.pendingShow = { chatId: got.show, until: this.now() + SHOW_WAIT_MS };
     }
     return got.id;
@@ -431,6 +434,7 @@ export class OrchestrateController {
       if (r.status === "fulfilled") {
         this.missed[h] = 0;
         this.chats[h] = r.value.chats;
+        this.unhideRested(r.value.chats);
         this.chatsLoaded = true;
       } else {
         // The last list stands for a slow answer or two. A daemon that
@@ -472,9 +476,18 @@ export class OrchestrateController {
   private unhideNewlyPlaced(next: OrchEntry[]): void {
     for (const n of next) {
       const was = this.orchs.find((o) => o.id === n.id)?.placed ?? [];
-      for (const id of n.placed) if (!was.includes(id)) this.hidden.get(n.id)?.delete(id);
+      const removing = this.removing.get(n.id);
+      for (const id of n.placed) {
+        // Still placed in a view sent before the daemon took in the ×.
+        if (removing?.has(id)) continue;
+        if (!was.includes(id)) this.unhide(n.id, id);
+      }
+      if (removing) for (const id of removing) if (!n.placed.includes(id)) removing.delete(id);
     }
   }
+
+  /** Per orchestrator: chats taken out of its view that its daemon may still list as placed. */
+  private removing = new Map<string, Set<string>>();
 
   /**
    * Act on an orchestrator's newer Show. The first message about each
@@ -508,13 +521,43 @@ export class OrchestrateController {
   }
 
   /** The chats closed in orchestrator `id`'s view. */
-  private hiddenIn(id: string): Map<string, number> {
-    let m = this.hidden.get(id);
-    if (!m) {
-      m = new Map();
-      this.hidden.set(id, m);
+  private hiddenIn(id: string): ReadonlySet<string> {
+    return new Set(this.settings.closed?.[id] ?? []);
+  }
+
+  private setHidden(id: string, chats: string[]): void {
+    const closed = { ...this.settings.closed, [id]: chats.slice(-MAX_CLOSED_TABS) };
+    if (chats.length === 0) delete closed[id];
+    this.settings = { ...this.settings, closed };
+    this.deps.persist(this.settings);
+  }
+
+  private unhide(id: string, chatId: string): void {
+    const list = this.settings.closed?.[id] ?? [];
+    if (list.includes(chatId)) this.setHidden(id, list.filter((c) => c !== chatId));
+  }
+
+  /**
+   * A closed chat may come back once it has slept or stopped: then it is
+   * awake again by a new start, not by the turns someone else drives in
+   * it (#343).
+   */
+  private unhideRested(chats: Chat[]): void {
+    const listed = new Set(chats.map((c) => c.id));
+    const machines = new Set(chats.map((c) => c.machine));
+    const sleeping = new Set(chats.filter((c) => !c.awake || c.state !== "running").map((c) => c.id));
+    // The list holds running and asleep chats: one of its machine's that
+    // is missing has stopped.
+    const rested = (c: string) => sleeping.has(c) || (machines.has(c.split("|")[0]) && !listed.has(c));
+    for (const [id, list] of Object.entries(this.settings.closed ?? {})) {
+      if (list.some(rested)) this.setHidden(id, list.filter((c) => !rested(c)));
     }
-    return m;
+  }
+
+  /** Chats an open orchestrator other than `id` placed. */
+  private placedElsewhere(id: string): ReadonlySet<string> {
+    // A hidden one has no panel to show them in.
+    return new Set(this.orchs.filter((o) => o.id !== id && !o.closed && !o.hidden).flatMap((o) => o.placed));
   }
 
   /** Show orchestrator `id`'s chats beside it. */
@@ -531,7 +574,7 @@ export class OrchestrateController {
   private async show(chatId: string): Promise<void> {
     const machine = chatId.split("|")[0];
     if (machine !== this.homeMachine && machine !== this.deps.localMachine()) return;
-    this.hiddenIn(this.selectedId()).delete(chatId);
+    this.unhide(this.selectedId(), chatId);
     this.pendingShow = { chatId, until: this.now() + SHOW_WAIT_MS };
     try {
       if (this.opened) await this.refresh();
@@ -546,14 +589,14 @@ export class OrchestrateController {
     if (orchestratorOfTab(tabId) !== null) return;
     const tab = this.tabs.find((t) => orchTabId(t.chatId) === tabId);
     if (!tab) return;
-    // Kept out until the chat is active again, judged by its own
-    // machine's clock: this one may be behind it.
     const cur = this.current();
-    this.hiddenIn(cur.id).set(tab.chatId, Math.max(this.now(), tab.lastActiveAt));
+    this.setHidden(cur.id, [...(this.settings.closed?.[cur.id] ?? []).filter((c) => c !== tab.chatId), tab.chatId]);
     if (cur.placed.includes(tab.chatId)) {
       this.orchs = this.orchs.map((o) =>
         o.id === cur.id ? { ...o, placed: o.placed.filter((id) => id !== tab.chatId) } : o,
       );
+      const pending = this.removing.get(cur.id) ?? new Set<string>();
+      this.removing.set(cur.id, pending.add(tab.chatId));
       const api = this.deps.api(this.deps.home);
       const removing =
         cur.id === FIRST_ORCHESTRATOR_ID
@@ -643,11 +686,21 @@ export class OrchestrateController {
     ];
   }
 
+  private buildTabs(o: OrchEntry): OrchTab[] {
+    return buildOrchTabs({
+      chats: this.chats,
+      placed: o.placed,
+      hidden: this.hiddenIn(o.id),
+      placedElsewhere: this.placedElsewhere(o.id),
+      ownChatsOnly: o.ownChatsOnly,
+    });
+  }
+
   /** The chats an orchestrator's panel shows. */
   private panelTabs(o: OrchEntry): OrchTab[] {
     return this.opened && o.id === this.current().id
       ? this.tabs
-      : buildOrchTabs({ chats: this.chats, placed: o.placed, hidden: this.hiddenIn(o.id), ownChatsOnly: o.ownChatsOnly });
+      : this.buildTabs(o);
   }
 
   /**
@@ -724,12 +777,7 @@ export class OrchestrateController {
     }
     const cur = this.current();
     if (cur.id !== this.frontSeen) this.reportFront(cur.id);
-    const built = buildOrchTabs({
-      chats: this.chats,
-      placed: cur.placed,
-      hidden: this.hiddenIn(cur.id),
-      ownChatsOnly: cur.ownChatsOnly,
-    });
+    const built = this.buildTabs(cur);
     this.tabs = applyFrozenOrder(
       built,
       this.tabs.map((t) => t.chatId),

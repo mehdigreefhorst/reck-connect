@@ -33,8 +33,10 @@ export interface OrchTabsInput {
   chats: Record<HostRef, Chat[]>;
   /** Chat ids the orchestrator placed in the view. */
   placed: string[];
-  /** Chats the user closed here: chat id → when (ms). */
-  hidden: Map<string, number>;
+  /** Chats the user closed here (#343). */
+  hidden: ReadonlySet<string>;
+  /** Chats another open orchestrator placed: they are that one's (#343). */
+  placedElsewhere?: ReadonlySet<string>;
   /** A better project name than the chat carries, when one is known. */
   projectName?: (host: HostRef, projectId: string) => string | undefined;
   /** Show only the placed chats, not every awake one (#283). */
@@ -46,8 +48,9 @@ const HOSTS: HostRef[] = ["station", "local"];
 /**
  * The view's chat tabs: every awake Claude or Codex chat on either
  * machine, plus every chat the orchestrator placed (asleep included),
- * newest activity first; with ownChatsOnly, the placed chats alone. A
- * chat the user closed here stays out until it is active again.
+ * newest activity first; with ownChatsOnly, the placed chats alone. An
+ * awake chat another orchestrator placed is left to that one. A chat the
+ * user closed here stays out; the controller decides when it may return.
  */
 export function buildOrchTabs(input: OrchTabsInput): OrchTab[] {
   const placed = new Set(input.placed);
@@ -59,10 +62,9 @@ export function buildOrchTabs(input: OrchTabsInput): OrchTab[] {
       if (c.kind === "shell" || c.state === "closed" || !c.pane_id) continue;
       if (c.project_id === ORCHESTRATOR_PROJECT_ID) continue;
       const isPlaced = placed.has(c.id);
-      if (!isPlaced && (input.ownChatsOnly || !c.awake)) continue;
+      if (!isPlaced && (input.ownChatsOnly || !c.awake || input.placedElsewhere?.has(c.id))) continue;
+      if (input.hidden.has(c.id)) continue;
       const lastActiveAt = Date.parse(c.last_active_at) || 0;
-      const hiddenAt = input.hidden.get(c.id);
-      if (hiddenAt !== undefined && lastActiveAt <= hiddenAt) continue;
       seen.add(c.id);
       const projectName = input.projectName?.(host, c.project_id) ?? c.project_name;
       out.push({
