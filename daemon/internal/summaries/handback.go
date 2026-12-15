@@ -98,6 +98,14 @@ func (s *Scheduler) tickHandBacks(ctx context.Context, now time.Time, cfg Settin
 			s.handBacks[k] = hb
 		}
 		covered := s.covered[k]
+		if s.toldLocked(k, hb.orch, covered) {
+			// The chat told its orchestrator itself since the last report
+			// (#341): nothing to hand back.
+			s.coverLocked(k, now)
+			s.standForLocked(k, now)
+			s.mu.Unlock()
+			continue
+		}
 		s.mu.Unlock()
 
 		if !LastReplyAt(v.TranscriptPath).After(covered) {

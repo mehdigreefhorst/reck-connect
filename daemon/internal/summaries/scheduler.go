@@ -128,7 +128,9 @@ type Scheduler struct {
 	covered   map[string]time.Time
 	running   map[string]bool
 	cache     map[string]workCache
-	wg        sync.WaitGroup
+	// requests is each chat's last request to an orchestrator (#341).
+	requests map[string]requestNote
+	wg       sync.WaitGroup
 }
 
 // pendingReport is an orchestrator turn that ended and is owed a report.
@@ -173,6 +175,7 @@ func (s *Scheduler) initLocked() {
 		s.reported = map[string]time.Time{}
 		s.running = map[string]bool{}
 		s.cache = map[string]workCache{}
+		s.requests = map[string]requestNote{}
 		s.handBacks = map[string]handBack{}
 		s.covered = map[string]time.Time{}
 	}
@@ -326,6 +329,15 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings
 		case !ok:
 			s.mu.Unlock()
 			continue
+		case p.outcome != "failed" && s.toldLocked(k, p.view.Orchestrator, p.originAt):
+			// The turn told its orchestrator itself (#341): that request
+			// was its report. A failure is still news.
+			delete(s.pending, k)
+			s.reported[k] = p.originAt
+			s.coverLocked(k, now)
+			s.standForLocked(k, now)
+			s.mu.Unlock()
+			continue
 		case p.due || !open || v.Origin != pty.OriginOrchestrator || !v.OriginAt.Equal(p.originAt):
 			// The chat has moved on (a newer prompt, or it closed): report
 			// the owed turn now, with its own reply. No fork: the chat may
@@ -387,7 +399,7 @@ func (s *Scheduler) tickSettles(ctx context.Context, now time.Time, cfg Settings
 				continue
 			}
 		}
-		if !s.workSince(v, s.since(v)).RealBy(cfg) {
+		if !s.workSince(v, s.settleSince(v)).RealBy(cfg) {
 			continue
 		}
 		s.mu.Lock()
