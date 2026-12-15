@@ -141,8 +141,9 @@ func (t *Tools) senderReachable(st *inbox.Store, snd inbox.Sender) bool {
 func (t *Tools) subscriberLines(subs []string, line func(id string) string) string {
 	var b strings.Builder
 	others := 0
+	orchs := t.orchestratorChats()
 	for _, c := range subs {
-		if t.mayName(c) {
+		if _, isOrch := orchs[c]; t.mayName(c) || isOrch {
 			b.WriteString(line(c))
 		} else {
 			others++
@@ -234,6 +235,12 @@ func (t *Tools) ListInboxes(ctx context.Context) (string, error) {
 		return "", err
 	}
 	names := t.chatNames(ctx)
+	self, _ := t.self()
+	for c, n := range t.orchestratorChats() {
+		if c != self {
+			names[c] = n
+		}
+	}
 	var b strings.Builder
 	inboxes := st.Names()
 	if len(inboxes) == 0 {

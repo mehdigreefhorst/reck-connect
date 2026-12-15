@@ -40,7 +40,7 @@ func (t *Tools) ListOrchestrators(_ context.Context) (string, error) {
 		if i.ID == t.Orchestrator {
 			state += ", you"
 		}
-		fmt.Fprintf(&b, "%s (%s): %s\n", i.Name, i.ID, state)
+		fmt.Fprintf(&b, "%s (%s): %s%s\n", i.Name, i.ID, state, t.inboxRoutes(i.ID))
 	}
 	return b.String(), nil
 }
