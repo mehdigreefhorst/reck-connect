@@ -78,7 +78,12 @@ func (s *Server) handleInboxRequest(w nethttp.ResponseWriter, r *nethttp.Request
 		nethttp.Error(w, "too many requests; at most 10 a minute from a chat", nethttp.StatusTooManyRequests)
 		return
 	}
-	writeJSON(w, s.sendRequest(rep))
+	res := s.sendRequest(rep)
+	if res.Delivered && s.Summaries != nil {
+		// The request is this turn's report and summary (#341).
+		s.Summaries.Requested(v, orch, text)
+	}
+	writeJSON(w, res)
 }
 
 func (s *Server) sendRequest(rep proto.ChatReport) proto.InboxRequestResponse {

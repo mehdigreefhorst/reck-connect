@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/chats"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
 
@@ -189,5 +191,35 @@ func TestInboxRequest_FullLengthEscapedTextFits(t *testing.T) {
 		if code, _ := postRequest(t, srv, paneID, pane.HookSecret, requestBody(text)); code != 200 {
 			t.Fatalf("a full-length request is accepted: %d", code)
 		}
+	}
+}
+
+// #341: a delivered request is noted with the summaries scheduler, so it
+// stands as the turn's summary; an undelivered one is not.
+func TestInboxRequest_ADeliveredRequestIsTheChatsSummary(t *testing.T) {
+	s, srv, paneID, _ := channelServer(t)
+	pane, _ := s.Manager.PaneByID(paneID)
+	store := summaries.NewStore(t.TempDir())
+	s.Summaries = &summaries.Scheduler{Store: store}
+	fail := true
+	s.TellOrchestrator = func(proto.ChatReport) (string, error) {
+		if fail {
+			return "", errors.New("the orchestrator is not running")
+		}
+		return "delivered", nil
+	}
+	v, ok := chats.SummaryViewFor(s.Manager, s.Machine, pane)
+	if !ok || v.SessionID == "" {
+		t.Fatalf("test pane needs a session: %+v", v)
+	}
+	postRequest(t, srv, paneID, pane.HookSecret, requestBody("not delivered"))
+	if _, ok := store.Latest(v.ProjectID, v.SessionID); ok {
+		t.Fatal("an undelivered request is no summary")
+	}
+	fail = false
+	postRequest(t, srv, paneID, pane.HookSecret, requestBody("Filed #341"))
+	latest, ok := store.Latest(v.ProjectID, v.SessionID)
+	if !ok || latest.Text != "Filed #341" || latest.Trigger != "request" {
+		t.Fatalf("latest = %+v %v", latest, ok)
 	}
 }
