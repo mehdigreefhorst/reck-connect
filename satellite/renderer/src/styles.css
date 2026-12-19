@@ -1938,15 +1938,17 @@ html, body, #app {
   border-color: var(--claude-orange-glow);
 }
 
+/* :where() keeps .danger out of the specificity: one class more and this rule
+   outranks `.host-chip.selected`, and a chosen chip looks unchosen. */
 .btn-secondary,
-.new-pane-dialog button:not(.primary):not(.danger) {
+.new-pane-dialog button:not(.primary):not(:where(.danger)) {
   background: none;
   color: var(--app-text-dim);
   border-color: var(--app-border);
 }
 
 .btn-secondary:hover,
-.new-pane-dialog button:not(.primary):not(.danger):hover {
+.new-pane-dialog button:not(.primary):not(:where(.danger)):hover {
   border-color: var(--claude-orange);
   color: var(--claude-orange);
 }
