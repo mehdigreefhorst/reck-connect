@@ -24,7 +24,7 @@ export interface RemountDeps {
   /** Run `diskutil unmount force <mountPoint>`. May reject (non-fatal). */
   unmountForce: () => Promise<void>;
   /** True iff the mount sentinel file is currently stat-able. */
-  sentinelPresent: () => boolean;
+  sentinelPresent: () => boolean | Promise<boolean>;
   /** Injectable delay (real impl: setTimeout; tests: instant). */
   sleep: (ms: number) => Promise<void>;
   /** Per-attempt budget to wait for the sentinel (default 12 s). */
@@ -48,12 +48,12 @@ async function waitForSentinel(
   waitMs: number,
   pollMs: number,
 ): Promise<boolean> {
-  if (deps.sentinelPresent()) return true;
+  if (await deps.sentinelPresent()) return true;
   let waited = 0;
   while (waited < waitMs) {
     await deps.sleep(pollMs);
     waited += pollMs;
-    if (deps.sentinelPresent()) return true;
+    if (await deps.sentinelPresent()) return true;
   }
   return false;
 }

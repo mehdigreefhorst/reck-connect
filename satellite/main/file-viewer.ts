@@ -22,7 +22,13 @@ import { Worker } from "node:worker_threads";
 
 import { BrowserWindow, dialog, ipcMain, screen, shell } from "electron";
 
-import { resolveInsideAllowedRoots } from "./file-allowlist";
+import {
+  MOUNT_READ_TIMEOUT_MS,
+  MountUnavailableError,
+  resolveGuarded,
+  type GuardOptions,
+  type MountGuard,
+} from "./mount-guard";
 import {
   IMAGE_VIEWER_MAX_BYTES,
   buildReckImgUrl,
@@ -291,9 +297,9 @@ export interface FileBaseline {
  *
  * Throws if the file doesn't exist or is unreadable. Callers should catch.
  */
-export function computeBaseline(absolutePath: string): FileBaseline {
-  const stat = fs.statSync(absolutePath);
-  const content = fs.readFileSync(absolutePath);
+export async function computeBaseline(absolutePath: string): Promise<FileBaseline> {
+  const stat = await fsp.stat(absolutePath);
+  const content = await fsp.readFile(absolutePath);
   const sha256 = crypto.createHash("sha256").update(content).digest("hex");
   return { mtimeMs: stat.mtimeMs, sha256, size: stat.size };
 }
@@ -317,6 +323,39 @@ export interface FileViewerDeps {
   stationRoot?: () => string | null;
   /** Local sshfs mount root, e.g. `$HOME/reck/projects`. */
   mountPointPath?: () => string;
+  /** Time limit for calls into the projects mount (#353). */
+  mountGuard?: MountGuard;
+}
+
+/** Run a file call that touches `target` under the mount's time limit. */
+function guarded<T>(
+  deps: Pick<FileViewerDeps, "mountGuard">,
+  target: string,
+  op: () => Promise<T>,
+  opts?: GuardOptions,
+): Promise<T> {
+  return deps.mountGuard ? deps.mountGuard.run(target, op, opts) : op();
+}
+
+/** `resolveInsideAllowedRoots` that can't hang: throws MountUnavailableError instead. */
+function resolveAllowed(deps: FileViewerDeps, target: string): Promise<string | null> {
+  return resolveGuarded(deps.mountGuard, deps.roots(), target);
+}
+
+/** `answered` for a whole IPC handler. */
+function answering<A extends unknown[], T>(fn: (...args: A) => Promise<T>) {
+  return (...args: A) => answered(() => fn(...args));
+}
+
+/** Answer a MountUnavailableError as an ordinary failure the viewer can show. */
+async function answered<T>(op: () => T | Promise<T>): Promise<T | { ok: false; code: "io-error"; error: string }> {
+  try {
+    return await op();
+  } catch (e) {
+    if (!(e instanceof MountUnavailableError)) throw e;
+    console.warn("[file-viewer] projects mount does not answer");
+    return { ok: false, code: "io-error", error: e.message };
+  }
 }
 
 /**
@@ -452,7 +491,7 @@ export async function handleImageMeta(
     return { ok: false, code: "invalid-input", error: "path must be a string" };
   }
   if (opts?.host === "station") return stationImageMeta(rawPath);
-  const resolved = resolveInsideAllowedRoots(deps.roots(), rawPath);
+  const resolved = await resolveAllowed(deps, rawPath);
   if (!resolved) {
     return {
       ok: false,
@@ -475,7 +514,7 @@ export async function handleImageMeta(
   }
   let stat: fs.Stats;
   try {
-    stat = await fsp.stat(resolved);
+    stat = await guarded(deps, resolved, () => fsp.stat(resolved));
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === "ENOENT") {
@@ -553,7 +592,7 @@ export async function handleOpenExternally(
   if (typeof rawPath !== "string") {
     return { ok: false, code: "invalid-input", error: "path must be a string" };
   }
-  const resolved = resolveInsideAllowedRoots(deps.roots(), rawPath);
+  const resolved = await resolveAllowed(deps, rawPath);
   if (!resolved) {
     return {
       ok: false,
@@ -572,7 +611,7 @@ export async function handleFileRead(
   if (typeof rawPath !== "string") {
     return { ok: false, code: "invalid-input", error: "path must be a string" };
   }
-  const resolved = resolveInsideAllowedRoots(deps.roots(), expandTilde(rawPath));
+  const resolved = await resolveAllowed(deps, expandTilde(rawPath));
   if (!resolved) {
     return {
       ok: false,
@@ -580,6 +619,10 @@ export async function handleFileRead(
       error: "path is not inside any accessible project",
     };
   }
+  return guarded(deps, resolved, () => readResolved(resolved), { limitMs: MOUNT_READ_TIMEOUT_MS });
+}
+
+async function readResolved(resolved: string): Promise<FileReadResult> {
   let stat: fs.Stats;
   try {
     stat = await fsp.stat(resolved);
@@ -673,7 +716,7 @@ export async function handleFileStat(
   if (typeof rawPath !== "string") {
     return { ok: false, code: "invalid-input", error: "path must be a string" };
   }
-  const resolved = resolveInsideAllowedRoots(deps.roots(), expandTilde(rawPath));
+  const resolved = await resolveAllowed(deps, expandTilde(rawPath));
   if (!resolved) {
     return {
       ok: false,
@@ -682,7 +725,7 @@ export async function handleFileStat(
     };
   }
   try {
-    const baseline = computeBaseline(resolved);
+    const baseline = await guarded(deps, resolved, () => computeBaseline(resolved), { limitMs: MOUNT_READ_TIMEOUT_MS });
     return { ok: true, resolvedPath: resolved, baseline };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
@@ -800,7 +843,7 @@ export async function handleFileWrite(
   if (!isWriteRequest(req)) {
     return { ok: false, code: "invalid-input", error: "malformed write request" };
   }
-  const resolved = resolveInsideAllowedRoots(deps.roots(), expandTilde(req.path));
+  const resolved = await resolveAllowed(deps, expandTilde(req.path));
   if (!resolved) {
     return {
       ok: false,
@@ -808,6 +851,10 @@ export async function handleFileWrite(
       error: "path is not inside any accessible project",
     };
   }
+  return guarded(deps, resolved, () => writeResolved(resolved, req), { limitMs: null });
+}
+
+async function writeResolved(resolved: string, req: FileWriteRequest): Promise<FileWriteResult> {
   // Check what's currently on disk.
   let currentStat: fs.Stats | null = null;
   try {
@@ -859,7 +906,7 @@ export async function handleFileWrite(
   // never re-enters the auto-save loop). Stamped at success only —
   // failed writes shouldn't shadow legitimate external edits.
   recordSelfWrite(resolved);
-  const baseline = computeBaseline(resolved);
+  const baseline = await computeBaseline(resolved);
   console.log(
     `[file-viewer] write path=${path.basename(resolved)} ` +
       `mtime=${baseline.mtimeMs} sha=${baseline.sha256.slice(0, 8)} ` +
@@ -983,16 +1030,19 @@ type WatchEvent = "change" | "unlink";
  */
 function watchSingleFile(
   realpath: string,
-  mountPoint: string,
+  deps: Pick<FileViewerIpcDeps, "mountPoint" | "mountGuard">,
   onEvent: (kind: WatchEvent) => void,
 ): FileWatcher {
-  const opts = chokidarOptionsForPath(realpath, mountPoint);
+  const opts = chokidarOptionsForPath(realpath, deps.mountPoint());
   if (opts.usePolling) {
     let prevMtime = -1;
     let prevSize = -1;
+    let checking = false;
     const tick = async () => {
+      if (checking) return; // a dead mount: don't pile up calls (#353)
+      checking = true;
       try {
-        const stat = await fsp.stat(realpath);
+        const stat = await guarded(deps, realpath, () => fsp.stat(realpath));
         if (prevMtime === -1) {
           prevMtime = stat.mtimeMs;
           prevSize = stat.size;
@@ -1007,6 +1057,8 @@ function watchSingleFile(
         if ((e as NodeJS.ErrnoException).code === "ENOENT") {
           onEvent("unlink");
         }
+      } finally {
+        checking = false;
       }
     };
     void tick(); // prime baseline asynchronously
@@ -1160,30 +1212,29 @@ export async function handleFileResolve(
 ): Promise<FileResolveEntry[]> {
   if (!Array.isArray(rawPaths)) return [];
   const out: FileResolveEntry[] = [];
-  const roots = deps.roots();
   for (const candidate of rawPaths) {
     if (typeof candidate !== "string") continue;
-    const resolved = resolveInsideAllowedRoots(roots, expandTilde(candidate));
-    if (!resolved) continue;
-    let exists = false;
-    let isDirectory = false;
     try {
-      const stat = await fsp.stat(resolved);
-      exists = true;
-      isDirectory = stat.isDirectory();
-    } catch {
-      // ENOENT or permission denied — treat as "doesn't exist".
+      const resolved = await resolveAllowed(deps, expandTilde(candidate));
+      if (resolved) out.push(await guarded(deps, resolved, () => describePath(resolved)));
+    } catch (e) {
+      // The mount is down: no link for this one, the local ones still work.
+      if (!(e instanceof MountUnavailableError)) throw e;
     }
-    let parentExists = false;
-    try {
-      const parentStat = await fsp.stat(path.dirname(resolved));
-      parentExists = parentStat.isDirectory();
-    } catch {
-      // parent missing too — leave as false.
-    }
-    out.push({ path: resolved, exists, isDirectory, parentExists });
   }
   return out;
+}
+
+async function describePath(resolved: string): Promise<FileResolveEntry> {
+  // ENOENT or permission denied — treat as "doesn't exist".
+  const stat = await fsp.stat(resolved).catch(() => null);
+  const parent = await fsp.stat(path.dirname(resolved)).catch(() => null);
+  return {
+    path: resolved,
+    exists: stat !== null,
+    isDirectory: stat?.isDirectory() ?? false,
+    parentExists: parent?.isDirectory() ?? false,
+  };
 }
 
 // --- atomic create (for intended-path → "Create" flow) -----------------------
@@ -1213,7 +1264,7 @@ export async function handleFileCreate(
   if (typeof rawPath !== "string") {
     return { ok: false, code: "invalid-input", error: "path must be a string" };
   }
-  const resolved = resolveInsideAllowedRoots(deps.roots(), expandTilde(rawPath));
+  const resolved = await resolveAllowed(deps, expandTilde(rawPath));
   if (!resolved) {
     return {
       ok: false,
@@ -1221,6 +1272,10 @@ export async function handleFileCreate(
       error: "path is not inside any accessible project",
     };
   }
+  return guarded(deps, resolved, () => createResolved(resolved), { limitMs: null });
+}
+
+async function createResolved(resolved: string): Promise<FileCreateResult> {
   // Refuse to overwrite. fs.access throws if the file is missing.
   try {
     await fsp.access(resolved);
@@ -1237,7 +1292,7 @@ export async function handleFileCreate(
   return {
     ok: true,
     resolvedPath: resolved,
-    baseline: computeBaseline(resolved),
+    baseline: await computeBaseline(resolved),
   };
 }
 
@@ -1728,12 +1783,12 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
   ipcMain.removeHandler("file:imageMeta");
   ipcMain.removeHandler("file:openExternally");
 
-  ipcMain.handle("file:read", (_e, p: unknown) => handleFileRead(deps, p));
+  ipcMain.handle("file:read", (_e, p: unknown) => answered(() => handleFileRead(deps, p)));
   ipcMain.handle("file:imageMeta", (_e, p: unknown, opts: unknown) =>
-    handleImageMeta(deps, p, opts as { host?: "local" | "station" } | undefined),
+    answered(() => handleImageMeta(deps, p, opts as { host?: "local" | "station" } | undefined)),
   );
   ipcMain.handle("file:openExternally", (_e, p: unknown) =>
-    handleOpenExternally(deps, p),
+    answered(() => handleOpenExternally(deps, p)),
   );
   // Phase 8 of linkifier-followups: SSH-backed read for station files
   // OUTSIDE the sshfs projects mount. The renderer popup hits this
@@ -1764,16 +1819,16 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
     }
     return writeStationFile(req);
   });
-  ipcMain.handle("file:stat", (_e, p: unknown) => handleFileStat(deps, p));
+  ipcMain.handle("file:stat", (_e, p: unknown) => answered(() => handleFileStat(deps, p)));
   ipcMain.handle("file:resolve", (_e, ps: unknown) => handleFileResolve(deps, ps));
-  ipcMain.handle("file:create", (_e, p: unknown) => handleFileCreate(deps, p));
-  ipcMain.handle("file:write", (_e, req: unknown) => handleFileWrite(deps, req));
+  ipcMain.handle("file:create", (_e, p: unknown) => answered(() => handleFileCreate(deps, p)));
+  ipcMain.handle("file:write", (_e, req: unknown) => answered(() => handleFileWrite(deps, req)));
 
-  ipcMain.handle("file:watch:subscribe", (e, rawPath: unknown) => {
+  ipcMain.handle("file:watch:subscribe", (e, rawPath: unknown) => answered(async () => {
     if (typeof rawPath !== "string") {
       return { ok: false, code: "invalid-input", error: "path must be a string" };
     }
-    const resolved = resolveInsideAllowedRoots(deps.roots(), expandTilde(rawPath));
+    const resolved = await resolveAllowed(deps, expandTilde(rawPath));
     if (!resolved) {
       return {
         ok: false,
@@ -1781,6 +1836,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
         error: "path is not inside any accessible project",
       };
     }
+    if (e.sender.isDestroyed()) return { ok: false, code: "io-error", error: "window closed" };
     const windowId = e.sender.id;
     const key = watchKey(windowId, resolved);
     // Tear down any existing subscription so resubscribing during a
@@ -1790,7 +1846,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
       void existing.watcher.close();
       watchRegistry.delete(key);
     }
-    const watcher = watchSingleFile(resolved, deps.mountPoint(), (kind) => {
+    const watcher = watchSingleFile(resolved, deps, (kind) => {
       const target = BrowserWindow.fromWebContents(e.sender);
       if (!target || target.isDestroyed()) return;
       // Round 3 D1 — drop watch events that match a recent self-write.
@@ -1808,13 +1864,15 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
     });
     watchRegistry.set(key, { watcher, realpath: resolved, windowId });
     return { ok: true, resolvedPath: resolved };
-  });
+  }));
 
-  ipcMain.handle("file:watch:unsubscribe", (e, rawPath: unknown) => {
+  ipcMain.handle("file:watch:unsubscribe", (e, rawPath: unknown) => answered(async () => {
     if (typeof rawPath !== "string") {
       return { ok: false, code: "invalid-input", error: "path must be a string" };
     }
-    const resolved = resolveInsideAllowedRoots(deps.roots(), expandTilde(rawPath));
+    // Subscribers pass the real path back: no need to ask a dead mount.
+    const known = watchRegistry.has(watchKey(e.sender.id, rawPath));
+    const resolved = known ? rawPath : await resolveAllowed(deps, expandTilde(rawPath));
     if (!resolved) {
       return { ok: false, code: "out-of-roots", error: "out of roots" };
     }
@@ -1825,7 +1883,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
       watchRegistry.delete(key);
     }
     return { ok: true };
-  });
+  }));
 
   // Round 8.5 — when the user Cmd+clicks a link that resolves to a
   // file already shown in a popup, we'd previously call
@@ -1846,9 +1904,11 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
     return { ok: true, code: "focused-existing" };
   };
 
+  const reachable = (p: string) => guarded(deps, p, () => pathExists(p));
+
   ipcMain.handle(
     "file:openInViewer",
-    async (
+    answering(async (
       e,
       arg: {
         path?: unknown;
@@ -1973,7 +2033,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
             ? cwdForms.local
             : null;
         const stationSearchRoots = mountMirror
-          ? await composeSuffixSearchRoots(null, mountMirror)
+          ? await guarded(deps, mountMirror, () => composeSuffixSearchRoots(null, mountMirror))
           : [];
         const stationSuffix = originalText.replace(/^\.\/+/, "");
         const canStationSearch =
@@ -2147,9 +2207,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
         fileViewerWindows.set(key, win);
         return { ok: true };
       }
-      const resolved = resolveInsideAllowedRoots(
-        deps.roots(),
-        expanded.path,
+      const resolved = await resolveAllowed(deps, expanded.path,
       );
       if (!resolved) {
         console.warn("[file-viewer] resolveInsideAllowedRoots -> out-of-roots", {
@@ -2170,7 +2228,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
       //     create banner.
       //   - relative input → open the popup IMMEDIATELY with a
       //     suffixSearchPending flag and stream worker results into it.
-      const exists = await pathExists(resolved);
+      const exists = await reachable(resolved);
       // PDFs (and anything else in OPEN_EXTERNALLY_EXTENSIONS) are handed
       // to the OS rather than rendered in-app. Deliberately only in the
       // exists branch: a missing PDF should still reach the suffix search,
@@ -2256,7 +2314,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
 
       // Ambiguous input — pick a search base, open the popup, kick off
       // the worker.
-      const searchBase = await deriveSearchBase(resolved);
+      const searchBase = await guarded(deps, resolved, () => deriveSearchBase(resolved));
       const suffix = searchBase ? path.relative(searchBase, resolved) : "";
       // Round 8 Phase NN — combine [searchBase, projectCwd] so the
       // walker also walks the project tree when the failed path's
@@ -2284,7 +2342,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
       // through to the derived anchor instead of poisoning the retry,
       // the anchored stat, and the search roots.
       const effectiveProjectCwd =
-        (projectCwdForSearch && (await pathExists(projectCwdForSearch))
+        (projectCwdForSearch && (await reachable(projectCwdForSearch))
           ? projectCwdForSearch
           : undefined) ??
         deriveProjectAnchor(resolved, {
@@ -2307,11 +2365,9 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
         effectiveProjectCwd,
       );
       if (rootCandidate && rootCandidate !== resolved) {
-        const rootResolved = resolveInsideAllowedRoots(
-          deps.roots(),
-          rootCandidate,
+        const rootResolved = await resolveAllowed(deps, rootCandidate,
         );
-        if (rootResolved && (await pathExists(rootResolved))) {
+        if (rootResolved && (await reachable(rootResolved))) {
           console.log("[file-viewer] root-relative retry hit -> spawn popup", {
             originalText,
             rootResolved,
@@ -2331,10 +2387,10 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
         }
       }
 
-      const searchRoots = await composeSuffixSearchRoots(
+      const searchRoots = await guarded(deps, resolved, () => composeSuffixSearchRoots(
         searchBase,
         effectiveProjectCwd,
-      );
+      ));
       const canSearch =
         searchBase != null &&
         suffix.length > 0 &&
@@ -2526,7 +2582,7 @@ export function registerFileViewerIpc(deps: FileViewerIpcDeps): void {
       });
 
       return { ok: true };
-    },
+    }),
   );
 
   // The popup asks for whatever it missed between window creation and its

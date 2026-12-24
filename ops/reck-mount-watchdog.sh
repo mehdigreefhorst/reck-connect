@@ -34,13 +34,44 @@ if [[ "$RECK_STATION_ROOT" == __*__ ]]; then
 fi
 REMOTE_PATH="$RECK_STATION_ROOT"
 
-if /usr/bin/stat "$SENTINEL" >/dev/null 2>&1; then
+# Overrides for ops/reck-mount-watchdog.test.sh only.
+STAT="${RECK_WATCHDOG_STAT:-/usr/bin/stat}"
+DISKUTIL="${RECK_WATCHDOG_DISKUTIL:-/usr/sbin/diskutil}"
+UMOUNT="${RECK_WATCHDOG_UMOUNT:-/sbin/umount}"
+LIMIT_SEC="${RECK_WATCHDOG_LIMIT_SEC:-10}"
+
+# Run a command for at most $1 seconds. On a dead mount a file call never
+# returns, and may not even react to a signal; so the command runs in the
+# background and is left behind (it ends once the mount is taken down)
+# rather than waited for. Without this the watchdog hung on its own check
+# and launchd never started another one (#353).
+with_limit() {
+  local ticks=$(( $1 * 5 )) pid
+  shift
+  "$@" >/dev/null 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if (( ticks-- <= 0 )); then
+      disown "$pid" 2>/dev/null
+      kill -9 "$pid" 2>/dev/null
+      return 124
+    fi
+    sleep 0.2
+  done
+  wait "$pid"
+}
+
+if with_limit "$LIMIT_SEC" "$STAT" "$SENTINEL"; then
   exit 0
 fi
 
-log "sentinel stat failed — remounting"
-/usr/sbin/diskutil unmount force "$MOUNT_POINT" >/dev/null 2>&1 || true
-mkdir -p "$MOUNT_POINT"
+log "sentinel stat failed or timed out — remounting"
+with_limit "$LIMIT_SEC" "$DISKUTIL" unmount force "$MOUNT_POINT" \
+  || with_limit "$LIMIT_SEC" "$UMOUNT" -f "$MOUNT_POINT" || true
+if ! with_limit "$LIMIT_SEC" /bin/mkdir -p "$MOUNT_POINT"; then
+  log "the mount point still does not answer — will retry next tick"
+  exit 0
+fi
 
 # FUSE-T (≤macOS 15) runs an NFSv4 loopback helper alongside sshfs. The
 # helper basename used to be `go-nfsv4`; FUSE-T 1.2.x renamed it to
@@ -129,7 +160,7 @@ if [[ $ec -ne 0 ]]; then
 fi
 
 sleep 1
-if /usr/bin/stat "$SENTINEL" >/dev/null 2>&1; then
+if with_limit "$LIMIT_SEC" "$STAT" "$SENTINEL"; then
   log "remount succeeded"
 else
   log "remount did not produce a live sentinel — will retry next tick"

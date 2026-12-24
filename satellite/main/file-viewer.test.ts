@@ -70,8 +70,8 @@ describe("file-viewer pure handlers", () => {
   });
 
   describe("computeBaseline()", () => {
-    it("returns {mtimeMs, sha256, size} for an existing file", () => {
-      const baseline = computeBaseline(mdFile);
+    it("returns {mtimeMs, sha256, size} for an existing file", async () => {
+      const baseline = await computeBaseline(mdFile);
       expect(baseline.mtimeMs).toBeTypeOf("number");
       expect(baseline.size).toBeGreaterThan(0);
       const expectedHash = crypto
@@ -306,7 +306,7 @@ describe("file-viewer pure handlers", () => {
 
   describe("handleFileWrite()", () => {
     it("writes when baseline matches the on-disk state and returns the new baseline", async () => {
-      const baseline = computeBaseline(mdFile);
+      const baseline = await computeBaseline(mdFile);
       const result = await handleFileWrite(deps, {
         path: mdFile,
         content: "new content",
@@ -320,7 +320,7 @@ describe("file-viewer pure handlers", () => {
     });
 
     it("rejects with conflict when the on-disk state has shifted (mtime+sha mismatch)", async () => {
-      const baseline = computeBaseline(mdFile);
+      const baseline = await computeBaseline(mdFile);
       // Simulate an external write between read and save.
       fs.writeFileSync(mdFile, "external write");
       // Ensure mtime is detectably different.
@@ -342,7 +342,7 @@ describe("file-viewer pure handlers", () => {
     });
 
     it("with force:true writes even when the baseline does not match", async () => {
-      const baseline = computeBaseline(mdFile);
+      const baseline = await computeBaseline(mdFile);
       fs.writeFileSync(mdFile, "external");
       const future = new Date(Date.now() + 5000);
       fs.utimesSync(mdFile, future, future);
@@ -361,7 +361,7 @@ describe("file-viewer pure handlers", () => {
     it("rejects paths outside allowed roots", async () => {
       const outsideFile = path.join(outsideDir, "x.md");
       fs.writeFileSync(outsideFile, "original");
-      const baseline = computeBaseline(outsideFile);
+      const baseline = await computeBaseline(outsideFile);
       const result = await handleFileWrite(deps, {
         path: outsideFile,
         content: "should not write",
@@ -405,7 +405,7 @@ describe("file-viewer pure handlers", () => {
       // Edge case: an editor (vim, etc.) may rewrite-in-place without
       // changing content. Mtime updates but sha256 doesn't. The save
       // should succeed because the meaningful state is unchanged.
-      const baseline = computeBaseline(mdFile);
+      const baseline = await computeBaseline(mdFile);
       const before = fs.readFileSync(mdFile, "utf8");
       // Re-write the exact same content; mtime jumps but sha stays the same.
       fs.writeFileSync(mdFile, before);
@@ -431,12 +431,12 @@ describe("file-viewer pure handlers", () => {
   // renderer-side silent setContent (D2) and content-equality guard
   // (D3) are the second and third.
   describe("self-write suppression (Round 3 D1)", () => {
-    it("exports a sensible suppression window (≥ 250ms, ≤ 2000ms)", () => {
+    it("exports a sensible suppression window (≥ 250ms, ≤ 2000ms)", async () => {
       expect(WATCHER_SUPPRESS_AFTER_WRITE_MS).toBeGreaterThanOrEqual(250);
       expect(WATCHER_SUPPRESS_AFTER_WRITE_MS).toBeLessThanOrEqual(2000);
     });
 
-    it("suppresses a watch event within the window after recordSelfWrite", () => {
+    it("suppresses a watch event within the window after recordSelfWrite", async () => {
       const realpath = path.join(rootA, "x.md");
       const now = 1_000_000;
       recordSelfWrite(realpath, now);
@@ -446,7 +446,7 @@ describe("file-viewer pure handlers", () => {
       ).toBe(true);
     });
 
-    it("does NOT suppress events past the suppression window", () => {
+    it("does NOT suppress events past the suppression window", async () => {
       const realpath = path.join(rootA, "x.md");
       const now = 2_000_000;
       recordSelfWrite(realpath, now);
@@ -455,13 +455,13 @@ describe("file-viewer pure handlers", () => {
       ).toBe(false);
     });
 
-    it("does NOT suppress events for paths never written by main", () => {
+    it("does NOT suppress events for paths never written by main", async () => {
       const realpath = path.join(rootA, "untouched.md");
       expect(shouldSuppressWatchEvent(realpath, 3_000_000)).toBe(false);
     });
 
     it("handleFileWrite records a self-write so the next watch event is suppressed", async () => {
-      const baseline = computeBaseline(mdFile);
+      const baseline = await computeBaseline(mdFile);
       const result = await handleFileWrite(deps, {
         path: mdFile,
         content: "post-write",
@@ -593,7 +593,7 @@ describe("file-viewer pure handlers", () => {
   });
 
   describe("isOpenExternallyPath()", () => {
-    it("matches .pdf case-insensitively and nothing else", () => {
+    it("matches .pdf case-insensitively and nothing else", async () => {
       expect(isOpenExternallyPath("/a/report.pdf")).toBe(true);
       expect(isOpenExternallyPath("/a/report.PDF")).toBe(true);
       expect(isOpenExternallyPath("/a/report.pdfx")).toBe(false);
@@ -603,7 +603,7 @@ describe("file-viewer pure handlers", () => {
   });
 
   describe("chokidarOptionsForPath()", () => {
-    it("forces polling for paths under the sshfs mount root", () => {
+    it("forces polling for paths under the sshfs mount root", async () => {
       const opts = chokidarOptionsForPath(
         "/Users/me/reck/projects/proj/notes.md",
         "/Users/me/reck/projects",
@@ -613,7 +613,7 @@ describe("file-viewer pure handlers", () => {
       expect(opts.binaryInterval).toBe(3000);
     });
 
-    it("uses native fsevents (no polling) for paths outside the mount", () => {
+    it("uses native fsevents (no polling) for paths outside the mount", async () => {
       const opts = chokidarOptionsForPath(
         "/Users/me/dev/local-project/file.ts",
         "/Users/me/reck/projects",
@@ -621,7 +621,7 @@ describe("file-viewer pure handlers", () => {
       expect(opts.usePolling).toBeFalsy();
     });
 
-    it("does not match paths that merely share a prefix with the mount", () => {
+    it("does not match paths that merely share a prefix with the mount", async () => {
       // /Users/me/reck/projects-other/x is NOT inside /Users/me/reck/projects.
       const opts = chokidarOptionsForPath(
         "/Users/me/reck/projects-other/x.md",
@@ -632,7 +632,7 @@ describe("file-viewer pure handlers", () => {
   });
 
   describe("geometry constants and computeViewerGeometry()", () => {
-    it("exposes the fractions and minimums so they're tweakable", () => {
+    it("exposes the fractions and minimums so they're tweakable", async () => {
       expect(FILE_VIEWER_WIDTH_FRACTION).toBeGreaterThan(0);
       expect(FILE_VIEWER_WIDTH_FRACTION).toBeLessThanOrEqual(1);
       expect(FILE_VIEWER_HEIGHT_FRACTION).toBeGreaterThan(0);
@@ -641,7 +641,7 @@ describe("file-viewer pure handlers", () => {
       expect(FILE_VIEWER_MIN_HEIGHT).toBeGreaterThan(0);
     });
 
-    it("computes width/height from work area × fraction, centered", () => {
+    it("computes width/height from work area × fraction, centered", async () => {
       const geo = computeViewerGeometry({ workAreaSize: { width: 1920, height: 1080 } });
       expect(geo.width).toBe(Math.round(1920 * FILE_VIEWER_WIDTH_FRACTION));
       expect(geo.height).toBe(Math.round(1080 * FILE_VIEWER_HEIGHT_FRACTION));
@@ -650,13 +650,13 @@ describe("file-viewer pure handlers", () => {
       expect(geo.y).toBe(Math.round((1080 - geo.height) / 2));
     });
 
-    it("clamps width and height to the minimums on tiny displays", () => {
+    it("clamps width and height to the minimums on tiny displays", async () => {
       const geo = computeViewerGeometry({ workAreaSize: { width: 200, height: 200 } });
       expect(geo.width).toBeGreaterThanOrEqual(FILE_VIEWER_MIN_WIDTH);
       expect(geo.height).toBeGreaterThanOrEqual(FILE_VIEWER_MIN_HEIGHT);
     });
 
-    it("honours explicit width/height overrides", () => {
+    it("honours explicit width/height overrides", async () => {
       const geo = computeViewerGeometry(
         { workAreaSize: { width: 1920, height: 1080 } },
         { width: 700, height: 500 },
@@ -665,7 +665,7 @@ describe("file-viewer pure handlers", () => {
       expect(geo.height).toBe(500);
     });
 
-    it("honours explicit x/y overrides", () => {
+    it("honours explicit x/y overrides", async () => {
       const geo = computeViewerGeometry(
         { workAreaSize: { width: 1920, height: 1080 } },
         { x: 100, y: 50 },
@@ -674,7 +674,7 @@ describe("file-viewer pure handlers", () => {
       expect(geo.y).toBe(50);
     });
 
-    it("clamps overrides that would fall below the minimums", () => {
+    it("clamps overrides that would fall below the minimums", async () => {
       const geo = computeViewerGeometry(
         { workAreaSize: { width: 1920, height: 1080 } },
         { width: 100, height: 100 },
@@ -691,7 +691,7 @@ describe("file-viewer pure handlers", () => {
   // is already torn down by then. The fix: capture the id at window
   // creation time and pass the integer through.
   describe("cleanupWindowResources() — does not touch destroyed webContents", () => {
-    it("uses a captured windowId and never crashes when webContents is destroyed", () => {
+    it("uses a captured windowId and never crashes when webContents is destroyed", async () => {
       const winSentinel = {}; // identity check only
       const windowsRegistry = new Map<string, unknown>();
       windowsRegistry.set("/a/b/c.md", winSentinel);
@@ -729,7 +729,7 @@ describe("file-viewer pure handlers", () => {
       expect(watchersRegistry.has("17:/other.md")).toBe(true);
     });
 
-    it("is a no-op when another window has taken over the resolved path", () => {
+    it("is a no-op when another window has taken over the resolved path", async () => {
       // Race scenario: second open of the same file replaced the registry
       // entry; the original window's deferred close should NOT delete the
       // new window's entry.
@@ -759,7 +759,7 @@ describe("file-viewer pure handlers", () => {
     // Phase 3 of linkifier-followups — station vs local path resolution.
     // `~/` in a station pane refers to the Pi's home, not the Mac's. Only
     // station paths UNDER the projects-mount are reachable via sshfs.
-    it("local sourceHost expands tilde against local home", () => {
+    it("local sourceHost expands tilde against local home", async () => {
       const result = expandTildeForHost("~/x/y.md", {
         sourceHost: "local",
         localHome: "/Users/me",
@@ -771,7 +771,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("station sourceHost — path inside station projects root — translates to mount", () => {
+    it("station sourceHost — path inside station projects root — translates to mount", async () => {
       const result = expandTildeForHost("~/projects/alpha/file.md", {
         sourceHost: "station",
         localHome: "/Users/me",
@@ -785,7 +785,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("station sourceHost — absolute station path inside projects — translates", () => {
+    it("station sourceHost — absolute station path inside projects — translates", async () => {
       const result = expandTildeForHost(
         "/home/pi/projects/alpha/file.md",
         {
@@ -802,7 +802,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("station sourceHost — outside-projects station path is station-remote (SSH-backed)", () => {
+    it("station sourceHost — outside-projects station path is station-remote (SSH-backed)", async () => {
       // Phase 8 of linkifier-followups: paths outside the sshfs projects
       // mount are NO LONGER "unreachable" — they route through SSH via
       // `readStationFile`. The returned shape carries the absolute Pi
@@ -820,7 +820,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("station sourceHost — non-tilde path NOT under projects is station-remote", () => {
+    it("station sourceHost — non-tilde path NOT under projects is station-remote", async () => {
       const result = expandTildeForHost("/etc/passwd", {
         sourceHost: "station",
         localHome: "/Users/me",
@@ -834,7 +834,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("local sourceHost passes absolute paths through unchanged", () => {
+    it("local sourceHost passes absolute paths through unchanged", async () => {
       const result = expandTildeForHost("/tmp/foo.md", {
         sourceHost: "local",
         localHome: "/Users/me",
@@ -857,7 +857,7 @@ describe("file-viewer pure handlers", () => {
     // Fix: when sourceHost=="station" + relative path + projectCwd set,
     // join projectCwd + raw into an absolute Pi path, then translate
     // through the mount mirror like any other inside-projects path.
-    it("station sourceHost — relative path + projectCwd anchors against project", () => {
+    it("station sourceHost — relative path + projectCwd anchors against project", async () => {
       const result = expandTildeForHost(
         "services/gpu-poller/providers/hyperbolic.py",
         {
@@ -877,7 +877,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("station sourceHost — relative path WITHOUT projectCwd preserves legacy behavior", () => {
+    it("station sourceHost — relative path WITHOUT projectCwd preserves legacy behavior", async () => {
       const result = expandTildeForHost(
         "services/gpu-poller/providers/hyperbolic.py",
         {
@@ -899,7 +899,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("station sourceHost — relative path + projectCwd OUTSIDE stationRoot is station-remote", () => {
+    it("station sourceHost — relative path + projectCwd OUTSIDE stationRoot is station-remote", async () => {
       // Defensive: a projectCwd that isn't under stationRoot must NOT
       // produce a local mount path. Falls back to station-remote with
       // the joined absolute path so SSH-read can still attempt it.
@@ -917,7 +917,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("station sourceHost — projectCwd does NOT override absolute paths", () => {
+    it("station sourceHost — projectCwd does NOT override absolute paths", async () => {
       // An absolute station path takes precedence; projectCwd is only
       // used as the anchor for genuinely relative input.
       const result = expandTildeForHost(
@@ -937,7 +937,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("station sourceHost — projectCwd does NOT override tilde paths", () => {
+    it("station sourceHost — projectCwd does NOT override tilde paths", async () => {
       const result = expandTildeForHost("~/notes/y.md", {
         sourceHost: "station",
         localHome: "/Users/me",
@@ -952,7 +952,7 @@ describe("file-viewer pure handlers", () => {
       }
     });
 
-    it("local sourceHost — projectCwd is ignored", () => {
+    it("local sourceHost — projectCwd is ignored", async () => {
       // For local-pane clicks projectCwd has no meaning; relative paths
       // continue to pass through unchanged.
       const result = expandTildeForHost("services/x.ts", {
@@ -969,7 +969,7 @@ describe("file-viewer pure handlers", () => {
   });
 
   describe("cleanupWindowResources — watcher.close exceptions", () => {
-    it("swallows watcher.close() exceptions instead of crashing main", () => {
+    it("swallows watcher.close() exceptions instead of crashing main", async () => {
       const winSentinel = {};
       const windowsRegistry = new Map<string, unknown>();
       windowsRegistry.set("/q.md", winSentinel);
@@ -1014,18 +1014,18 @@ describe("file-viewer pure handlers", () => {
   // second and extracted shouldFocusExistingViewer to share the
   // check across both call sites.)
   describe("shouldFocusExistingViewer() — Round 8.7 follow-up", () => {
-    it("returns false when there is no existing window", () => {
+    it("returns false when there is no existing window", async () => {
       const streamingMap = new Map<{ isDestroyed(): boolean }, unknown>();
       expect(shouldFocusExistingViewer(undefined, streamingMap)).toBe(false);
     });
 
-    it("returns false when the existing window is destroyed", () => {
+    it("returns false when the existing window is destroyed", async () => {
       const existing = { isDestroyed: () => true };
       const streamingMap = new Map<{ isDestroyed(): boolean }, unknown>();
       expect(shouldFocusExistingViewer(existing, streamingMap)).toBe(false);
     });
 
-    it("returns false when the existing window is a streaming-search popup", () => {
+    it("returns false when the existing window is a streaming-search popup", async () => {
       // THE BUG: pre-fix, this returned true. The cascade would focus
       // the streaming popup, then the renderer's window.close() would
       // close it. User sees popup briefly then it disappears.
@@ -1038,7 +1038,7 @@ describe("file-viewer pure handlers", () => {
       );
     });
 
-    it("returns true for a regular (non-streaming) existing file viewer", () => {
+    it("returns true for a regular (non-streaming) existing file viewer", async () => {
       const regularViewer = { isDestroyed: () => false };
       const streamingMap = new Map<{ isDestroyed(): boolean }, unknown>();
       expect(shouldFocusExistingViewer(regularViewer, streamingMap)).toBe(
@@ -1046,7 +1046,7 @@ describe("file-viewer pure handlers", () => {
       );
     });
 
-    it("distinguishes between a streaming popup and a regular viewer in the same map", () => {
+    it("distinguishes between a streaming popup and a regular viewer in the same map", async () => {
       const streamingPopup = { isDestroyed: () => false };
       const regularViewer = { isDestroyed: () => false };
       const streamingMap = new Map<{ isDestroyed(): boolean }, unknown>([
@@ -1259,7 +1259,7 @@ describe("composeSuffixSearchRoots", () => {
 });
 
 describe("translateStationCwdToMount", () => {
-  it("rewrites a Pi-managed cwd to its mount-mirror path", () => {
+  it("rewrites a Pi-managed cwd to its mount-mirror path", async () => {
     expect(
       translateStationCwdToMount(
         "/home/pi/projects/gpu-poller_v2",
@@ -1269,7 +1269,7 @@ describe("translateStationCwdToMount", () => {
     ).toBe("/Users/me/reck/projects/gpu-poller_v2");
   });
 
-  it("returns null for paths outside the managed root", () => {
+  it("returns null for paths outside the managed root", async () => {
     expect(
       translateStationCwdToMount(
         "/home/pi/.claude/plans",
@@ -1279,7 +1279,7 @@ describe("translateStationCwdToMount", () => {
     ).toBeNull();
   });
 
-  it("tolerates trailing slashes on either prefix", () => {
+  it("tolerates trailing slashes on either prefix", async () => {
     expect(
       translateStationCwdToMount(
         "/home/pi/projects/foo",
@@ -1289,7 +1289,7 @@ describe("translateStationCwdToMount", () => {
     ).toBe("/Users/me/reck/projects/foo");
   });
 
-  it("rejects an exact prefix match (no project segment)", () => {
+  it("rejects an exact prefix match (no project segment)", async () => {
     expect(
       translateStationCwdToMount(
         "/home/pi/projects",
@@ -1299,7 +1299,7 @@ describe("translateStationCwdToMount", () => {
     ).toBeNull();
   });
 
-  it("rejects when stationCwd looks like a prefix-match but isn't segmented", () => {
+  it("rejects when stationCwd looks like a prefix-match but isn't segmented", async () => {
     expect(
       translateStationCwdToMount(
         "/home/pi/projects-evil/foo",
@@ -1309,7 +1309,7 @@ describe("translateStationCwdToMount", () => {
     ).toBeNull();
   });
 
-  it("returns null when any argument is empty", () => {
+  it("returns null when any argument is empty", async () => {
     expect(translateStationCwdToMount("", "/m", "/r")).toBeNull();
     expect(translateStationCwdToMount("/p", "", "/r")).toBeNull();
     expect(translateStationCwdToMount("/p", "/m", "")).toBeNull();
@@ -1321,7 +1321,7 @@ describe("translateSearchRootsToStation", () => {
   const MOUNT = "/Users/me/reck/projects";
   const ROOT = "/home/pi/projects";
 
-  it("translates mount-rooted entries and preserves order", () => {
+  it("translates mount-rooted entries and preserves order", async () => {
     expect(
       translateSearchRootsToStation(
         [`${MOUNT}/Foo/.claude/plans`, `${MOUNT}/Foo`],
@@ -1331,7 +1331,7 @@ describe("translateSearchRootsToStation", () => {
     ).toEqual([`${ROOT}/Foo/.claude/plans`, `${ROOT}/Foo`]);
   });
 
-  it("drops roots outside the mount (no Pi-side equivalent)", () => {
+  it("drops roots outside the mount (no Pi-side equivalent)", async () => {
     expect(
       translateSearchRootsToStation(
         ["/Users/me/dev/localproj", `${MOUNT}/Foo`],
@@ -1341,13 +1341,13 @@ describe("translateSearchRootsToStation", () => {
     ).toEqual([`${ROOT}/Foo`]);
   });
 
-  it("returns [] when stationRoot is unknown", () => {
+  it("returns [] when stationRoot is unknown", async () => {
     expect(
       translateSearchRootsToStation([`${MOUNT}/Foo`], MOUNT, null),
     ).toEqual([]);
   });
 
-  it("segment-strict: a mount-prefixed sibling dir is not translated", () => {
+  it("segment-strict: a mount-prefixed sibling dir is not translated", async () => {
     expect(
       translateSearchRootsToStation([`${MOUNT}extra/Foo`], MOUNT, ROOT),
     ).toEqual([]);

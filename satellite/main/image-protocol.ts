@@ -50,7 +50,7 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { protocol } from "electron";
-import { resolveInsideAllowedRoots } from "./file-allowlist";
+import { MountUnavailableError, resolveGuarded, type MountGuard } from "./mount-guard";
 import {
   STATION_IMAGE_MAX_BYTES,
   isStationPathSafe,
@@ -306,6 +306,8 @@ export interface ImageProtocolDeps {
   /** Live getter, so Settings edits to fileViewerExtraRoots apply without a
    *  restart — exactly like the file:* IPC channels. */
   roots(): readonly string[];
+  /** Time limit for calls into the projects mount (#353). */
+  mountGuard?: MountGuard;
 }
 
 export interface ImageResponseDecision {
@@ -372,22 +374,48 @@ export function decideStationImageRequest(url: string): StationImageRequest {
 }
 
 /**
+ * The file's stat, after really reading a byte of it: a dead mount can
+ * still answer a stat from its cache, and the image's own read has no limit.
+ */
+async function answering(deps: ImageProtocolDeps, file: string): Promise<fs.Stats> {
+  const check = async () => {
+    const stat = await fs.promises.stat(file);
+    if (stat.isFile()) {
+      const handle = await fs.promises.open(file, "r");
+      try {
+        await handle.read(Buffer.alloc(1), 0, 1, 0);
+      } finally {
+        await handle.close();
+      }
+    }
+    return stat;
+  };
+  if (!deps.mountGuard?.covers(file)) return fs.promises.stat(file);
+  return deps.mountGuard.run(file, check);
+}
+
+/**
  * The whole security decision, as a pure function of (roots, url) plus
- * synchronous fs metadata. Extracted from the Electron handler so the tests
+ * fs metadata. Extracted from the Electron handler so the tests
  * that matter most need no Electron at all.
  *
  * LOCAL host only — station URLs go through decideStationImageRequest,
  * whose containment gate is completely different.
  */
-export function decideImageResponse(
+export async function decideImageResponse(
   deps: ImageProtocolDeps,
   url: string,
-): ImageResponseDecision {
+): Promise<ImageResponseDecision> {
   const parsed = parseReckImgUrl(url);
   if (!parsed) return { status: 400, headers: DENY_HEADERS };
 
   // Gate 1 — realpath containment inside the allowed roots.
-  const resolved = resolveInsideAllowedRoots(deps.roots(), parsed.absPath);
+  let resolved: string | null;
+  try {
+    resolved = await resolveGuarded(deps.mountGuard, deps.roots(), parsed.absPath);
+  } catch {
+    return { status: 503, headers: DENY_HEADERS };
+  }
   if (!resolved) return { status: 403, headers: DENY_HEADERS };
 
   // Gate 2 — image extensions only. The load-bearing narrowing.
@@ -403,8 +431,9 @@ export function decideImageResponse(
   // FIFOs, which would otherwise hang the stream forever.
   let stat: fs.Stats;
   try {
-    stat = fs.statSync(resolved);
-  } catch {
+    stat = await answering(deps, resolved);
+  } catch (e) {
+    if (e instanceof MountUnavailableError) return { status: 503, headers: DENY_HEADERS };
     return { status: 404, headers: DENY_HEADERS };
   }
   if (!stat.isFile()) return { status: 404, headers: DENY_HEADERS };
@@ -559,7 +588,7 @@ export function installReckImgProtocol(deps: ImageProtocolDeps): void {
     if (parsedHost === "station") {
       return serveStationImage(request.url);
     }
-    const decision = decideImageResponse(deps, request.url);
+    const decision = await decideImageResponse(deps, request.url);
     if (decision.status !== 200 || !decision.filePath) {
       console.warn("[reck-img] refused", {
         url: request.url,

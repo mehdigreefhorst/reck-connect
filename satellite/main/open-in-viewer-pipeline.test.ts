@@ -159,6 +159,7 @@ const {
 } = await import("./file-viewer");
 type FileViewerIpcDeps = import("./file-viewer").FileViewerIpcDeps;
 type SearchBackendOverrides = import("./file-viewer").SearchBackendOverrides;
+const { createMountGuard } = await import("./mount-guard");
 const { defaultLocalExecutableProbe } = await import("./backend-detection");
 type SpawnedChild = import("./search-worker-rg-ssh").SpawnedChild;
 
@@ -671,4 +672,34 @@ describe("openInViewer resolution pipeline", () => {
       expect(params.get("projectCwd")).toBe(fix.proj);
     },
   );
+});
+
+describe("a dead projects mount (#353)", () => {
+  it("a click on a worktree path answers with a reason, opens nothing and starts no second hung call", async () => {
+    const fix = makeFixture();
+    try {
+      closeAllFileViewers();
+      const before = popupWindows().length;
+      const real = createMountGuard(fix.mountPoint, 30);
+      const never = vi.fn(() => new Promise<never>(() => {}));
+      // Every call into the mount hangs, as on the real dead mount.
+      registerFileViewerIpc({ ...makeDeps(fix), mountGuard: { covers: real.covers, run: (target) => real.run(target, never) } });
+      const target = `${PI_PROJ}/.claude/worktrees/w/a.md`;
+      for (let i = 0; i < 3; i++) {
+        await expect(click({ path: target, originalText: target, sourceHost: "station" })).resolves.toMatchObject({
+          ok: false,
+          error: expect.stringContaining("aren't reachable"),
+        });
+      }
+      expect(never).toHaveBeenCalledTimes(1);
+      // A relative click takes another way into the mount, and is answered too.
+      await expect(
+        click({ path: "../../x/a.md", originalText: "../../x/a.md", sourceHost: "station", projectCwd: PI_PROJ }),
+      ).resolves.toMatchObject({ ok: false });
+      expect(never).toHaveBeenCalledTimes(1);
+      expect(popupWindows().length).toBe(before);
+    } finally {
+      fs.rmSync(fix.tmp, { recursive: true, force: true });
+    }
+  });
 });
