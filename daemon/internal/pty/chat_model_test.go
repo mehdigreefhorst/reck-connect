@@ -360,8 +360,35 @@ func TestSetChatModel_ChoiceAcrossASessionSwitch(t *testing.T) {
 	if ent, _, _ := e.store.Get("p1", c); ent.Launch.Choice == nil || ent.Launch.Choice.Model != "claude-haiku-5-5" {
 		t.Fatalf("new conversation: %+v", ent.Launch.Choice)
 	}
+	outside := sessions.NewUUID()
+	writeTranscriptBody(t, e.projCwd, outside, modelLine(time.Now().Add(-time.Hour), "claude-sonnet-5-6", "low"))
+	e.mgr.RecordClaudeSession(pane.ID, outside, "")
+	if line := e.resumeLine(t, outside); !strings.Contains(line, "--model claude-sonnet-5-6") {
+		t.Fatalf("conversation from outside Reck: %q", line)
+	}
 	e.mgr.RecordClaudeSession(pane.ID, b, "")
 	if line := e.resumeLine(t, b); !strings.Contains(line, "--model claude-opus-5-6") {
 		t.Fatalf("known conversation: %q", line)
+	}
+}
+
+// A sleeping chat woken at the same moment: what is reported is what runs.
+func TestSetChatModel_WhileTheChatWakes(t *testing.T) {
+	for i := 0; i < 10; i++ {
+		e := newHibEnv(t)
+		pane, sid := modelChat(t, e)
+		if err := e.mgr.HibernatePane(pane.ID); err != nil {
+			t.Fatal(err)
+		}
+		woke := make(chan error, 1)
+		go func() { woke <- e.mgr.WakePane(pane.ID) }()
+		time.Sleep(time.Duration(i) * 300 * time.Microsecond)
+		res, err := e.set(sid, proto.ChatModelRequest{Model: "sonnet"})
+		if werr := <-woke; werr != nil {
+			t.Fatal(werr)
+		}
+		if runs := strings.Contains(argLine(pane), "--model sonnet"); runs != (err == nil) {
+			t.Fatalf("run %d: %+v %v, but the chat runs %q", i, res, err, argLine(pane))
+		}
 	}
 }

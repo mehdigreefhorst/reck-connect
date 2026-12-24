@@ -112,8 +112,13 @@ func (m *Manager) RecordClaudeSession(paneID, sessionID, reportedCwd string) {
 		// A new conversation goes on with what the chat runs now, which a
 		// later /model may have changed. A known one keeps its own choice
 		// (Upsert sees to that).
-		cur := m.sessionModelFor(oldRow)
-		target.Launch.Choice = &sessions.ModelChoice{Model: cur.Model, Effort: cur.Effort, At: now}
+		// So does one started outside Reck, by what its transcript says.
+		if _, ran := sessions.LastModelSettings(m.claudeProjectsDirOrDefault(), target.Cwd, sessionID); ran {
+			target.Launch.Choice = nil
+		} else {
+			cur := m.sessionModelFor(oldRow)
+			target.Launch.Choice = &sessions.ModelChoice{Model: cur.Model, Effort: cur.Effort, At: now}
+		}
 	}
 	// Keep-awake is the user's setting for this pane, not for one
 	// conversation: it follows the pane across /clear and /resume.

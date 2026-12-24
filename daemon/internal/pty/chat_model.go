@@ -87,11 +87,15 @@ func (m *Manager) SetChatModel(projectID, sessionID string, req proto.ChatModelR
 	if err := m.storeChoice(projectID, sessionID, plan.choice, plan.base); err != nil {
 		return res, err
 	}
-	// Started meanwhile, perhaps from the row as it was: say so instead of
-	// promising a next start.
-	if now, starting := m.paneOfSession(sessionID); starting || (now != nil && now.State() == proto.PaneStateRunning) {
-		m.takeBackChoice(projectID, sessionID, plan)
-		return res, notChanged("the chat started at that moment; try again")
+	// Started meanwhile, from the row before or after the change: report
+	// what it runs instead of promising a next start.
+	now, starting := m.paneOfSession(sessionID)
+	for starting && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		now, starting = m.paneOfSession(sessionID)
+	}
+	if now != nil && now.State() == proto.PaneStateRunning {
+		return m.confirmModel(now, sessionID, plan, deadline, res)
 	}
 	res.Status = proto.ChatModelNextStart
 	return res, nil
