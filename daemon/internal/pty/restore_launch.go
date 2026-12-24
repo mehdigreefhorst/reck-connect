@@ -77,20 +77,12 @@ func (m *Manager) sessionModelFor(e sessions.Entry) sessions.ModelSettings {
 // chosenArgs is extra with the chat's chosen model and effort, for a chat
 // that starts fresh under its own id (it has no messages yet, so there is
 // no session to take them from).
-func chosenArgs(extra []string, e *sessions.Entry) []string {
+func chosenArgs(extra []string, e *sessions.Entry, pinned []string) []string {
 	if e == nil || e.Launch == nil || e.Launch.Choice == nil {
 		return extra
 	}
 	c := e.Launch.Choice
-	return agent.ApplySessionModel(extra, sessions.ModelSettings{Model: c.Model, Effort: c.Effort, Exact: true}, nil)
-}
-
-// choiceOf is the model/effort chosen for e, nil when none.
-func choiceOf(e *sessions.Entry) *sessions.ModelChoice {
-	if e == nil || e.Launch == nil {
-		return nil
-	}
-	return e.Launch.Clone().Choice
+	return agent.ApplySessionModel(extra, sessions.ModelSettings{Model: c.Model, Effort: c.Effort, Exact: true}, pinned)
 }
 
 // recordedLaunchFor returns the extras restore-orphans should replay for

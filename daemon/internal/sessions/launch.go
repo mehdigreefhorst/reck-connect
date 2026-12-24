@@ -64,13 +64,42 @@ func (l *LaunchSpec) Clone() *LaunchSpec {
 	return out
 }
 
-// SetLaunch replaces the launch record of a session. Unknown identities
+// SetModelChoice sets (or, with nil, clears) the model/effort chosen for a
+// session; it is the only thing that changes a stored choice (see
+// keepChoice). A row without a launch record gets base. Unknown identities
 // are a no-op.
-func (s *Store) SetLaunch(projectID, identity string, launch *LaunchSpec) error {
+func (s *Store) SetModelChoice(projectID, identity string, c *ModelChoice, base *LaunchSpec) error {
 	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
-		e.Launch = launch.Clone()
+		next := e.Launch.Clone()
+		if next == nil {
+			next = base.Clone()
+		}
+		if next == nil {
+			next = &LaunchSpec{}
+		}
+		next.Choice = nil
+		if c != nil {
+			v := *c
+			next.Choice = &v
+		}
+		e.Launch = next
 		return e, true
 	})
+}
+
+// keepChoice is incoming with stored's choice: an Upsert built from a row
+// read earlier must neither drop a choice made since nor bring back one
+// that was taken away.
+func keepChoice(incoming, stored *LaunchSpec) *LaunchSpec {
+	if incoming == nil {
+		return stored.Clone()
+	}
+	out := incoming.Clone()
+	out.Choice = nil
+	if stored != nil {
+		out.Choice = stored.Clone().Choice
+	}
+	return out
 }
 
 // LatestLaunch returns the launch spec of the most recently active row of the

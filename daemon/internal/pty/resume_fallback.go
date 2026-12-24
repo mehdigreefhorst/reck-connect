@@ -112,7 +112,7 @@ func (p *Pane) retryAfterEarlyExit(r *earlyExitRetry, code int, old retiredChild
 
 	slog.Warn("resume: claude exited at once with the session's model/effort — retrying with the launch flags",
 		"pane", p.ID, "project", p.ProjectID, "code", code, "override", strings.Join(r.override, " "))
-	p.broadcastOutput([]byte(fmt.Sprintf("\r\n[reck] Claude exited right away with %s (this chat's last settings); starting it with your launch flags instead.\r\n",
+	p.broadcastOutput([]byte(fmt.Sprintf("\r\n[reck] Claude exited right away with %s ; starting it without that instead.\r\n",
 		strings.Join(r.override, " "))))
 	if cols <= 0 {
 		cols = defaultCols

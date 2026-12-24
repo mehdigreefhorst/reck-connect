@@ -224,6 +224,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 		"project", projectID,
 		"argv", redactArgv(plan.Argv),
 		"cwd", cwd)
+	plan = pane.withModelFallback(plan)
 	pane.armResumeFallback(plan, cwd, pane.launchEnvCopy())
 	if err := pane.Restart(plan.Argv, cwd, pane.launchEnvCopy()); err != nil {
 		undoSetAside()
@@ -448,7 +449,7 @@ func (m *Manager) claudeResumePlan(proj config.Project, entry sessions.Entry, em
 			req.PinnedFlags = append([]string(nil), l.PinnedFlags...)
 		}
 		if empty {
-			req.ExtraArgs = chosenArgs(req.ExtraArgs, &entry)
+			req.ExtraArgs = chosenArgs(req.ExtraArgs, &entry, req.PinnedFlags)
 			req.FreshSession = &entry
 		} else {
 			req.ResumeSessionID = entry.SessionID

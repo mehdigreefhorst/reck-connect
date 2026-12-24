@@ -216,6 +216,9 @@ type Pane struct {
 	// earlyRetry is the one-shot resume fallback (resume_fallback.go).
 	earlyRetry *earlyExitRetry
 	fellBack   bool // the latest resume used it
+	// modelFallback, during a model change, is how the chat started before
+	// it (chat_model.go): what to fall back to instead of the launch flags.
+	modelFallback []string
 	// retrying is set while finalizeExit hands the pane to a fallback
 	// start; retryCancelled records a Kill that landed meanwhile.
 	retrying       bool

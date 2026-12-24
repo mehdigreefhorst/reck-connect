@@ -30,5 +30,5 @@ func SetModel(m *pty.Manager, l *Lister, req proto.ChatModelRequest) (proto.Chat
 	if c.Kind != proto.PaneKindClaude || c.SessionID == "" {
 		return proto.ChatModelResponse{}, fmt.Errorf("%w: this works for Claude chats only", pty.ErrModelNotChanged)
 	}
-	return m.SetChatModel(c.ProjectID, c.SessionID, c.PaneID, req)
+	return m.SetChatModel(c.ProjectID, c.SessionID, req)
 }

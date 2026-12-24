@@ -108,6 +108,13 @@ func (m *Manager) RecordClaudeSession(paneID, sessionID, reportedCwd string) {
 	// The pane switching session is running.
 	target.Awake = awakeTrue()
 	target.Launch = oldRow.Launch.Clone()
+	if target.Launch != nil && target.Launch.Choice != nil {
+		// A new conversation goes on with what the chat runs now, which a
+		// later /model may have changed. A known one keeps its own choice
+		// (Upsert sees to that).
+		cur := m.sessionModelFor(oldRow)
+		target.Launch.Choice = &sessions.ModelChoice{Model: cur.Model, Effort: cur.Effort, At: now}
+	}
 	// Keep-awake is the user's setting for this pane, not for one
 	// conversation: it follows the pane across /clear and /resume.
 	target.KeepAwake = target.KeepAwake || oldRow.KeepAwake

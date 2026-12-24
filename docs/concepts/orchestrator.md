@@ -171,10 +171,10 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 
 - **An idle chat is restarted in place**, on the same conversation and in the same pane, with the new flags. Typing `/model` or `/effort` into it would be simpler, but Claude Code saves both as your default for every new chat.
 - **A sleeping or closed chat** takes the change when it next starts.
-- **It is refused** while the chat is mid-turn, starting, waiting on you, or being typed into.
+- **It is refused** while the chat is mid-turn, starting, waiting on you, or being typed into, and for a few seconds after any input. A running chat without any messages is refused too: it has nothing to resume.
 - **It asks first** (refused unless called again with `anyway`) when the restart would lose something: a background command, a session-only cron job or `/loop` wakeup, a directory added with `/add-dir`, a permission mode you switched to, or an old unsent draft. On a Mac only shells started by Claude are seen as background work.
 - **A later choice wins.** The change is stored with the chat and survives sleep and restarts, until you run `/model` or `/effort` in the chat yourself.
-- If Claude exits at once with the new values, the chat is started again with its launch flags and the change is taken back. A model name Claude accepts at start but does not know only shows as an error on the chat's next message.
+- If Claude exits at once with the new values, the chat is started again as it was and the change is taken back. A model name Claude accepts at start but does not know only shows as an error on the chat's next message.
 - Claude chats only, not Codex. It falls under the *Send messages* action.
 
 ### Answering a chat's question
