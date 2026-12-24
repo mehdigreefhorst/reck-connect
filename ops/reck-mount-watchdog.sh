@@ -38,6 +38,7 @@ REMOTE_PATH="$RECK_STATION_ROOT"
 STAT="${RECK_WATCHDOG_STAT:-/usr/bin/stat}"
 DISKUTIL="${RECK_WATCHDOG_DISKUTIL:-/usr/sbin/diskutil}"
 UMOUNT="${RECK_WATCHDOG_UMOUNT:-/sbin/umount}"
+PS="${RECK_WATCHDOG_PS:-/bin/ps}"
 LIMIT_SEC="${RECK_WATCHDOG_LIMIT_SEC:-10}"
 
 # Run a command for at most $1 seconds. On a dead mount a file call never
@@ -61,11 +62,20 @@ with_limit() {
   wait "$pid"
 }
 
-if with_limit "$LIMIT_SEC" "$STAT" "$SENTINEL"; then
+# The sentinel alone proves nothing: macOS keeps answering it from its cache
+# after the mount has died (#355). A name nobody asked for before has to go
+# to the mount: "no such file" is a live answer, silence is not.
+mount_alive() {
+  with_limit "$LIMIT_SEC" "$STAT" "$SENTINEL" || return 1
+  with_limit "$LIMIT_SEC" "$STAT" "$MOUNT_POINT/.reck-mount-probe-$$-$RANDOM$RANDOM"
+  [[ $? -ne 124 ]]
+}
+
+if mount_alive; then
   exit 0
 fi
 
-log "sentinel stat failed or timed out — remounting"
+log "mount does not answer — remounting"
 with_limit "$LIMIT_SEC" "$DISKUTIL" unmount force "$MOUNT_POINT" \
   || with_limit "$LIMIT_SEC" "$UMOUNT" -f "$MOUNT_POINT" || true
 if ! with_limit "$LIMIT_SEC" /bin/mkdir -p "$MOUNT_POINT"; then
@@ -96,7 +106,7 @@ fi
 # ops/README.md §"FUSE-T on macOS 26" for the upgrade recipe.
 # `ucomm` is BSD ps's basename-only command column; `comm` on macOS
 # reports the full exec path, which would miss a prefix match.
-orphan_pids=$(/bin/ps -u "$UID" -o pid=,ppid=,ucomm= 2>/dev/null \
+orphan_pids=$("$PS" -u "$UID" -o pid=,ppid=,ucomm= 2>/dev/null \
   | awk '$2 == 1 && $3 ~ /^go-nfsv4/ { print $1 }')
 if [[ -n "$orphan_pids" ]]; then
   # Flatten newlines to spaces for the log line.
@@ -160,7 +170,7 @@ if [[ $ec -ne 0 ]]; then
 fi
 
 sleep 1
-if with_limit "$LIMIT_SEC" "$STAT" "$SENTINEL"; then
+if mount_alive; then
   log "remount succeeded"
 else
   log "remount did not produce a live sentinel — will retry next tick"

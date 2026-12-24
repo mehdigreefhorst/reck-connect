@@ -7,6 +7,8 @@
 // either, so the answer is a time limit plus never adding a second call
 // while one is known to hang.
 
+import { randomUUID } from "node:crypto";
+import fsp from "node:fs/promises";
 import path from "node:path";
 
 import { resolveInsideAllowedRoots } from "./file-allowlist";
@@ -138,6 +140,20 @@ export async function resolveGuarded(
   const local = await resolveInsideAllowedRoots(roots.filter((r) => !guard.covers(r)), target);
   if (local !== null || mounted.length === 0) return local;
   return guard.run(mounted[0], () => resolveInsideAllowedRoots(mounted, target));
+}
+
+/**
+ * Resolves when the mount really answers. Its sentinel alone isn't proof:
+ * macOS answers that from its cache after the mount has died (#355). A name
+ * nobody asked for before has to go to the mount, so "no such file" is a
+ * live answer.
+ */
+export async function askMount(sentinel: string, stat: (p: string) => Promise<unknown> = fsp.stat): Promise<void> {
+  await stat(sentinel);
+  const unseen = path.join(path.dirname(sentinel), `.reck-mount-probe-${randomUUID()}`);
+  await stat(unseen).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== "ENOENT") throw e;
+  });
 }
 
 /**

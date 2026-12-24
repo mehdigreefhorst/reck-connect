@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createMountGuard, createProbe, MAX_MOUNT_CALLS, MountUnavailableError, resolveGuarded } from "./mount-guard";
+import { askMount, createMountGuard, createProbe, MAX_MOUNT_CALLS, MountUnavailableError, resolveGuarded } from "./mount-guard";
 
 const MOUNT = "/Users/x/reck/projects";
 const FILE = `${MOUNT}/app/.claude/worktrees/w/a.md`;
@@ -116,5 +116,27 @@ describe("createProbe (#353)", () => {
     await new Promise((r) => setTimeout(r, 0));
     dead.op.mockImplementation(async () => "ok");
     await expect(probe()).resolves.toBeUndefined();
+  });
+});
+
+describe("askMount", () => {
+  const sentinel = `${MOUNT}/.reck-mount-sentinel`;
+  const enoent = () => Promise.reject(Object.assign(new Error("no such file"), { code: "ENOENT" }));
+
+  it("asks for a new name each time, and takes 'no such file' as a live answer", async () => {
+    const asked: string[] = [];
+    const stat = (p: string) => { asked.push(p); return p === sentinel ? Promise.resolve() : enoent(); };
+    await askMount(sentinel, stat);
+    await askMount(sentinel, stat);
+    expect(new Set(asked).size).toBe(3);
+  });
+
+  it("does not take a cached sentinel on a dead mount for a live one", async () => {
+    const stat = (p: string) => (p === sentinel ? Promise.resolve() : new Promise(() => {}));
+    await expect(createProbe(() => askMount(sentinel, stat), 10)()).rejects.toThrow("stat timeout");
+  });
+
+  it("fails when there is no sentinel (nothing mounted)", async () => {
+    await expect(askMount(sentinel, enoent)).rejects.toThrow("no such file");
   });
 });
