@@ -25,7 +25,7 @@ export interface ProjectGroup {
 
 const ACTIONS: { key: keyof OrchestratorActions; label: string }[] = [
   { key: "read", label: "Read chats and inboxes (list, search, read)" },
-  { key: "send", label: "Send messages, and manage inboxes and sender keys" },
+  { key: "send", label: "Send messages, change a chat's model and effort, and manage inboxes and sender keys" },
   { key: "open", label: "Open and resume chats" },
   { key: "close", label: "Close chats" },
   { key: "place", label: "Place and show chats on screen" },

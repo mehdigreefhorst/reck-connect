@@ -885,6 +885,16 @@ describe("ApiClient", () => {
       expect(bodyOf(calls[0])).toEqual(req);
     });
 
+    it("changes a chat's model and effort", async () => {
+      const answer = { status: "applied", before: { model: "opus", effort: "" }, after: { model: "sonnet", effort: "high" }, ready: true };
+      const calls = capture(answer);
+      const req = { chat_id: CHAT, model: "sonnet", effort: "high" };
+      expect(await client().setChatModel(req)).toEqual(answer);
+      expect(calls[0].url).toBe("http://x:7315/chats/model");
+      expect(calls[0].init?.method).toBe("POST");
+      expect(bodyOf(calls[0])).toEqual(req);
+    });
+
     it("sets the wait of an inbox or a sender key", async () => {
       const calls = capture({});
       await client().setInboxWait({ inbox: "decision-pages" }, 1);

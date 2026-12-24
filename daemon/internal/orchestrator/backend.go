@@ -82,6 +82,10 @@ func (b *localBackend) Answer(_ context.Context, req proto.ChatAnswerRequest) (m
 		pty.Sender{ID: req.Orchestrator, Machine: req.OrchestratorMachine})
 }
 
+func (b *localBackend) SetModel(_ context.Context, req proto.ChatModelRequest) (proto.ChatModelResponse, error) {
+	return chats.SetModel(b.m, b.l, req)
+}
+
 func (b *localBackend) UnarchiveProject(_ context.Context, projectID string) error {
 	if pty.IsHiddenProjectID(projectID) {
 		return errors.New("internal project")
@@ -167,6 +171,12 @@ func (b *peerBackend) Answer(ctx context.Context, req proto.ChatAnswerRequest) (
 	req.OrchestratorMachine = b.home
 	err := b.call(ctx, proto.OrchOpQuestionAnswer, req, &out)
 	return out.Answers, err
+}
+
+func (b *peerBackend) SetModel(ctx context.Context, req proto.ChatModelRequest) (proto.ChatModelResponse, error) {
+	var out proto.ChatModelResponse
+	err := b.call(ctx, proto.OrchOpChatModel, req, &out)
+	return out, err
 }
 
 func (b *peerBackend) UnarchiveProject(ctx context.Context, projectID string) error {

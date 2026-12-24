@@ -15,6 +15,7 @@ function fakeApi() {
     sendChat: vi.fn(async () => ({ queued: true })),
     unarchiveProject: vi.fn(async () => ({ archived: false })),
     answerQuestion: vi.fn(async () => ({ answers: { "Q?": "A" } })),
+    setChatModel: vi.fn(async () => ({ status: "applied" })),
   };
 }
 const req = (op: string, args?: unknown) => ({ type: "bridge_request" as const, id: "1", op, args });
@@ -44,6 +45,11 @@ const CASES: Record<OrchBridgeOp, { args: unknown; call: [keyof ReturnType<typeo
     args: { chat_id: CHAT, question_id: "ev_1", answers: [{ options: ["2"] }, { other: "mango" }], orchestrator: "main", orchestrator_machine: "station" },
     call: ["answerQuestion", [{ chat_id: CHAT, question_id: "ev_1", answers: [{ options: ["2"] }, { other: "mango" }], orchestrator: "main", orchestrator_machine: "station" }, SLOW]],
     result: { answers: { "Q?": "A" } },
+  },
+  "chat.model": {
+    args: { chat_id: CHAT, model: "sonnet", effort: "high", anyway: true },
+    call: ["setChatModel", [{ chat_id: CHAT, model: "sonnet", effort: "high", anyway: true }, SLOW]],
+    result: { status: "applied" },
   },
 };
 
@@ -122,6 +128,9 @@ describe("handleBridge", () => {
       ["pane.input", { chat_id: CHAT, text: "x", orchestrator: "../evil" }],
       ["pane.input", { chat_id: CHAT, text: "x", orchestrator: "main", orchestrator_machine: "station|x" }],
       ["pane.close", { project_id: "notes" }],
+      ["chat.model", { model: "opus" }],
+      ["chat.model", { chat_id: CHAT, model: 5 }],
+      ["chat.model", { chat_id: CHAT, effort: "low", anyway: "yes" }],
       ["chats.read", { chat_id: CHAT, messages: "many" }],
       ["chats.list", { states: "closed" }],
       ["chats.search", { q: "x", limit: 20, projects: "web" }],

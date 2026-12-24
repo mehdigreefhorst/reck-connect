@@ -844,6 +844,40 @@ type ChatAnswerResponse struct {
 	Answers map[string]string `json:"answers"`
 }
 
+// ChatModelRequest is the body of POST /chats/model ("chat.model"): change
+// the model and/or effort of an existing Claude chat. An empty field stays
+// as it is. Anyway goes ahead although the restart ends something running
+// or scheduled in the chat.
+type ChatModelRequest struct {
+	ChatID string `json:"chat_id"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Anyway bool   `json:"anyway,omitempty"`
+}
+
+// When a changed model or effort takes effect.
+const (
+	ChatModelApplied   = "applied"    // the chat was restarted with it
+	ChatModelNextStart = "next_start" // the chat is asleep or closed
+	ChatModelUnchanged = "unchanged"  // the chat had it already
+)
+
+// ChatModel is a model and effort as launch values; "" means Claude Code's
+// own default.
+type ChatModel struct {
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
+}
+
+// ChatModelResponse says what changed. Ready is false when the restarted
+// chat had not finished starting when the daemon answered.
+type ChatModelResponse struct {
+	Status string    `json:"status"`
+	Before ChatModel `json:"before"`
+	After  ChatModel `json:"after"`
+	Ready  bool      `json:"ready"`
+}
+
 // ChatSearchHit is one chat matching a search, with a snippet around the
 // first match in its transcript (empty when only the name matched).
 type ChatSearchHit struct {
@@ -1304,6 +1338,7 @@ const (
 	OrchOpPaneInput        = "pane.input"        // ChatSendRequest → ChatSendResponse
 	OrchOpProjectUnarchive = "project.unarchive" // OrchProjectArgs → {}
 	OrchOpQuestionAnswer   = "question.answer"   // ChatAnswerRequest → ChatAnswerResponse
+	OrchOpChatModel        = "chat.model"        // ChatModelRequest → ChatModelResponse
 )
 
 type OrchChatsListArgs struct {

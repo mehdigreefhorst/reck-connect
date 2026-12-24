@@ -166,6 +166,12 @@ type Manager struct {
 	// holderUp moves idle chats off old pane-holder builds
 	// (holder_upgrade.go).
 	holderUp holderUpgrader
+
+	// chatModelMu: one model change at a time per chat (chat_model.go);
+	// chatModelWait, test-only, shortens its wait for the restarted agent.
+	chatModelMu   sync.Mutex
+	chatModelBusy map[string]bool // by session
+	chatModelWait time.Duration
 	// holderEnv resolves launch env withheld from pane-holder meta, and
 	// holderStatus is what the boot scan found (holder_reattach.go).
 	holderEnv      atomic.Pointer[HolderEnvResolver]
@@ -1702,7 +1708,7 @@ func (m *Manager) CreatePaneWith(projectID string, kind proto.PaneKind, cols, ro
 		ResumeSessionID:  opts.ResumeSessionID,
 		ResumeEntry:      resumeEntry,
 		RestoreEntry:     restoreEntry,
-		ExtraArgs:        opts.ExtraArgs,
+		ExtraArgs:        chosenArgs(opts.ExtraArgs, emptySession, opts.PinnedFlags),
 		DefaultClaudeCmd: m.claudeCmd,
 		Sessions:         m.sessions,
 		Preamble:         m.buildPreambleCtx(proj),

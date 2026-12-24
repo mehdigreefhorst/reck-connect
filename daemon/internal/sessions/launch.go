@@ -28,6 +28,18 @@ type LaunchSpec struct {
 	// launcher chose on purpose, so a resume keeps them rather than the
 	// session's last model/effort (issue #233).
 	PinnedFlags []string `json:"pinned_flags,omitempty"`
+	// Choice is a model/effort chosen for this chat after it started
+	// (the orchestrator's set_chat_model). Every later start uses it until
+	// the conversation itself records a newer one.
+	Choice *ModelChoice `json:"choice,omitempty"`
+}
+
+// ModelChoice is a model and/or effort chosen for a chat at At. An empty
+// field was not chosen.
+type ModelChoice struct {
+	Model  string    `json:"model,omitempty"`
+	Effort string    `json:"effort,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // IsEmpty reports whether l is nil or carries no extras.
@@ -40,11 +52,54 @@ func (l *LaunchSpec) Clone() *LaunchSpec {
 	if l == nil {
 		return nil
 	}
-	return &LaunchSpec{
+	out := &LaunchSpec{
 		ExtraArgs:      append([]string(nil), l.ExtraArgs...),
 		GlobalPreamble: l.GlobalPreamble,
 		PinnedFlags:    append([]string(nil), l.PinnedFlags...),
 	}
+	if l.Choice != nil {
+		c := *l.Choice
+		out.Choice = &c
+	}
+	return out
+}
+
+// SetModelChoice sets (or, with nil, clears) the model/effort chosen for a
+// session; it is the only thing that changes a stored choice (see
+// keepChoice). A row without a launch record gets base. Unknown identities
+// are a no-op.
+func (s *Store) SetModelChoice(projectID, identity string, c *ModelChoice, base *LaunchSpec) error {
+	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
+		next := e.Launch.Clone()
+		if next == nil {
+			next = base.Clone()
+		}
+		if next == nil {
+			next = &LaunchSpec{}
+		}
+		next.Choice = nil
+		if c != nil {
+			v := *c
+			next.Choice = &v
+		}
+		e.Launch = next
+		return e, true
+	})
+}
+
+// keepChoice is incoming with stored's choice: an Upsert built from a row
+// read earlier must neither drop a choice made since nor bring back one
+// that was taken away.
+func keepChoice(incoming, stored *LaunchSpec) *LaunchSpec {
+	if incoming == nil {
+		return stored.Clone()
+	}
+	out := incoming.Clone()
+	out.Choice = nil
+	if stored != nil {
+		out.Choice = stored.Clone().Choice
+	}
+	return out
 }
 
 // LatestLaunch returns the launch spec of the most recently active row of the

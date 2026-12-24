@@ -55,7 +55,16 @@ func (p *Pane) armResumeFallback(plan agent.SpawnPlan, cwd string, env []string)
 	}
 	p.mu.Lock()
 	p.earlyRetry = r
+	p.fellBack = false
 	p.mu.Unlock()
+}
+
+// resumeFellBack reports whether the pane's latest resume was started
+// again with the plain launch flags.
+func (p *Pane) resumeFellBack() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.fellBack
 }
 
 // takeEarlyExitRetryLocked returns the armed fallback if this exit
@@ -66,6 +75,7 @@ func (p *Pane) takeEarlyExitRetryLocked(code int) *earlyExitRetry {
 	if r == nil || p.hibernating || code == 0 || time.Since(p.startedAt) >= resumeEarlyExitWindow() {
 		return nil
 	}
+	p.fellBack = true
 	return r
 }
 
@@ -100,9 +110,9 @@ func (p *Pane) retryAfterEarlyExit(r *earlyExitRetry, code int, old retiredChild
 	}
 	p.mu.Unlock()
 
-	slog.Warn("resume: claude exited at once with the session's model/effort — retrying with the launch flags",
+	slog.Warn("resume: claude exited at once with the session's model/effort — retrying without it",
 		"pane", p.ID, "project", p.ProjectID, "code", code, "override", strings.Join(r.override, " "))
-	p.broadcastOutput([]byte(fmt.Sprintf("\r\n[reck] Claude exited right away with %s (this chat's last settings); starting it with your launch flags instead.\r\n",
+	p.broadcastOutput([]byte(fmt.Sprintf("\r\n[reck] Claude exited right away with %s; starting it without that instead.\r\n",
 		strings.Join(r.override, " "))))
 	if cols <= 0 {
 		cols = defaultCols

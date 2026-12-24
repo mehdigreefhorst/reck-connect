@@ -80,6 +80,13 @@ type answerArgs struct {
 	Answers    []proto.ChatAnswer `json:"answers" jsonschema:"one answer per question, in order: options (labels or numbers; several only where the question takes several answers) or other (free text, one-answer questions only)"`
 }
 
+type chatModelArgs struct {
+	Chat   string `json:"chat" jsonschema:"the chat id"`
+	Model  string `json:"model,omitempty" jsonschema:"the new model, such as opus or sonnet; left out, it stays as it is"`
+	Effort string `json:"effort,omitempty" jsonschema:"the new reasoning effort: low, medium, high, xhigh or max; left out, it stays as it is"`
+	Anyway bool   `json:"anyway,omitempty" jsonschema:"go ahead although the restart loses what an earlier call named; only when the user said yes to that"`
+}
+
 type projectArgs struct {
 	Project string `json:"project" jsonschema:"the project id or name"`
 	Machine string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both; usually left out"`
@@ -157,6 +164,10 @@ func newMCPServer(t *Tools, acts proto.OrchestratorActions) *mcp.Server {
 	addTool(s, allowed, "answer_question", "Answer a chat's open question (the kind read_chat shows under 'Open question'), with the option the user named. Call read_chat first and answer only with what the user said. A permission prompt is never answered: only the user answers those, in the pane. If the user added notes, send them afterwards with send_message.",
 		func(ctx context.Context, a answerArgs) (string, error) {
 			return t.AnswerQuestion(ctx, a.Chat, a.QuestionID, a.Answers)
+		})
+	addTool(s, allowed, "set_chat_model", "Change the model and/or reasoning effort of a chat that exists already. Only when the user asked for it. An idle chat is restarted in place and keeps its conversation; a sleeping or closed chat takes the change when it next starts. A chat that is mid-turn or waits on the user is refused. Never type /model or /effort into a chat instead: that changes the user's default for every new chat.",
+		func(ctx context.Context, a chatModelArgs) (string, error) {
+			return t.SetChatModel(ctx, a.Chat, a.Model, a.Effort, a.Anyway)
 		})
 	addTool(s, allowed, "place_chat", "Add a chat to the Orchestrate view so it stays there as a tab, without bringing it to the front.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.PlaceChat(ctx, a.Chat) })

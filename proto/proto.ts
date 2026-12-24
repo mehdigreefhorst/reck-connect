@@ -834,6 +834,32 @@ export interface ChatAnswerResponse {
   answers: Record<string, string>;
 }
 
+/**
+ * Body of POST /chats/model; argument of bridge op "chat.model". An empty
+ * field stays as it is. `anyway` goes ahead although the restart ends
+ * something running or scheduled in the chat.
+ */
+export interface ChatModelRequest {
+  chat_id: string;
+  model?: string;
+  effort?: string;
+  anyway?: boolean;
+}
+
+/** Launch values; "" means Claude Code's own default. */
+export interface ChatModel {
+  model: string;
+  effort: string;
+}
+
+export interface ChatModelResponse {
+  status: "applied" | "next_start" | "unchanged";
+  before: ChatModel;
+  after: ChatModel;
+  /** False when the restarted chat had not finished starting yet. */
+  ready: boolean;
+}
+
 /** One chat matching a search. `snippet` is empty when only the name matched. */
 export interface ChatSearchHit {
   chat: Chat;
@@ -1241,6 +1267,7 @@ export const ORCH_BRIDGE_OPS = [
   "pane.input",
   "project.unarchive",
   "question.answer",
+  "chat.model",
 ] as const;
 export type OrchBridgeOp = (typeof ORCH_BRIDGE_OPS)[number];
 

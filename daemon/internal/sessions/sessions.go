@@ -237,9 +237,8 @@ func (s *Store) Upsert(projectID string, entry Entry) error {
 			// Preserve a recorded launch spec. Bookkeeping re-upserts
 			// (liveness ticker, resume) build the Entry without it; only
 			// a caller that sets Launch explicitly replaces it.
-			if entry.Launch == nil && e.Launch != nil {
-				entry.Launch = e.Launch.Clone()
-			}
+			// The model choice in it only changes through SetModelChoice.
+			entry.Launch = keepChoice(entry.Launch, e.Launch)
 			// Only SetKeepAwake clears the flag; a respawn's Upsert
 			// knows nothing about it and must not drop it.
 			if e.KeepAwake {

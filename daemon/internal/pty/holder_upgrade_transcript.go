@@ -45,6 +45,9 @@ var transcriptScans atomic.Int64
 type sessionScan struct {
 	// why is the first thing found that a sleep would drop ("" none).
 	why string
+	// modelCmd: /model was used, which a wake with the launch flags alone
+	// would undo. Apart from why, since a model change does not mind.
+	modelCmd string
 	// modes are the permission modes this run's records name.
 	modes []string
 	// firstPrompt is this run's first user line; zero when none.
@@ -54,6 +57,14 @@ type sessionScan struct {
 // hold says why the chat must be held back, given the permission mode a
 // wake would start it in; "" when nothing holds it.
 func (s sessionScan) hold(launchMode string) string {
+	if why := s.lost(launchMode); why != "" {
+		return why
+	}
+	return s.modelCmd
+}
+
+// lost is hold without the /model rule: what any restart would lose.
+func (s sessionScan) lost(launchMode string) string {
 	if s.why != "" {
 		return s.why
 	}
@@ -142,9 +153,10 @@ var timestampKey = []byte(`"timestamp":"`)
 
 // sessionFinding is one thing the scan noticed, at its line.
 type sessionFinding struct {
-	line int
-	why  string
-	mode string // a permission-mode record's mode
+	line  int
+	why   string
+	mode  string // a permission-mode record's mode
+	model bool   // a /model command
 }
 
 func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) {
@@ -192,7 +204,9 @@ func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) 
 			}
 			continue
 		}
-		if out.why == "" {
+		if f.model {
+			out.modelCmd = f.why
+		} else if out.why == "" {
 			out.why = f.why
 		}
 	}
@@ -258,7 +272,7 @@ func lineFindings(n int, l transcriptLine, raw []byte, at time.Time, stamped boo
 		if json.Unmarshal(l.Message.Content, &text) == nil {
 			for _, cmd := range []string{"/model", "/add-dir"} {
 				if strings.Contains(text, "<command-name>"+cmd+"</command-name>") {
-					out = append(out, sessionFinding{line: n, why: cmd + " was used in this run; a wake would reset it"})
+					out = append(out, sessionFinding{line: n, model: cmd == "/model", why: cmd + " was used in this run; a wake would reset it"})
 				}
 			}
 		}

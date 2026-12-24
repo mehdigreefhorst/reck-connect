@@ -128,10 +128,10 @@ func (m *Manager) runWake(pane *Pane) {
 	pane.wakeRestartDone(err)
 	if err != nil {
 		slog.Warn("wake pane failed", "pane", pane.ID, "project", pane.ProjectID, "err", err)
-		if pane.takeUpgradeWake() {
-			// A holder upgrade's own wake: the chat stays asleep instead
-			// of ending (holder_upgrade.go); the next input retries.
-			m.keepAsleepAfterUpgradeWake(pane)
+		if reason := pane.takeUpgradeWake(); reason != "" {
+			// A holder upgrade's or model change's own wake: the chat
+			// stays asleep instead of ending; the next input retries.
+			m.keepAsleepAfterUpgradeWake(pane, reason)
 			return
 		}
 		pane.FailWake("resume failed: " + err.Error())
@@ -224,6 +224,7 @@ func (m *Manager) restartClaude(pane *Pane) error {
 		"project", projectID,
 		"argv", redactArgv(plan.Argv),
 		"cwd", cwd)
+	plan = pane.withModelFallback(plan)
 	pane.armResumeFallback(plan, cwd, pane.launchEnvCopy())
 	if err := pane.Restart(plan.Argv, cwd, pane.launchEnvCopy()); err != nil {
 		undoSetAside()
@@ -448,6 +449,7 @@ func (m *Manager) claudeResumePlan(proj config.Project, entry sessions.Entry, em
 			req.PinnedFlags = append([]string(nil), l.PinnedFlags...)
 		}
 		if empty {
+			req.ExtraArgs = chosenArgs(req.ExtraArgs, &entry, req.PinnedFlags)
 			req.FreshSession = &entry
 		} else {
 			req.ResumeSessionID = entry.SessionID

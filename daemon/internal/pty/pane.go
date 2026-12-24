@@ -195,9 +195,10 @@ type Pane struct {
 	// quietSleep: the next sleep is a holder upgrade (woken at once), so
 	// it leaves no "Sleeping…" line in the output (holder_upgrade.go).
 	quietSleep bool
-	// upgradeWake: the wake under way is a holder upgrade's; if it fails
-	// the chat is kept asleep, not ended (holder_upgrade.go).
-	upgradeWake bool
+	// upgradeWake: the wake under way is a holder upgrade's or a model
+	// change's; if it fails the chat is kept asleep, not ended
+	// (holder_upgrade.go), with this as the reason. "" for other wakes.
+	upgradeWake proto.SleepReason
 	// firstPromptAt is this run's first prompt (UserPromptSubmit), zero
 	// before one; it ends the holder upgrade's helper window.
 	firstPromptAt time.Time
@@ -214,6 +215,10 @@ type Pane struct {
 	launchEnv []string
 	// earlyRetry is the one-shot resume fallback (resume_fallback.go).
 	earlyRetry *earlyExitRetry
+	fellBack   bool // the latest resume used it
+	// modelFallback, during a model change, is how the chat started before
+	// it (chat_model.go): what to fall back to instead of the launch flags.
+	modelFallback []string
 	// retrying is set while finalizeExit hands the pane to a fallback
 	// start; retryCancelled records a Kill that landed meanwhile.
 	retrying       bool

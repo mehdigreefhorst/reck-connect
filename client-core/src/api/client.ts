@@ -38,6 +38,8 @@ import type {
   ChatSendResponse,
   ChatAnswerRequest,
   ChatAnswerResponse,
+  ChatModelRequest,
+  ChatModelResponse,
   ChatOpenRequest,
   ChatStart,
   ChatResumeRequest,
@@ -1109,6 +1111,15 @@ export class ApiClient {
   /** Answer a chat's open AskUserQuestion (never a permission prompt; the daemon refuses those). */
   answerQuestion(req: ChatAnswerRequest, opts: CallOptions = {}) {
     return this.fetch<ChatAnswerResponse>("/chats/question/answer", {
+      ...this.within(opts),
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  }
+
+  /** Change an existing Claude chat's model and/or effort; an idle chat restarts in place. */
+  setChatModel(req: ChatModelRequest, opts: CallOptions = {}) {
+    return this.fetch<ChatModelResponse>("/chats/model", {
       ...this.within(opts),
       method: "POST",
       body: JSON.stringify(req),
