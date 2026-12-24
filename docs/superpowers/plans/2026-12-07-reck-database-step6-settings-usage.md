@@ -1,6 +1,6 @@
 # Reck database step 6: settings and usage — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. Steps use checkbox (`- [ ]`) syntax.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. Steps use checkbox (`- [x]`) syntax.
 
 **Goal:** On the station, Reck's own settings live in a `settings(scope, key, value, updated_at)` table and the usage tables live in reck.db; both are imported once from their files.
 
@@ -37,10 +37,10 @@
 
 **Produces:** `settingsdb.Blob` (`Load() ([]byte, error)` — `os.ErrNotExist` when none; `Save([]byte) error`), `settingsdb.File(path)`, `settingsdb.Row(d, machine, key)`, `settingsdb.ImportFile(d, machine, key, path, now) (bool, error)`; `artifacts.NewSettingsStoreOn(b)`, `summaries.NewSettingsStoreOn(b)`.
 
-- [ ] Tests: Blob round trip both kinds; missing → ErrNotExist; machines apart; import once, renamed, an unparseable file left in place; each store on a Row keeps behaviour (defaults, validate, save failure keeps the old). FAIL → implement → PASS → commit.
+- [x] Tests: Blob round trip both kinds; missing → ErrNotExist; machines apart; import once, renamed, an unparseable file left in place; each store on a Row keeps behaviour (defaults, validate, save failure keeps the old). FAIL → implement → PASS → commit.
 
 ### Task 2: usage in reck.db
 
 **Files:** `daemon/internal/usage/store.go` (`OpenOn(sqlDB *sql.DB) (*Store, error)`), `import.go` (`ImportFile(d *db.DB, dir string, now time.Time) (int, error)`), tests; `cmd/reck-stationd/storage.go`, `main.go`; `ops/rollback-db.sh` + test (usage.db and its -wal/-shm).
 
-- [ ] Tests: usage suite on reck.db (`RECK_USAGE_BACKEND=db`); import copies every table including rows only in the WAL and keeps the install id; once; renamed with its -wal/-shm; rollback restores it. FAIL → implement → PASS; `go test -race ./...` → commit.
+- [x] Tests: usage suite on reck.db (`RECK_USAGE_BACKEND=db`); import copies every table including rows only in the WAL and keeps the install id; once; renamed with its -wal/-shm; rollback restores it. FAIL → implement → PASS; `go test -race ./...` → commit.

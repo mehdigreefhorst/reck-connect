@@ -133,20 +133,6 @@ func openStorage(logger *slog.Logger, station bool, machine, configPath, sessDir
 			logger.Warn("reck.db: summary file could not be read; left in place, not imported", "file", f)
 		}
 	}
-	if dir := usageDir(sessDir); dir != "" {
-		n, err := usage.ImportFile(d, machine, dir, now)
-		if errors.Is(err, db.ErrImportedNotRenamed) {
-			logger.Warn("reck.db: usage.db imported but not renamed; it is no longer read", "err", err)
-			err = nil
-		}
-		if err != nil {
-			_ = d.Close()
-			return fallback(logger, configPath, path, err)
-		}
-		if n > 0 {
-			logger.Info("reck.db: imported usage.db", "rows", n)
-		}
-	}
 	logger.Info("reck.db ready", "path", path)
 	return storage{DB: d, Projects: config.DBProjects(d, machine), Sessions: sessions.NewDBStore(d, machine),
 		Artifacts: artifacts.NewDBStore(d, machine)}
@@ -264,20 +250,27 @@ func settingsBlob(logger *slog.Logger, d *db.DB, machine, key, path string) sett
 	return settingsdb.Row(d, machine, key)
 }
 
-// openUsage opens the usage store in reck.db on the station, in its own
-// usage.db otherwise (and on a degraded station).
-func openUsage(d *db.DB, machine, dir string) (*usage.Store, error) {
-	if d != nil {
-		return usage.OpenOn(d, machine)
+// openUsage opens the usage store: in reck.db on the station (usage.db
+// imported once), in its own usage.db otherwise. A usage.db that cannot be
+// imported costs only usage, never the station's other records, and is
+// used as it is. A degraded station whose usage was imported before has
+// none, rather than a second history that nothing would read later.
+func openUsage(logger *slog.Logger, st storage, machine, dir string) (*usage.Store, error) {
+	if st.DB == nil {
+		if st.Degraded && usage.ImportedBefore(dir) {
+			return nil, errors.New("it lives in reck.db, which is unavailable")
+		}
+		return usage.Open(dir)
 	}
-	return usage.Open(dir)
-}
-
-// usageDir is the usage database's folder: beside the sessions folder
-// (usage.DefaultDir in production; inside the test's folder in tests).
-func usageDir(sessDir string) string {
-	if sessDir == "" {
-		return ""
+	n, err := usage.ImportFile(st.DB, machine, dir, time.Now())
+	switch {
+	case errors.Is(err, db.ErrImportedNotRenamed):
+		logger.Warn("reck.db: usage.db imported but not renamed; it is no longer read", "err", err)
+	case err != nil:
+		logger.Warn("reck.db: usage import failed; using usage.db", "err", err, "dir", dir)
+		return usage.Open(dir)
+	case n > 0:
+		logger.Info("reck.db: imported usage.db", "rows", n)
 	}
-	return filepath.Join(filepath.Dir(sessDir), "usage")
+	return usage.OpenOn(st.DB, machine)
 }

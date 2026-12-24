@@ -305,9 +305,11 @@ func TestSettingsBlob_StationImportsLocalKeepsTheFile(t *testing.T) {
 	}
 }
 
-func TestOpenStorage_StationImportsUsage(t *testing.T) {
+func usageDirOf(sessDir string) string { return filepath.Join(filepath.Dir(sessDir), "usage") }
+
+func TestOpenUsage_StationImportsOnceAndDegradedHasNone(t *testing.T) {
 	_, configPath, sessDir := stationDir(t)
-	dir := usageDir(sessDir)
+	dir := usageDirOf(sessDir)
 	old, err := usage.Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -318,7 +320,7 @@ func TestOpenStorage_StationImportsUsage(t *testing.T) {
 	old.Close()
 	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
 	defer st.DB.Close()
-	s, err := openUsage(st.DB, "station", dir)
+	s, err := openUsage(quietLogger(), st, "station", dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,5 +329,32 @@ func TestOpenStorage_StationImportsUsage(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, usage.DBFilename)); !os.IsNotExist(err) {
 		t.Fatal("usage.db still live")
+	}
+	// Without reck.db: no second history beside the imported one.
+	if s, err := openUsage(quietLogger(), storage{Degraded: true}, "station", dir); err == nil {
+		s.Close()
+		t.Fatal("a degraded station opened a new usage.db")
+	}
+	if _, err := os.Stat(filepath.Join(dir, usage.DBFilename)); !os.IsNotExist(err) {
+		t.Fatal("a degraded station made a new usage.db")
+	}
+}
+
+func TestOpenUsage_BadUsageDBCostsOnlyUsage(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := usageDirOf(sessDir)
+	os.MkdirAll(dir, 0o700)
+	junk := []byte("this is not a database, however long it is, and it stays where it was found")
+	os.WriteFile(filepath.Join(dir, usage.DBFilename), junk, 0o600)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	if st.DB == nil || st.Degraded || st.Sessions == nil {
+		t.Fatal("a bad usage.db degraded the station")
+	}
+	defer st.DB.Close()
+	if _, err := openUsage(quietLogger(), st, "station", dir); err == nil {
+		t.Fatal("opened junk")
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, usage.DBFilename)); string(got) != string(junk) {
+		t.Fatal("the file was changed")
 	}
 }

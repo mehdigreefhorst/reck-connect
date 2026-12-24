@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -85,15 +86,9 @@ func (r rowBlob) Load() ([]byte, error) {
 }
 
 func (r rowBlob) Save(raw []byte) error {
-	return saveRow(r.d.W, r.machine, r.key, raw, time.Now())
-}
-
-func saveRow(e interface {
-	Exec(string, ...any) (sql.Result, error)
-}, machine, key string, raw []byte, now time.Time) error {
-	_, err := e.Exec(`INSERT INTO settings(scope, key, value, updated_at) VALUES (?,?,?,?)
+	_, err := r.d.W.Exec(`INSERT INTO settings(scope, key, value, updated_at) VALUES (?,?,?,?)
 		ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-		machine, key, string(raw), db.NowMs(now))
+		r.machine, r.key, string(raw), db.NowMs(time.Now()))
 	return err
 }
 
@@ -110,19 +105,31 @@ func ImportFile(d *db.DB, machine, key, path string, now time.Time) (bool, error
 		return false, fmt.Errorf("settings import %s: %w", path, err)
 	}
 	if !json.Valid(raw) {
+		slog.Warn("settings: file is not valid JSON; left in place, not imported", "file", path)
 		return false, nil
 	}
 	done, err := d.Imported("settings", path)
-	if err != nil || done {
+	if err != nil {
 		return false, err
+	}
+	if done {
+		slog.Warn("settings: file was imported before and is no longer read; reck.db's settings are used", "file", path)
+		return false, nil
 	}
 	tx, err := d.W.Begin()
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	if err := saveRow(tx, machine, key, raw, now); err != nil {
+	// Settings saved in reck.db are the newer ones: a file beside them was
+	// written by a start without reck.db, from defaults.
+	res, err := tx.Exec(`INSERT INTO settings(scope, key, value, updated_at) VALUES (?,?,?,?)
+		ON CONFLICT(scope, key) DO NOTHING`, machine, key, string(raw), db.NowMs(now))
+	if err != nil {
 		return false, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		slog.Warn("settings: reck.db already has these settings; the file's are not used", "file", path, "key", key)
 	}
 	if err := db.RecordImport(tx, "settings", path, 1, now); err != nil {
 		return false, err

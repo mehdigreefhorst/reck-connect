@@ -204,7 +204,7 @@ func (s *Store) QuotaForecasts(now time.Time) (fiveHour, sevenDay *QuotaForecast
 
 	// One query for both buckets. A 7-day pool at the default 1/min poll is
 	// ~10k rows; splitting it in two would double the scan to save nothing.
-	rows, err := s.db.Query(
+	rows, err := s.r.Query(
 		`SELECT ts, five_hour_pct, five_hour_resets_at, seven_day_pct, seven_day_resets_at
 		 FROM quota_samples WHERE ts >= ? AND ts <= ? ORDER BY ts ASC, id ASC`,
 		since, nowUnix,

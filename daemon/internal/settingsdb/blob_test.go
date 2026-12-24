@@ -76,3 +76,20 @@ func TestImportFile_OnceRenamedAndBadLeft(t *testing.T) {
 		t.Fatal("a bad file must stay in place")
 	}
 }
+
+// Settings saved in reck.db are newer than a file written by a start
+// without reck.db: the file never replaces them.
+func TestImportFile_KeepsSettingsAlreadyInTheDatabase(t *testing.T) {
+	d := openDB(t)
+	if err := Row(d, "station", "x").Save([]byte(`{"mine":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"mine":false}`), 0o600)
+	if _, err := ImportFile(d, "station", "x", path, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := Row(d, "station", "x").Load(); err != nil || string(raw) != `{"mine":true}` {
+		t.Fatalf("row = %s %v", raw, err)
+	}
+}

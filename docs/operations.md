@@ -261,7 +261,8 @@ named another session than the one the pane is bound to.
 
 The station keeps its projects, chats (the session index), artifact
 strips, orchestrators, the inbox, every chat report, the chats' summaries and
-every prompt, reply and turn (`messages`, `turns`) in one SQLite file, `~/.config/reck/reck.db`, next to `projects.toml`. The Mac
+every prompt, reply and turn (`messages`, `turns`), the token and quota
+history and Reck's settings in one SQLite file, `~/.config/reck/reck.db`, next to `projects.toml`. The Mac
 does not have one; it keeps `projects.toml` and the JSON session files.
 Design: `docs/superpowers/specs/2026-12-06-reck-database-design.md`.
 
@@ -273,6 +274,12 @@ deleted. The log says `reck.db: imported projects.toml` and
 `reck.db: imported session files`, `reck.db: imported artifact files` and
 `reck.db: imported the inbox` and `reck.db: imported summary files`. Reports are written to the `reports` table as they
 come (the in-memory ring peers poll is unchanged).
+The usage history (`usage/usage.db`, log line `reck.db: imported usage.db`)
+and the settings files (`artifacts-settings.json`,
+`summaries-settings.json`, the orchestrators' `settings.json`) move the same
+way. A `usage.db` that cannot be imported costs only usage: the daemon logs
+`usage import failed` and keeps using that file. What reck.db holds already
+is never replaced by a file.
 A chip taken off a strip keeps its row, marked removed. A session file that does not parse is
 logged (`session file could not be read`), left in place and not imported.
 A `projects.toml` that an install script writes later is ignored: the
@@ -287,7 +294,9 @@ applied.
 upgrade) the daemon still starts, logs at Error level
 `reck.db unavailable; running without it`, and runs without resume and
 without the artifact strip; an inbox that was imported is off (POST /inbox
-answers 503) rather than started empty. Projects
+answers 503) rather than started empty, and so is usage tracking once
+`usage.db` was imported. Settings changed during such a start are kept in a
+file and are not used again once reck.db is back. Projects
 then come from `projects.toml`, or read-only from its newest imported copy.
 
 **Rollback.** Stop the daemon, then run `ops/rollback-db.sh` (`--dry-run`

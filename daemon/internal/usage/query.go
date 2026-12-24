@@ -26,9 +26,9 @@ func (s *Store) CountContextSamples(sessionID string) (int, error) {
 	var n int
 	var err error
 	if sessionID == "" {
-		err = s.db.QueryRow(`SELECT COUNT(*) FROM context_samples`).Scan(&n)
+		err = s.r.QueryRow(`SELECT COUNT(*) FROM context_samples`).Scan(&n)
 	} else {
-		err = s.db.QueryRow(`SELECT COUNT(*) FROM context_samples WHERE session_id = ?`, sessionID).Scan(&n)
+		err = s.r.QueryRow(`SELECT COUNT(*) FROM context_samples WHERE session_id = ?`, sessionID).Scan(&n)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("usage: count context samples: %w", err)
@@ -41,7 +41,7 @@ func (s *Store) CountQuotaSamples() (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var n int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM quota_samples`).Scan(&n); err != nil {
+	if err := s.r.QueryRow(`SELECT COUNT(*) FROM quota_samples`).Scan(&n); err != nil {
 		return 0, fmt.Errorf("usage: count quota samples: %w", err)
 	}
 	return n, nil
@@ -52,7 +52,7 @@ func (s *Store) CountQuotaSamples() (int, error) {
 func (s *Store) LatestContextForSession(sessionID string) (*ContextSample, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	row := s.db.QueryRow(`
+	row := s.r.QueryRow(`
 		SELECT ts, session_id, pane_id, project_id, agent, model,
 		       context_input_tokens, context_window_size, used_pct,
 		       cur_input, cur_output, cache_creation, cache_read, source
@@ -77,7 +77,7 @@ func (s *Store) LatestContextForSession(sessionID string) (*ContextSample, error
 func (s *Store) LatestQuota() (*QuotaSample, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	row := s.db.QueryRow(`
+	row := s.r.QueryRow(`
 		SELECT ts, five_hour_pct, five_hour_resets_at,
 		       seven_day_pct, seven_day_resets_at,
 		       seven_day_opus_pct, seven_day_opus_resets_at,
@@ -108,7 +108,7 @@ func (s *Store) LatestQuota() (*QuotaSample, error) {
 func (s *Store) GetSession(sessionID string) (*SessionRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	row := s.db.QueryRow(`
+	row := s.r.QueryRow(`
 		SELECT session_id, project_id, agent, model, display_name, first_seen, last_seen
 		FROM agent_sessions WHERE session_id = ?`, sessionID)
 	var r SessionRow
@@ -130,7 +130,7 @@ func (s *Store) GetSession(sessionID string) (*SessionRow, error) {
 func (s *Store) ListSessions() ([]SessionRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`
+	rows, err := s.r.Query(`
 		SELECT session_id, project_id, agent, model, display_name, first_seen, last_seen
 		FROM agent_sessions ORDER BY last_seen DESC`)
 	if err != nil {
@@ -159,7 +159,7 @@ func (s *Store) ContextSeries(sessionID string, since int64, limit int) ([]Conte
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`
+	rows, err := s.r.Query(`
 		SELECT ts, session_id, pane_id, project_id, agent, model,
 		       context_input_tokens, context_window_size, used_pct,
 		       cur_input, cur_output, cache_creation, cache_read, source
@@ -192,7 +192,7 @@ func (s *Store) QuotaSeries(since int64, limit int) ([]QuotaSample, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`
+	rows, err := s.r.Query(`
 		SELECT ts, five_hour_pct, five_hour_resets_at,
 		       seven_day_pct, seven_day_resets_at,
 		       seven_day_opus_pct, seven_day_opus_resets_at,
@@ -239,7 +239,7 @@ func (s *Store) SessionTotals(sessionID string) (SessionTotals, error) {
 	defer s.mu.Unlock()
 	var t SessionTotals
 	var in, out, cc, cr sql.NullInt64
-	err := s.db.QueryRow(`
+	err := s.r.QueryRow(`
 		SELECT COUNT(*), SUM(input_tokens), SUM(output_tokens),
 		       SUM(cache_creation), SUM(cache_read)
 		FROM turn_usage WHERE session_id = ?`, sessionID).

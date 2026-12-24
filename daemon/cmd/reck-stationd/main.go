@@ -471,7 +471,7 @@ func main() {
 	// never had one. Resolved once here and handed to the runner below.
 	pollSettings := usage.PollSettings{Enabled: true, Interval: *quotaPollInterval}
 	if usageDir := usage.DefaultDir(); usageDir != "" {
-		if store, err := openUsage(st.DB, machine, usageDir); err != nil {
+		if store, err := openUsage(logger, st, machine, usageDir); err != nil {
 			logger.Warn("usage telemetry unavailable", "err", err, "dir", usageDir)
 		} else {
 			usageStore = store

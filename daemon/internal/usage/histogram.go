@@ -212,7 +212,7 @@ func (s *Store) Histogram(p HistogramParams) ([]HistogramBin, error) {
 			args = append(args, p.ProjectID)
 		}
 		q += ` GROUP BY bkey`
-		rows, err := s.db.Query(q, args...)
+		rows, err := s.r.Query(q, args...)
 		if err != nil {
 			return nil, fmt.Errorf("usage: histogram: turn query: %w", err)
 		}
@@ -239,7 +239,7 @@ func (s *Store) Histogram(p HistogramParams) ([]HistogramBin, error) {
 		             MAX(five_hour_pct), MAX(seven_day_pct)
 		      FROM quota_samples WHERE ts >= ? AND ts < ?
 		      GROUP BY bkey`
-		rows, err := s.db.Query(q, off, p.Since, p.Until)
+		rows, err := s.r.Query(q, off, p.Since, p.Until)
 		if err != nil {
 			return nil, fmt.Errorf("usage: histogram: quota query: %w", err)
 		}
@@ -315,7 +315,7 @@ func (s *Store) lastQuotaBeforeLocked(col string, ts int64) *float64 {
 	q := fmt.Sprintf(
 		`SELECT %s FROM quota_samples WHERE ts < ? AND %s IS NOT NULL ORDER BY ts DESC, id DESC LIMIT 1`,
 		col, col)
-	if err := s.db.QueryRow(q, ts).Scan(&v); err != nil || !v.Valid {
+	if err := s.r.QueryRow(q, ts).Scan(&v); err != nil || !v.Valid {
 		return nil
 	}
 	f := v.Float64

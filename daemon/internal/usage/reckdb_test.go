@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -126,5 +127,117 @@ func TestOpenOn_InstallIDStable(t *testing.T) {
 	b, _ := OpenOn(d, "station")
 	if a.InstallID() == "" || a.InstallID() != b.InstallID() {
 		t.Fatalf("install ids %q %q", a.InstallID(), b.InstallID())
+	}
+}
+
+// A usage.db written beside a reck.db that already has usage (a start
+// without reck.db) is added to it; the install id in reck.db stays.
+func TestImportFile_AddsToExistingUsage(t *testing.T) {
+	d := openReckDB(t)
+	s, err := OpenOn(d, "station")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	sample := func(sid string) ContextSample {
+		return ContextSample{TS: at, SessionID: sid, PaneID: "p", ProjectID: "web", Agent: "claude-code", UsedPct: 1}
+	}
+	if err := s.InsertContextSample(sample("in-db")); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	old, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.InsertContextSample(sample("in-file")); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	if _, err := ImportFile(d, "station", dir, at); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	d.R.QueryRow(`SELECT count(*) FROM context_samples`).Scan(&rows)
+	if rows != 2 {
+		t.Fatalf("rows = %d, want both", rows)
+	}
+	again, _ := OpenOn(d, "station")
+	if again.InstallID() != s.InstallID() {
+		t.Fatal("the install id changed")
+	}
+}
+
+// The daemon stopped after the commit, before the rename: the next start
+// renames and copies nothing twice.
+func TestImportFile_FinishesAnInterruptedRename(t *testing.T) {
+	d := openReckDB(t)
+	dir := t.TempDir()
+	old, _ := Open(dir)
+	old.InsertContextSample(ContextSample{TS: time.Now(), SessionID: "s", PaneID: "p", ProjectID: "web", Agent: "claude-code"})
+	old.Close()
+	day := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	if _, err := ImportFile(d, "station", dir, day); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, DBFilename)
+	if err := os.Rename(path+".imported-20261224", path); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ImportFile(d, "station", dir, day); err != nil || n != 0 {
+		t.Fatalf("second start = %d %v", n, err)
+	}
+	if !ImportedBefore(dir) {
+		t.Fatal("not renamed")
+	}
+	var rows int
+	d.R.QueryRow(`SELECT count(*) FROM context_samples`).Scan(&rows)
+	if rows != 1 {
+		t.Fatalf("rows = %d", rows)
+	}
+}
+
+// stalledWriter blocks its first write until released.
+type stalledWriter struct{ started, release chan struct{} }
+
+func (w *stalledWriter) Write(b []byte) (int, error) {
+	select {
+	case <-w.started:
+	default:
+		close(w.started)
+		<-w.release
+	}
+	return len(b), nil
+}
+
+// A slow CSV download must not hold reck.db's one writer.
+func TestExport_DoesNotBlockWrites(t *testing.T) {
+	d := openReckDB(t)
+	s, err := OpenOn(d, "station")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	for i := 0; i < 2000; i++ {
+		if _, err := d.W.Exec(`INSERT INTO turn_usage(message_id, ts, session_id) VALUES (?,?,'s')`, i, at.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &stalledWriter{started: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.ExportCSV(w, ExportParams{Dataset: DatasetTurns, Since: at.Unix() - 60, Until: at.Unix() + 60})
+		done <- err
+	}()
+	<-w.started
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, werr := d.W.ExecContext(ctx, `INSERT INTO settings(scope, key, value, updated_at) VALUES ('station','x','1',0)`)
+	close(w.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if werr != nil {
+		t.Fatalf("a write waited for the export: %v", werr)
 	}
 }

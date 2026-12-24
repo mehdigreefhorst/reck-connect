@@ -110,7 +110,11 @@ type TurnUsage struct {
 // single-connection pool and by mu; the workload is low-rate (a handful
 // of rows per active turn) so contention is a non-issue.
 type Store struct {
-	db        *sql.DB
+	db *sql.DB
+	// r serves the reads that scan or stream (history, exports). In
+	// reck.db it is the reader pool: a slow export must not hold the one
+	// writer every other store waits for. In usage.db it is db.
+	r         *sql.DB
 	mu        sync.Mutex
 	installID string
 	// scope is the machine whose rows these are when the store lives in
@@ -138,7 +142,7 @@ func Open(dir string) (*Store, error) {
 	// SQLite tolerates one writer at a time; a single connection avoids
 	// "database is locked" churn entirely for this low-rate workload.
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, r: db}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -165,7 +169,7 @@ func OpenOn(d *db.DB, machine string) (*Store, error) {
 	if machine == "" {
 		return nil, errors.New("usage: machine required")
 	}
-	s := &Store{db: d.W, scope: machine}
+	s := &Store{db: d.W, r: d.R, scope: machine}
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
