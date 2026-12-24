@@ -55,7 +55,16 @@ func (p *Pane) armResumeFallback(plan agent.SpawnPlan, cwd string, env []string)
 	}
 	p.mu.Lock()
 	p.earlyRetry = r
+	p.fellBack = false
 	p.mu.Unlock()
+}
+
+// resumeFellBack reports whether the pane's latest resume was started
+// again with the plain launch flags.
+func (p *Pane) resumeFellBack() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.fellBack
 }
 
 // takeEarlyExitRetryLocked returns the armed fallback if this exit
@@ -66,6 +75,7 @@ func (p *Pane) takeEarlyExitRetryLocked(code int) *earlyExitRetry {
 	if r == nil || p.hibernating || code == 0 || time.Since(p.startedAt) >= resumeEarlyExitWindow() {
 		return nil
 	}
+	p.fellBack = true
 	return r
 }
 

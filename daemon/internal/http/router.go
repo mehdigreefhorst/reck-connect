@@ -226,6 +226,7 @@ func (s *Server) Router() *chi.Mux {
 	r.Post("/chats/summaries/now", s.handleChatSummarizeNow)
 	r.Post("/chats/send", s.handleChatSend)
 	r.Post("/chats/question/answer", s.handleChatAnswer)
+	r.Post("/chats/model", s.handleChatModel)
 	r.Post("/chats/open", s.handleChatOpen)
 	r.Post("/chats/resume", s.handleChatResume)
 	// Inboxes: senders on this machine post here with a sender key, not

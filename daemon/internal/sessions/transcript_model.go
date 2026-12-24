@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Model and effort a session last ran with (issue #233).
@@ -29,6 +30,9 @@ import (
 type ModelSettings struct {
 	Model  string
 	Effort string
+	// Exact: Model was chosen for this chat by name, so a launch flag of
+	// the same family ("claude-opus-4-1" for "opus") does not stand in.
+	Exact bool
 }
 
 // IsZero reports whether s carries nothing.
@@ -65,20 +69,64 @@ func ValidEffortArg(v string) bool { return validEfforts[v] }
 // missing, unreadable, or names neither — callers then keep their launch
 // flags. Only a bounded tail of the file is read.
 func LastModelSettings(claudeProjectsDir, cwd, sessionID string) (ModelSettings, bool) {
-	if claudeProjectsDir == "" || !sessionIDRe.MatchString(sessionID) {
+	path, ok := modelTranscript(claudeProjectsDir, cwd, sessionID)
+	if !ok {
 		return ModelSettings{}, false
+	}
+	return lastModelSettingsFromFile(path)
+}
+
+// modelTranscript finds the transcript sessionID's settings are read from.
+func modelTranscript(claudeProjectsDir, cwd, sessionID string) (string, bool) {
+	if claudeProjectsDir == "" || !sessionIDRe.MatchString(sessionID) {
+		return "", false
 	}
 	path := TranscriptPath(claudeProjectsDir, cwd, sessionID)
 	if st, err := os.Stat(path); err != nil || st.IsDir() {
 		// A worktree session's transcript sits under a sibling folder of
 		// the project's own; never look outside the project's folders.
-		p, ok := FindTranscriptUnderProject(claudeProjectsDir, cwd, sessionID)
-		if !ok {
-			return ModelSettings{}, false
-		}
-		path = p
+		return FindTranscriptUnderProject(claudeProjectsDir, cwd, sessionID)
 	}
-	return lastModelSettingsFromFile(path)
+	return path, true
+}
+
+// SettingsAfter is what a transcript says about the model and effort since
+// some moment: a field is set only when a record written after it names one,
+// and Decided says such a record exists (a "/model default" decides an
+// empty value). A reply without an effort decides nothing about effort.
+type SettingsAfter struct {
+	ModelSettings
+	ModelDecided, EffortDecided bool
+}
+
+// ModelSettingsAfter is LastModelSettings for the records written after
+// since only. Records without a timestamp do not count.
+func ModelSettingsAfter(claudeProjectsDir, cwd, sessionID string, since time.Time) SettingsAfter {
+	path, ok := modelTranscript(claudeProjectsDir, cwd, sessionID)
+	if !ok {
+		return SettingsAfter{}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return SettingsAfter{}
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.IsDir() {
+		return SettingsAfter{}
+	}
+	var s modelScan
+	for _, window := range []int64{transcriptTailBytes, transcriptMaxTailBytes} {
+		tail, whole, err := readTail(f, st.Size(), window)
+		if err != nil {
+			return SettingsAfter{}
+		}
+		s = modelScan{since: since}
+		if s.run(tail) || whole {
+			break
+		}
+	}
+	return SettingsAfter{ModelSettings: s.got, ModelDecided: s.modelDecided, EffortDecided: s.effortDecided}
 }
 
 func lastModelSettingsFromFile(path string) (ModelSettings, bool) {
@@ -135,6 +183,7 @@ type transcriptRecord struct {
 	IsSidechain    bool   `json:"isSidechain"`
 	Effort         string `json:"effort"`
 	RequestedModel string `json:"requestedModel"`
+	Timestamp      string `json:"timestamp"`
 	Message        struct {
 		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
@@ -151,6 +200,8 @@ type modelScan struct {
 	// pendingSet is a "Set model to" output whose command record has not
 	// been seen yet; it confirms only the command its parentUuid names.
 	pendingSet *pendingOutput
+	// since, when set, limits the walk to records stamped after it.
+	since time.Time
 }
 
 type pendingOutput struct {
@@ -184,6 +235,11 @@ func (s *modelScan) flushPending() {
 // true once a reply was reached, i.e. older lines cannot change the answer.
 func scanModelSettings(tail []byte) (got ModelSettings, final bool) {
 	var s modelScan
+	final = s.run(tail)
+	return s.got, final
+}
+
+func (s *modelScan) run(tail []byte) (final bool) {
 	lines := bytes.Split(tail, []byte{'\n'})
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := lines[i]
@@ -193,6 +249,16 @@ func scanModelSettings(tail []byte) (got ModelSettings, final bool) {
 		var rec transcriptRecord
 		if json.Unmarshal(line, &rec) != nil {
 			continue // partial or malformed line
+		}
+		if !s.since.IsZero() {
+			at, err := time.Parse(time.RFC3339Nano, rec.Timestamp)
+			if err != nil {
+				continue
+			}
+			if !at.After(s.since) {
+				s.flushPending()
+				return true // everything before it is older still
+			}
 		}
 		switch rec.Type {
 		case "assistant":
@@ -210,16 +276,16 @@ func scanModelSettings(tail []byte) (got ModelSettings, final bool) {
 			s.decideModel(model)
 			if ValidEffortArg(rec.Effort) {
 				s.decideEffort(rec.Effort)
-			} else {
+			} else if s.since.IsZero() {
 				s.decideEffort("")
 			}
-			return s.got, true
+			return true
 		case "user":
 			s.applyUserRecord(rec, contentBlocks(rec.Message.Content))
 		}
 	}
 	s.flushPending()
-	return s.got, false
+	return false
 }
 
 func mayCarryModel(line []byte) bool {

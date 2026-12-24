@@ -652,7 +652,7 @@ func (m *Manager) upgradeHolderChat(c upgradeCandidate, current string, measured
 	m.holderUp.mu.Unlock()
 
 	p.mu.Lock()
-	p.upgradeWake = true
+	p.upgradeWake = proto.SleepReasonHolderUpgrade
 	p.mu.Unlock()
 	err := m.WakePane(p.ID)
 	p.takeUpgradeWake()
@@ -731,20 +731,21 @@ func (m *Manager) pruneUpgradeState(panes []*Pane) {
 	}
 }
 
-// takeUpgradeWake reports and clears whether the wake under way is a
-// holder upgrade's.
-func (p *Pane) takeUpgradeWake() bool {
+// takeUpgradeWake returns and clears the sleep reason of a wake that keeps
+// the chat asleep if it fails (a holder upgrade's or a model change's); ""
+// for any other wake.
+func (p *Pane) takeUpgradeWake() proto.SleepReason {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	was := p.upgradeWake
-	p.upgradeWake = false
+	p.upgradeWake = ""
 	return was
 }
 
-// keepAsleepAfterUpgradeWake handles a failed wake of a holder upgrade:
+// keepAsleepAfterUpgradeWake handles a failed wake of such a restart:
 // the chat stays asleep, with the usual sleeping line and record, so the
 // user's next input tries again (and shows any error then).
-func (m *Manager) keepAsleepAfterUpgradeWake(p *Pane) {
+func (m *Manager) keepAsleepAfterUpgradeWake(p *Pane, reason proto.SleepReason) {
 	banner := []byte(sleepingBanner)
 	p.mu.Lock()
 	if p.state != proto.PaneStateHibernated {
@@ -763,7 +764,7 @@ func (m *Manager) keepAsleepAfterUpgradeWake(p *Pane) {
 		default:
 		}
 	}
-	m.markAsleep(p, proto.SleepRecord{SleptAt: time.Now().UTC(), Reason: proto.SleepReasonHolderUpgrade})
+	m.markAsleep(p, proto.SleepRecord{SleptAt: time.Now().UTC(), Reason: reason})
 	m.recomputeAggregate(p.ProjectID)
 }
 

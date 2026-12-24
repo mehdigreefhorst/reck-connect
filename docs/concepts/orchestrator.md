@@ -47,7 +47,7 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 | Setting | Effect | Applies |
 |---|---|---|
 | Projects | All projects, or only those you tick, per machine (the station's and this Mac's projects are listed) | next tool call |
-| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`, `list_orchestrators`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `create_inbox`, `pause_inbox`, `set_inbox_wait`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`; for main also `create_orchestrator`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
+| Actions | *Read chats and inboxes* (`list_projects`, `list_chats`, `search_chats`, `read_chat`, `list_inboxes`, `inbox_log`, `list_orchestrators`), *Send messages and manage inboxes* (`send_message`, `answer_question`, `set_chat_model`, `create_inbox`, `pause_inbox`, `set_inbox_wait`, `subscribe_chat`, `unsubscribe_chat`, `set_inbox_permission`, `add_sender`, `revoke_sender`), *Open and resume chats* (`open_chat`, `resume_chat`, `unarchive_project`; for main also `create_orchestrator`), *Close chats* (`close_chat`), *Place and show chats on screen* (`place_chat`, `remove_chat`, `show_chat`) | next tool call |
 | Side panel | Which chats its side panel shows: the default (first: every awake chat; others: its own), every awake chat, or only its own | at once |
 | Reports | Whether it receives the reports of the chats it started | next report |
 | Launch | Its own model, effort and remote control (*as the shared settings say*, on, off), over the shared launch settings | next start |
@@ -153,6 +153,7 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `close_chat` | Close a chat's pane; the conversation is kept |
 | `send_message` | Type a message into a chat and submit it; wakes a sleeping chat; places the chat in the sender's view |
 | `answer_question` | Answer a chat's open AskUserQuestion with the option the user named ([below](#answering-a-chats-question)) |
+| `set_chat_model` | Change the model and/or reasoning effort of a chat that exists already ([below](#changing-a-chats-model-or-effort)) |
 | `place_chat` / `remove_chat` | Add a chat to, or take it out of, the Orchestrate view |
 | `show_chat` | Make the chat the active tab and bring the window to the front |
 | `unarchive_project` | Restore an archived project |
@@ -163,6 +164,18 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `set_inbox_permission` | Whether a chat asks you before acting on its inbox messages (`ask`, the default) or acts (`act`) |
 | `add_sender` / `revoke_sender` | Make a sender key, shown once in the chat, or revoke one |
 | `inbox_log` | An inbox's messages, newest first, and how far each subscriber has read; also a chat's personal inbox (`me` for its own) |
+
+### Changing a chat's model or effort
+
+`set_chat_model` takes a chat, a `model`, an `effort` (low, medium, high, xhigh, max), or both, on the station or on the Mac (bridge op `chat.model`, `POST /chats/model`).
+
+- **An idle chat is restarted in place**, on the same conversation and in the same pane, with the new flags. Typing `/model` or `/effort` into it would be simpler, but Claude Code saves both as your default for every new chat.
+- **A sleeping or closed chat** takes the change when it next starts.
+- **It is refused** while the chat is mid-turn, starting, waiting on you, or being typed into.
+- **It asks first** (refused unless called again with `anyway`) when the restart would lose something: a background command, a session-only cron job or `/loop` wakeup, a directory added with `/add-dir`, a permission mode you switched to, or an old unsent draft. On a Mac only shells started by Claude are seen as background work.
+- **A later choice wins.** The change is stored with the chat and survives sleep and restarts, until you run `/model` or `/effort` in the chat yourself.
+- If Claude exits at once with the new values, the chat is started again with its launch flags and the change is taken back. A model name Claude accepts at start but does not know only shows as an error on the chat's next message.
+- Claude chats only, not Codex. It falls under the *Send messages* action.
 
 ### Answering a chat's question
 

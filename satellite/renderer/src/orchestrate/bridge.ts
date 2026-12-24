@@ -28,6 +28,7 @@ export type BridgeApi = Pick<
   | "sendChat"
   | "unarchiveProject"
   | "answerQuestion"
+  | "setChatModel"
 >;
 
 /**
@@ -174,6 +175,15 @@ const OPS: { [K in OrchBridgeOp]: (api: BridgeApi, a: Args) => Promise<unknown> 
       { chat_id: str(a, "chat_id"), question_id: str(a, "question_id"), answers: answerList(a), ...sender(a) },
       SLOW,
     ),
+  "chat.model": (api, a) => {
+    const model = optStr(a, "model");
+    const effort = optStr(a, "effort");
+    const anyway = a.anyway === undefined ? false : bool(a, "anyway");
+    return api.setChatModel(
+      { chat_id: str(a, "chat_id"), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(anyway ? { anyway } : {}) },
+      SLOW,
+    );
+  },
 };
 
 const ALLOWED: ReadonlySet<string> = new Set(ORCH_BRIDGE_OPS);

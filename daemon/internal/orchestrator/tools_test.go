@@ -31,6 +31,8 @@ type fakeBackend struct {
 	lastOrch    string // the orchestrator the last Send was made as
 	question    *proto.ChatQuestion
 	answerErr   error
+	modelRes    proto.ChatModelResponse
+	modelErr    error
 	recorded    map[string]string
 }
 
@@ -131,6 +133,13 @@ func (f *fakeBackend) Answer(_ context.Context, req proto.ChatAnswerRequest) (ma
 	f.lastOrch = req.Orchestrator
 	f.log("answer %s %s %v", req.ChatID, req.QuestionID, req.Answers)
 	return f.recorded, f.answerErr
+}
+func (f *fakeBackend) SetModel(_ context.Context, req proto.ChatModelRequest) (proto.ChatModelResponse, error) {
+	if f.down != nil {
+		return proto.ChatModelResponse{}, f.down
+	}
+	f.log("model %s %q %q %v", req.ChatID, req.Model, req.Effort, req.Anyway)
+	return f.modelRes, f.modelErr
 }
 func (f *fakeBackend) UnarchiveProject(_ context.Context, projectID string) error {
 	if f.down != nil {

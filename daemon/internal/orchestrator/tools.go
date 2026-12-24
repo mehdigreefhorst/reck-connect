@@ -37,6 +37,8 @@ type Backend interface {
 	// Answer answers the chat's open AskUserQuestion and returns the
 	// answers Claude Code recorded (chats.AnswerQuestion).
 	Answer(ctx context.Context, req proto.ChatAnswerRequest) (map[string]string, error)
+	// SetModel changes an existing chat's model and effort (chats.SetModel).
+	SetModel(ctx context.Context, req proto.ChatModelRequest) (proto.ChatModelResponse, error)
 }
 
 const (

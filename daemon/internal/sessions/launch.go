@@ -28,6 +28,18 @@ type LaunchSpec struct {
 	// launcher chose on purpose, so a resume keeps them rather than the
 	// session's last model/effort (issue #233).
 	PinnedFlags []string `json:"pinned_flags,omitempty"`
+	// Choice is a model/effort chosen for this chat after it started
+	// (the orchestrator's set_chat_model). Every later start uses it until
+	// the conversation itself records a newer one.
+	Choice *ModelChoice `json:"choice,omitempty"`
+}
+
+// ModelChoice is a model and/or effort chosen for a chat at At. An empty
+// field was not chosen.
+type ModelChoice struct {
+	Model  string    `json:"model,omitempty"`
+	Effort string    `json:"effort,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // IsEmpty reports whether l is nil or carries no extras.
@@ -40,11 +52,25 @@ func (l *LaunchSpec) Clone() *LaunchSpec {
 	if l == nil {
 		return nil
 	}
-	return &LaunchSpec{
+	out := &LaunchSpec{
 		ExtraArgs:      append([]string(nil), l.ExtraArgs...),
 		GlobalPreamble: l.GlobalPreamble,
 		PinnedFlags:    append([]string(nil), l.PinnedFlags...),
 	}
+	if l.Choice != nil {
+		c := *l.Choice
+		out.Choice = &c
+	}
+	return out
+}
+
+// SetLaunch replaces the launch record of a session. Unknown identities
+// are a no-op.
+func (s *Store) SetLaunch(projectID, identity string, launch *LaunchSpec) error {
+	return s.mutateEntry(projectID, identity, func(e Entry) (Entry, bool) {
+		e.Launch = launch.Clone()
+		return e, true
+	})
 }
 
 // LatestLaunch returns the launch spec of the most recently active row of the

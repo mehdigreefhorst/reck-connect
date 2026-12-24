@@ -87,7 +87,9 @@ func writeChatError(w nethttp.ResponseWriter, err error) {
 		errors.Is(err, chats.ErrChatHasDraft), errors.Is(err, chats.ErrNotSubmitted),
 		errors.Is(err, chats.ErrChatBusy):
 		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
-	case errors.Is(err, chats.ErrBadAnswer):
+	case errors.Is(err, pty.ErrModelNotChanged):
+		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
+	case errors.Is(err, chats.ErrBadAnswer), errors.Is(err, chats.ErrBadModel):
 		nethttp.Error(w, err.Error(), nethttp.StatusBadRequest)
 	case errors.Is(err, chats.ErrQuestionChanged), errors.Is(err, chats.ErrPermissionPrompt):
 		nethttp.Error(w, err.Error(), nethttp.StatusConflict)
@@ -237,6 +239,21 @@ func (s *Server) handleChatAnswer(w nethttp.ResponseWriter, r *nethttp.Request) 
 		return
 	}
 	writeJSON(w, proto.ChatAnswerResponse{Answers: got})
+}
+
+// handleChatModel serves POST /chats/model: change an existing chat's model
+// and/or effort. See chats.SetModel.
+func (s *Server) handleChatModel(w nethttp.ResponseWriter, r *nethttp.Request) {
+	var req proto.ChatModelRequest
+	if err := decodeJSONBody(w, r, maxJSONBody, &req); err != nil {
+		return
+	}
+	res, err := chats.SetModel(s.Manager, s.chatLister(), req)
+	if err != nil {
+		writeChatError(w, err)
+		return
+	}
+	writeJSON(w, res)
 }
 
 // handleChatOpen serves POST /chats/open.

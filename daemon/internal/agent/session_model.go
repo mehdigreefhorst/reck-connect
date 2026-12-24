@@ -29,7 +29,11 @@ func ApplySessionModel(extra []string, s sessions.ModelSettings, pinned []string
 	out := slices.Clone(extra)
 	if s.Model != "" && sessions.ValidModelArg(s.Model) && !slices.Contains(pinned, modelFlag) {
 		cur, ok := flagValue(out, modelFlag)
-		if want := resumeModel(cur, ok, s.Model); !ok || want != cur {
+		want := s.Model
+		if !s.Exact {
+			want = ResumeModel(cur, ok, s.Model)
+		}
+		if !ok || want != cur {
 			out = append(withoutFlag(out, modelFlag), modelFlag, want)
 		}
 	}
@@ -55,7 +59,7 @@ func sessionOverride(plain, applied []string) []string {
 	return out
 }
 
-// resumeModel is the --model value a resume launches with, given the
+// ResumeModel is the --model value a resume launches with, given the
 // launch value cur (present when ok) and the session's last model.
 //
 //   - The session named a bare alias ("fable", "opus[1m]", from /model or
@@ -66,7 +70,7 @@ func sessionOverride(plain, applied []string) []string {
 //     exactly what the session ran on, so it beats a bare alias launch
 //     flag (a deliberately older version stays put); the launch alias's
 //     variant ("opus[1m]") carries over when the id has none.
-func resumeModel(cur string, ok bool, session string) string {
+func ResumeModel(cur string, ok bool, session string) string {
 	if !ok {
 		return session
 	}
@@ -158,4 +162,12 @@ func withoutFlag(args []string, flag string) []string {
 		}
 	}
 	return out
+}
+
+// ModelArgs returns the --model and --effort of a command line, "" for one
+// that is not there.
+func ModelArgs(argv []string) (model, effort string) {
+	model, _ = flagValue(argv, modelFlag)
+	effort, _ = flagValue(argv, effortFlag)
+	return model, effort
 }

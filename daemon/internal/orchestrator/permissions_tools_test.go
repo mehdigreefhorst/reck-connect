@@ -33,6 +33,10 @@ func TestTools_ActionOffIsRefused(t *testing.T) {
 			_, err := e.tools.SendMessage(ctx, "station|web|s:s-escape-fix", "hi")
 			return err
 		}},
+		{ActionSend, func(e *toolEnv) error {
+			_, err := e.tools.SetChatModel(ctx, "station|web|s:s-escape-fix", "sonnet", "", false)
+			return err
+		}},
 		{ActionOpen, func(e *toolEnv) error {
 			_, err := e.tools.OpenChat(ctx, "", "web", "a-chat", "", proto.ChatStart{})
 			return err
