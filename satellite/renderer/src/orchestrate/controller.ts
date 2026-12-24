@@ -32,6 +32,7 @@ import {
   ORCHESTRATOR_PROJECT_ID,
   type OrchTab,
 } from "./view-model";
+import type { RemovableChat } from "./confirm-remove";
 
 export interface OrchSettings {
   format: OrchFormat;
@@ -584,24 +585,37 @@ export class OrchestrateController {
     }
   }
 
+  /** What the × on a tab takes out, and of which orchestrator's view; null for an orchestrator's own tab. */
+  removable(tabId: string): RemovableChat | null {
+    if (orchestratorOfTab(tabId) !== null) return null;
+    const tab = this.tabs.find((t) => orchTabId(t.chatId) === tabId);
+    if (!tab) return null;
+    const cur = this.current();
+    return { chatId: tab.chatId, title: tab.title, orchestratorId: cur.id, orchestratorName: cur.name };
+  }
+
   /** The × on a tab in this view: take it out of the view, never close the chat. */
   removeTab(tabId: string): void {
-    if (orchestratorOfTab(tabId) !== null) return;
-    const tab = this.tabs.find((t) => orchTabId(t.chatId) === tabId);
-    if (!tab) return;
-    const cur = this.current();
-    this.setHidden(cur.id, [...(this.settings.closed?.[cur.id] ?? []).filter((c) => c !== tab.chatId), tab.chatId]);
-    if (cur.placed.includes(tab.chatId)) {
+    const chat = this.removable(tabId);
+    if (chat) this.removeChat(chat);
+  }
+
+  /** Take a chat out of the view it was in when `removable` named it, whichever view shows now. */
+  removeChat({ chatId, orchestratorId }: RemovableChat): void {
+    const orch = this.orchs.find((o) => o.id === orchestratorId);
+    if (!orch) return; // deleted meanwhile, its view with it
+    this.setHidden(orch.id, [...(this.settings.closed?.[orch.id] ?? []).filter((c) => c !== chatId), chatId]);
+    if (orch.placed.includes(chatId)) {
       this.orchs = this.orchs.map((o) =>
-        o.id === cur.id ? { ...o, placed: o.placed.filter((id) => id !== tab.chatId) } : o,
+        o.id === orch.id ? { ...o, placed: o.placed.filter((id) => id !== chatId) } : o,
       );
-      const pending = this.removing.get(cur.id) ?? new Set<string>();
-      this.removing.set(cur.id, pending.add(tab.chatId));
+      const pending = this.removing.get(orch.id) ?? new Set<string>();
+      this.removing.set(orch.id, pending.add(chatId));
       const api = this.deps.api(this.deps.home);
       const removing =
-        cur.id === FIRST_ORCHESTRATOR_ID
-          ? api.removeFromOrchestrateView(tab.chatId)
-          : api.removeFromOrchestrateView(tab.chatId, cur.id);
+        orch.id === FIRST_ORCHESTRATOR_ID
+          ? api.removeFromOrchestrateView(chatId)
+          : api.removeFromOrchestrateView(chatId, orch.id);
       void removing.catch((e) => console.error("[orchestrate] remove from view failed", e));
     }
     this.render();
