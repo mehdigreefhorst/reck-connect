@@ -218,7 +218,7 @@ func (s *Store) exportTurns(cw *csv.Writer, p ExportParams) (int, error) {
 	q += ` ORDER BY ts ASC, message_id ASC LIMIT ?`
 	args = append(args, maxExportRows)
 
-	rows, err := s.db.Query(q, args...)
+	rows, err := s.r.Query(q, args...)
 	if err != nil {
 		return 0, fmt.Errorf("usage: export turns: %w", err)
 	}
@@ -268,7 +268,7 @@ func (s *Store) exportQuota(cw *csv.Writer, p ExportParams) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	rows, err := s.db.Query(`
+	rows, err := s.r.Query(`
 		SELECT ts, five_hour_pct, five_hour_resets_at,
 		       seven_day_pct, seven_day_resets_at,
 		       seven_day_opus_pct, seven_day_sonnet_pct,

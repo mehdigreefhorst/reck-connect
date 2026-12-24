@@ -10,7 +10,7 @@ import (
 
 func exportStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(t.TempDir())
+	s, err := testOpen(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

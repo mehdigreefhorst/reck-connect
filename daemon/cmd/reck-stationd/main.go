@@ -471,7 +471,7 @@ func main() {
 	// never had one. Resolved once here and handed to the runner below.
 	pollSettings := usage.PollSettings{Enabled: true, Interval: *quotaPollInterval}
 	if usageDir := usage.DefaultDir(); usageDir != "" {
-		if store, err := usage.Open(usageDir); err != nil {
+		if store, err := openUsage(logger, st, machine, usageDir); err != nil {
 			logger.Warn("usage telemetry unavailable", "err", err, "dir", usageDir)
 		} else {
 			usageStore = store
@@ -647,7 +647,8 @@ func main() {
 	// rather than writing next to wherever the daemon was started.
 	if st.Artifacts != nil {
 		srv.Artifacts = st.Artifacts
-		srv.ArtifactSettings = artifacts.NewSettingsStore(filepath.Join(filepath.Dir(sessions.DefaultDir()), "artifacts-settings.json"))
+		srv.ArtifactSettings = artifacts.NewSettingsStoreOn(settingsBlob(logger, st.DB, machine, "artifacts-settings",
+			filepath.Join(filepath.Dir(sessions.DefaultDir()), "artifacts-settings.json")))
 	}
 	srv.Reports = chats.NewReportLog()
 	if st.DB != nil {
@@ -1032,7 +1033,7 @@ func newSummaryScheduler(logger *slog.Logger, mgr *pty.Manager, machine string, 
 	}
 	// The limits are edited in the app's Orchestrator settings and read
 	// on every tick.
-	settings := summaries.NewSettingsStore(filepath.Join(stateDir, "summaries-settings.json"))
+	settings := summaries.NewSettingsStoreOn(settingsBlob(logger, d, machine, "summaries-settings", filepath.Join(stateDir, "summaries-settings.json")))
 	return &summaries.Scheduler{
 		Panes:       func() []summaries.PaneView { return chats.SummaryViews(mgr, machine) },
 		ResumeArgv:  chats.ResumeArgvFor(mgr),

@@ -6,6 +6,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/usage"
 	"github.com/rudie-verweij/reck-connect/proto"
 	"io"
 	"log/slog"
@@ -22,6 +23,8 @@ func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard
 // projects.toml with two projects and a session file for one of them.
 func stationDir(t *testing.T) (cfgDir, configPath, sessDir string) {
 	t.Helper()
+	// Nothing a test opens may reach the real ~/.config/reck.
+	t.Setenv("HOME", t.TempDir())
 	cfgDir = t.TempDir()
 	configPath = filepath.Join(cfgDir, "projects.toml")
 	os.WriteFile(configPath, nil, 0o600)
@@ -281,5 +284,77 @@ func TestOpenStorage_StationImportsSummaries(t *testing.T) {
 	got, err := summaryStore(st.DB, "station", filepath.Dir(sessDir)).List("p1", "sid", time.Time{}, 10)
 	if err != nil || len(got) != 1 || got[0].Text != "hello" {
 		t.Fatalf("imported summaries: %+v %v", got, err)
+	}
+}
+
+func TestSettingsBlob_StationImportsLocalKeepsTheFile(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	path := filepath.Join(filepath.Dir(sessDir), "summaries-settings.json")
+	os.WriteFile(path, []byte(`{"enabled":true}`), 0o600)
+	if raw, err := settingsBlob(quietLogger(), nil, "local:abcd", "summaries-settings", path).Load(); err != nil || string(raw) != `{"enabled":true}` {
+		t.Fatalf("local: %s %v", raw, err)
+	}
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	b := settingsBlob(quietLogger(), st.DB, "station", "summaries-settings", path)
+	if raw, err := b.Load(); err != nil || string(raw) != `{"enabled":true}` {
+		t.Fatalf("station: %s %v", raw, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("the file is still live")
+	}
+}
+
+func usageDirOf(sessDir string) string { return filepath.Join(filepath.Dir(sessDir), "usage") }
+
+func TestOpenUsage_StationImportsOnceAndDegradedHasNone(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := usageDirOf(sessDir)
+	old, err := usage.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SetSetting("quota_poll_interval", "90"); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	s, err := openUsage(quietLogger(), st, "station", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, _ := s.Setting("quota_poll_interval"); !ok || v != "90" {
+		t.Fatalf("imported setting = %q %v", v, ok)
+	}
+	if _, err := os.Stat(filepath.Join(dir, usage.DBFilename)); !os.IsNotExist(err) {
+		t.Fatal("usage.db still live")
+	}
+	// Without reck.db: no second history beside the imported one.
+	if s, err := openUsage(quietLogger(), storage{Degraded: true}, "station", dir); err == nil {
+		s.Close()
+		t.Fatal("a degraded station opened a new usage.db")
+	}
+	if _, err := os.Stat(filepath.Join(dir, usage.DBFilename)); !os.IsNotExist(err) {
+		t.Fatal("a degraded station made a new usage.db")
+	}
+}
+
+func TestOpenUsage_BadUsageDBCostsOnlyUsage(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := usageDirOf(sessDir)
+	os.MkdirAll(dir, 0o700)
+	junk := []byte("this is not a database, however long it is, and it stays where it was found")
+	os.WriteFile(filepath.Join(dir, usage.DBFilename), junk, 0o600)
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	if st.DB == nil || st.Degraded || st.Sessions == nil {
+		t.Fatal("a bad usage.db degraded the station")
+	}
+	defer st.DB.Close()
+	if _, err := openUsage(quietLogger(), st, "station", dir); err == nil {
+		t.Fatal("opened junk")
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, usage.DBFilename)); string(got) != string(junk) {
+		t.Fatal("the file was changed")
 	}
 }

@@ -17,6 +17,8 @@ import (
 
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/settingsdb"
 )
 
 const settingsFile = "settings.json"
@@ -114,8 +116,14 @@ func (s Settings) normalized() Settings {
 // LoadSettings reads the settings in folder. A missing file gives the
 // defaults; a field missing from the file keeps its default.
 func LoadSettings(folder string) (Settings, error) {
+	return LoadSettingsFrom(settingsdb.File(filepath.Join(folder, settingsFile)), folder)
+}
+
+// LoadSettingsFrom reads the settings kept in b (a file, or a reck.db
+// row); folder is the orchestrator's folder, for validation.
+func LoadSettingsFrom(b settingsdb.Blob, folder string) (Settings, error) {
 	s := DefaultSettings()
-	raw, err := os.ReadFile(filepath.Join(folder, settingsFile))
+	raw, err := b.Load()
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
@@ -138,31 +146,16 @@ func LoadSettings(folder string) (Settings, error) {
 
 // SaveSettings writes the settings to folder, readable by the owner only.
 func SaveSettings(folder string, s Settings) error {
+	return SaveSettingsTo(settingsdb.File(filepath.Join(folder, settingsFile)), s)
+}
+
+// SaveSettingsTo stores the settings in b.
+func SaveSettingsTo(b settingsdb.Blob, s Settings) error {
 	raw, err := json.MarshalIndent(s.normalized(), "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(folder, ".settings-*.json")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(append(raw, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(folder, settingsFile))
+	return b.Save(append(raw, '\n'))
 }
 
 // The orchestrator takes only these user flags: the ones the app's Claude

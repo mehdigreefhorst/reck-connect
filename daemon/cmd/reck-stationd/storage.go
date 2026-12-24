@@ -12,7 +12,9 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/sessions"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/settingsdb"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/usage"
 )
 
 // storage is where the daemon keeps projects and sessions.
@@ -229,4 +231,46 @@ func summaryStore(d *db.DB, machine, stateDir string) *summaries.Store {
 		return summaries.NewDBStore(d, machine)
 	}
 	return summaries.NewStore(filepath.Join(stateDir, "summaries"))
+}
+
+// settingsBlob is where a settings document is kept: a row of reck.db's
+// settings table on the station (the file at path imported once), the
+// file otherwise.
+func settingsBlob(logger *slog.Logger, d *db.DB, machine, key, path string) settingsdb.Blob {
+	if d == nil {
+		return settingsdb.File(path)
+	}
+	if _, err := settingsdb.ImportFile(d, machine, key, path, time.Now()); err != nil {
+		if !errors.Is(err, db.ErrImportedNotRenamed) {
+			logger.Warn("reck.db: settings import failed; using the file", "file", path, "err", err)
+			return settingsdb.File(path)
+		}
+		logger.Warn("reck.db: settings imported but not renamed; the file is no longer read", "err", err)
+	}
+	return settingsdb.Row(d, machine, key)
+}
+
+// openUsage opens the usage store: in reck.db on the station (usage.db
+// imported once), in its own usage.db otherwise. A usage.db that cannot be
+// imported costs only usage, never the station's other records, and is
+// used as it is. A degraded station whose usage was imported before has
+// none, rather than a second history that nothing would read later.
+func openUsage(logger *slog.Logger, st storage, machine, dir string) (*usage.Store, error) {
+	if st.DB == nil {
+		if st.Degraded && usage.ImportedBefore(dir) {
+			return nil, errors.New("it lives in reck.db, which is unavailable")
+		}
+		return usage.Open(dir)
+	}
+	n, err := usage.ImportFile(st.DB, machine, dir, time.Now())
+	switch {
+	case errors.Is(err, db.ErrImportedNotRenamed):
+		logger.Warn("reck.db: usage.db imported but not renamed; it is no longer read", "err", err)
+	case err != nil:
+		logger.Warn("reck.db: usage import failed; using usage.db", "err", err, "dir", dir)
+		return usage.Open(dir)
+	case n > 0:
+		logger.Info("reck.db: imported usage.db", "rows", n)
+	}
+	return usage.OpenOn(st.DB, machine)
 }

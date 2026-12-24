@@ -180,7 +180,7 @@ func TestSavePollSettingsKeepsIntervalWhileDisabled(t *testing.T) {
 func TestPollSettingsSurviveReopen(t *testing.T) {
 	// The point of the whole feature: the choice outlives the daemon.
 	dir := t.TempDir()
-	store, err := Open(dir)
+	store, err := testOpen(t, dir)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestPollSettingsSurviveReopen(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 
-	reopened, err := Open(dir)
+	reopened, err := testOpen(t, dir)
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}

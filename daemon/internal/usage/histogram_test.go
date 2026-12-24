@@ -11,7 +11,7 @@ import (
 // All timestamps are built relative to base = 2026-07-01 00:00:00 UTC.
 func histTestStore(t *testing.T) (*Store, int64) {
 	t.Helper()
-	s, err := Open(t.TempDir())
+	s, err := testOpen(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -293,7 +293,7 @@ func TestHistogramQuotaForwardFill(t *testing.T) {
 }
 
 func TestHistogramEmptyDB(t *testing.T) {
-	s, err := Open(t.TempDir())
+	s, err := testOpen(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

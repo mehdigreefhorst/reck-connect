@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/rudie-verweij/reck-connect/daemon/internal/settingsdb"
 )
 
 // Settings are the summaries and reports limits.
@@ -114,17 +116,23 @@ var ErrInvalidSettings = errors.New("invalid summaries settings")
 // SettingsStore keeps the settings in one file, readable by the owner
 // only, written atomically.
 type SettingsStore struct {
-	path string
-	mu   sync.Mutex
-	cur  Settings
+	b   settingsdb.Blob
+	mu  sync.Mutex
+	cur Settings
 }
 
 // NewSettingsStore loads path. A missing file gives the defaults; an
 // unreadable or invalid one gives the defaults and is logged; a field
 // missing from the file keeps its default.
 func NewSettingsStore(path string) *SettingsStore {
-	st := &SettingsStore{path: path, cur: DefaultSettings()}
-	raw, err := os.ReadFile(path)
+	return NewSettingsStoreOn(settingsdb.File(path))
+}
+
+// NewSettingsStoreOn loads the settings kept in b (a file, or a reck.db
+// row), as NewSettingsStore does.
+func NewSettingsStoreOn(b settingsdb.Blob) *SettingsStore {
+	st := &SettingsStore{b: b, cur: DefaultSettings()}
+	raw, err := b.Load()
 	if errors.Is(err, os.ErrNotExist) {
 		return st
 	}
@@ -136,7 +144,7 @@ func NewSettingsStore(path string) *SettingsStore {
 		err = s.Validate()
 	}
 	if err != nil {
-		slog.Warn("summaries: settings unreadable, using defaults", "path", path, "err", err)
+		slog.Warn("summaries: settings unreadable, using defaults", "in", b.String(), "err", err)
 		return st
 	}
 	st.cur = s
@@ -157,7 +165,11 @@ func (st *SettingsStore) Set(s Settings) error {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if err := writeFileAtomic(st.path, s); err != nil {
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := st.b.Save(append(raw, '\n')); err != nil {
 		return err
 	}
 	st.cur = s

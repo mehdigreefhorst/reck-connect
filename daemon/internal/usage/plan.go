@@ -134,7 +134,7 @@ func (s *Store) PlanDays(since, until int64, tzOffsetMin int) ([]PlanDay, error)
 
 	// Change-only writes keep this table tiny, so reading every sample up
 	// to the range end and walking it in Go beats a per-day subquery.
-	rows, err := s.db.Query(
+	rows, err := s.r.Query(
 		`SELECT ts, subscription, rate_limit_tier FROM plan_samples WHERE ts < ? ORDER BY ts ASC, id ASC`,
 		until,
 	)
