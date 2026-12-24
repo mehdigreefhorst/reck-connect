@@ -16,6 +16,7 @@ package usage
 import (
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rudie-verweij/reck-connect/daemon/internal/db"
 	_ "modernc.org/sqlite"
 )
 
@@ -111,6 +113,10 @@ type Store struct {
 	db        *sql.DB
 	mu        sync.Mutex
 	installID string
+	// scope is the machine whose rows these are when the store lives in
+	// reck.db (OpenOn); "" for its own usage.db. In reck.db the settings
+	// are rows of reck.db's settings table, and the handle is not ours.
+	scope string
 }
 
 // Open opens (or creates) the usage database under dir. It sets WAL mode,
@@ -144,8 +150,51 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
-// Close closes the underlying database.
-func (s *Store) Close() error { return s.db.Close() }
+// Close closes the underlying database (not reck.db's, which is shared).
+func (s *Store) Close() error {
+	if s.scope != "" {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// OpenOn opens the usage store inside reck.db, for machine: the same
+// tables (with a machine column; NULL is this daemon's own rows) and the
+// install id, on reck.db's writer.
+func OpenOn(d *db.DB, machine string) (*Store, error) {
+	if machine == "" {
+		return nil, errors.New("usage: machine required")
+	}
+	s := &Store{db: d.W, scope: machine}
+	if err := s.migrate(); err != nil {
+		return nil, err
+	}
+	if err := addMachineColumns(d.W); err != nil {
+		return nil, err
+	}
+	if err := s.ensureMeta(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// machineTables get a machine column in reck.db.
+var machineTables = []string{"context_samples", "quota_samples", "turn_usage", "agent_sessions", "plan_samples"}
+
+func addMachineColumns(e *sql.DB) error {
+	for _, t := range machineTables {
+		var n int
+		if err := e.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = 'machine'`, t).Scan(&n); err != nil {
+			return fmt.Errorf("usage: %s: %w", t, err)
+		}
+		if n == 0 {
+			if _, err := e.Exec(`ALTER TABLE ` + t + ` ADD COLUMN machine TEXT`); err != nil {
+				return fmt.Errorf("usage: %s machine column: %w", t, err)
+			}
+		}
+	}
+	return nil
+}
 
 // InstallID returns the stable per-install id.
 func (s *Store) InstallID() string { return s.installID }
@@ -246,6 +295,11 @@ CREATE INDEX IF NOT EXISTS idx_plan_ts ON plan_samples(ts);
 -- on change, never joined or aggregated, and this store has no ALTER TABLE
 -- path — every migration so far has been an additive CREATE IF NOT EXISTS.
 -- A new setting is a new row, not a schema change.
+`
+
+// settingsDDL is usage.db's own settings table; in reck.db the settings
+// are rows of reck.db's settings table instead.
+const settingsDDL = `
 CREATE TABLE IF NOT EXISTS settings (
   key        TEXT PRIMARY KEY,
   value      TEXT NOT NULL,
@@ -256,6 +310,11 @@ CREATE TABLE IF NOT EXISTS settings (
 func (s *Store) migrate() error {
 	if _, err := s.db.Exec(schemaDDL); err != nil {
 		return fmt.Errorf("usage: migrate: %w", err)
+	}
+	if s.scope == "" {
+		if _, err := s.db.Exec(settingsDDL); err != nil {
+			return fmt.Errorf("usage: migrate: %w", err)
+		}
 	}
 	return nil
 }
@@ -395,6 +454,9 @@ func (s *Store) UpsertSession(sessionID, projectID, agent, model, displayName st
 // value" from "nobody has ever set it" — the two have different precedence
 // against a startup default.
 func (s *Store) Setting(key string) (string, bool, error) {
+	if s.scope != "" {
+		return s.reckSetting(key)
+	}
 	var value string
 	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&value)
 	switch {
@@ -413,6 +475,9 @@ func (s *Store) SetSetting(key, value string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.scope != "" {
+		return s.setReckSetting(key, value)
+	}
 	_, err := s.db.Exec(`
 		INSERT INTO settings (key, value, updated_at)
 		VALUES (?,?,?)
@@ -421,6 +486,39 @@ func (s *Store) SetSetting(key, value string) error {
 		  updated_at = excluded.updated_at`,
 		key, value, time.Now().UTC().Unix(),
 	)
+	if err != nil {
+		return fmt.Errorf("usage: write setting %q: %w", key, err)
+	}
+	return nil
+}
+
+// reckSettingPrefix marks usage's rows in reck.db's settings table.
+const reckSettingPrefix = "usage:"
+
+func (s *Store) reckSetting(key string) (string, bool, error) {
+	var raw string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE scope = ? AND key = ?`, s.scope, reckSettingPrefix+key).Scan(&raw)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", false, nil
+	case err != nil:
+		return "", false, fmt.Errorf("usage: read setting %q: %w", key, err)
+	}
+	var value string
+	if err := json.Unmarshal([]byte(raw), &value); err != nil {
+		return "", false, fmt.Errorf("usage: read setting %q: %w", key, err)
+	}
+	return value, true, nil
+}
+
+func (s *Store) setReckSetting(key, value string) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO settings(scope, key, value, updated_at) VALUES (?,?,?,?)
+		ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		s.scope, reckSettingPrefix+key, string(raw), time.Now().UnixMilli())
 	if err != nil {
 		return fmt.Errorf("usage: write setting %q: %w", key, err)
 	}

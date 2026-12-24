@@ -14,7 +14,7 @@ func day(y int, m time.Month, d int) int64 {
 
 func newPlanStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(t.TempDir())
+	s, err := testOpen(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

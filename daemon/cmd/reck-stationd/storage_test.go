@@ -6,6 +6,7 @@ import (
 	"github.com/rudie-verweij/reck-connect/daemon/internal/artifacts"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/inbox"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/summaries"
+	"github.com/rudie-verweij/reck-connect/daemon/internal/usage"
 	"github.com/rudie-verweij/reck-connect/proto"
 	"io"
 	"log/slog"
@@ -22,6 +23,8 @@ func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard
 // projects.toml with two projects and a session file for one of them.
 func stationDir(t *testing.T) (cfgDir, configPath, sessDir string) {
 	t.Helper()
+	// Nothing a test opens may reach the real ~/.config/reck.
+	t.Setenv("HOME", t.TempDir())
 	cfgDir = t.TempDir()
 	configPath = filepath.Join(cfgDir, "projects.toml")
 	os.WriteFile(configPath, nil, 0o600)
@@ -299,5 +302,30 @@ func TestSettingsBlob_StationImportsLocalKeepsTheFile(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("the file is still live")
+	}
+}
+
+func TestOpenStorage_StationImportsUsage(t *testing.T) {
+	_, configPath, sessDir := stationDir(t)
+	dir := usageDir(sessDir)
+	old, err := usage.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SetSetting("quota_poll_interval", "90"); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	st := openStorage(quietLogger(), true, "station", configPath, sessDir)
+	defer st.DB.Close()
+	s, err := openUsage(st.DB, "station", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, _ := s.Setting("quota_poll_interval"); !ok || v != "90" {
+		t.Fatalf("imported setting = %q %v", v, ok)
+	}
+	if _, err := os.Stat(filepath.Join(dir, usage.DBFilename)); !os.IsNotExist(err) {
+		t.Fatal("usage.db still live")
 	}
 }

@@ -9,7 +9,7 @@ import (
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(t.TempDir())
+	s, err := testOpen(t, t.TempDir())
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -22,7 +22,7 @@ func i64(v int64) *int64     { return &v }
 
 func TestOpenCreatesDBAndInstallID(t *testing.T) {
 	dir := t.TempDir()
-	s, err := Open(dir)
+	s, err := Open(dir) // checks usage.db itself
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
