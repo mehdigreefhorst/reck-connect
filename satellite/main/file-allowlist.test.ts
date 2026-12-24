@@ -49,119 +49,119 @@ describe("resolveInsideAllowedRoots", () => {
   });
 
   describe("happy paths", () => {
-    it("accepts a file directly inside a single root", () => {
-      expect(resolveInsideAllowedRoots([allowed1], leafInside)).toBe(
+    it("accepts a file directly inside a single root", async () => {
+      expect(await resolveInsideAllowedRoots([allowed1], leafInside)).toBe(
         fs.realpathSync(leafInside),
       );
     });
 
-    it("accepts a deeply nested file inside a root", () => {
-      expect(resolveInsideAllowedRoots([allowed2], nestedLeaf)).toBe(
+    it("accepts a deeply nested file inside a root", async () => {
+      expect(await resolveInsideAllowedRoots([allowed2], nestedLeaf)).toBe(
         fs.realpathSync(nestedLeaf),
       );
     });
 
-    it("accepts a target inside any of multiple roots", () => {
-      expect(resolveInsideAllowedRoots([outside, allowed1], leafInside)).toBe(
+    it("accepts a target inside any of multiple roots", async () => {
+      expect(await resolveInsideAllowedRoots([outside, allowed1], leafInside)).toBe(
         fs.realpathSync(leafInside),
       );
-      expect(resolveInsideAllowedRoots([allowed1, allowed2], nestedLeaf)).toBe(
+      expect(await resolveInsideAllowedRoots([allowed1, allowed2], nestedLeaf)).toBe(
         fs.realpathSync(nestedLeaf),
       );
     });
 
-    it("follows internal symlinks (target inside same root)", () => {
-      expect(resolveInsideAllowedRoots([allowed1], internalSymlink)).toBe(
+    it("follows internal symlinks (target inside same root)", async () => {
+      expect(await resolveInsideAllowedRoots([allowed1], internalSymlink)).toBe(
         fs.realpathSync(internalSymlink),
       );
     });
 
-    it("accepts a path that does not yet exist if its parent dir is inside a root", () => {
+    it("accepts a path that does not yet exist if its parent dir is inside a root", async () => {
       // Required for the 'intended path' / create-on-click flow: the target
       // file may not exist, but the parent dir does and is inside an allowed
       // root. Returning the canonical absolute target lets the caller decide
       // whether to create it.
       const intended = path.join(allowed1, "subdir-not-existing", "new.md");
-      const result = resolveInsideAllowedRoots([allowed1], intended);
+      const result = await resolveInsideAllowedRoots([allowed1], intended);
       expect(result).not.toBeNull();
       expect(result!.startsWith(fs.realpathSync(allowed1))).toBe(true);
     });
 
-    it("normalises trailing slashes on roots", () => {
+    it("normalises trailing slashes on roots", async () => {
       expect(
-        resolveInsideAllowedRoots([`${allowed1}/`], leafInside),
+        await resolveInsideAllowedRoots([`${allowed1}/`], leafInside),
       ).toBe(fs.realpathSync(leafInside));
     });
   });
 
   describe("rejections", () => {
-    it("rejects a target outside all roots", () => {
+    it("rejects a target outside all roots", async () => {
       const outsideFile = path.join(outside, "secret.txt");
       fs.writeFileSync(outsideFile, "no");
-      expect(resolveInsideAllowedRoots([allowed1, allowed2], outsideFile)).toBeNull();
+      expect(await resolveInsideAllowedRoots([allowed1, allowed2], outsideFile)).toBeNull();
     });
 
-    it("rejects a symlink that escapes the root via realpath", () => {
+    it("rejects a symlink that escapes the root via realpath", async () => {
       // Critical: a string-based path.relative check would treat this as
       // inside the root. Only realpath catches the escape.
       const inside = path.join(escapingSymlink, "anything.txt");
-      expect(resolveInsideAllowedRoots([allowed1], inside)).toBeNull();
+      expect(await resolveInsideAllowedRoots([allowed1], inside)).toBeNull();
     });
 
-    it("rejects empty target", () => {
-      expect(resolveInsideAllowedRoots([allowed1], "")).toBeNull();
+    it("rejects empty target", async () => {
+      expect(await resolveInsideAllowedRoots([allowed1], "")).toBeNull();
     });
 
-    it("rejects relative target (must be absolute)", () => {
-      expect(resolveInsideAllowedRoots([allowed1], "notes.md")).toBeNull();
-      expect(resolveInsideAllowedRoots([allowed1], "./notes.md")).toBeNull();
+    it("rejects relative target (must be absolute)", async () => {
+      expect(await resolveInsideAllowedRoots([allowed1], "notes.md")).toBeNull();
+      expect(await resolveInsideAllowedRoots([allowed1], "./notes.md")).toBeNull();
     });
 
-    it("rejects target containing NUL", () => {
+    it("rejects target containing NUL", async () => {
       expect(
-        resolveInsideAllowedRoots([allowed1], `${leafInside}\0.evil`),
+        await resolveInsideAllowedRoots([allowed1], `${leafInside}\0.evil`),
       ).toBeNull();
     });
 
-    it("rejects an empty roots list", () => {
-      expect(resolveInsideAllowedRoots([], leafInside)).toBeNull();
+    it("rejects an empty roots list", async () => {
+      expect(await resolveInsideAllowedRoots([], leafInside)).toBeNull();
     });
 
-    it("rejects target equal to a root (must point at something inside, not at the root itself)", () => {
-      expect(resolveInsideAllowedRoots([allowed1], allowed1)).toBeNull();
+    it("rejects target equal to a root (must point at something inside, not at the root itself)", async () => {
+      expect(await resolveInsideAllowedRoots([allowed1], allowed1)).toBeNull();
     });
 
-    it("rejects non-string target", () => {
+    it("rejects non-string target", async () => {
       // @ts-expect-error — purposeful runtime type abuse
-      expect(resolveInsideAllowedRoots([allowed1], 42)).toBeNull();
+      expect(await resolveInsideAllowedRoots([allowed1], 42)).toBeNull();
       // @ts-expect-error — purposeful runtime type abuse
-      expect(resolveInsideAllowedRoots([allowed1], null)).toBeNull();
+      expect(await resolveInsideAllowedRoots([allowed1], null)).toBeNull();
     });
 
-    it("rejects a target whose entire ancestry is outside the allowed roots", () => {
+    it("rejects a target whose entire ancestry is outside the allowed roots", async () => {
       // Even though /var and /etc exist, neither lives under `allowed1`, so
       // the resolved canonical path is not contained.
-      expect(resolveInsideAllowedRoots([allowed1], "/etc/passwd")).toBeNull();
-      expect(resolveInsideAllowedRoots([allowed1], "/var/log/syslog")).toBeNull();
+      expect(await resolveInsideAllowedRoots([allowed1], "/etc/passwd")).toBeNull();
+      expect(await resolveInsideAllowedRoots([allowed1], "/var/log/syslog")).toBeNull();
     });
 
-    it("accepts deep targets under an allowed root even if intermediates don't exist", () => {
+    it("accepts deep targets under an allowed root even if intermediates don't exist", async () => {
       // The validator's job is the security boundary, not policy on whether
       // to mkdir-p. The `file:create` handler decides whether to create
       // intermediates; the validator just confirms the resolved path is
       // inside an allowed root.
       const deep = path.join(allowed1, "ghosts", "nowhere", "x.md");
-      const result = resolveInsideAllowedRoots([allowed1], deep);
+      const result = await resolveInsideAllowedRoots([allowed1], deep);
       expect(result).not.toBeNull();
       expect(result!.startsWith(fs.realpathSync(allowed1))).toBe(true);
     });
 
-    it("rejects when an existing intermediate is a symlink escaping the root", () => {
+    it("rejects when an existing intermediate is a symlink escaping the root", async () => {
       // Subtle: leaf doesn't exist, but its parent is a symlink that points
       // outside the root. Walking up to the existing ancestor and realpathing
       // it catches the escape.
       const escape = path.join(escapingSymlink, "passwd");
-      expect(resolveInsideAllowedRoots([allowed1], escape)).toBeNull();
+      expect(await resolveInsideAllowedRoots([allowed1], escape)).toBeNull();
     });
   });
 });

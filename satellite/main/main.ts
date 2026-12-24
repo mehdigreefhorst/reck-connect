@@ -813,7 +813,7 @@ app.whenReady().then(async () => {
   // declared pre-ready at the top of this module; this attaches the
   // handler. Same live roots getter as the file:* IPC channels, so a
   // Settings edit to fileViewerExtraRoots applies without a restart.
-  installReckImgProtocol({ roots: resolveFileViewerRoots });
+  installReckImgProtocol({ roots: resolveFileViewerRoots, mountGuard });
 
   // Phase 2 (an earlier release, plan rev 3.1): migrate the legacy
   // mode/stationUrl/daemonToken triplet into the new `settings` +
@@ -1090,6 +1090,7 @@ import {
   stationHostFromUrl,
   type TailscaleVerdict,
 } from "./tailscale-status";
+import { createMountGuard, createProbe } from "./mount-guard";
 import { performRemount } from "./mount-remount";
 import { shareRemount } from "./share-remount";
 
@@ -1101,6 +1102,11 @@ const MOUNT_CHECK_INTERVAL_MS = 3_000;
 // tick interval so ticks don't queue up.
 const MOUNT_STAT_TIMEOUT_MS = 2_000;
 const MOUNT_AGENT_LABEL = "eu.verwey.reck-mount";
+
+/** The file viewer's calls into the mount, with a time limit (#353). */
+const mountGuard = createMountGuard(MOUNT_POINT);
+/** One stat of the sentinel at a time: each hung one holds a libuv thread. */
+const probeSentinel = createProbe(() => stat(SENTINEL), MOUNT_STAT_TIMEOUT_MS);
 
 type MountState = "green" | "yellow" | "gray";
 let lastMountOk = 0;
@@ -1117,18 +1123,7 @@ async function checkMount(): Promise<MountState> {
   const startMs = Date.now();
   console.log(`[mount] ${startMs} checkMount start sentinel=${SENTINEL}`);
   try {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("stat timeout")),
-        MOUNT_STAT_TIMEOUT_MS,
-      );
-    });
-    try {
-      await Promise.race([stat(SENTINEL), timeout]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    await probeSentinel();
     const elapsed = Date.now() - startMs;
     lastMountOk = Date.now();
     console.log(`[mount] ${Date.now()} checkMount ok elapsed=${elapsed}ms -> green`);
@@ -1234,14 +1229,7 @@ async function remount(): Promise<RemountResult> {
   const result = await performRemount({
     kickstart: () => runLaunchctlKickstart(MOUNT_AGENT_LABEL),
     unmountForce: () => runDiskutilUnmountForce(MOUNT_POINT),
-    sentinelPresent: () => {
-      try {
-        statSync(SENTINEL);
-        return true;
-      } catch {
-        return false;
-      }
-    },
+    sentinelPresent: () => probeSentinel().then(() => true, () => false),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   });
   // Seed lastMountOk so checkMount() returns green next time even if
@@ -1513,6 +1501,7 @@ registerFileViewerIpc({
   stationHome: () => stationHomeEnv,
   stationRoot: () => stationRootEnv ?? null,
   mountPointPath: () => MOUNT_POINT,
+  mountGuard,
   buildCreateOptions(resolvedPath): Omit<CreateViewerOptions, "title"> {
     const savedTheme = readConfig("theme");
     const bgColor = savedTheme === "dark" ? "#141413" : "#f7f4ed";

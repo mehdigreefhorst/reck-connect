@@ -16,7 +16,7 @@
 // and realpath that, then append the remaining textual suffix. This is safe
 // because non-existent path components cannot be symlinks.
 
-import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 
 export type AllowedRoot = string;
@@ -38,22 +38,22 @@ export type AllowedRoot = string;
  * allowed roots. This supports the "create on click" / intended-path
  * flow without weakening the security check.
  */
-export function resolveInsideAllowedRoots(
+export async function resolveInsideAllowedRoots(
   roots: readonly AllowedRoot[],
   target: unknown,
-): string | null {
+): Promise<string | null> {
   if (typeof target !== "string" || target.length === 0) return null;
   if (target.includes("\0")) return null;
   if (!path.isAbsolute(target)) return null;
   if (!roots || roots.length === 0) return null;
 
-  const canonicalTarget = canonicaliseTarget(target);
+  const canonicalTarget = await canonicaliseTarget(target);
   if (canonicalTarget === null) return null;
 
   for (const root of roots) {
     let canonicalRoot: string;
     try {
-      canonicalRoot = fs.realpathSync(root);
+      canonicalRoot = await fsp.realpath(root);
     } catch {
       // Skip roots that no longer exist on disk (mount unavailable, project
       // cwd deleted underneath us). The validator silently filters; the
@@ -72,6 +72,15 @@ export function resolveInsideAllowedRoots(
   return null;
 }
 
+async function exists(p: string): Promise<boolean> {
+  try {
+    await fsp.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Walk up `target`'s ancestry until an existing path is found, realpath
  * that existing ancestor, then re-attach the missing textual suffix. This
@@ -83,12 +92,12 @@ export function resolveInsideAllowedRoots(
  * an existing ancestor (which would mean the target's whole ancestry is
  * gone — pathological, but we refuse to vouch for it).
  */
-function canonicaliseTarget(target: string): string | null {
+async function canonicaliseTarget(target: string): Promise<string | null> {
   const segments: string[] = [];
   let cursor = target;
   // Walk up until we hit a path that exists. `path.dirname("/")` returns
   // "/", so we stop when cursor stops changing.
-  while (!fs.existsSync(cursor)) {
+  while (!(await exists(cursor))) {
     const parent = path.dirname(cursor);
     if (parent === cursor) return null;
     segments.unshift(path.basename(cursor));
@@ -96,7 +105,7 @@ function canonicaliseTarget(target: string): string | null {
   }
   let realAncestor: string;
   try {
-    realAncestor = fs.realpathSync(cursor);
+    realAncestor = await fsp.realpath(cursor);
   } catch {
     return null;
   }
