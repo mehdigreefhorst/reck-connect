@@ -1090,7 +1090,7 @@ import {
   stationHostFromUrl,
   type TailscaleVerdict,
 } from "./tailscale-status";
-import { createMountGuard, createProbe } from "./mount-guard";
+import { askMount, createMountGuard, createProbe } from "./mount-guard";
 import { performRemount } from "./mount-remount";
 import { shareRemount } from "./share-remount";
 
@@ -1106,7 +1106,7 @@ const MOUNT_AGENT_LABEL = "eu.verwey.reck-mount";
 /** The file viewer's calls into the mount, with a time limit (#353). */
 const mountGuard = createMountGuard(MOUNT_POINT);
 /** One stat of the sentinel at a time: each hung one holds a libuv thread. */
-const probeSentinel = createProbe(() => stat(SENTINEL), MOUNT_STAT_TIMEOUT_MS);
+const probeSentinel = createProbe(() => askMount(SENTINEL), MOUNT_STAT_TIMEOUT_MS);
 
 type MountState = "green" | "yellow" | "gray";
 let lastMountOk = 0;
