@@ -16,7 +16,7 @@ function chat(over: Partial<Chat> & { id: string }): Chat {
     ...over,
   };
 }
-const none = new Map<string, number>();
+const none = new Set<string>();
 const ids = (tabs: OrchTab[]) => tabs.map((t) => t.chatId);
 
 describe("buildOrchTabs", () => {
@@ -59,11 +59,17 @@ describe("buildOrchTabs", () => {
     expect(ids(tabs)).toEqual(["ok"]);
   });
 
-  it("hides a chat the user closed here until it is active again", () => {
-    const at = Date.parse("2026-12-02T10:00:00Z");
-    const input = { chats: { station: [chat({ id: "s1" })], local: [] }, placed: ["s1"] };
-    expect(buildOrchTabs({ ...input, hidden: new Map([["s1", at + 1000]]) })).toEqual([]);
-    expect(ids(buildOrchTabs({ ...input, hidden: new Map([["s1", at - 1000]]) }))).toEqual(["s1"]);
+  it("leaves out a chat the user closed here, however active it is (#343)", () => {
+    const input = { chats: { station: [chat({ id: "s1", last_active_at: "2099-01-01T00:00:00Z" }), chat({ id: "s2" })], local: [] }, placed: ["s1"] };
+    expect(ids(buildOrchTabs({ ...input, hidden: new Set(["s1"]) }))).toEqual(["s2"]);
+  });
+
+  // #343: a chat another orchestrator placed is that one's, not every awake chat's.
+  it("leaves out an awake chat another orchestrator placed, unless placed here too", () => {
+    const chats = { station: [chat({ id: "theirs" }), chat({ id: "both" }), chat({ id: "free" })], local: [] };
+    const elsewhere = new Set(["theirs", "both"]);
+    expect(ids(buildOrchTabs({ chats, placed: ["both"], hidden: none, placedElsewhere: elsewhere })).sort()).toEqual(["both", "free"]);
+    expect(ids(buildOrchTabs({ chats, placed: ["both"], hidden: none, placedElsewhere: elsewhere, ownChatsOnly: true }))).toEqual(["both"]);
   });
 
   // #283: a work-session orchestrator sees only the chats it opened,
@@ -82,7 +88,7 @@ describe("buildOrchTabs", () => {
     });
     it("still hides a chat the user closed here until it is active again", () => {
       const at = Date.parse("2026-12-02T10:00:00Z");
-      const tabs = buildOrchTabs({ chats, placed: ["mine"], hidden: new Map([["mine", at + 1]]), ownChatsOnly: true });
+      const tabs = buildOrchTabs({ chats, placed: ["mine"], hidden: new Set(["mine"]), ownChatsOnly: true });
       expect(tabs).toEqual([]);
     });
     it("off (or left out) shows every awake chat as before", () => {

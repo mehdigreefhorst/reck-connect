@@ -29,7 +29,8 @@ var handBackChecks = []time.Duration{2 * time.Minute, 5 * time.Minute, 15 * time
 type handBack struct {
 	orch   pty.Sender
 	anchor time.Time
-	next   int // index into handBackChecks
+	turn   time.Time // start of the turn that anchored it
+	next   int       // index into handBackChecks
 }
 
 // anchorHandBackLocked notes a turn's end for the hand-back: an
@@ -49,7 +50,7 @@ func (s *Scheduler) anchorHandBackLocked(v PaneView) {
 		delete(s.handBacks, k)
 		return
 	}
-	s.handBacks[k] = handBack{orch: v.LastOrchestrator, anchor: at}
+	s.handBacks[k] = handBack{orch: v.LastOrchestrator, anchor: at, turn: v.OriginAt}
 }
 
 // coverLocked records that what the chat wrote up to t has reached its
@@ -98,6 +99,14 @@ func (s *Scheduler) tickHandBacks(ctx context.Context, now time.Time, cfg Settin
 			s.handBacks[k] = hb
 		}
 		covered := s.covered[k]
+		if s.toldLocked(k, hb.orch, hb.turn, covered) {
+			// The chat told its orchestrator itself since the last report
+			// (#341): nothing to hand back.
+			s.coverLocked(k, now)
+			s.standForLocked(k, now)
+			s.mu.Unlock()
+			continue
+		}
 		s.mu.Unlock()
 
 		if !LastReplyAt(v.TranscriptPath).After(covered) {

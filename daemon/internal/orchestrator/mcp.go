@@ -91,7 +91,7 @@ type inboxArg struct {
 
 type inboxChatArgs struct {
 	Inbox string `json:"inbox" jsonschema:"the inbox name"`
-	Chat  string `json:"chat" jsonschema:"a chat id on this machine from list_chats, or 'me' for yourself"`
+	Chat  string `json:"chat" jsonschema:"a chat id on this machine from list_chats, 'me' for yourself, or (main only) an orchestrator id from list_orchestrators"`
 }
 
 type createOrchArgs struct {
@@ -164,7 +164,7 @@ func newMCPServer(t *Tools, acts proto.OrchestratorActions) *mcp.Server {
 		func(ctx context.Context, a chatArg) (string, error) { return t.RemoveChat(ctx, a.Chat) })
 	addTool(s, allowed, "show_chat", "Put a chat in front of the user on their computer: it becomes the active tab in the Orchestrate view and the window comes to the front. Use this when the user asks to see or open a chat.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.ShowChat(ctx, a.Chat) })
-	addTool(s, allowed, "list_orchestrators", "List the orchestrators on this machine and whether each is open, hidden (its tab is hidden, it keeps running) or closed.",
+	addTool(s, allowed, "list_orchestrators", "List the orchestrators on this machine and whether each is open, hidden (its tab is hidden, it keeps running) or closed, with the named inboxes each gets.",
 		func(ctx context.Context, _ noArgs) (string, error) { return t.ListOrchestrators(ctx) })
 	if t.Orchestrator == FirstID {
 		addTool(s, allowed, "create_orchestrator", "Add an orchestrator for a work session, with a name and notes saying what it is for. It is a Claude process that runs with permission prompts skipped: only when the user asked for one.",
@@ -189,11 +189,11 @@ func addInboxTools(s *mcp.Server, allowed func(string) bool, t *Tools) {
 		func(ctx context.Context, a pauseArgs) (string, error) { return t.PauseInbox(ctx, a.Inbox, a.Paused) })
 	addTool(s, allowed, "set_inbox_wait", "Set how long a chat waits after a message before it is told, so a burst arrives as one notice: per named inbox, or per sender key for what it posts to chats' own inboxes. Only your own keys. Only when the user asked for it.",
 		func(ctx context.Context, a waitArgs) (string, error) { return t.SetInboxWait(ctx, a.Inbox, a.Seconds) })
-	addTool(s, allowed, "subscribe_chat", "Subscribe a chat on this machine, or yourself ('me'), to an inbox: it is told about what is posted from now on.",
+	addTool(s, allowed, "subscribe_chat", "Subscribe a chat on this machine, or yourself ('me'), to an inbox: it is told about what is posted from now on. The main orchestrator may also give an orchestrator id from list_orchestrators, to choose which orchestrator gets an inbox.",
 		func(ctx context.Context, a inboxChatArgs) (string, error) {
 			return t.SubscribeChat(ctx, a.Inbox, a.Chat)
 		})
-	addTool(s, allowed, "unsubscribe_chat", "Stop a chat (or yourself, 'me') getting an inbox.",
+	addTool(s, allowed, "unsubscribe_chat", "Stop a chat (or yourself, 'me', or, for the main orchestrator, an orchestrator id from list_orchestrators) getting an inbox.",
 		func(ctx context.Context, a inboxChatArgs) (string, error) {
 			return t.UnsubscribeChat(ctx, a.Inbox, a.Chat)
 		})

@@ -209,6 +209,43 @@ test("switching orchestrators shows each one's own chats", async ({ page }) => {
   await expect(tab(page, theirs.id)).toHaveCount(0);
 });
 
+// #343: a chat another orchestrator works in kept coming back after × in main.
+test("a chat another orchestrator placed is in its view only", async ({ page }) => {
+  const RESEARCH = "o-0000000b";
+  const theirs = chat("station", "alpha", "research-busy");
+  await daemons({
+    station: { chats: [A1, theirs], extraOrchestrators: [{ id: RESEARCH, name: "Research", placed: [theirs.id] }] },
+  });
+  await boot(page);
+  await page.locator(".rail-orchestrate").click();
+  await expect(tab(page, A1.id)).toBeVisible();
+  await expect(tab(page, theirs.id)).toHaveCount(0);
+  await page.locator(".tab-pinned").nth(1).click();
+  await expect(tab(page, theirs.id)).toBeVisible();
+});
+
+test("× keeps a working chat out, also after a reload", async ({ page, context }) => {
+  await daemons();
+  await boot(page);
+  await page.locator(".rail-orchestrate").click();
+  await tab(page, A1.id).hover();
+  await tab(page, A1.id).locator(".tab-close").click();
+  await expect(tab(page, A1.id)).toHaveCount(0);
+  // It keeps working: every refresh brings newer activity.
+  station.setChats([{ ...A1, last_active_at: new Date(Date.now() + 60_000).toISOString() }]);
+  await page.waitForTimeout(2500);
+  await expect(tab(page, A1.id)).toHaveCount(0);
+
+  const sets = (await page.evaluate(() => (window as unknown as { __configSets: [string, unknown][] }).__configSets))
+    .filter(([k]) => k === "orchestrate");
+  const saved = sets.at(-1)![1];
+  const again = await context.newPage();
+  await boot(again, { orchestrate: saved });
+  await again.locator(".rail-orchestrate").click();
+  await expect(tab(again, N1.id)).toBeVisible();
+  await expect(tab(again, A1.id)).toHaveCount(0);
+});
+
 test.describe("orchestrator tab menus", () => {
   const RESEARCH = "o-0000000b";
   const withResearch = () => daemons({ station: { extraOrchestrators: [{ id: RESEARCH, name: "Research" }] } });
@@ -222,7 +259,7 @@ test.describe("orchestrator tab menus", () => {
     await expect(pinned).toHaveCount(2);
 
     await pinned.nth(1).click({ button: "right" });
-    await expect(page.locator(".context-menu button")).toHaveText(["Settings…", "New orchestrator…", "Hide orchestrator", "Close orchestrator"]);
+    await expect(page.locator(".context-menu button")).toHaveText(["Settings…", "Open in new window", "New orchestrator…", "Hide orchestrator", "Close orchestrator"]);
     await menuItem(page, "Settings…").click();
 
     const dialog = page.locator(".orch-dialog");

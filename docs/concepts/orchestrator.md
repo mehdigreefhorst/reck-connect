@@ -24,7 +24,8 @@ The use this is built for: one orchestrator per work session, next to the first,
 Round 2, decided the same day:
 
 - **Hide, main too.** *Hide orchestrator* takes its tab away and keeps it running; *Show <name>* on the empty bar brings it back. It asks about its chats first, as *Close* does. The daemon refuses to hide the last visible open one, so there is always a tab, and the notices below always have somewhere to go. Why not just allow closing main: a hidden main keeps running and keeps its reports; only its tab and its outside notices move.
-- **Outside notices follow what is visible.** A notice in a named inbox the main orchestrator subscribes to goes to every visible orchestrator (main included while it is visible). While main is hidden only the visible sessions get it; if none is visible, main keeps it. Each stand-in reads from where main had read, so it does not get the inbox's whole history. A hidden main does not see those inboxes itself, so the two never both act on a notice. Shown again, main skips what went to its stand-ins while it was hidden (including what it had left unread, which they had too) and gets everything after; a visible main never loses a notice because a session read it first. Reports and requests (personal inboxes) are never moved: they follow the orchestrator that started the turn. How: the inbox store asks the daemon "who stands in for this chat?" (`inbox/standin.go`); it does not know orchestrators itself.
+- **Outside notices go to the orchestrator that subscribes, and move only while main is hidden.** A notice in a named inbox the main orchestrator subscribes to goes to main while main is visible, and to no other orchestrator (#339: before, every visible orchestrator got it too, so two open orchestrators both acted on git-hub). While main is hidden the visible sessions get it in its place; if none is visible, main keeps it.
+- **Main chooses which orchestrator gets which inbox.** `subscribe_chat` / `unsubscribe_chat` take an orchestrator id from `list_orchestrators`, so main can give git-hub to a session and keep decision-pages. Only main may do this for another orchestrator; a session may use its own id. Why main only: orchestrators stay isolated from each other (#225), and main is the one the user talks to about routing. Inboxes another session created stay that session's. `list_orchestrators` shows the named inboxes each one gets (marking what it gets for a hidden main), and `list_inboxes` names orchestrator subscribers. A subscription is kept by chat id, which `/clear` and `/resume` carry over. Each stand-in reads from where main had read, so it does not get the inbox's whole history. A hidden main does not see those inboxes itself, so the two never both act on a notice. Shown again, main skips what went to its stand-ins while it was hidden (including what it had left unread, which they had too) and gets everything after; a visible main never loses a notice because a session read it first. Reports and requests (personal inboxes) are never moved: they follow the orchestrator that started the turn. How: the inbox store asks the daemon "who stands in for this chat?" (`inbox/standin.go`); it does not know orchestrators itself.
 - **The main orchestrator can add a session.** `create_orchestrator` (name and notes) is offered to main only, because an orchestrator is a Claude process that runs with permission prompts skipped. `list_orchestrators` shows every orchestrator as open, hidden or closed, to any orchestrator allowed to read.
 - **Which one is in front.** The app tells the daemon when the user switches orchestrator tabs, and `GET /orchestrator/front` answers which and since when. Reck keeps no log and no timers; the day review in CyborgStudio polls it and keeps its own log (CyborgStudio #1750).
 
@@ -34,7 +35,7 @@ Every orchestrator launches like a regular Claude chat (including `--remote-cont
 
 ### Menus
 
-- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *New orchestrator…* (asks for a name, then starts it), *Hide orchestrator*, *Close orchestrator* (greyed out on the first).
+- **Right-click an orchestrator's tab:** *Settings…* (the pop-up below), *Open in new window*, *New orchestrator…* (asks for a name, then starts it), *Hide orchestrator*, *Close orchestrator* (greyed out on the first).
 - **Right-click the empty part of the bar that holds the orchestrator tabs:** *New orchestrator…*, *Show <name>* for each hidden orchestrator, and *Open <name>* for each closed one.
 - **Double-click an orchestrator's name** on its tab to rename it in place: Enter or clicking away saves, Escape cancels; an empty name is ignored.
 - In **Settings → Orchestrator → Orchestrators**, each row has *Change…* (the same pop-up) and, for a closed one, *Open*.
@@ -61,13 +62,27 @@ The first orchestrator keeps the id (`main`) and the file names it always had (`
 
 ## The Orchestrate view
 
-The view takes the place of a project. Each orchestrator has a tab pinned at the far left, with no close button and a "New conversation" button instead (which starts a new conversation for that orchestrator only). Together the pinned tabs are the switcher: clicking one shows that orchestrator beside its own chats, and the app remembers which one you looked at last. The other tabs are the chats that are awake on either machine, most recently active first, plus any chat the selected orchestrator placed there (asleep included); for an orchestrator whose [side panel](#work-sessions-283) shows its own chats, only the ones it placed. A chat is placed when the orchestrator opens, resumes, places, shows or sends a message into it. A chat you closed here comes back when it is placed again. Each tab carries a small tag naming its project. When an orchestrator asks to show a chat, the view switches to that orchestrator. Closing a chat's tab takes it out of the selected orchestrator's view only.
+The view takes the place of a project. Each orchestrator has a tab pinned at the far left, with no close button and a "New conversation" button instead (which starts a new conversation for that orchestrator only). Together the pinned tabs are the switcher: clicking one shows that orchestrator beside its own chats, and the app remembers which one you looked at last. The other tabs are the chats that are awake on either machine, most recently active first, plus any chat the selected orchestrator placed there (asleep included); for an orchestrator whose [side panel](#work-sessions-283) shows its own chats, only the ones it placed. An awake chat that another open orchestrator placed is left to that one: it shows in its view, not in every view (#343). A chat is placed when the orchestrator opens, resumes, places, shows or sends a message into it. Each tab carries a small tag naming its project. When an orchestrator asks to show a chat, the view switches to that orchestrator. Closing a chat's tab takes it out of the selected orchestrator's view only.
 
 - The split button (⌘D) switches between two formats: orchestrator on the left with the chats on the right, or one strip with the orchestrator tab stuck at the left.
-- × takes a chat out of the view. The chat keeps running under its project.
+- × takes a chat out of that orchestrator's view. The chat keeps running under its project. It stays out, however much it works, until that orchestrator places or shows it again, or the chat has slept or stopped and is started again. The app keeps this in its settings, so a reload doesn't bring it back (#343).
+  - Why not "until it is active again", as before: activity includes every reply, and a chat another orchestrator works in replies all the time, so its tab came straight back.
+  - Known limit: two windows each keep their own copy, and the last one to change it wins, as with the view's format.
 - A chat leaves the view when it goes to sleep, unless the orchestrator placed it.
 - A chat is the same pane in the view and under its project. Switching between the two re-attaches the terminal; a pane never has two terminals at once.
 - The view's format and split position are the view's own setting. Nothing is written to a project's saved layout.
+
+### Several windows
+
+The Mac app can have more than one window: **New Window** in the Dock menu, or *Open in new window* on a project or an orchestrator's tab. Each window shows its own project or orchestrator. All windows keep all orchestrator tabs; clicking one (or a project) that another window shows brings that window forward.
+
+| When an orchestrator shows a chat | What happens |
+|---|---|
+| One window | It switches to that orchestrator and the chat |
+| Several, one of which shows that orchestrator | That window selects the chat and comes forward, without taking the keyboard from another Reck window |
+| Several, none of which shows it | Nothing moves; the orchestrator's tab and the Orchestrate button get a dot. Opening the orchestrator shows the chat. Dots are not kept over a restart |
+
+Only one window, the oldest open one, carries the [bridge](#reaching-the-other-machine-the-bridge) and relays [reports](#reports): if every window did, each report would arrive twice. The others announce an empty machine name, which the daemon never asks to bridge. Why it is built this way: [the plan](../plans/several-windows.md).
 
 ## Home daemon
 
@@ -216,6 +231,7 @@ A chat that needs something from its orchestrator (a decision, a merge, an actio
 - The request goes to the orchestrator that last started a turn in that chat, or else to the first orchestrator on the chat's own machine. On this machine it is delivered straight into that orchestrator's inbox, and the tool answers "delivered to <name>" or why not (the orchestrator is not running, may not see the chat's project, does not exist). For an orchestrator on the other machine it goes through the report log, which the bridge relays, and the tool answers "sent to the orchestrator on <machine>".
 - It arrives labelled `request` (`[reck request]` when typed in), never as a report, and always with the line telling the orchestrator to ask you before acting: its text is the chat's, and the orchestrator runs with permissions skipped. A request arrives even when the orchestrator's *Reports* setting is off.
 - Limits: at most 2,000 characters (a longer one is refused, not cut; the first line is its title), 10 a minute from a chat and 30 a minute to an orchestrator. The orchestrator's own chat cannot send one.
+- **A request is the turn's report (#341).** A delivered request is stored as the chat's newest summary (kind `request`), so `list_chats` and `read_chat` show it. The report owed for that turn, or a hand-back since the last report, to the same orchestrator is then not sent, and no settle summary is written for that work. A failed turn and "needs you" are still reported. Why: the chat already told the orchestrator what mattered; the report only repeated it in other words, costing the orchestrator a turn and you a line to read. Only delivered requests count; one that could not be delivered leaves the report as it was. The note is in memory, so a daemon restart between the request and the turn's end gives the old behaviour for that turn.
 
 ## Permissions and the pre-edit check
 

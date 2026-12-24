@@ -152,18 +152,56 @@ describe("OrchestrateController", () => {
     expect(s.chatIds()).toEqual([B, A, L]);
   });
 
-  it("removeTab hides an awake chat until its next activity, and never closes the chat", async () => {
+  // #343: a chat another orchestrator drives works all the time; closing
+  // its tab must stick until it has slept and woken again.
+  it("removeTab hides an awake chat while it keeps working, and never closes the chat", async () => {
     const s = setup();
     await s.c.open();
     s.c.removeTab(orchTabId(A));
     expect(s.chatIds()).toEqual([B, L]);
     expect(s.station.removeFromOrchestrateView).not.toHaveBeenCalled();
+    s.chats.station[0] = chat(A, { last_active_at: new Date(T0 + 60_000).toISOString() });
     await s.c.refresh();
     expect(s.chatIds()).toEqual([B, L]);
-    s.chats.station[0] = chat(A, { last_active_at: new Date(T0 + 60_000).toISOString() });
+    s.chats.station[0] = chat(A, { state: "asleep", awake: false });
+    await s.c.refresh();
+    s.chats.station[0] = chat(A, { last_active_at: new Date(T0 + 90_000).toISOString() });
     await s.c.refresh();
     expect(s.chatIds()).toContain(A);
     expect(s.station.deletePane).not.toHaveBeenCalled();
+  });
+
+  it("a closed chat that stopped (gone from the list) comes back when it starts again (#343)", async () => {
+    const s = setup();
+    await s.c.open();
+    s.c.removeTab(orchTabId(A));
+    const keep = s.chats.station.splice(0, 1);
+    await s.c.refresh();
+    s.chats.station.unshift(...keep);
+    await s.c.refresh();
+    expect(s.chatIds()).toContain(A);
+  });
+
+  it("a closed tab stays closed over a reload", async () => {
+    const s = setup();
+    await s.c.open();
+    s.c.removeTab(orchTabId(A));
+    const saved = (s.deps.persist as ReturnType<typeof vi.fn>).mock.lastCall![0];
+    expect(saved.closed).toEqual({ main: [A] });
+    const again = setup({ initial: saved });
+    await again.c.open();
+    expect(again.chatIds()).toEqual([B, L]);
+  });
+
+  it("keeps at most 200 closed tabs per orchestrator, dropping the oldest", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => `other-mac|web|s:old${i}`); // a machine not polled here
+    const s = setup({ initial: { format: "split", ratio: 0.42, closed: { main: many } } });
+    await s.c.open();
+    s.c.removeTab(orchTabId(A));
+    const saved = (s.deps.persist as ReturnType<typeof vi.fn>).mock.lastCall![0];
+    expect(saved.closed.main).toHaveLength(200);
+    expect(saved.closed.main.at(-1)).toBe(A);
+    expect(saved.closed.main[0]).toBe("other-mac|web|s:old1");
   });
 
   it("removeTab takes a placed chat out of the view on the daemon", async () => {
@@ -413,10 +451,10 @@ describe("OrchestrateController: slow daemons and races", () => {
     s.c.removeTab(orchTabId(A));
     await s.c.refresh();
     expect(s.chatIds()).not.toContain(A);
-    // New activity brings it back.
+    // New activity does not bring it back (#343).
     s.chats.station[0] = chat(A, { last_active_at: new Date(T0 + 3_660_000).toISOString() });
     await s.c.refresh();
-    expect(s.chatIds()).toContain(A);
+    expect(s.chatIds()).not.toContain(A);
   });
 
   it("an orchestrator's strip is made of its own chat and the Claude chats in its view, on both machines", async () => {
@@ -609,17 +647,52 @@ describe("OrchestrateController: slow daemons and races", () => {
     });
 
     // #283: a session orchestrator's panel holds only its own chats.
-    it("own chats only: the session shows its placed chats, main every awake one", async () => {
+    it("own chats only: the session shows its placed chats, main every other awake one (#343)", async () => {
       const s = setup();
       two(s);
       await s.c.open();
       multiView(s, { b: { placed: [B], own_chats_only: true } }, true);
       await s.c.refresh();
-      expect(s.chatIds()).toEqual(expect.arrayContaining([A, B, L]));
+      expect(s.chatIds()).toEqual([A, L]);
       selectTab(s, orchestratorTabId(OB));
       expect(s.chatIds()).toEqual([B]);
       selectTab(s, ORCH_TAB_ID);
-      expect(s.chatIds()).toEqual(expect.arrayContaining([A, B, L]));
+      expect(s.chatIds()).toEqual([A, L]);
+    });
+
+    it("a chat placed by a hidden orchestrator stays in main's view (#343)", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, { b: { placed: [B], hidden: true } }, true);
+      await s.c.refresh();
+      expect(s.chatIds()).toEqual([A, B, L]);
+    });
+
+    it("a view sent before the daemon took in a × does not bring the chat back (#343)", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, { b: { placed: [B] } }, true);
+      await s.c.refresh();
+      selectTab(s, orchestratorTabId(OB));
+      s.c.removeTab(orchTabId(B));
+      multiView(s, { b: { placed: [B] } }); // stale
+      multiView(s, { b: { placed: [] } });
+      expect(s.chatIds()).not.toContain(B);
+      multiView(s, { b: { placed: [B] } }); // placed again
+      expect(s.chatIds()).toContain(B);
+    });
+
+    it("a chat another orchestrator placed comes back to main when that one closes (#343)", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, { b: { placed: [B] } }, true);
+      await s.c.refresh();
+      expect(s.chatIds()).toEqual([A, L]);
+      multiView(s, { b: { placed: [B], closed: true } });
+      expect(s.chatIds()).toEqual([A, B, L]);
     });
 
     it("a chat closed here comes back when its orchestrator places it again", async () => {
@@ -734,6 +807,110 @@ describe("OrchestrateController: slow daemons and races", () => {
       s.view({});
       expect(pinnedTabs(s).map((t) => t.id)).toEqual([ORCH_TAB_ID]);
       expect((s.tree() as SplitNode).a).toMatchObject({ activeTabId: ORCH_TAB_ID });
+    });
+  });
+
+  // #332: several Reck windows, each on its own orchestrator.
+  describe("several windows", () => {
+    const OB = "o-0000000b";
+    const viewOf = (s: ReturnType<typeof setup>, seq: number, over: { main?: object; b?: object } = {}, first = false) =>
+      s.view({
+        orchestrators: [
+          { id: "main", name: "Orchestrator", first: true, pane_id: "p_orch", placed: [], ...over.main },
+          { id: OB, name: "Research", first: false, pane_id: "p_b", placed: [], show: { seq, chat_id: B }, ...over.b },
+        ] as unknown as OrchViewEntry[],
+      }, first);
+    const opened = async (over: Partial<OrchDeps>) => {
+      const s = setup(over);
+      const st = s.station as unknown as Record<string, unknown>;
+      st.setFrontOrchestrator = vi.fn(async () => ({}));
+      st.listOrchestrators = vi.fn(async () => ({
+        orchestrators: [
+          { id: "main", name: "Orchestrator", first: true },
+          { id: OB, name: "Research", first: false },
+        ],
+      }));
+      s.c.takeForOpen();
+      await s.c.open();
+      viewOf(s, 0, {}, true);
+      await s.c.refresh();
+      return { ...s, front: st.setFrontOrchestrator as ReturnType<typeof vi.fn> };
+    };
+    const activeLeft = (s: { tree: () => TreeNode | null }) => {
+      const t = s.tree()!;
+      return ((t.kind === "split" ? t.a : t) as LeafNode).activeTabId;
+    };
+    const free = (taken: string[] = []) =>
+      vi.fn((ids: string[]) => ({ id: ids.find((i) => !taken.includes(i)) ?? null, show: null as string | null }));
+
+    it("opens on the first orchestrator no other window shows", async () => {
+      const s = await opened({ claim: free(["main"]) , initial: { format: "split", ratio: 0.4 } });
+      // The list is not known before the first open: it settles after it.
+      expect(activeLeft(s)).toBe(orchestratorTabId(OB));
+    });
+
+    it("does not open when every orchestrator is taken", () => {
+      const s = setup({ claim: free(["main"]) });
+      expect(s.c.takeForOpen()).toBe(false);
+    });
+
+    it("refuses a tab another window shows, and stays where it was", async () => {
+      const s = await opened({ claim: free([OB]) });
+      expect(s.c.maySwitchTo(orchestratorTabId(OB))).toBe(false);
+      expect(s.c.maySwitchTo(orchTabId(A))).toBe(true);
+      expect(activeLeft(s)).toBe(ORCH_TAB_ID);
+    });
+
+    it("moves to a free orchestrator when its own is hidden, else leaves the view", async () => {
+      const taken: string[] = [];
+      const leave = vi.fn();
+      const s = await opened({ claim: free(taken), leave });
+      taken.push(OB);
+      viewOf(s, 0, { main: { hidden: true } });
+      expect(leave).toHaveBeenCalledOnce();
+    });
+
+    it("a Show another window must handle changes nothing here", async () => {
+      const s = await opened({ claim: free(), mayShow: () => false });
+      viewOf(s, 1);
+      await s.c.refresh();
+      expect(activeLeft(s)).toBe(ORCH_TAB_ID);
+      expect(s.deps.raiseWindow).not.toHaveBeenCalled();
+    });
+
+    it("a Show for this window's orchestrator shows the chat", async () => {
+      const s = await opened({ claim: free(), mayShow: (id) => id === OB });
+      viewOf(s, 1);
+      await s.c.refresh();
+      expect(activeLeft(s)).toBe(orchestratorTabId(OB));
+      expect(s.deps.raiseWindow).toHaveBeenCalledWith("p_b");
+    });
+
+    it("shows the marked chat when a marked orchestrator is opened", async () => {
+      const s = await opened({ claim: vi.fn((ids: string[]) => ({ id: ids[0], show: ids[0] === OB ? B : null })) });
+      const tree = s.tree() as SplitNode;
+      s.c.noteTree({ ...tree, a: { ...(tree.a as LeafNode), activeTabId: orchestratorTabId(OB) } });
+      await s.c.refresh();
+      expect(s.right().activeTabId).toBe(orchTabId(B));
+    });
+
+    it("a click tells the daemon again after another window was in front; a repaint does not", async () => {
+      const s = await opened({ claim: free() });
+      expect(s.front).toHaveBeenCalledTimes(1);
+      s.c.lostFront();
+      await s.c.refresh();
+      expect(s.front).toHaveBeenCalledTimes(1);
+      s.c.tellFront();
+      s.c.tellFront();
+      expect(s.front).toHaveBeenCalledTimes(2);
+    });
+
+    it("leaves the panel of an orchestrator another window shows to that window", async () => {
+      const put = vi.fn(async () => ({}));
+      const s = await opened({ claim: free([OB]), shownElsewhere: (id) => id === OB });
+      (s.station as unknown as Record<string, unknown>).putOrchestratorPanel = put;
+      await s.c.refresh();
+      expect(put.mock.calls.map((c) => (c as unknown[])[1])).toEqual([undefined]);
     });
   });
 });

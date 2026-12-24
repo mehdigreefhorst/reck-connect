@@ -16,6 +16,8 @@ import (
 type orchestratorAdmin interface {
 	List() []Info
 	CreateWithNotes(name, notes string) (Info, error)
+	ChatIDOf(id string) string
+	InboxStandIns(chatID string) []string
 }
 
 // ListOrchestrators lists every orchestrator with its state.
@@ -38,7 +40,7 @@ func (t *Tools) ListOrchestrators(_ context.Context) (string, error) {
 		if i.ID == t.Orchestrator {
 			state += ", you"
 		}
-		fmt.Fprintf(&b, "%s (%s): %s\n", i.Name, i.ID, state)
+		fmt.Fprintf(&b, "%s (%s): %s%s\n", i.Name, i.ID, state, t.inboxRoutes(i.ID))
 	}
 	return b.String(), nil
 }

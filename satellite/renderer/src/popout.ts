@@ -14,6 +14,7 @@
 //     notifies the main window, which then folds the pane back into
 //     its slot.
 
+import { createTerminalShare } from "./terminal-share";
 import "@xterm/xterm/css/xterm.css";
 import { TerminalPane } from "@client-core/terminal/terminal-pane";
 import { installPathLinkProvider } from "./viewer/PathLinkProvider";
@@ -179,6 +180,7 @@ async function bootPopout(): Promise<void> {
 
   const term = new TerminalPane({
     wsUrl,
+    sizeShare: createTerminalShare(window.reckAPI.windows.term)?.(`${info.host}|${info.paneId}`),
     // Capture the token by reference: the local-daemon token can rotate
     // mid-session (rare for a popout's lifetime but cheap to handle).
     // For station the token is stable until the user updates it via

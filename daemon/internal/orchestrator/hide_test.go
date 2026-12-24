@@ -78,8 +78,9 @@ func TestHide_ClosedIsNotVisibleAndReopenShows(t *testing.T) {
 	}
 }
 
-// #283 round 2: the main orchestrator's inbox notices go to every visible
-// orchestrator; while every one is hidden, main keeps them.
+// #283 round 2, #339: a visible main keeps its inbox notices; a hidden
+// main's go to every visible orchestrator; with none visible, main keeps
+// them.
 func TestInboxStandIns(t *testing.T) {
 	e := newEnv(t)
 	info, err := e.ctl.Create("Session")
@@ -100,8 +101,8 @@ func TestInboxStandIns(t *testing.T) {
 	if got := e.ctl.InboxStandIns(sessChat); got != nil {
 		t.Fatalf("only main's notices move, got %v", got)
 	}
-	if got := e.ctl.InboxStandIns(mainChat); len(got) != 2 || got[0] != mainChat || got[1] != sessChat {
-		t.Fatalf("both visible: %v", got)
+	if got := e.ctl.InboxStandIns(mainChat); got != nil {
+		t.Fatalf("main visible keeps them: %v", got)
 	}
 	if err := e.ctl.SetHidden(FirstID, true); err != nil {
 		t.Fatal(err)
@@ -113,7 +114,7 @@ func TestInboxStandIns(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Closing the last visible one shows main again; it gets them itself.
-	if got := e.ctl.InboxStandIns(mainChat); len(got) != 1 || got[0] != mainChat {
+	if got := e.ctl.InboxStandIns(mainChat); got != nil {
 		t.Fatalf("main shown again: %v", got)
 	}
 }

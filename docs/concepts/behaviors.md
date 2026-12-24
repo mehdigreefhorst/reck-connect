@@ -47,6 +47,26 @@ In local mode, the Satellite spawns `reck-stationd` as a child process. Quitting
 
 ---
 
+### A chat open in two windows has one size
+
+A pane has one size in the daemon, so two windows showing it cannot each wrap it their own way. The window whose pane was clicked last sets the size. The other follows: it takes that grid, shrinks its font (to 8 px at most, then it scrolls), sends no size and types no Ctrl+L, and shows a label; a click on it makes it the one that sets the size. Hovering, focusing and typing do not.
+
+Exactly one terminal answers the program's queries (cursor position, colours), or the second answer would land as typed text. Answers look like keys on the way out, so the others swallow the question instead.
+
+**Source:** `satellite/main/windows/size-owners.ts`, `satellite/renderer/src/terminal-share.ts`, `client-core/src/terminal/terminal-pane.ts` (`sizeShare`), `client-core/src/terminal/query-filter.ts`
+
+**Why it matters:** a new path in `terminal-pane.ts` that fits or resizes must go through `fitGrid` and `sendResizeIfChanged`, or a follower will resize the chat under the other window. Another computer or phone is outside this: there the last resize wins.
+
+---
+
+### The Mac app's windows come back after a restart
+
+Main saves each window's content, place and view settings under `windows` in `settings.json`, which the renderer cannot write. Once quitting is confirmed the list is no longer saved, so windows closing one by one do not empty it. A window whose screen is gone opens on the main one. macOS does not let an app choose a Space.
+
+**Source:** `satellite/main/windows/window-state.ts`, `satellite/main/main.ts` (`saveWindows`, `restoreWindows`)
+
+---
+
 ### projects.toml silent skip
 
 At startup, `config.Load` reads `projects.toml` and silently skips any entry with:
