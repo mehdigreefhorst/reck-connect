@@ -170,6 +170,7 @@ import {
 import { OrchestrateController, type OrchState } from "./orchestrate/controller";
 import { createTerminalShare } from "./terminal-share";
 import { ThisWindow } from "./this-window";
+import { confirmRemoveTab } from "./orchestrate/confirm-remove";
 import { OrchTabActions } from "./orchestrate/tab-actions";
 import { orchestratorSettingsOpener } from "./ui/orchestrator-dialog";
 import { promptForNameAndNotes } from "./ui/name-prompt-dialog";
@@ -2724,9 +2725,9 @@ export async function boot(splash?: StartupSplashController) {
 
   async function closeTabAt(leafId: string, tabId: string) {
     // In the Orchestrate view the × takes a chat out of the view. The
-    // chat keeps running under its project.
+    // chat keeps running under its project. It asks first (#351).
     if (orchOpen()) {
-      orch?.removeTab(tabId);
+      if (orch) await confirmRemoveTab(orch, tabId);
       return;
     }
     if (!currentProjectId) return;

@@ -92,12 +92,48 @@ test("× removes a chat from the view without closing it", async ({ page }) => {
   await page.locator(".rail-orchestrate").click();
   await tab(page, A1.id).hover();
   await tab(page, A1.id).locator(".tab-close").click();
+  await page.locator('.new-pane-dialog button[data-action="confirm"]').click();
   await expect(tab(page, A1.id)).toHaveCount(0);
   await expect(tab(page, N1.id)).toBeVisible();
   // Still gone after the next refreshes, and nothing was deleted.
   await page.waitForTimeout(2500);
   await expect(tab(page, A1.id)).toHaveCount(0);
   expect([...station.requests, ...local.requests].filter((r) => r.method === "DELETE")).toEqual([]);
+});
+
+test("×, ⌘W and Ctrl+W ask before a chat leaves the view (#351)", async ({ page }) => {
+  await daemons();
+  await boot(page);
+  await page.locator(".rail-orchestrate").click();
+  const dialog = page.locator(".new-pane-dialog");
+
+  await tab(page, A1.id).hover();
+  await tab(page, A1.id).locator(".tab-close").click();
+  await expect(dialog).toContainText("keeps running");
+  await dialog.locator('button[data-action="cancel"]').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(tab(page, A1.id)).toBeVisible();
+
+  // In a terminal Ctrl+W is the shell's "delete word" and never reaches the app.
+  await tab(page, A1.id).click();
+  await page.keyboard.press("Control+w");
+  await page.waitForTimeout(200);
+  await expect(dialog).toHaveCount(0);
+
+  for (const keys of ["Meta+w", "Control+w"]) {
+    if (keys === "Control+w") await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await page.keyboard.press(keys);
+    await expect(dialog).toHaveCount(1);
+    await page.keyboard.press(keys); // no second pop-up on top
+    await expect(dialog).toHaveCount(1);
+    await page.keyboard.press("Enter"); // meant for the terminal: keeps it
+    await expect(dialog).toHaveCount(0);
+    await expect(tab(page, A1.id)).toBeVisible();
+  }
+
+  await page.keyboard.press("Meta+w");
+  await dialog.locator('button[data-action="confirm"]').click();
+  await expect(tab(page, A1.id)).toHaveCount(0);
 });
 
 test("a Show message switches to the view, activates the tab and raises the window", async ({ page }) => {
@@ -230,6 +266,7 @@ test("× keeps a working chat out, also after a reload", async ({ page, context 
   await page.locator(".rail-orchestrate").click();
   await tab(page, A1.id).hover();
   await tab(page, A1.id).locator(".tab-close").click();
+  await page.locator('.new-pane-dialog button[data-action="confirm"]').click();
   await expect(tab(page, A1.id)).toHaveCount(0);
   // It keeps working: every refresh brings newer activity.
   station.setChats([{ ...A1, last_active_at: new Date(Date.now() + 60_000).toISOString() }]);

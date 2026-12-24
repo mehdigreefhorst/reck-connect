@@ -669,6 +669,22 @@ describe("OrchestrateController: slow daemons and races", () => {
       expect(s.chatIds()).toEqual([A, B, L]);
     });
 
+    it("removeChat acts on the view the user was asked about, even after a switch (#351)", async () => {
+      const s = setup();
+      two(s);
+      await s.c.open();
+      multiView(s, {}, true);
+      await s.c.refresh();
+      const asked = s.c.removable(orchTabId(A))!;
+      expect(asked).toMatchObject({ chatId: A, orchestratorId: "main" });
+      expect(s.c.removable(ORCH_TAB_ID)).toBeNull();
+      selectTab(s, orchestratorTabId(OB));
+      s.c.removeChat(asked);
+      expect(s.chatIds()).toContain(A);
+      selectTab(s, ORCH_TAB_ID);
+      expect(s.chatIds()).not.toContain(A);
+    });
+
     it("a view sent before the daemon took in a × does not bring the chat back (#343)", async () => {
       const s = setup();
       two(s);
