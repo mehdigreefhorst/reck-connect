@@ -69,3 +69,43 @@ func TestTranscriptScanCache_RescansOnceWorkFired(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code writes copies of earlier messages, without a timestamp.
+func TestScanSessionState_IgnoresCopiedMessages(t *testing.T) {
+	line := `{"type":"api-request-blob","message":{"content":[{"type":"tool_use","name":"CronCreate","input":{"recurring":true,"cron":"* * * * *"}}]}}` + "\n"
+	s, err := scanSessionState(strings.NewReader(line), time.Now(), time.Now())
+	if err != nil || s.why != "" {
+		t.Fatalf("held by a copy: %q (%v)", s.why, err)
+	}
+}
+
+func TestScanSessionState_DeletedCronJob(t *testing.T) {
+	at := time.Now()
+	create := func(use string) string {
+		return strings.Replace(toolLine(at, `"CronCreate","input":{"recurring":true,"cron":"*/5 * * * *"}`), `"type":"tool_use"`, `"type":"tool_use","id":"`+use+`"`, 1)
+	}
+	result := func(use, id string) string {
+		return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":%q,"content":"Scheduled recurring job %s (every 5 minutes)."}]}}`+"\n",
+			at.UTC().Format(time.RFC3339Nano), use, id)
+	}
+	del := func(id string) string { return toolLine(at, `"CronDelete","input":{"id":"`+id+`"}`) }
+	cases := []struct {
+		name, body string
+		held       bool
+	}{
+		{"deleted", create("t1") + result("t1", "2b4ae4c5") + del("2b4ae4c5"), false},
+		{"another one deleted", create("t1") + result("t1", "2b4ae4c5") + del("550f0d8c"), true},
+		{"one of two deleted", create("t1") + result("t1", "2b4ae4c5") + create("t2") + result("t2", "550f0d8c") + del("2b4ae4c5"), true},
+		{"no result seen", create("t1") + del("2b4ae4c5"), true},
+		{"delete without an id", create("t1") + result("t1", "2b4ae4c5") + del(""), true},
+	}
+	for _, c := range cases {
+		s, err := scanSessionState(strings.NewReader(c.body), at.Add(-time.Hour), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := s.why != ""; held != c.held {
+			t.Errorf("%s: held %v, want %v", c.name, held, c.held)
+		}
+	}
+}
