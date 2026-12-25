@@ -13,8 +13,9 @@ type IdleSignals struct {
 	AgentState proto.AgentState
 	// KeepAwake is the user's per-pane opt-out.
 	KeepAwake bool
-	// ChildCount is how many processes hang off the pane's agent
-	// process. -1 means it could not be read.
+	// ChildCount is how many jobs run in the chat besides the agent and
+	// Reck's own channel helper (see jobsInChat). -1 means it could not be
+	// read.
 	ChildCount int
 	// LastActivity is the latest moment the pane was demonstrably in
 	// use: transcript write, user input, or process start.
@@ -45,8 +46,8 @@ func ShouldHibernate(sig IdleSignals) bool {
 	if sig.AgentState != proto.AgentStateIdle && sig.AgentState != proto.AgentStateUnknown {
 		return false
 	}
-	// A child means background work (a shell, a dev server, a monitor).
-	// Unknown is treated as "has children".
+	// A job means background work (a shell, a dev server, a monitor).
+	// Unknown is treated as "has jobs".
 	if sig.ChildCount != 0 {
 		return false
 	}

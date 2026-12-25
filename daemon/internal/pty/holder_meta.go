@@ -54,6 +54,9 @@ type holderPaneMeta struct {
 	// side effects without moving the state (phase 6; a meta without it
 	// falls back to LastEventMs).
 	StateAtMs int64 `json:"state_at_ms,omitempty"`
+	// DraftAtMs is when the message begun and not sent was typed (unix ms;
+	// 0 none), so a restarted daemon does not put that chat to sleep.
+	DraftAtMs int64 `json:"draft_at_ms,omitempty"`
 }
 
 // holderEnvRef names a launch env variable withheld from the meta by the
@@ -76,13 +79,16 @@ func EnvDigest(value string) string {
 func (p *Pane) holderMeta(argv []string, cwd string, extraEnv []string) []byte {
 	sessID, sessName := p.CurrentSession()
 	p.mu.Lock()
-	agentState, stateAt := p.agentState, p.stateAtMs
+	agentState, stateAt, draftAt := p.agentState, p.stateAtMs, p.draftAt
 	p.mu.Unlock()
 	m := holderPaneMeta{
 		V: holderMetaVersion, PaneID: p.ID, ProjectID: p.ProjectID, Kind: string(p.Kind),
 		SlotID: p.SlotID, SessionID: sessID, SessionName: sessName, HookSecret: p.HookSecret,
 		Cwd: cwd, Argv: argv, LaunchEnv: metaEnv(extraEnv), EnvRefs: metaEnvRefs(extraEnv),
 		AgentState: string(agentState), LastEventMs: p.lastEventMs.Load(), StateAtMs: stateAt,
+	}
+	if !draftAt.IsZero() {
+		m.DraftAtMs = draftAt.UnixMilli()
 	}
 	b, err := json.Marshal(m)
 	if err == nil && len(b) > holderMetaLimit {

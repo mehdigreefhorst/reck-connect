@@ -18,7 +18,10 @@ func (p *Pane) InputLock() sync.Locker { return &p.inputMu }
 func (p *Pane) MarkUnsubmitted(at time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.unsubmitted, p.unsubmittedAt = true, at
+	p.unsubmitted, p.unsubmittedAt, p.draftAt = true, at, at
+	if _, onHolder := p.backend.(*holderBackend); onHolder {
+		go p.pushHolderMeta()
+	}
 }
 
 // Waking reports whether the pane is between agents: going to sleep, or
