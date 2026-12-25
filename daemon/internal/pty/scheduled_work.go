@@ -1,6 +1,8 @@
 package pty
 
 import (
+	"bytes"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -80,4 +82,63 @@ func oneShotTime(cron string, from time.Time) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// cronJobs follows which cron jobs were deleted again: by the CronCreate
+// call's id, the job's own id, which only the call's result names.
+type cronJobs map[string]*cronJob
+
+type cronJob struct {
+	result  string
+	deleted bool
+}
+
+// note folds one transcript line in.
+func (c cronJobs) note(l transcriptLine, raw []byte) {
+	switch l.Type {
+	case "assistant":
+		if !bytes.Contains(raw, []byte(`"CronCreate"`)) && !bytes.Contains(raw, []byte(`"CronDelete"`)) {
+			return
+		}
+		var uses []transcriptToolUse
+		if json.Unmarshal(l.Message.Content, &uses) != nil {
+			return
+		}
+		for _, u := range uses {
+			switch {
+			case u.Type != "tool_use":
+			case u.Name == "CronCreate" && u.ID != "":
+				c[u.ID] = &cronJob{}
+			case u.Name == "CronDelete" && len(u.Input.ID) >= minCronJobID:
+				for _, j := range c {
+					j.deleted = j.deleted || strings.Contains(j.result, u.Input.ID)
+				}
+			}
+		}
+	case "user":
+		if len(c) == 0 {
+			return
+		}
+		var results []struct {
+			ToolUseID string          `json:"tool_use_id"`
+			Content   json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(l.Message.Content, &results) != nil {
+			return
+		}
+		for _, r := range results {
+			if j := c[r.ToolUseID]; j != nil {
+				j.result = string(r.Content)
+			}
+		}
+	}
+}
+
+// minCronJobID: a shorter id could match a result by chance (they have 8
+// characters).
+const minCronJobID = 6
+
+func (c cronJobs) deleted(use string) bool {
+	j := c[use]
+	return j != nil && j.deleted
 }

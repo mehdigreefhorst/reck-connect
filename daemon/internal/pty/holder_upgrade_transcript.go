@@ -136,8 +136,10 @@ type transcriptLine struct {
 
 type transcriptToolUse struct {
 	Type  string `json:"type"`
+	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Input struct {
+		ID           string  `json:"id"` // CronDelete
 		Durable      bool    `json:"durable"`
 		Cron         string  `json:"cron"`
 		Recurring    *bool   `json:"recurring"`
@@ -150,7 +152,7 @@ type transcriptToolUse struct {
 // timestamp to matter; other lines are not decoded (Claude Code writes
 // compact JSON).
 var scanKeys = [][]byte{
-	[]byte(`"permission-mode"`), []byte(`"CronCreate"`), []byte(`"ScheduleWakeup"`),
+	[]byte(`"permission-mode"`), []byte(`"CronCreate"`), []byte(`"CronDelete"`), []byte(`"ScheduleWakeup"`),
 	[]byte(`<command-name>/model<`), []byte(`<command-name>/add-dir<`), []byte(`"type":"user"`),
 }
 
@@ -164,6 +166,8 @@ type sessionFinding struct {
 	model bool   // a /model command
 	// until is when the work has fired; zero: it counts for the whole run.
 	until time.Time
+	// use is the tool call's id, to find a cron job's own id by.
+	use string
 }
 
 func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) {
@@ -173,6 +177,7 @@ func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) 
 	lastBefore := -1 // the last line stamped before this run started
 	var firstUser time.Time
 	firstUserLine := -1
+	jobs := cronJobs{}
 	for n := 0; ; n++ {
 		raw, err := br.ReadBytes('\n')
 		if len(bytes.TrimSpace(raw)) > 0 {
@@ -185,6 +190,7 @@ func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) 
 				var l transcriptLine
 				if json.Unmarshal(raw, &l) == nil {
 					found = append(found, lineFindings(n, l, raw, at, stamped, now)...)
+					jobs.note(l, raw)
 					if l.Type == "user" && stamped && firstUserLine < 0 && n > lastBefore {
 						firstUserLine, firstUser = n, at
 					}
@@ -201,7 +207,7 @@ func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) 
 	out := sessionScan{firstPrompt: firstUser}
 	seen := map[string]bool{}
 	for _, f := range found {
-		if f.line <= lastBefore {
+		if f.line <= lastBefore || jobs.deleted(f.use) {
 			continue
 		}
 		if f.mode != "" {
@@ -263,13 +269,15 @@ func lineFindings(n int, l transcriptLine, raw []byte, at time.Time, stamped boo
 		return []sessionFinding{{line: n, mode: l.PermissionMode}}
 	}
 	var out []sessionFinding
-	if bytes.Contains(raw, []byte(`"CronCreate"`)) || bytes.Contains(raw, []byte(`"ScheduleWakeup"`)) {
+	// Only the call itself: Claude Code also writes copies of earlier
+	// messages (api-request-blob lines, without a timestamp).
+	if l.Type == "assistant" && (bytes.Contains(raw, []byte(`"CronCreate"`)) || bytes.Contains(raw, []byte(`"ScheduleWakeup"`))) {
 		var uses []transcriptToolUse
 		if json.Unmarshal(l.Message.Content, &uses) == nil {
 			for _, u := range uses {
 				why, until := u.scheduled(at, stamped)
 				if why != "" && (until.IsZero() || now.Before(until)) {
-					out = append(out, sessionFinding{line: n, why: why, until: until})
+					out = append(out, sessionFinding{line: n, why: why, until: until, use: u.ID})
 				}
 			}
 		}
