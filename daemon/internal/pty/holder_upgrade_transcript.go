@@ -20,7 +20,8 @@ import (
 // launch flags, so state that lives only in the running Claude is gone:
 //
 //   - scheduled work kept in memory: a CronCreate without durable:true
-//     and a ScheduleWakeup (/loop) end with the process;
+//     and a ScheduleWakeup (/loop) end with the process. One that fires
+//     once only counts until it has (scheduled_work.go);
 //   - a permission mode other than the one a wake starts with (plan,
 //     accept edits), and a model or extra directory chosen with /model
 //     or /add-dir, go back to what the chat is launched with.
@@ -33,10 +34,6 @@ import (
 //
 // The scan also finds this run's first prompt (its first user line),
 // which ends the window in which a helper may start (holder_upgrade_procs.go).
-
-// scheduledWakeupHorizon is how long a ScheduleWakeup call counts as
-// possibly still pending.
-const scheduledWakeupHorizon = 24 * time.Hour
 
 // transcriptScans counts full scans (tests check the cache).
 var transcriptScans atomic.Int64
@@ -52,6 +49,9 @@ type sessionScan struct {
 	modes []string
 	// firstPrompt is this run's first user line; zero when none.
 	firstPrompt time.Time
+	// expires is when the first of the scheduled work found has fired, so
+	// the scan has to be done again; zero: never.
+	expires time.Time
 }
 
 // hold says why the chat must be held back, given the permission mode a
@@ -101,7 +101,8 @@ func (c *transcriptScanCache) scan(path string, started, now time.Time) (session
 	c.mu.Lock()
 	e, ok := c.entries[path]
 	c.mu.Unlock()
-	if ok && e.size == fi.Size() && e.mtime.Equal(fi.ModTime()) && e.started.Equal(started) {
+	if ok && e.size == fi.Size() && e.mtime.Equal(fi.ModTime()) && e.started.Equal(started) &&
+		(e.scan.expires.IsZero() || now.Before(e.scan.expires)) {
 		return e.scan, nil
 	}
 	f, err := os.Open(path)
@@ -137,7 +138,11 @@ type transcriptToolUse struct {
 	Type  string `json:"type"`
 	Name  string `json:"name"`
 	Input struct {
-		Durable bool `json:"durable"`
+		Durable      bool    `json:"durable"`
+		Cron         string  `json:"cron"`
+		Recurring    *bool   `json:"recurring"`
+		DelaySeconds float64 `json:"delaySeconds"`
+		Stop         bool    `json:"stop"`
 	} `json:"input"`
 }
 
@@ -157,6 +162,8 @@ type sessionFinding struct {
 	why   string
 	mode  string // a permission-mode record's mode
 	model bool   // a /model command
+	// until is when the work has fired; zero: it counts for the whole run.
+	until time.Time
 }
 
 func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) {
@@ -203,6 +210,9 @@ func scanSessionState(r io.Reader, started, now time.Time) (sessionScan, error) 
 				out.modes = append(out.modes, f.mode)
 			}
 			continue
+		}
+		if !f.until.IsZero() && (out.expires.IsZero() || f.until.Before(out.expires)) {
+			out.expires = f.until
 		}
 		if f.model {
 			out.modelCmd = f.why
@@ -257,12 +267,9 @@ func lineFindings(n int, l transcriptLine, raw []byte, at time.Time, stamped boo
 		var uses []transcriptToolUse
 		if json.Unmarshal(l.Message.Content, &uses) == nil {
 			for _, u := range uses {
-				switch {
-				case u.Type != "tool_use":
-				case u.Name == "CronCreate" && !u.Input.Durable:
-					out = append(out, sessionFinding{line: n, why: "it scheduled a session-only cron job; a sleep would drop it"})
-				case u.Name == "ScheduleWakeup" && (!stamped || now.Sub(at) < scheduledWakeupHorizon):
-					out = append(out, sessionFinding{line: n, why: "it scheduled a wakeup (/loop); a sleep would drop it"})
+				why, until := u.scheduled(at, stamped)
+				if why != "" && (until.IsZero() || now.Before(until)) {
+					out = append(out, sessionFinding{line: n, why: why, until: until})
 				}
 			}
 		}
