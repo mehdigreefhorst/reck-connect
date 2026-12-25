@@ -51,6 +51,8 @@ type QuestionOutcome struct {
 type openPrompt struct {
 	key      string    // tool name + canonical input
 	question *Question // set for AskUserQuestion
+	// keyed: one key was taken as its answer; see takePromptKeyLocked.
+	keyed bool
 }
 
 // hookPayload is the part of a hook's JSON the prompt tracking reads.

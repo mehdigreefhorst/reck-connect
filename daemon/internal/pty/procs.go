@@ -1,8 +1,6 @@
 package pty
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -25,17 +23,18 @@ func childCount(pid int) (int, error) {
 }
 
 // processTable returns `ps` output listing every process as
-// "pid ppid rss" (rss in KiB, the unit both Linux and macOS ps use).
+// "pid ppid rss args" (rss in KiB, the unit both Linux and macOS ps use;
+// args is the full command line).
 func processTable() ([]byte, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,rss=").Output()
+	out, err := exec.Command("ps", "-axww", "-o", "pid=,ppid=,rss=,args=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
 	return out, nil
 }
 
-// countDescendants parses processTable output (a third rss column is
-// optional).
+// countDescendants parses processTable output (the rss and args
+// columns are optional).
 func countDescendants(psOutput []byte, pid int) (int, error) {
 	tree, err := descendants(psOutput, pid)
 	if err != nil {
@@ -68,7 +67,7 @@ type psRow struct {
 func descendants(psOutput []byte, pid int) ([]psRow, error) {
 	children := make(map[int][]psRow)
 	var self *psRow
-	sc := bufio.NewScanner(bytes.NewReader(psOutput))
+	sc := newTableScanner(psOutput)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
 		if len(fields) < 2 {

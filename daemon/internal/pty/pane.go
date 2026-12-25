@@ -208,6 +208,9 @@ type Pane struct {
 	unsubmitted   bool
 	inPaste       bool
 	unsubmittedAt time.Time
+	// draftAt: when the unsent message was last typed at; zero: none. See
+	// hasDraft.
+	draftAt time.Time
 	// turn: who submitted the last prompt; see turn_origin.go.
 	turn      turnOriginState
 	typed     []typedSend // Reck's sends, for its prompt hooks (typed.go); guarded by mu

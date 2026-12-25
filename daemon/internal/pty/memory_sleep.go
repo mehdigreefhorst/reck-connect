@@ -1,6 +1,7 @@
 package pty
 
 import (
+	"fmt"
 	"log/slog"
 	"runtime"
 	"sort"
@@ -26,10 +27,10 @@ import (
 //     and are left out of the total.
 //
 // Only chats that ShouldHibernate allows are ever put to sleep: never
-// one that is working, shows a prompt, has child processes, or has
-// keep-awake on. A chat used within RecentActivityGrace is also left
-// alone unless available memory is below the emergency floor. When
-// nothing can sleep, the daemon logs it, backs off, and carries on; it
+// one that is working, shows a prompt, runs a job, has work scheduled or
+// text not sent yet (sleep_jobs.go), or has keep-awake on. A chat used
+// within RecentActivityGrace is also left alone unless available memory
+// is below the emergency floor. When nothing can sleep, the daemon logs it, backs off, and carries on; it
 // never stops a working chat.
 
 const (
@@ -325,19 +326,16 @@ func (m *Manager) MakeRoom(need uint64) {
 	if m.hibernateWindow() <= 0 {
 		return
 	}
-	plan := m.planSleep(need)
-	if len(plan.ids) == 0 {
-		return
-	}
+	// Planning reads every chat's processes, so it is within the bound too.
 	done := make(chan struct{})
 	go func() {
-		m.runSleepPlan(plan, "making room for a chat")
+		m.runSleepPlan(m.planSleep(need), "making room for a chat")
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(makeRoomMaxWait):
-		slog.Info("hibernation: starting the chat while others are still stopping", "stopping", len(plan.ids))
+		slog.Info("hibernation: starting the chat while room is still being made")
 	}
 }
 
@@ -405,6 +403,7 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 	var chats []SleepCandidate
 	measured := make(map[string]time.Time)
 	rss := make(map[string]uint64)
+	held := make(map[string]int)
 	var chatsRSS uint64
 	for _, pane := range m.AllPanes() {
 		// Codex chats never sleep, so they are left out of the budget.
@@ -416,18 +415,9 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 			continue
 		}
 		activity := m.lastActivity(pane)
-		sig := IdleSignals{
-			Kind:         pane.Kind,
-			State:        pane.State(),
-			AgentState:   pane.AgentState(),
-			KeepAwake:    m.PaneKeepAwake(pane),
-			LastActivity: activity,
-			ChildCount:   -1,
-		}
-		if table != nil {
-			if n, err := countDescendants(table, pid); err == nil {
-				sig.ChildCount = n
-			}
+		hold := m.sleepHold(pane, pid, activity, table)
+		if hold != "" {
+			held[hold]++
 		}
 		measured[pane.ID] = activity
 		paneRSS := m.paneRSS(pane, table)
@@ -437,7 +427,7 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 			PaneID:       pane.ID,
 			LastActivity: activity,
 			RSS:          paneRSS,
-			Pinned:       !ShouldHibernate(sig),
+			Pinned:       hold != "",
 		})
 	}
 
@@ -463,7 +453,8 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 			"total_mb", mem.Total>>20,
 			"floor_percent", floorPct,
 			"budget_mb", budget>>20,
-			"need_mb", need>>20)
+			"need_mb", need>>20,
+			"held", fmt.Sprint(held))
 	}
 	if ms.stopping == nil {
 		ms.stopping = make(map[string]bool)
@@ -483,7 +474,10 @@ func (m *Manager) planSleep(need uint64) sleepPlan {
 func (m *Manager) runSleepPlan(plan sleepPlan, why string) int {
 	slept := 0
 	for _, id := range plan.ids {
-		err := m.stopForMemory(id, plan.measured[id], memorySleepRecord(plan, id, time.Now()))
+		err := m.recheckSleep(id, plan.measured[id])
+		if err == nil {
+			err = m.stopForMemory(id, plan.measured[id], memorySleepRecord(plan, id, time.Now()))
+		}
 		m.memSleep.mu.Lock()
 		delete(m.memSleep.stopping, id)
 		m.memSleep.mu.Unlock()

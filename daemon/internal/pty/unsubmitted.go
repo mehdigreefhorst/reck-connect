@@ -109,6 +109,62 @@ func (p *Pane) noteInputLocked(data []byte, now time.Time) {
 	if st.submitted {
 		p.noteSubmitLocked(now)
 	}
+	had := !p.draftAt.IsZero()
+	switch {
+	case !st.pending:
+		p.draftAt = time.Time{}
+	case typed && !p.takePromptKeyLocked(data):
+		p.draftAt = now
+	}
+	if _, onHolder := p.backend.(*holderBackend); onHolder && had != !p.draftAt.IsZero() {
+		go p.pushHolderMeta() // it takes p.mu; a daemon restart keeps the draft
+	}
+}
+
+// takePromptKeyLocked reports whether data is the key that answers an
+// open prompt ("1", "y"): the first single character typed while it is
+// open. Approving fires no event, so the prompt stays open while the tool
+// runs, and whatever is typed after that one key is a message. Caller
+// holds p.mu.
+func (p *Pane) takePromptKeyLocked(data []byte) bool {
+	if len(data) != 1 {
+		return false
+	}
+	for i := range p.prompts {
+		if !p.prompts[i].keyed {
+			p.prompts[i].keyed = true
+			return true
+		}
+	}
+	return false
+}
+
+// draftMaxAge: a draft older than this no longer keeps a chat awake. The
+// scan can't see a line emptied with Backspace, Esc or Ctrl-W, and such a
+// chat would otherwise never sleep.
+const draftMaxAge = 24 * time.Hour
+
+// hasDraft reports whether a message was begun in the pane and not sent.
+// Unlike UnsubmittedInputAt it leaves out the key that answered a prompt
+// ("1" needs no Enter), and it survives a daemon
+// restart.
+func (p *Pane) hasDraft(now time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.draftAt.IsZero() && now.Sub(p.draftAt) < draftMaxAge
+}
+
+// restoreDraft takes over the draft a holder's meta names, before the
+// pane gets input. The line counts as unsubmitted again, so only what
+// submits or clears it ends the draft.
+func (p *Pane) restoreDraft(meta holderPaneMeta) {
+	if meta.DraftAtMs <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.draftAt = time.UnixMilli(meta.DraftAtMs)
+	p.unsubmitted, p.unsubmittedAt = true, p.draftAt
 }
 
 // UnsubmittedInputAt reports whether text has been typed into the pane

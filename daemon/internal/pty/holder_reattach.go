@@ -694,6 +694,7 @@ func (m *Manager) adoptHolderPane(host holderHost, sock string, c holderConn, me
 	}
 	p.lastEventMs.Store(meta.LastEventMs)
 	p.seedStateTime(meta)
+	p.restoreDraft(meta)
 	p.adoptHolder(adoptedCmd(meta.Argv, meta.Cwd, hb.Pid()), hb, meta.Cwd, cols, rows,
 		m.reattachLaunchEnv(p, meta), startedAt, adoptedAgentState(meta.AgentState))
 	m.adoptedContinueOffer(p)
