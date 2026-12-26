@@ -234,10 +234,19 @@ func (s *Scheduler) report(v PaneView, outcome, text, kind string) {
 		SummaryKind: kind,
 		At:          s.now().UTC().Format(time.RFC3339),
 		TurnAt:      turnAt(v.OriginAt),
-		// The orchestrator that started the turn gets the report.
-		Orchestrator:        v.Orchestrator.ID,
-		OrchestratorMachine: v.Orchestrator.Machine,
+		// The orchestrator the chat is attached to gets the report (#363).
+		Orchestrator:        v.attached().ID,
+		OrchestratorMachine: v.attached().Machine,
 	})
+}
+
+// attached is the orchestrator the chat is attached to: the last that
+// sent it a task or attached it, else the one that started the turn.
+func (v PaneView) attached() pty.Sender {
+	if v.LastOrchestrator != (pty.Sender{}) {
+		return v.LastOrchestrator
+	}
+	return v.Orchestrator
 }
 
 // turnAt is a turn's start for a report, "" when unknown.
@@ -329,11 +338,15 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings
 		s.mu.Lock()
 		p, ok := s.pending[k]
 		v, open := byKey[k]
+		if open {
+			// Address the chat's orchestrator as it is now (#363).
+			p.view.LastOrchestrator = v.LastOrchestrator
+		}
 		switch {
 		case !ok:
 			s.mu.Unlock()
 			continue
-		case p.outcome != "failed" && s.toldLocked(k, p.view.Orchestrator, p.originAt, s.covered[k]):
+		case p.outcome != "failed" && s.toldLocked(k, p.view.attached(), p.originAt, s.covered[k]):
 			// The turn told its orchestrator itself (#341): that request
 			// was its report. A failure is still news.
 			delete(s.pending, k)
