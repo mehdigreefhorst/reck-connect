@@ -51,23 +51,6 @@ func TestSendMessage_ANoteToAnotherMachineIsRefused(t *testing.T) {
 	}
 }
 
-// interrupt reaches the backend; a note cannot interrupt.
-func TestSendMessage_Interrupt(t *testing.T) {
-	e := noteEnv(t)
-	if _, err := e.tools.SendMessageAs(ctx, stationChat, "stop, do this", SendHow{Interrupt: true}); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.station.calls; len(got) != 1 || got[0] != `send! `+stationChat+` "stop, do this"` {
-		t.Fatalf("an interrupting send: %v", got)
-	}
-	if _, err := e.tools.SendMessageAs(ctx, stationChat, "x", SendHow{Note: true, Interrupt: true}); err == nil {
-		t.Fatal("a note cannot interrupt")
-	}
-	if _, err := e.tools.SendMessageAs(ctx, "local:mbp|notes|s:s-mac-chat", "x", SendHow{Interrupt: true}); err == nil {
-		t.Fatal("interrupt is for chats on this machine")
-	}
-}
-
 // attach_chat attaches a chat without a message and places it.
 func TestAttachChat(t *testing.T) {
 	e := noteEnv(t)

@@ -31,9 +31,8 @@ type Backend interface {
 	ResumeChat(ctx context.Context, chatID string) (paneID string, err error)
 	ClosePane(ctx context.Context, projectID, paneID string) error
 	// Send types and submits text as orchestrator orch, so the turn is
-	// reported back to it; queued means the chat was mid-turn. interrupt
-	// stops a running turn first, as Esc does (#363).
-	Send(ctx context.Context, chatID, text, orch string, interrupt bool) (queued bool, err error)
+	// reported back to it; queued means the chat was mid-turn.
+	Send(ctx context.Context, chatID, text, orch string) (queued bool, err error)
 	// Attach makes orch the chat's orchestrator without a message (#363).
 	Attach(ctx context.Context, chatID, orch string) error
 	UnarchiveProject(ctx context.Context, projectID string) error
@@ -622,7 +621,7 @@ func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessa
 	if strings.TrimSpace(firstMessage) == "" {
 		return text, nil
 	}
-	if _, err := pick.backend.Send(ctx, created.ID, firstMessage, t.Orchestrator, false); err != nil {
+	if _, err := pick.backend.Send(ctx, created.ID, firstMessage, t.Orchestrator); err != nil {
 		if errors.Is(err, chats.ErrNotSubmitted) {
 			return text + "\nThe first message was typed but not submitted. " + err.Error(), nil
 		}
@@ -699,8 +698,6 @@ type SendHow struct {
 	// Note: the message needs no action. It is left in the chat's inbox,
 	// not typed: the chat is not woken or attached.
 	Note bool
-	// Interrupt stops the chat's running turn first, as Esc does.
-	Interrupt bool
 }
 
 // SendMessageAs is SendMessage, sent as how says.
@@ -708,15 +705,12 @@ func (t *Tools) SendMessageAs(ctx context.Context, chatID, text string, how Send
 	if err := t.allow(ActionSend); err != nil {
 		return "", err
 	}
-	if how.Note && how.Interrupt {
-		return "", errors.New("a note needs no action, so it cannot interrupt: send a task instead")
-	}
 	b, c, err := t.findChat(ctx, chatID)
 	if err != nil {
 		return "", err
 	}
-	if (how.Note || how.Interrupt) && b.Machine() != t.Local.Machine() {
-		return "", errors.New("notes and interrupts are " + errLocalOnly.Error())
+	if how.Note && b.Machine() != t.Local.Machine() {
+		return "", errors.New("notes are " + errLocalOnly.Error())
 	}
 	if how.Note {
 		// A closed chat finds it once it is resumed: no need to resume it.
@@ -725,7 +719,7 @@ func (t *Tools) SendMessageAs(ctx context.Context, chatID, text string, how Send
 	if c.State == proto.ChatStateClosed {
 		return "", errors.New("that chat is closed. Call resume_chat first, then send")
 	}
-	queued, err := b.Send(ctx, c.ID, text, t.Orchestrator, how.Interrupt)
+	queued, err := b.Send(ctx, c.ID, text, t.Orchestrator)
 	if err != nil {
 		return "", t.peerErr(b, err)
 	}

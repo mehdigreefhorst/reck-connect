@@ -139,3 +139,10 @@ Known limits, stated in the PR:
   Mac's main until the Mac daemon is updated;
 - whether Esc puts Claude Code's already-queued input back in the input
   box is checked live before the merge.
+
+## After the live check (26 Dec)
+
+The `interrupt` flag was taken out again before install: Esc puts the
+interrupted prompt and any queued message back into the input box, so a
+task typed after it is sent together with them. Rebuilding it safely
+(refuse when the box is not empty) is #365.

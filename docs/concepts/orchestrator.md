@@ -151,7 +151,7 @@ The pane reaches the daemon through an MCP endpoint, `POST /orchestrator/mcp`. T
 | `open_chat` | Start a new Claude chat in a project under a name (1 to 3 words, kebab-case), optionally with a first message. The name is passed as `--name` at launch, so Claude Code records it as the chat's title, the same record `/rename` writes. Optional `model`, `effort` and `remote_control` override [how it starts](#how-the-chats-it-opens-start) |
 | `resume_chat` | Bring a closed chat back (unarchives its project if needed) |
 | `close_chat` | Close a chat's pane; the conversation is kept |
-| `send_message` | Send a task: type it into a chat and submit it; wakes a sleeping chat; attaches the chat to the sender and places it in the sender's view. `action: false` leaves a note instead, `interrupt: true` stops the running turn first ([attachment](#which-orchestrator-a-chat-reports-to-363)) |
+| `send_message` | Send a task: type it into a chat and submit it; wakes a sleeping chat; attaches the chat to the sender and places it in the sender's view. `action: false` leaves a note instead ([attachment](#which-orchestrator-a-chat-reports-to-363)) |
 | `attach_chat` | Attach a chat on this machine to the caller without a message, and place it in its view |
 | `answer_question` | Answer a chat's open AskUserQuestion with the option the user named ([below](#answering-a-chats-question)) |
 | `set_chat_model` | Change the model and/or reasoning effort of a chat that exists already ([below](#changing-a-chats-model-or-effort)) |
@@ -222,8 +222,8 @@ A chat is **attached** to one orchestrator: the last one that sent it a task, or
 
 - **Only a task attaches.** `send_message` with `action: false` leaves a **note** in the chat's own inbox instead. It is not typed in, so it does not wake a sleeping chat, does not cost a turn and does not attach the chat. The chat sees the note when it next reads its inbox (`read_inbox`), or along with its next notice. A note is never told by itself: a chat whose unread messages are only notes gets no notice and is not woken, also after a daemon restart. A Codex chat, which has no `read_inbox`, sees a note only when a later notice is typed in.
 - **`attach_chat`** takes a chat over without a message.
-- **`interrupt: true`** on a task stops the chat's running turn first, as your Esc does, and then submits the task; without it a task sent mid-turn is taken at the chat's next step, as before.
-- Notes, `attach_chat` and `interrupt` work for chats on the same machine as the orchestrator only, until the other machine's daemon is updated.
+- A task sent mid-turn is taken at the chat's next step, as before. Stopping the turn first (as your Esc does) is [#365](https://github.com/mehdigreefhorst/reck-connect/issues/365): a live check showed Esc puts the interrupted prompt and any queued message back in the input box, so a task typed after it would be sent together with them.
+- Notes and `attach_chat` work for chats on the same machine as the orchestrator only, until the other machine's daemon is updated.
 - The attachment lives in the pane's memory: a daemon restart, or closing and resuming a chat, forgets it. A chat no orchestrator is attached to works on its own: its reports and requests go to nobody, and its request is answered that no orchestrator is attached, so it asks you in the pane (round 2 of the decision page for #363, Mehdi: "No one"). Because a restart forgets attachments, every chat is unattached after a restart until an orchestrator sends it a task or attaches it.
 
 Why: with several orchestrators, every message sent into a chat (a note for your information too) used to make that orchestrator the chat's, so the main orchestrator ended up hearing about chats another session drove, and notes woke chats that had nothing to do (Mehdi's decisions, 26 Dec 2026).

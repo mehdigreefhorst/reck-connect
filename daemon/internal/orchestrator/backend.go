@@ -69,8 +69,8 @@ func (b *localBackend) ClosePane(_ context.Context, projectID, paneID string) er
 	return b.m.DeletePane(projectID, paneID)
 }
 
-func (b *localBackend) Send(_ context.Context, chatID, text, orch string, interrupt bool) (bool, error) {
-	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: pty.Sender{ID: orch, Machine: b.l.Machine}, Interrupt: interrupt})
+func (b *localBackend) Send(_ context.Context, chatID, text, orch string) (bool, error) {
+	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: pty.Sender{ID: orch, Machine: b.l.Machine}})
 }
 
 func (b *localBackend) Attach(_ context.Context, chatID, orch string) error {
@@ -167,10 +167,7 @@ var errLocalOnly = errors.New("only for chats on this machine for now; the other
 
 func (b *peerBackend) Attach(context.Context, string, string) error { return errLocalOnly }
 
-func (b *peerBackend) Send(ctx context.Context, chatID, text, orch string, interrupt bool) (bool, error) {
-	if interrupt {
-		return false, errLocalOnly
-	}
+func (b *peerBackend) Send(ctx context.Context, chatID, text, orch string) (bool, error) {
 	var out proto.ChatSendResponse
 	b.peers.noteSender(chatID, orch)
 	req := proto.ChatSendRequest{ChatID: chatID, Text: text, Orchestrator: orch, OrchestratorMachine: b.home}
