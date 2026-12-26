@@ -9,7 +9,7 @@
   "chat": "072e0bf8-5245-4823-b1ea-af9dea12bf2b",
   "decider": "Mehdi",
   "language": "en",
-  "status": "Open since 26 Dec 2026.",
+  "status": "Round 1 answered on 26 Dec 2026; six decisions being built in #363. Round 2: one follow-up.",
   "questions": [
     {
       "id": "attach-rule-363",
@@ -28,7 +28,8 @@
       },
       "visual": {
         "mermaid": "flowchart LR\n T[Orchestrator sends a task] --> A[Chat attached to it]\n N[Orchestrator sends a note] --> S[Attachment stays]\n A --> R[Hand-backs and requests go there only]"
-      }
+      },
+      "settled": "Only a task attaches a chat. A note never moves it. Being built in #363."
     },
     {
       "id": "unattached-363",
@@ -51,7 +52,8 @@
       "opts": [
         "Yes, a hand-back to the attached orchestrator",
         "No, your own turns report to nobody"
-      ]
+      ],
+      "settled": "Your own turns report to nobody: the hand-back is removed. Being built in #363."
     },
     {
       "id": "closed-orch-363",
@@ -62,7 +64,8 @@
       "opts": [
         "To main, as today",
         "Nowhere, until it is attached again"
-      ]
+      ],
+      "settled": "A closed orchestrator's chats report to nobody until they are attached again. Being built in #363."
     },
     {
       "id": "move-363",
@@ -73,7 +76,8 @@
       "opts": [
         "A task moves it, nothing else",
         "A task, and also an attach tool"
-      ]
+      ],
+      "settled": "A task moves a chat, and a new attach_chat tool moves it without a message. Being built in #363."
     },
     {
       "id": "note-delivery-363",
@@ -85,7 +89,8 @@
         "No notes: send_message is for tasks only",
         "A note waits and comes with the chat's next task or notice",
         "A note waits until the chat reads its inbox"
-      ]
+      ],
+      "settled": "A note waits in the chat's inbox until it reads it: no wake, no notice. Being built in #363."
     },
     {
       "id": "task-midturn-363",
@@ -96,6 +101,18 @@
       "opts": [
         "At the next step, as today",
         "Stop the turn and send it at once"
+      ],
+      "settled": "At the next step, as today; send_message also gets an interrupt flag that stops the turn and sends at once. Being built in #363."
+    },
+    {
+      "id": "unattached-r2-363",
+      "group": "Round 2",
+      "q": "A chat that no orchestrator is attached to: who hears its requests?",
+      "ctx": "You wrote: \"They work in isolation, if nothing attaches to it is means it is directed to us.\" That can mean you, in the pane, or the orchestrators. Until this is answered, such a chat's requests still go to main, as today.",
+      "sug": "You, in the pane. The tool tells the chat that no orchestrator is attached and that it should ask there. That fits chats working in isolation.",
+      "opts": [
+        "You, in the pane: no orchestrator gets it",
+        "Main, as today"
       ]
     }
   ]
