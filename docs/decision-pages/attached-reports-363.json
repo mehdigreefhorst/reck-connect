@@ -1,0 +1,102 @@
+{
+  "title": "Who a chat reports to: decisions (#363)",
+  "heading": "Who a chat reports to, and when a message wakes it",
+  "description": "You asked that chats report only to the orchestrator they are attached to, and that a chat is told only what it must act on. Main does not get everything today. A chat hands back to, and asks, the last orchestrator that typed anything into it. Main took over the Nexa chats on 25 December by sending them messages, notes for your information included.\n\nNothing is built until these are answered. The plan and the findings are in [issue 363](https://github.com/mehdigreefhorst/reck-connect/issues/363).",
+  "url": "https://claude.ai/artifact/BqRvKNvbcSrEga4VayYLsa",
+  "slug": "57be71d1-1f11-4d17-b696-39ba40720699",
+  "asker": "the Reck Connect chat",
+  "chat_name": "reck-connect",
+  "chat": "072e0bf8-5245-4823-b1ea-af9dea12bf2b",
+  "decider": "Mehdi",
+  "language": "en",
+  "status": "Open since 26 Dec 2026.",
+  "questions": [
+    {
+      "id": "attach-rule-363",
+      "group": "Attachment",
+      "q": "What attaches a chat to an orchestrator?",
+      "ctx": "Today any message an orchestrator types into a chat attaches it, a note for your information too. That is how main ended up with the Nexa chats.",
+      "sug": "The last orchestrator that sent it a task. A note never moves it.",
+      "opts": [
+        "The last orchestrator that sent it a task",
+        "The orchestrator that opened it, until it is moved by hand",
+        "Only an explicit attach call"
+      ],
+      "link": {
+        "href": "https://github.com/mehdigreefhorst/reck-connect/issues/363",
+        "label": "Issue 363"
+      },
+      "visual": {
+        "mermaid": "flowchart LR\n T[Orchestrator sends a task] --> A[Chat attached to it]\n N[Orchestrator sends a note] --> S[Attachment stays]\n A --> R[Hand-backs and requests go there only]"
+      }
+    },
+    {
+      "id": "unattached-363",
+      "group": "Attachment",
+      "q": "Where do the requests of a chat with no orchestrator go?",
+      "ctx": "That is a chat you opened by hand, or one only you type in. Today its requests go to main. A chat is shown in the tabs of several orchestrators at once, so the tab does not say whose it is.",
+      "sug": "Nowhere. The tool tells the chat that no orchestrator is attached, so it asks you in the pane.",
+      "opts": [
+        "Nowhere: the chat asks in the pane",
+        "Main, as today",
+        "The orchestrator whose tab shows it"
+      ]
+    },
+    {
+      "id": "own-turns-363",
+      "group": "Attachment",
+      "q": "When you type in an attached chat yourself, does the orchestrator still hear how it ended?",
+      "ctx": "Today it does: a short hand-back goes to the attached orchestrator, so it knows what changed since its last task.",
+      "sug": "Yes, as today, only to the attached orchestrator.",
+      "opts": [
+        "Yes, a hand-back to the attached orchestrator",
+        "No, your own turns report to nobody"
+      ]
+    },
+    {
+      "id": "closed-orch-363",
+      "group": "Attachment",
+      "q": "When the orchestrator a chat is attached to is closed, where do its reports go?",
+      "ctx": "Today they go to main, so a chat is still heard after its session ends. A deleted orchestrator's chats report to nobody.",
+      "sug": "To main, as today, until another orchestrator sends the chat a task.",
+      "opts": [
+        "To main, as today",
+        "Nowhere, until it is attached again"
+      ]
+    },
+    {
+      "id": "move-363",
+      "group": "Attachment",
+      "q": "How does a chat move to another orchestrator?",
+      "ctx": "If a task attaches a chat, sending it a task from the other orchestrator moves it. A separate tool would move it without a message.",
+      "sug": "A task moves it. No separate tool until one is missed.",
+      "opts": [
+        "A task moves it, nothing else",
+        "A task, and also an attach tool"
+      ]
+    },
+    {
+      "id": "note-delivery-363",
+      "group": "Messages",
+      "q": "How does a chat get a message it need not act on?",
+      "ctx": "Today every message wakes a sleeping chat and costs it a turn. You said chats can find things out themselves.",
+      "sug": "No notes at all: send_message is only for tasks, and the orchestrator is told so. Least to build, and nothing can wake a chat for nothing.",
+      "opts": [
+        "No notes: send_message is for tasks only",
+        "A note waits and comes with the chat's next task or notice",
+        "A note waits until the chat reads its inbox"
+      ]
+    },
+    {
+      "id": "task-midturn-363",
+      "group": "Messages",
+      "q": "A task sent to a chat that is mid-turn: when does it land?",
+      "ctx": "Today it is typed at once and Claude Code takes it in at its next step, without stopping the work.",
+      "sug": "As today: at the next step, without stopping the turn.",
+      "opts": [
+        "At the next step, as today",
+        "Stop the turn and send it at once"
+      ]
+    }
+  ]
+}
