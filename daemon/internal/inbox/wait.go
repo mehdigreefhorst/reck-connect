@@ -96,8 +96,8 @@ func (s *Store) GatherDeadline(chatID string, after int) (deadline time.Time, ok
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, m := range pending {
-		if seq(m.ID) <= after {
-			continue
+		if seq(m.ID) <= after || IsNote(m) {
+			continue // a note is never told (#363)
 		}
 		d := m.At.Add(s.waitForLocked(m))
 		if !ok || d.Before(deadline) {

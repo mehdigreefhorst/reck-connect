@@ -9,8 +9,8 @@ import (
 )
 
 // The hand-back (#280, Mehdi's decision of 6 Dec): in a chat an
-// orchestrator worked in, a turn it did not start (the user's, a notice's,
-// a task's) is handed back to it once the chat is quiet, so it learns what
+// orchestrator worked in, a turn no submit started (a notice's, a task
+// notification's) is handed back to it once the chat is quiet, so it learns what
 // happened without it.
 const (
 	// HandedBack is a hand-back's report outcome.
@@ -34,11 +34,12 @@ type handBack struct {
 }
 
 // anchorHandBackLocked notes a turn's end for the hand-back: an
-// orchestrator turn cancels it; any other turn (re)anchors it. Caller
-// holds s.mu.
+// orchestrator's or the user's own turn cancels it (the user's own turns
+// report to nobody, #363); a turn no submit started (a notice's)
+// (re)anchors it. Caller holds s.mu.
 func (s *Scheduler) anchorHandBackLocked(v PaneView) {
 	k := v.key()
-	if v.Origin == pty.OriginOrchestrator || v.LastOrchestrator == (pty.Sender{}) {
+	if v.Origin != pty.OriginNone || v.LastSubmitByUser || v.LastOrchestrator == (pty.Sender{}) {
 		delete(s.handBacks, k)
 		return
 	}
@@ -78,9 +79,10 @@ func (s *Scheduler) tickHandBacks(ctx context.Context, now time.Time, cfg Settin
 		case !ok:
 			s.mu.Unlock()
 			continue
-		case !open || v.Asleep || v.LastOrchAt.After(hb.anchor) || now.Sub(v.LastOrchAt) > handBackWindow:
-			// Closed, asleep, the orchestrator is back, or its last turn
-			// here is too long ago.
+		case !open || v.Asleep || v.LastSubmitByUser || v.LastOrchAt.After(hb.anchor) || now.Sub(v.LastOrchAt) > handBackWindow:
+			// Closed, asleep, the user has prompted since (their own work,
+			// #363), the orchestrator is back, or its last turn here is
+			// too long ago.
 			delete(s.handBacks, k)
 			s.mu.Unlock()
 			continue

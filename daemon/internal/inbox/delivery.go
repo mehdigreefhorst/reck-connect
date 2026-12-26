@@ -26,6 +26,24 @@ func (s *Store) OnPosted(cb func(chatIDs []string)) {
 // no rate limit, no dedupe. One-line fields are flattened rather than
 // refused. It returns the message id.
 func (s *Store) PostInternal(inbox string, m Message) (string, error) {
+	return s.postInternal(inbox, m, true)
+}
+
+// NoteStatus marks an orchestrator's note: a message that needs no action
+// (#363). It waits until the chat reads its inbox; it is never told.
+const NoteStatus = "note"
+
+// IsNote reports whether m is an orchestrator's note.
+func IsNote(m Message) bool { return m.Sender == SenderReck && m.Status == NoteStatus }
+
+// PostNote leaves a note from orchestrator from in chatID's own inbox. No
+// chat is told, so nothing is woken: the chat finds it with read_inbox,
+// or along with its next notice.
+func (s *Store) PostNote(chatID, from, text string) (string, error) {
+	return s.postInternal(Personal(chatID), Message{From: from, Title: "a note, no action needed", Body: text, Status: NoteStatus}, false)
+}
+
+func (s *Store) postInternal(inbox string, m Message, tellChats bool) (string, error) {
 	s.mu.Lock()
 	if _, named := s.st.Inboxes[inbox]; !named && !IsPersonal(inbox) {
 		s.mu.Unlock()
@@ -46,6 +64,9 @@ func (s *Store) PostInternal(inbox string, m Message) (string, error) {
 	}
 	tell, cb := s.recipientsLocked(inbox), s.onPosted
 	s.mu.Unlock()
+	if !tellChats {
+		return m.ID, nil
+	}
 	tell = s.redirect(inbox, m.ID, tell)
 	if cb != nil && len(tell) > 0 {
 		cb(tell)
@@ -188,8 +209,8 @@ func (s *Store) ChatsWithPending() []string {
 	}
 	var out []string
 	for _, c := range cands {
-		if len(s.Pending(c)) > 0 {
-			out = append(out, c)
+		if slices.ContainsFunc(s.Pending(c), func(m Message) bool { return !IsNote(m) }) {
+			out = append(out, c) // notes alone are never told (#363)
 		}
 	}
 	return out

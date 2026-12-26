@@ -16,10 +16,12 @@ func (e *schedEnv) orchChat(name string) {
 	v.LastOrchestrator, v.LastOrchAt = orchO1, schedBase
 }
 
-// userTurn writes a reply at `at` and ends a turn the user started.
-func (e *schedEnv) userTurn(name string, at time.Time, text string) {
+// noticeTurn writes a reply at `at` and ends a turn no submit started
+// (an inbox notice's): the kind that is handed back. The user's own
+// turns are not (#363).
+func (e *schedEnv) noticeTurn(name string, at time.Time, text string) {
 	e.reply(name, at, text)
-	e.update(name, func(v *PaneView) { v.Origin, v.OriginAt = pty.OriginUser, at })
+	e.update(name, func(v *PaneView) { v.Origin, v.OriginAt = pty.OriginNone, at })
 	e.sched.TurnEnded(e.get(name), "finished")
 }
 
@@ -37,7 +39,7 @@ func TestHandBack_AfterTwoQuietMinutes(t *testing.T) {
 	e := newSchedEnv(t)
 	e.orchChat("c")
 	at := schedBase.Add(time.Minute)
-	e.userTurn("c", at, "Mehdi chose option B")
+	e.noticeTurn("c", at, "Mehdi chose option B")
 	e.tickAt(at.Add(2*time.Minute - time.Second))
 	if got := e.handbacks(); len(got) != 0 {
 		t.Fatalf("before two minutes: %v", got)
@@ -56,7 +58,7 @@ func TestHandBack_AfterTwoQuietMinutes(t *testing.T) {
 func TestHandBack_TypingAndWorkingHoldIt(t *testing.T) {
 	e := newSchedEnv(t)
 	e.orchChat("c")
-	e.userTurn("c", schedBase, "done")
+	e.noticeTurn("c", schedBase, "done")
 	due := schedBase.Add(2*time.Minute + time.Second)
 	e.update("c", func(v *PaneView) { v.TypingAt = due.Add(-10 * time.Second) })
 	e.tickAt(due)
@@ -78,7 +80,7 @@ func TestHandBack_TypingAndWorkingHoldIt(t *testing.T) {
 func TestHandBack_SomethingNewIsSentAtTheNextCheck(t *testing.T) {
 	e := newSchedEnv(t)
 	e.orchChat("c")
-	e.userTurn("c", schedBase, "first")
+	e.noticeTurn("c", schedBase, "first")
 	e.tickAt(schedBase.Add(2*time.Minute + time.Second))
 	// A reply with no turn end of its own (a background task's output).
 	e.reply("c", schedBase.Add(3*time.Minute), "second")
@@ -97,7 +99,7 @@ func TestHandBack_SomethingNewIsSentAtTheNextCheck(t *testing.T) {
 func TestHandBack_AnOrchestratorTurnCancelsIt(t *testing.T) {
 	e := newSchedEnv(t)
 	e.orchChat("c")
-	e.userTurn("c", schedBase, "done")
+	e.noticeTurn("c", schedBase, "done")
 	e.update("c", func(v *PaneView) { v.LastOrchAt = schedBase.Add(time.Minute) })
 	e.tickAt(schedBase.Add(3 * time.Minute))
 	e.tickAt(schedBase.Add(20 * time.Minute))
@@ -111,8 +113,8 @@ func TestHandBack_OnlyWhereAnOrchestratorWorkedRecently(t *testing.T) {
 	e.view("mine", pty.OriginUser)
 	e.orchChat("old")
 	e.update("old", func(v *PaneView) { v.LastOrchAt = schedBase.Add(-13 * time.Hour) })
-	e.userTurn("mine", schedBase, "x")
-	e.userTurn("old", schedBase, "x")
+	e.noticeTurn("mine", schedBase, "x")
+	e.noticeTurn("old", schedBase, "x")
 	e.tickAt(schedBase.Add(3 * time.Minute))
 	if got := e.handbacks(); len(got) != 0 {
 		t.Fatalf("no orchestrator, or one 13 hours ago: %v", got)
@@ -122,8 +124,8 @@ func TestHandBack_OnlyWhereAnOrchestratorWorkedRecently(t *testing.T) {
 func TestHandBack_ALaterTurnMovesTheAnchor(t *testing.T) {
 	e := newSchedEnv(t)
 	e.orchChat("c")
-	e.userTurn("c", schedBase, "one")
-	e.userTurn("c", schedBase.Add(90*time.Second), "two")
+	e.noticeTurn("c", schedBase, "one")
+	e.noticeTurn("c", schedBase.Add(90*time.Second), "two")
 	e.tickAt(schedBase.Add(2*time.Minute + time.Second))
 	if got := e.handbacks(); len(got) != 0 {
 		t.Fatalf("counted from the latest turn: %v", got)
@@ -137,7 +139,7 @@ func TestHandBack_ALaterTurnMovesTheAnchor(t *testing.T) {
 func TestHandBack_ASleepingOrClosedChatDropsIt(t *testing.T) {
 	e := newSchedEnv(t)
 	e.orchChat("c")
-	e.userTurn("c", schedBase, "done")
+	e.noticeTurn("c", schedBase, "done")
 	e.update("c", func(v *PaneView) { v.Asleep = true })
 	e.tickAt(schedBase.Add(3 * time.Minute))
 	e.update("c", func(v *PaneView) { v.Asleep = false })
@@ -155,7 +157,7 @@ func TestHandBack_AfterAReportOnlyWhatIsNew(t *testing.T) {
 	e.update("c", func(v *PaneView) { v.Orchestrator, v.LastOrchestrator, v.LastOrchAt = orchO1, orchO1, schedBase })
 	e.reply("c", schedBase.Add(10*time.Second), "orchestrator's answer")
 	e.sched.TurnEnded(e.get("c"), "finished")
-	e.userTurn("c", schedBase.Add(30*time.Second), "Mehdi's follow-up")
+	e.noticeTurn("c", schedBase.Add(30*time.Second), "Mehdi's follow-up")
 	e.tickAt(schedBase.Add(31 * time.Second))
 	reps := e.reportList()
 	if len(reps) != 1 || reps[0].Outcome != "finished" || !strings.Contains(reps[0].Summary, "orchestrator's answer") {
@@ -189,7 +191,7 @@ func TestHandBack_NotAfterTheTwelveHourWindow(t *testing.T) {
 	e := newSchedEnv(t)
 	e.orchChat("c")
 	e.update("c", func(v *PaneView) { v.LastOrchAt = schedBase.Add(-12*time.Hour + time.Minute) })
-	e.userTurn("c", schedBase, "x")
+	e.noticeTurn("c", schedBase, "x")
 	e.tickAt(schedBase.Add(3 * time.Minute))
 	if got := e.handbacks(); len(got) != 0 {
 		t.Fatalf("the window closed before the check: %v", got)

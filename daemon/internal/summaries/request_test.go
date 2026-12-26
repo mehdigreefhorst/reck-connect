@@ -118,7 +118,7 @@ func TestRequest_HandBackSkippedWhenTheChatToldItsOrchestrator(t *testing.T) {
 	}
 	// A later turn without a request is handed back as usual.
 	later := at.Add(4 * time.Minute)
-	e.userTurn("c", later, "something new")
+	e.noticeTurn("c", later, "something new")
 	e.tickAt(later.Add(2*time.Minute + time.Second))
 	if got := e.handbacks(); len(got) != 1 {
 		t.Fatalf("later turn handed back: %v", got)

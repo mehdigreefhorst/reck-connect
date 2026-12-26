@@ -195,6 +195,8 @@ func (c *Controller) Report(rep proto.ChatReport) {
 		// A request relayed from the other machine: a request's rules. One
 		// for the other machine's orchestrator is not ours.
 		if _, ok := c.recipient(rep); !ok {
+			slog.Info("orchestrator: a relayed request is for no orchestrator here (another machine's, or closed); dropped",
+				"chat", rep.ChatID, "orchestrator", rep.Orchestrator)
 			return
 		}
 		if _, err := c.Request(rep); err != nil {
@@ -237,18 +239,20 @@ func (c *Controller) Report(rep proto.ChatReport) {
 // from a daemon older than that: it is the first orchestrator's only when
 // the first was the last to send into that chat over the bridge (such a
 // daemon reports every turn as the first's, whoever sent it). One for a
-// closed orchestrator here is the first's.
+// closed orchestrator here is nobody's.
 func (c *Controller) recipient(rep proto.ChatReport) (string, bool) {
 	switch rep.OrchestratorMachine {
 	case c.cfg.Machine:
+		// A chat no orchestrator is attached to works on its own: its
+		// reports and requests go to nobody (#363 round 2), not the first.
 		if rep.Orchestrator == "" {
-			return FirstID, true
+			return "", false
 		}
-		// A closed orchestrator's reports and requests go to the first,
-		// so a chat is still heard after its session ends (#283). A
-		// deleted one's stay dropped: deleting is meant to end it.
+		// A closed orchestrator's chats report to nobody until they are
+		// attached again (#363, which replaced #283's fall back to the
+		// first). A deleted one's are dropped too.
 		if c.closed(rep.Orchestrator) {
-			return FirstID, true
+			return "", false
 		}
 		return rep.Orchestrator, true
 	case "":

@@ -72,6 +72,13 @@ type openArgs struct {
 type sendArgs struct {
 	Chat string `json:"chat" jsonschema:"the chat id"`
 	Text string `json:"text" jsonschema:"the message, exactly as it should be sent"`
+	// Action is a pointer so that leaving it out means a task (true).
+	Action    *bool `json:"action,omitempty" jsonschema:"true (the default): a task the chat must act on, typed in and submitted. false: a note that needs no action, left in the chat's inbox without waking it or costing it a turn"`
+	Interrupt bool  `json:"interrupt,omitempty" jsonschema:"stop the chat's running turn first, as the user's Esc does, so the task is taken at once. Only when the user asked for it or the chat is doing the wrong thing"`
+}
+
+func (a sendArgs) how() SendHow {
+	return SendHow{Note: a.Action != nil && !*a.Action, Interrupt: a.Interrupt}
 }
 
 type answerArgs struct {
@@ -159,8 +166,12 @@ func newMCPServer(t *Tools, acts proto.OrchestratorActions) *mcp.Server {
 		func(ctx context.Context, a chatArg) (string, error) { return t.ResumeChat(ctx, a.Chat) })
 	addTool(s, allowed, "close_chat", "Close a chat's pane. The conversation is kept and can be resumed. Ask the user before closing.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.CloseChat(ctx, a.Chat) })
-	addTool(s, allowed, "send_message", "Type a message into a chat and submit it, as the user would. A sleeping chat is woken. A chat that is mid-turn gets the message at its next pause.",
-		func(ctx context.Context, a sendArgs) (string, error) { return t.SendMessage(ctx, a.Chat, a.Text) })
+	addTool(s, allowed, "send_message", "Send a chat a task: it is typed in and submitted, as the user would. A sleeping chat is woken; a chat that is mid-turn takes it at its next step (interrupt stops the turn first). The chat is then attached to you: its requests and reports come to you. Send only what the chat must act on; it finds things out for itself. Something it need not act on goes with action false, as a note it reads when it next looks: no wake, no turn, and it does not attach the chat.",
+		func(ctx context.Context, a sendArgs) (string, error) {
+			return t.SendMessageAs(ctx, a.Chat, a.Text, a.how())
+		})
+	addTool(s, allowed, "attach_chat", "Attach a chat on this machine to you without sending it anything: its requests and reports come to you from now on, and to no other orchestrator. Sending it a task attaches it too.",
+		func(ctx context.Context, a chatArg) (string, error) { return t.AttachChat(ctx, a.Chat) })
 	addTool(s, allowed, "answer_question", "Answer a chat's open question (the kind read_chat shows under 'Open question'), with the option the user named. Call read_chat first and answer only with what the user said. A permission prompt is never answered: only the user answers those, in the pane. If the user added notes, send them afterwards with send_message.",
 		func(ctx context.Context, a answerArgs) (string, error) {
 			return t.AnswerQuestion(ctx, a.Chat, a.QuestionID, a.Answers)

@@ -79,7 +79,7 @@ func TestMCP_AuthAndToolList(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	want := []string{"add_sender", "answer_question", "close_chat", "create_inbox", "inbox_log", "list_chats", "list_inboxes", "list_orchestrators", "list_projects",
+	want := []string{"add_sender", "answer_question", "attach_chat", "close_chat", "create_inbox", "inbox_log", "list_chats", "list_inboxes", "list_orchestrators", "list_projects",
 		"open_chat", "pause_inbox", "place_chat", "read_chat", "remove_chat", "resume_chat", "revoke_sender", "search_chats",
 		"send_message", "set_chat_model", "set_inbox_permission", "set_inbox_wait", "show_chat", "subscribe_chat", "unarchive_project", "unsubscribe_chat"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
@@ -133,5 +133,21 @@ func TestMCP_CallWithArguments(t *testing.T) {
 	}
 	if e.station.calls[0] != `send station|web|s:s-escape-fix "hi"` {
 		t.Fatalf("calls: %v", e.station.calls)
+	}
+}
+
+// #363: action false is a note, so nothing is typed; interrupt reaches the
+// backend.
+func TestMCP_SendMessageActionAndInterrupt(t *testing.T) {
+	e, url := newMCP(t)
+	_, resp := rpc(t, url, testOrchToken, "tools/call", map[string]any{"name": "send_message",
+		"arguments": map[string]any{"chat": "station|web|s:s-escape-fix", "text": "fyi", "action": false}})
+	if text, _ := toolText(t, resp); len(e.station.calls) != 0 {
+		t.Fatalf("a note types nothing: %v (%q)", e.station.calls, text)
+	}
+	_, resp = rpc(t, url, testOrchToken, "tools/call", map[string]any{"name": "send_message",
+		"arguments": map[string]any{"chat": "station|web|s:s-escape-fix", "text": "now", "interrupt": true}})
+	if text, isErr := toolText(t, resp); isErr || len(e.station.calls) != 1 || e.station.calls[0] != `send! station|web|s:s-escape-fix "now"` {
+		t.Fatalf("interrupt: %v (%q)", e.station.calls, text)
 	}
 }

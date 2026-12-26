@@ -69,8 +69,12 @@ func (b *localBackend) ClosePane(_ context.Context, projectID, paneID string) er
 	return b.m.DeletePane(projectID, paneID)
 }
 
-func (b *localBackend) Send(_ context.Context, chatID, text, orch string) (bool, error) {
-	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: pty.Sender{ID: orch, Machine: b.l.Machine}})
+func (b *localBackend) Send(_ context.Context, chatID, text, orch string, interrupt bool) (bool, error) {
+	return chats.Send(b.m, b.l, chatID, text, chats.SendOptions{Orchestrator: pty.Sender{ID: orch, Machine: b.l.Machine}, Interrupt: interrupt})
+}
+
+func (b *localBackend) Attach(_ context.Context, chatID, orch string) error {
+	return chats.Attach(b.m, b.l, chatID, pty.Sender{ID: orch, Machine: b.l.Machine})
 }
 
 func (b *localBackend) Answer(_ context.Context, req proto.ChatAnswerRequest) (map[string]string, error) {
@@ -158,7 +162,15 @@ func (b *peerBackend) ClosePane(ctx context.Context, projectID, paneID string) e
 	return b.call(ctx, proto.OrchOpPaneClose, proto.OrchPaneCloseArgs{ProjectID: projectID, PaneID: paneID}, nil)
 }
 
-func (b *peerBackend) Send(ctx context.Context, chatID, text, orch string) (bool, error) {
+// errLocalOnly: what the other machine's daemon cannot do yet (#363).
+var errLocalOnly = errors.New("only for chats on this machine for now; the other machine's daemon has no such call yet")
+
+func (b *peerBackend) Attach(context.Context, string, string) error { return errLocalOnly }
+
+func (b *peerBackend) Send(ctx context.Context, chatID, text, orch string, interrupt bool) (bool, error) {
+	if interrupt {
+		return false, errLocalOnly
+	}
 	var out proto.ChatSendResponse
 	b.peers.noteSender(chatID, orch)
 	req := proto.ChatSendRequest{ChatID: chatID, Text: text, Orchestrator: orch, OrchestratorMachine: b.home}

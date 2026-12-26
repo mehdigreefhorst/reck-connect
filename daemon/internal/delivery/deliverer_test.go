@@ -25,6 +25,7 @@ type pane struct {
 	events   uint64
 	lock     sync.Mutex
 	failErr  error
+	system   int // MarkSystemTurn calls
 }
 
 func newPane() *pane {
@@ -56,6 +57,7 @@ func (p *pane) ReadyForInput() bool          { p.mu.Lock(); defer p.mu.Unlock();
 func (p *pane) AgentState() proto.AgentState { p.mu.Lock(); defer p.mu.Unlock(); return p.agent }
 func (p *pane) State() proto.PaneState       { p.mu.Lock(); defer p.mu.Unlock(); return p.state }
 func (p *pane) Waking() bool                 { return false }
+func (p *pane) MarkSystemTurn(time.Time)     { p.mu.Lock(); p.system++; p.mu.Unlock() }
 func (p *pane) text() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -270,6 +272,10 @@ func TestTypedFallback_TypesTheMessagesAndMarksThemRead(t *testing.T) {
 	}
 	if len(w.read[chatA]) != 2 {
 		t.Errorf("typed messages are read: %v", w.read[chatA])
+	}
+	// #363: the typed notice is nobody's turn, not the user's.
+	if p.system != 1 {
+		t.Errorf("the typed notice is marked the daemon's own turn once, got %d", p.system)
 	}
 }
 

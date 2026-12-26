@@ -223,3 +223,13 @@ func TestInboxRequest_ADeliveredRequestIsTheChatsSummary(t *testing.T) {
 		t.Fatalf("latest = %+v %v", latest, ok)
 	}
 }
+
+// #363: an orchestrator's note reads as a note.
+func TestWireMessage_LabelsANote(t *testing.T) {
+	s, _, _, chatID := channelServer(t)
+	_, _ = s.Inbox.PostNote(chatID, "Orchestrator", "fyi")
+	got := wireMessage(s.Inbox.Pending(chatID)[0])
+	if got.Inbox != "note" {
+		t.Fatalf("a note reads as one: %+v", got)
+	}
+}

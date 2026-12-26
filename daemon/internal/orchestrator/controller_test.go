@@ -515,7 +515,7 @@ func TestReport_GoesToTheOrchestratorsInbox(t *testing.T) {
 		got = append(got, posted{chat, rep})
 		return nil
 	}
-	rep := proto.ChatReport{ChatID: "station|p1|s:x", Project: "P1", ChatName: "fix", Outcome: "finished", Summary: "tests pass", OrchestratorMachine: "station"}
+	rep := proto.ChatReport{ChatID: "station|p1|s:x", Project: "P1", ChatName: "fix", Outcome: "finished", Summary: "tests pass", Orchestrator: FirstID, OrchestratorMachine: "station"}
 	e.ctl.Report(rep)
 	want := chats.MakeID("station", ProjectID, "", sid)
 	if len(got) != 1 || got[0].chat != want || got[0].rep.ChatID != rep.ChatID {

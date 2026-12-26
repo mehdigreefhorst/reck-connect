@@ -183,6 +183,17 @@ func (d *Deliverer) settle(chatID string) {
 	d.rearmLocked(chatID)
 }
 
+// tellable is ms without the notes, which wait until the chat reads them.
+func tellable(ms []inbox.Message) []inbox.Message {
+	var out []inbox.Message
+	for _, m := range ms {
+		if !inbox.IsNote(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // rearmLocked ends the chat's flush and starts a new gather for anything
 // newer than what it was told. Callers hold d.mu.
 func (d *Deliverer) rearmLocked(chatID string) {
@@ -195,7 +206,8 @@ func (d *Deliverer) rearmLocked(chatID string) {
 func (d *Deliverer) flush(chatID string) {
 	pending := d.cfg.Store.Pending(chatID)
 	d.mu.Lock()
-	fresh := len(pending) > 0 && maxSeq(pending) > d.noticed[chatID]
+	// Notes are never told (#363): only a newer real message is news.
+	fresh := maxSeq(tellable(pending)) > d.noticed[chatID]
 	d.mu.Unlock()
 	if !fresh {
 		d.settle(chatID)
@@ -255,7 +267,7 @@ func (d *Deliverer) notify(chatID, paneID string, pending []inbox.Message) {
 // checkRead types in what a channel notice told of if it is still unread.
 func (d *Deliverer) checkRead(chatID string, upTo int) {
 	unread := false
-	for _, m := range d.cfg.Store.Pending(chatID) {
+	for _, m := range tellable(d.cfg.Store.Pending(chatID)) {
 		unread = unread || maxSeq([]inbox.Message{m}) <= upTo
 	}
 	if !unread {
@@ -304,6 +316,11 @@ func (d *Deliverer) typeIn(chatID string, t Target, pending []inbox.Message) {
 		slog.Warn("inbox: typed delivery failed", "err", err, "chat", chatID, "messages", len(pending))
 		d.again(chatID, RetryClosed)
 		return
+	}
+	if m, ok := t.(interface{ MarkSystemTurn(time.Time) }); ok && err == nil {
+		// The Enter was the daemon's, not the user's: the turn it starts
+		// is nobody's, so it is still handed back (#363).
+		m.MarkSystemTurn(d.cfg.Now())
 	}
 	// Typed means read, also when Enter did not take: the text is then in
 	// the chat's input box (Submit marks it a draft).

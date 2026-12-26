@@ -65,7 +65,7 @@ func TestLocalBackend_CreateSendResumeClose(t *testing.T) {
 
 	pane.RecordEvent(events.Event{Kind: events.KindSessionStart, At: time.Now()})
 	agentTakesSubmits(t, pane)
-	if queued, err := b.Send(ctx, chatID, "hello chat", ""); err != nil || queued {
+	if queued, err := b.Send(ctx, chatID, "hello chat", "", false); err != nil || queued {
 		t.Fatalf("send: %v %v", queued, err)
 	}
 	waitOutput(t, pane, "hello chat")
@@ -175,13 +175,13 @@ func TestPeerBackend_OpsAndArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("pane.close", `{"project_id":"n","pane_id":"pp"}`)
-	if queued, err := b.Send(ctx, "local:mbp|n|s:1", "hi", ""); err != nil || !queued {
+	if queued, err := b.Send(ctx, "local:mbp|n|s:1", "hi", "", false); err != nil || !queued {
 		t.Fatalf("%v %v", queued, err)
 	}
 	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi","orchestrator_machine":"station"}`)
 	// The orchestrator that sends is named, so the other machine reports
 	// the turn back to it.
-	if _, err := b.Send(ctx, "local:mbp|n|s:1", "hi", "o-12345678"); err != nil {
+	if _, err := b.Send(ctx, "local:mbp|n|s:1", "hi", "o-12345678", false); err != nil {
 		t.Fatal(err)
 	}
 	expect("pane.input", `{"chat_id":"local:mbp|n|s:1","text":"hi","orchestrator":"o-12345678","orchestrator_machine":"station"}`)

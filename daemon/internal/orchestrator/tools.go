@@ -31,8 +31,11 @@ type Backend interface {
 	ResumeChat(ctx context.Context, chatID string) (paneID string, err error)
 	ClosePane(ctx context.Context, projectID, paneID string) error
 	// Send types and submits text as orchestrator orch, so the turn is
-	// reported back to it; queued means the chat was mid-turn.
-	Send(ctx context.Context, chatID, text, orch string) (queued bool, err error)
+	// reported back to it; queued means the chat was mid-turn. interrupt
+	// stops a running turn first, as Esc does (#363).
+	Send(ctx context.Context, chatID, text, orch string, interrupt bool) (queued bool, err error)
+	// Attach makes orch the chat's orchestrator without a message (#363).
+	Attach(ctx context.Context, chatID, orch string) error
 	UnarchiveProject(ctx context.Context, projectID string) error
 	// Answer answers the chat's open AskUserQuestion and returns the
 	// answers Claude Code recorded (chats.AnswerQuestion).
@@ -619,7 +622,7 @@ func (t *Tools) OpenChat(ctx context.Context, machine, project, name, firstMessa
 	if strings.TrimSpace(firstMessage) == "" {
 		return text, nil
 	}
-	if _, err := pick.backend.Send(ctx, created.ID, firstMessage, t.Orchestrator); err != nil {
+	if _, err := pick.backend.Send(ctx, created.ID, firstMessage, t.Orchestrator, false); err != nil {
 		if errors.Is(err, chats.ErrNotSubmitted) {
 			return text + "\nThe first message was typed but not submitted. " + err.Error(), nil
 		}
@@ -688,17 +691,41 @@ func (t *Tools) CloseChat(ctx context.Context, chatID string) (string, error) {
 // SendMessage types a message into a chat and submits it, and places the
 // chat in this orchestrator's view.
 func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, error) {
+	return t.SendMessageAs(ctx, chatID, text, SendHow{})
+}
+
+// SendHow is how send_message sends (#363).
+type SendHow struct {
+	// Note: the message needs no action. It is left in the chat's inbox,
+	// not typed: the chat is not woken or attached.
+	Note bool
+	// Interrupt stops the chat's running turn first, as Esc does.
+	Interrupt bool
+}
+
+// SendMessageAs is SendMessage, sent as how says.
+func (t *Tools) SendMessageAs(ctx context.Context, chatID, text string, how SendHow) (string, error) {
 	if err := t.allow(ActionSend); err != nil {
 		return "", err
+	}
+	if how.Note && how.Interrupt {
+		return "", errors.New("a note needs no action, so it cannot interrupt: send a task instead")
 	}
 	b, c, err := t.findChat(ctx, chatID)
 	if err != nil {
 		return "", err
 	}
+	if (how.Note || how.Interrupt) && b.Machine() != t.Local.Machine() {
+		return "", errors.New("notes and interrupts are " + errLocalOnly.Error())
+	}
+	if how.Note {
+		// A closed chat finds it once it is resumed: no need to resume it.
+		return t.leaveNote(c, text)
+	}
 	if c.State == proto.ChatStateClosed {
 		return "", errors.New("that chat is closed. Call resume_chat first, then send")
 	}
-	queued, err := b.Send(ctx, c.ID, text, t.Orchestrator)
+	queued, err := b.Send(ctx, c.ID, text, t.Orchestrator, how.Interrupt)
 	if err != nil {
 		return "", t.peerErr(b, err)
 	}
@@ -713,6 +740,61 @@ func (t *Tools) SendMessage(ctx context.Context, chatID, text string) (string, e
 		return fmt.Sprintf("Sent to %s. It was asleep; it was woken and took the message.", target), nil
 	}
 	return fmt.Sprintf("Sent to %s.", target), nil
+}
+
+// leaveNote leaves text in chat c's inbox as a note from this
+// orchestrator (#363).
+func (t *Tools) leaveNote(c proto.Chat, text string) (string, error) {
+	if t.Inbox == nil {
+		return "", errors.New("there is no inbox on this machine")
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", errors.New("message is empty")
+	}
+	if _, err := t.Inbox.PostNote(c.ID, t.name(), text); err != nil {
+		return "", err
+	}
+	out := fmt.Sprintf("Left a note for %s / %s. It was not woken or told; it sees the note when it next reads its inbox (read_inbox), or with its next notice.", c.ProjectName, c.Name)
+	if c.Kind != proto.PaneKindClaude {
+		out += " It is not a Claude chat, so it sees the note only when a later notice is typed in."
+	}
+	return out, nil
+}
+
+// name is this orchestrator's name, for what it leaves in a chat.
+func (t *Tools) name() string {
+	if t.Orchestrators != nil {
+		for _, o := range t.Orchestrators.List() {
+			if o.ID == t.Orchestrator && o.Name != "" {
+				return "orchestrator " + o.Name
+			}
+		}
+	}
+	return "the orchestrator"
+}
+
+// AttachChat makes this orchestrator the one a chat reports to and asks,
+// without a message (#363).
+func (t *Tools) AttachChat(ctx context.Context, chatID string) (string, error) {
+	if err := t.allow(ActionSend); err != nil {
+		return "", err
+	}
+	b, c, err := t.findChat(ctx, chatID)
+	if err != nil {
+		return "", err
+	}
+	if c.State == proto.ChatStateClosed {
+		return "", errors.New("that chat is closed. Call resume_chat first")
+	}
+	if b.Machine() != t.Local.Machine() {
+		return "", errors.New("attach_chat is " + errLocalOnly.Error())
+	}
+	if err := b.Attach(ctx, c.ID, t.Orchestrator); err != nil {
+		return "", err
+	}
+	t.View.Place(c.ID)
+	return fmt.Sprintf("Attached %s / %s: its requests and reports come to you now.", c.ProjectName, c.Name), nil
 }
 
 // PlaceChat adds a chat to the Orchestrate view.
