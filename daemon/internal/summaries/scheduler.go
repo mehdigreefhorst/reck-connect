@@ -72,6 +72,10 @@ type PaneView struct {
 	// the chat is asleep.
 	LastOrchestrator pty.Sender
 	LastOrchAt       time.Time
+	// LastSubmitByUser: the pane's latest submitted prompt is the user's
+	// own. A turn it led to (a task's notification) is the user's work,
+	// not handed back (#363).
+	LastSubmitByUser bool
 	TypingAt         time.Time
 	Asleep           bool
 }

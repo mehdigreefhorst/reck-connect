@@ -39,7 +39,7 @@ type handBack struct {
 // (re)anchors it. Caller holds s.mu.
 func (s *Scheduler) anchorHandBackLocked(v PaneView) {
 	k := v.key()
-	if v.Origin != pty.OriginNone || v.LastOrchestrator == (pty.Sender{}) {
+	if v.Origin != pty.OriginNone || v.LastSubmitByUser || v.LastOrchestrator == (pty.Sender{}) {
 		delete(s.handBacks, k)
 		return
 	}

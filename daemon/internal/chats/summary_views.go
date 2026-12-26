@@ -70,6 +70,7 @@ func summaryView(m *pty.Manager, machine string, proj proto.Project, info proto.
 	}
 	last := pane.LastTurn()
 	v.Origin, v.OriginAt, v.Orchestrator = last.Origin, last.At, last.Orchestrator
+	v.LastSubmitByUser = last.Origin == pty.OriginUser
 	if v.Claude && info.SessionID != "" {
 		if path, ok := m.TranscriptPath(proj.ID, info.SessionID); ok {
 			v.TranscriptPath = path

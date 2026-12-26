@@ -305,6 +305,11 @@ func (d *Deliverer) typeIn(chatID string, t Target, pending []inbox.Message) {
 		d.again(chatID, RetryClosed)
 		return
 	}
+	if m, ok := t.(interface{ MarkSystemTurn(time.Time) }); ok && err == nil {
+		// The Enter was the daemon's, not the user's: the turn it starts
+		// is nobody's, so it is still handed back (#363).
+		m.MarkSystemTurn(d.cfg.Now())
+	}
 	// Typed means read, also when Enter did not take: the text is then in
 	// the chat's input box (Submit marks it a draft).
 	if err := d.cfg.Store.MarkRead(chatID, pending); err != nil {

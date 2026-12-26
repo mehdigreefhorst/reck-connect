@@ -184,3 +184,23 @@ func (p *Pane) CurrentTurn() Turn {
 	}
 	return p.turn.last()
 }
+
+// MarkSystemTurn records that the prompt just submitted was the daemon's
+// own (an inbox notice typed in), not the user's: it is nobody's turn,
+// and the chat's orchestrator is left alone (#363).
+func (p *Pane) MarkSystemTurn(at time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.turn.origin, p.turn.at, p.turn.orch = OriginNone, at, Sender{}
+	if n := len(p.turn.turns); n > 0 {
+		p.turn.turns[n-1] = submittedTurn{OriginNone, at, Sender{}}
+	}
+}
+
+// Attach makes orch this chat's orchestrator without a prompt: its
+// requests and reports go there from now on (attach_chat, #363).
+func (p *Pane) Attach(orch Sender, at time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.turn.lastOrch, p.turn.lastOrchAt = orch, at
+}

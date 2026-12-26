@@ -32,3 +32,17 @@ func TestHandBack_ANoticeTurnIsStillHandedBack(t *testing.T) {
 		t.Fatalf("a notice's turn: one hand-back, got %v", got)
 	}
 }
+
+// The user's prompt started work that ends in a later turn (a background
+// task's notification): that is the user's work too, not handed back.
+func TestHandBack_NotAfterTheUsersOwnPrompt(t *testing.T) {
+	e := newSchedEnv(t)
+	e.orchChat("c")
+	e.update("c", func(v *PaneView) { v.LastSubmitByUser = true })
+	at := schedBase.Add(time.Minute)
+	e.noticeTurn("c", at, "the task you started finished")
+	e.tickAt(at.Add(20 * time.Minute))
+	if got := e.handbacks(); len(got) != 0 {
+		t.Fatalf("after the user's own prompt: no hand-back, got %v", got)
+	}
+}
