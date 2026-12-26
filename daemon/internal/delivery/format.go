@@ -41,7 +41,9 @@ func isRequest(m inbox.Message) bool {
 	return m.Sender == inbox.SenderReck && m.Status == RequestStatus
 }
 
-func isReport(m inbox.Message) bool { return m.Sender == inbox.SenderReck && !isRequest(m) }
+func isReport(m inbox.Message) bool {
+	return m.Sender == inbox.SenderReck && !isRequest(m) && !inbox.IsNote(m)
+}
 
 func anyRequest(ms []inbox.Message) bool {
 	for _, m := range ms {
@@ -64,9 +66,11 @@ func lineFor(ms []inbox.Message, p inbox.Permission) (string, bool) {
 	return permissionLine(p), true
 }
 
+// allReports: ms are reports and notes only, which come from Reck and
+// its orchestrators, not from outside.
 func allReports(ms []inbox.Message) bool {
 	for _, m := range ms {
-		if !isReport(m) {
+		if !isReport(m) && !inbox.IsNote(m) {
 			return false
 		}
 	}
@@ -80,6 +84,8 @@ func where(m inbox.Message) string {
 		return "request"
 	case isReport(m):
 		return "report"
+	case inbox.IsNote(m):
+		return "note"
 	case inbox.IsPersonal(m.Inbox):
 		return "direct"
 	}
@@ -111,7 +117,7 @@ func summary(ms []inbox.Message) string {
 	for _, k := range keys {
 		n := counts[k]
 		switch k {
-		case "report", "request":
+		case "report", "request", "note":
 			parts = append(parts, plural(n, k))
 		case "direct":
 			parts = append(parts, fmt.Sprintf("%d direct", n))
@@ -237,6 +243,8 @@ func typedText(ms []inbox.Message, p inbox.Permission) string {
 			fmt.Fprintf(&b, "\n[reck request] %s%s: %s", one, unmark(m.From), unmark(m.Title))
 		} else if isReport(m) {
 			fmt.Fprintf(&b, "\n[reck report] %s%s: %s", one, unmark(m.From), unmark(m.Title))
+		} else if inbox.IsNote(m) {
+			fmt.Fprintf(&b, "\n[reck note] %s%s: %s", one, unmark(m.From), unmark(m.Title))
 		} else {
 			fmt.Fprintf(&b, "\n[reck inbox] %s%s%s from %s: %s", idPrefix(ms[i:i+1]), idSep, where(m), unmark(m.From), unmark(m.Title))
 			if m.URL != "" {

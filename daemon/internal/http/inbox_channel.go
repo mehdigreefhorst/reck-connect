@@ -132,6 +132,8 @@ func wireMessage(m inbox.Message) proto.InboxMessage {
 	switch {
 	case m.Sender == inbox.SenderReck && m.Status == delivery.RequestStatus:
 		where = "request"
+	case inbox.IsNote(m):
+		where = "note"
 	case m.Sender == inbox.SenderReck:
 		where = "report"
 	case inbox.IsPersonal(m.Inbox):

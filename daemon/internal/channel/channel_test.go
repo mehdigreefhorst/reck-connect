@@ -277,3 +277,12 @@ func TestFormatRead_ARequestAsks(t *testing.T) {
 		}
 	}
 }
+
+// #363: a note is the orchestrator's: no permission line, labelled a note.
+func TestFormatRead_ANoteNeedsNoLine(t *testing.T) {
+	got := formatRead(proto.InboxReadResponse{Permission: "ask", Messages: []proto.InboxMessage{
+		{ID: "inb-9", Inbox: "note", From: "Orchestrator", Title: "a note, no action needed", Body: "fyi"}}})
+	if strings.Contains(got, "from outside") || !strings.Contains(got, "inb-9 · note from Orchestrator") {
+		t.Fatalf("read_inbox for a note:\n%s", got)
+	}
+}

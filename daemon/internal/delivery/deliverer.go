@@ -183,6 +183,17 @@ func (d *Deliverer) settle(chatID string) {
 	d.rearmLocked(chatID)
 }
 
+// tellable is ms without the notes, which wait until the chat reads them.
+func tellable(ms []inbox.Message) []inbox.Message {
+	var out []inbox.Message
+	for _, m := range ms {
+		if !inbox.IsNote(m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // rearmLocked ends the chat's flush and starts a new gather for anything
 // newer than what it was told. Callers hold d.mu.
 func (d *Deliverer) rearmLocked(chatID string) {
@@ -195,7 +206,8 @@ func (d *Deliverer) rearmLocked(chatID string) {
 func (d *Deliverer) flush(chatID string) {
 	pending := d.cfg.Store.Pending(chatID)
 	d.mu.Lock()
-	fresh := len(pending) > 0 && maxSeq(pending) > d.noticed[chatID]
+	// Notes are never told (#363): only a newer real message is news.
+	fresh := maxSeq(tellable(pending)) > d.noticed[chatID]
 	d.mu.Unlock()
 	if !fresh {
 		d.settle(chatID)
