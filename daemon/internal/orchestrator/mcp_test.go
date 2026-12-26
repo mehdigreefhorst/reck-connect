@@ -136,18 +136,12 @@ func TestMCP_CallWithArguments(t *testing.T) {
 	}
 }
 
-// #363: action false is a note, so nothing is typed; interrupt reaches the
-// backend.
-func TestMCP_SendMessageActionAndInterrupt(t *testing.T) {
+// #363: action false is a note, so nothing is typed.
+func TestMCP_SendMessageAction(t *testing.T) {
 	e, url := newMCP(t)
 	_, resp := rpc(t, url, testOrchToken, "tools/call", map[string]any{"name": "send_message",
 		"arguments": map[string]any{"chat": "station|web|s:s-escape-fix", "text": "fyi", "action": false}})
 	if text, _ := toolText(t, resp); len(e.station.calls) != 0 {
 		t.Fatalf("a note types nothing: %v (%q)", e.station.calls, text)
-	}
-	_, resp = rpc(t, url, testOrchToken, "tools/call", map[string]any{"name": "send_message",
-		"arguments": map[string]any{"chat": "station|web|s:s-escape-fix", "text": "now", "interrupt": true}})
-	if text, isErr := toolText(t, resp); isErr || len(e.station.calls) != 1 || e.station.calls[0] != `send! station|web|s:s-escape-fix "now"` {
-		t.Fatalf("interrupt: %v (%q)", e.station.calls, text)
 	}
 }

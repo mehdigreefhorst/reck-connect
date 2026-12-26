@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rudie-verweij/reck-connect/daemon/internal/events"
 	"github.com/rudie-verweij/reck-connect/daemon/internal/pty"
 	"github.com/rudie-verweij/reck-connect/proto"
 )
@@ -49,14 +48,7 @@ type SendOptions struct {
 	// ByUser: the user sent it (the Continue of a resumed chat, clicked in
 	// the pane), so the turn is not marked as an orchestrator's.
 	ByUser bool
-	// Interrupt stops a running Claude turn first, as the user's Esc does,
-	// so the message is taken at once rather than at the next step (#363).
-	Interrupt bool
 }
-
-// InterruptPause is how long Send waits after its Esc, so Claude Code is
-// back at its prompt before the message is pasted.
-var InterruptPause = 500 * time.Millisecond
 
 // sanitize makes text safe to paste: no escape sequences (which could end
 // the paste early) and no control characters other than newline and tab.
@@ -146,12 +138,6 @@ func SendToPane(m *pty.Manager, pane *pty.Pane, text string, opts SendOptions) (
 				if at, typing := pane.UnsubmittedInputAt(); typing && time.Since(at) < DraftWindow {
 					return false, ErrChatHasDraft
 				}
-				if working && opts.Interrupt && pane.Kind == proto.PaneKindClaude {
-					if err := interrupt(m, pane); err != nil {
-						return false, err
-					}
-					working = false
-				}
 				return !working && pane.Kind == proto.PaneKindClaude, nil
 			},
 		})
@@ -174,21 +160,6 @@ func SendToPane(m *pty.Manager, pane *pty.Pane, text string, opts SendOptions) (
 		}
 		return working, nil
 	}
-}
-
-// interrupt stops the pane's running turn as the user's Esc does: the
-// keystroke, and the interrupt event the websocket handler records for
-// it, since Claude Code fires no hook on Esc. Caller holds the input lock.
-func interrupt(m *pty.Manager, pane *pty.Pane) error {
-	if err := m.DeliverInput(pane, []byte{0x1b}); err != nil {
-		return writeFailed(NewPaneTypist(m, pane), "stopping the turn", err)
-	}
-	e := events.Event{ID: events.NewID(), PaneID: pane.ID, ProjectID: pane.ProjectID,
-		Agent: "user", Kind: events.KindUserInterrupt, At: time.Now().UTC()}
-	pane.RecordEvent(e)
-	m.NotifyPaneEvent(pane, e)
-	time.Sleep(InterruptPause)
-	return nil
 }
 
 // Attach makes orch the orchestrator chatID reports to and asks, with
