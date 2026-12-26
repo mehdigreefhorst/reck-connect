@@ -167,7 +167,9 @@ func newMCPServer(t *Tools, acts proto.OrchestratorActions) *mcp.Server {
 	addTool(s, allowed, "close_chat", "Close a chat's pane. The conversation is kept and can be resumed. Ask the user before closing.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.CloseChat(ctx, a.Chat) })
 	addTool(s, allowed, "send_message", "Send a chat a task: it is typed in and submitted, as the user would. A sleeping chat is woken; a chat that is mid-turn takes it at its next step (interrupt stops the turn first). The chat is then attached to you: its requests and reports come to you. Send only what the chat must act on; it finds things out for itself. Something it need not act on goes with action false, as a note it reads when it next looks: no wake, no turn, and it does not attach the chat.",
-		func(ctx context.Context, a sendArgs) (string, error) { return t.SendMessageAs(ctx, a.Chat, a.Text, a.how()) })
+		func(ctx context.Context, a sendArgs) (string, error) {
+			return t.SendMessageAs(ctx, a.Chat, a.Text, a.how())
+		})
 	addTool(s, allowed, "attach_chat", "Attach a chat on this machine to you without sending it anything: its requests and reports come to you from now on, and to no other orchestrator. Sending it a task attaches it too.",
 		func(ctx context.Context, a chatArg) (string, error) { return t.AttachChat(ctx, a.Chat) })
 	addTool(s, allowed, "answer_question", "Answer a chat's open question (the kind read_chat shows under 'Open question'), with the option the user named. Call read_chat first and answer only with what the user said. A permission prompt is never answered: only the user answers those, in the pane. If the user added notes, send them afterwards with send_message.",
