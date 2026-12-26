@@ -1,8 +1,9 @@
 # Chats report only to the orchestrator they are attached to (#363)
 
 Mehdi's decisions (page: https://claude.ai/artifact/BqRvKNvbcSrEga4VayYLsa,
-26 Dec 2026). Round 2 (where an unattached chat's requests go) is still
-open; until it is answered they go to main, as today.
+26 Dec 2026). Round 2 (where an unattached chat's requests go), answered the same
+evening: "No one". Its reports and requests go to nobody and the chat is
+told to ask the user in the pane.
 
 | Question | Decision |
 |---|---|
@@ -76,7 +77,9 @@ flowchart LR
 
 - Attachment is still in memory on the pane: a daemon restart forgets it,
   as today. Persisting it is a separate change if it is missed.
-- Where an unattached chat's requests go: round 2 on the page.
+- After a daemon restart every chat is unattached (attachment is in
+  memory), so its requests go nowhere until an orchestrator sends it a
+  task or attaches it.
 - The peer protocol: notes, interrupts and attach for Mac chats wait for
   a Mac daemon update, which needs Mehdi's word to install.
 
