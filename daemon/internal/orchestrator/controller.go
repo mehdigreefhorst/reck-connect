@@ -243,8 +243,10 @@ func (c *Controller) Report(rep proto.ChatReport) {
 func (c *Controller) recipient(rep proto.ChatReport) (string, bool) {
 	switch rep.OrchestratorMachine {
 	case c.cfg.Machine:
+		// A chat no orchestrator is attached to works on its own: its
+		// reports and requests go to nobody (#363 round 2), not the first.
 		if rep.Orchestrator == "" {
-			return FirstID, true
+			return "", false
 		}
 		// A closed orchestrator's chats report to nobody until they are
 		// attached again (#363, which replaced #283's fall back to the

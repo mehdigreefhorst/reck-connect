@@ -52,3 +52,19 @@ func TestRequest_ToAClosedOrchestratorSaysSo(t *testing.T) {
 		t.Fatalf("want a closed error, got %v", err)
 	}
 }
+
+// #363 round 2 (Mehdi, 26 Dec: "No one"): a chat no orchestrator is
+// attached to works on its own; its reports and requests go to nobody,
+// not to the first.
+func TestRecipient_UnattachedChatGetsNobody(t *testing.T) {
+	e := newEnv(t)
+	rep := proto.ChatReport{ChatID: "station|p1|s:1", OrchestratorMachine: e.ctl.cfg.Machine}
+	if got, ok := e.ctl.recipient(rep); ok {
+		t.Fatalf("unattached: want nobody, got %q", got)
+	}
+	rep.Outcome, rep.Summary = requestOutcome, "merge?"
+	_, err := e.ctl.Request(rep)
+	if err == nil || !strings.Contains(err.Error(), "no orchestrator is attached") {
+		t.Fatalf("want a not-attached error, got %v", err)
+	}
+}

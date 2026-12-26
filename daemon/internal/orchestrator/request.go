@@ -19,6 +19,9 @@ func (c *Controller) Request(rep proto.ChatReport) (string, error) {
 	if rep.OrchestratorMachine == c.cfg.Machine && rep.Orchestrator != "" && c.closed(rep.Orchestrator) {
 		return "", fmt.Errorf("the orchestrator this chat is attached to (%s) is closed; nothing was sent. Ask the user in the pane", c.nameOf(rep.Orchestrator))
 	}
+	if rep.OrchestratorMachine == c.cfg.Machine && rep.Orchestrator == "" {
+		return "", errors.New("no orchestrator is attached to this chat; nothing was sent. Ask the user in the pane")
+	}
 	id, ok := c.recipient(rep)
 	if !ok {
 		return "", errors.New("the orchestrator is on another machine")

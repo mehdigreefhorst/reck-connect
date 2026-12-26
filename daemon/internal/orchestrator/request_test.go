@@ -16,7 +16,7 @@ func TestRequest_DeliveredOrWhyNot(t *testing.T) {
 		posted = append(posted, rep)
 		return nil
 	}
-	rep := proto.ChatReport{ChatID: "station|p1|s:x", Project: "P1", ChatName: "fix", Outcome: "request", Summary: "merge #12", OrchestratorMachine: "station"}
+	rep := proto.ChatReport{ChatID: "station|p1|s:x", Project: "P1", ChatName: "fix", Outcome: "request", Summary: "merge #12", Orchestrator: FirstID, OrchestratorMachine: "station"}
 
 	if _, err := e.ctl.Request(rep); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Fatalf("an orchestrator that never ran: %v", err)
@@ -66,8 +66,8 @@ func TestReport_ARelayedRequestFollowsRequestRules(t *testing.T) {
 	if err := e.ctl.SetPermissions(FirstID, p); err != nil {
 		t.Fatal(err)
 	}
-	e.ctl.Report(proto.ChatReport{ChatID: "mac|p1|s:x", Outcome: "request", Summary: "help", OrchestratorMachine: "station"})
-	e.ctl.Report(proto.ChatReport{ChatID: "mac|p1|s:x", Outcome: "finished", OrchestratorMachine: "station"})
+	e.ctl.Report(proto.ChatReport{ChatID: "mac|p1|s:x", Outcome: "request", Summary: "help", Orchestrator: FirstID, OrchestratorMachine: "station"})
+	e.ctl.Report(proto.ChatReport{ChatID: "mac|p1|s:x", Outcome: "finished", Orchestrator: FirstID, OrchestratorMachine: "station"})
 	if posted != 1 {
 		t.Fatalf("the request is delivered with reports off, the report is not: %d", posted)
 	}
