@@ -118,13 +118,24 @@ func (f *fakeBackend) ClosePane(_ context.Context, projectID, paneID string) err
 	f.log("close %s %s", projectID, paneID)
 	return f.down
 }
-func (f *fakeBackend) Send(_ context.Context, chatID, text, orch string) (bool, error) {
+func (f *fakeBackend) Send(_ context.Context, chatID, text, orch string, interrupt bool) (bool, error) {
 	if f.down != nil {
 		return false, f.down
 	}
 	f.lastOrch = orch
-	f.log("send %s %q", chatID, text)
+	verb := "send"
+	if interrupt {
+		verb = "send!"
+	}
+	f.log("%s %s %q", verb, chatID, text)
 	return f.queued, f.sendErr
+}
+func (f *fakeBackend) Attach(_ context.Context, chatID, orch string) error {
+	if f.down != nil {
+		return f.down
+	}
+	f.log("attach %s %s", chatID, orch)
+	return nil
 }
 func (f *fakeBackend) Answer(_ context.Context, req proto.ChatAnswerRequest) (map[string]string, error) {
 	if f.down != nil {

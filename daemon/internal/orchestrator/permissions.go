@@ -47,6 +47,7 @@ var toolActions = map[string]Action{
 	"search_chats":      ActionRead,
 	"read_chat":         ActionRead,
 	"send_message":      ActionSend,
+	"attach_chat":       ActionSend,
 	"answer_question":   ActionSend,
 	"set_chat_model":    ActionSend,
 	"open_chat":         ActionOpen,
