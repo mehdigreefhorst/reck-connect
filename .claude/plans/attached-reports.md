@@ -95,3 +95,44 @@ flowchart LR
   `onPosted`.
 - tools: send_message with `action: false` posts a note and does not send;
   `interrupt` types Esc before the task.
+
+## After the independent review (26 Dec)
+
+All findings accepted; the plan above changes as follows.
+
+1. **Interrupt** happens inside `chats.SendToPane`'s `Ready`, under the
+   input lock and after the draft, prompt and attention checks. Esc is
+   typed only to a working Claude chat. The daemon records and notifies
+   the same `KindUserInterrupt` event the websocket handler does, pauses
+   briefly, and then pastes as to an idle chat (with proof of submit).
+   There is no separate step to drop turns: `noteSubmitLocked` does that
+   once the state is no longer working.
+2. **Notes never wake**:
+   - the deliverer computes `fresh` from non-note messages only;
+   - `ChatsWithPending` filters at its final check;
+   - a note does not place the chat in the view;
+   - notes have their own label in `format.go` and `wireMessage`;
+   - the tool says that a chat without the Reck channel (Codex) only sees
+     notes with its next typed notice.
+3. **Reports go to the current attachment.** `Scheduler.report` and
+   `toldLocked` address `v.LastOrchestrator` (fresh from the pane view
+   where the chat is open) and fall back to the turn's orchestrator. A
+   report owed to A goes to B once B has attached the chat.
+4. **Typed notices are nobody's turns.** After a typed delivery the
+   deliverer marks the pane's submit as `OriginNone`
+   (`pty.Pane.MarkSystemTurn`), so it is still handed back.
+5. **The user's work is never handed back.** A turn no submit started is
+   not handed back when the pane's last submit was the user's
+   (`PaneView.LastSubmitByUser`).
+6. **Closed is said plainly.** `Controller.Request` answers "the
+   orchestrator this chat is attached to is closed" before `recipient`.
+   `Report` logs a dropped relayed request.
+7. A task that ends in `ErrNotSubmitted` still attaches the chat.
+
+Known limits, stated in the PR:
+- the attachment is lost on a daemon restart, and when a chat is closed
+  and resumed;
+- a station chat attached to a closed Mac orchestrator still reaches the
+  Mac's main until the Mac daemon is updated;
+- whether Esc puts Claude Code's already-queued input back in the input
+  box is checked live before the merge.
