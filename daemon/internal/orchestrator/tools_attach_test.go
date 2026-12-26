@@ -91,3 +91,14 @@ func TestAttachChat(t *testing.T) {
 		t.Fatal("a closed chat cannot be attached")
 	}
 }
+
+// A note to a closed chat is left for when it is resumed: no resume_chat.
+func TestSendMessage_ANoteToAClosedChatWaits(t *testing.T) {
+	e := noteEnv(t)
+	if _, err := e.tools.SendMessageAs(ctx, "station|web|s:s-old-work", "fyi", SendHow{Note: true}); err != nil {
+		t.Fatalf("a note needs no running chat: %v", err)
+	}
+	if n := len(e.tools.Inbox.Pending("station|web|s:s-old-work")); n != 1 {
+		t.Fatalf("the note waits: %d", n)
+	}
+}

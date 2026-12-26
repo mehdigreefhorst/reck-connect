@@ -46,3 +46,17 @@ func TestHandBack_NotAfterTheUsersOwnPrompt(t *testing.T) {
 		t.Fatalf("after the user's own prompt: no hand-back, got %v", got)
 	}
 }
+
+// The user prompts after a notice turn and stops it with Esc (no Stop):
+// the pending hand-back must not carry the user's own work.
+func TestHandBack_DroppedWhenTheUserPromptsAfterTheNotice(t *testing.T) {
+	e := newSchedEnv(t)
+	e.orchChat("c")
+	at := schedBase.Add(time.Minute)
+	e.noticeTurn("c", at, "the build is green")
+	e.update("c", func(v *PaneView) { v.LastSubmitByUser = true })
+	e.tickAt(at.Add(20 * time.Minute))
+	if got := e.handbacks(); len(got) != 0 {
+		t.Fatalf("after the user's own prompt: no hand-back, got %v", got)
+	}
+}

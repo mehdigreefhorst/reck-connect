@@ -16,8 +16,8 @@ func TestMarkSystemTurn_TheTypedNoticeIsNobodys(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.MarkSystemTurn(time.Now())
-	if o, _ := p.TurnOrigin(); o != OriginNone {
-		t.Fatalf("origin = %v, want OriginNone", o)
+	if o, _ := p.TurnOrigin(); o != OriginOrchestrator {
+		t.Fatalf("the last submit stays the orchestrator's, got %v", o)
 	}
 	if turn, _ := p.FinishTurn(); turn.Origin != OriginNone {
 		t.Fatalf("the ended turn = %v, want OriginNone", turn.Origin)
@@ -38,5 +38,21 @@ func TestAttach_SetsTheChatsOrchestrator(t *testing.T) {
 	}
 	if o, _ := p.TurnOrigin(); o != OriginNone {
 		t.Fatalf("attaching starts no turn: origin %v", o)
+	}
+}
+
+// A notice typed in after the user's own prompt leaves "the user typed
+// last" as it was, so the user's background work is not handed back.
+func TestMarkSystemTurn_KeepsTheUsersLastSubmit(t *testing.T) {
+	p := originPane(t)
+	if err := p.Write([]byte("my own prompt\r")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Write([]byte("notice\r")); err != nil {
+		t.Fatal(err)
+	}
+	p.MarkSystemTurn(time.Now())
+	if got := p.LastTurn(); got.Origin != OriginUser {
+		t.Fatalf("the last submit is still the user's: %v", got.Origin)
 	}
 }

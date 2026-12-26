@@ -79,9 +79,10 @@ func (s *Scheduler) tickHandBacks(ctx context.Context, now time.Time, cfg Settin
 		case !ok:
 			s.mu.Unlock()
 			continue
-		case !open || v.Asleep || v.LastOrchAt.After(hb.anchor) || now.Sub(v.LastOrchAt) > handBackWindow:
-			// Closed, asleep, the orchestrator is back, or its last turn
-			// here is too long ago.
+		case !open || v.Asleep || v.LastSubmitByUser || v.LastOrchAt.After(hb.anchor) || now.Sub(v.LastOrchAt) > handBackWindow:
+			// Closed, asleep, the user has prompted since (their own work,
+			// #363), the orchestrator is back, or its last turn here is
+			// too long ago.
 			delete(s.handBacks, k)
 			s.mu.Unlock()
 			continue

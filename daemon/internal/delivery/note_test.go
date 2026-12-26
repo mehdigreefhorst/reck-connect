@@ -46,3 +46,27 @@ func TestNote_IsLabelledANote(t *testing.T) {
 		t.Errorf("typed text: %q", typed)
 	}
 }
+
+// A note left unread after a notice does not switch the chat to typing.
+func TestNote_UnreadNoteDoesNotForceTyping(t *testing.T) {
+	w := newWorld()
+	p := newPane()
+	w.panes[chatA] = p
+	w.connected = true
+	d := w.deliverer()
+	w.pending[chatA] = []inbox.Message{issue("inb-1", "one"), note("inb-2")}
+	d.Tell([]string{chatA})
+	w.fire()
+	// The issue was read (or dropped out); the note is still unread.
+	w.pending[chatA] = []inbox.Message{note("inb-2")}
+	w.fire() // the read check
+	if p.text() != "" {
+		t.Fatalf("nothing is typed for a leftover note: %q", p.text())
+	}
+	d.mu.Lock()
+	typeOnly := d.typeOnly[chatA]
+	d.mu.Unlock()
+	if typeOnly {
+		t.Fatal("the chat keeps its channel")
+	}
+}

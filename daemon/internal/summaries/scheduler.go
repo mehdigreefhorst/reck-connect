@@ -338,9 +338,11 @@ func (s *Scheduler) tickReports(ctx context.Context, now time.Time, cfg Settings
 		s.mu.Lock()
 		p, ok := s.pending[k]
 		v, open := byKey[k]
-		if open {
-			// Address the chat's orchestrator as it is now (#363).
+		if open && ok {
+			// Address the chat's orchestrator as it is now, and keep it
+			// for when the chat has closed (#363).
 			p.view.LastOrchestrator = v.LastOrchestrator
+			s.pending[k] = p
 		}
 		switch {
 		case !ok:

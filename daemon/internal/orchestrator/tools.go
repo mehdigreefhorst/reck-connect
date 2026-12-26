@@ -715,14 +715,15 @@ func (t *Tools) SendMessageAs(ctx context.Context, chatID, text string, how Send
 	if err != nil {
 		return "", err
 	}
-	if c.State == proto.ChatStateClosed {
-		return "", errors.New("that chat is closed. Call resume_chat first, then send")
-	}
 	if (how.Note || how.Interrupt) && b.Machine() != t.Local.Machine() {
 		return "", errors.New("notes and interrupts are " + errLocalOnly.Error())
 	}
 	if how.Note {
+		// A closed chat finds it once it is resumed: no need to resume it.
 		return t.leaveNote(c, text)
+	}
+	if c.State == proto.ChatStateClosed {
+		return "", errors.New("that chat is closed. Call resume_chat first, then send")
 	}
 	queued, err := b.Send(ctx, c.ID, text, t.Orchestrator, how.Interrupt)
 	if err != nil {

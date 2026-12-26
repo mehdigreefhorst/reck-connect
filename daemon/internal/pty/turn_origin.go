@@ -46,6 +46,10 @@ type turnOriginState struct {
 	// to it, and so do the chat's requests).
 	lastOrch   Sender
 	lastOrchAt time.Time
+	// prev is the last submit before the latest one, so MarkSystemTurn can
+	// give the latest back: the daemon's typed notice is not "the last
+	// submit" (#363).
+	prev Turn
 	// turns are the prompts submitted and not yet ended by a Stop, oldest
 	// first. Claude Code queues text typed during a turn and runs it as
 	// the next turn, so a Stop ends the oldest one.
@@ -90,6 +94,7 @@ func (p *Pane) noteSubmitLocked(now time.Time) {
 		p.turn.queuedSubmit = false
 		origin, orch = OriginOrchestrator, p.turn.queuedOrch
 	}
+	p.turn.prev = p.turn.last()
 	p.turn.origin, p.turn.at, p.turn.orch = origin, now, orch
 	// With no turn running, earlier open turns ended without a Stop (an
 	// interrupt, a crash): forget them so they do not shift later Stops.
@@ -186,12 +191,13 @@ func (p *Pane) CurrentTurn() Turn {
 }
 
 // MarkSystemTurn records that the prompt just submitted was the daemon's
-// own (an inbox notice typed in), not the user's: it is nobody's turn,
-// and the chat's orchestrator is left alone (#363).
+// own (an inbox notice typed in), not the user's: the turn it opened is
+// nobody's, the last submit stays what it was before, and the chat's
+// orchestrator is left alone (#363).
 func (p *Pane) MarkSystemTurn(at time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.turn.origin, p.turn.at, p.turn.orch = OriginNone, at, Sender{}
+	p.turn.origin, p.turn.at, p.turn.orch = p.turn.prev.Origin, p.turn.prev.At, p.turn.prev.Orchestrator
 	if n := len(p.turn.turns); n > 0 {
 		p.turn.turns[n-1] = submittedTurn{OriginNone, at, Sender{}}
 	}

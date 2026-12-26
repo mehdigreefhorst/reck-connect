@@ -267,7 +267,7 @@ func (d *Deliverer) notify(chatID, paneID string, pending []inbox.Message) {
 // checkRead types in what a channel notice told of if it is still unread.
 func (d *Deliverer) checkRead(chatID string, upTo int) {
 	unread := false
-	for _, m := range d.cfg.Store.Pending(chatID) {
+	for _, m := range tellable(d.cfg.Store.Pending(chatID)) {
 		unread = unread || maxSeq([]inbox.Message{m}) <= upTo
 	}
 	if !unread {
