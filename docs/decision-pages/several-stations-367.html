@@ -3837,7 +3837,7 @@ globalThis["mermaid"] = globalThis.__esbuild_esm_mermaid_nm["mermaid"].default;
 const SPEC=/*SPEC*/{
  "title": "More than one station (#367)",
  "heading": "A second station for Reck",
- "description": "You asked for Reck to run chats on your Radxa as well as on the Raspberry Pi, and whether renting a server at Verda for a while makes sense. Yes, it is possible, and the plan is written and reviewed. Nothing is built, installed, connected or rented yet.\n\nOne thing to know first: your Claude weekly limit went from 0 to 37 percent in the first 17 hours after Monday evening's reset. At that pace it is full tomorrow, late in the afternoon. The Pi really is short on memory, so a second machine helps, but it also fills that limit sooner.\n\n[Read the full plan](https://github.com/mehdigreefhorst/reck-connect/blob/docs/several-stations/docs/plans/several-stations.md)",
+ "description": "You asked for Reck to run chats on a Radxa as well as on the Raspberry Pi, and whether renting a server at Verda for a while makes sense. Yes, it is possible, and the plan is written and reviewed. Nothing is built, bought, installed, connected or rented yet.\n\nStart with the first question: which board you have. If it has 8 gigabytes of memory, that is no more than the Pi has, and it helps less than you hope.\n\nAlso good to know: your Claude weekly limit went from 0 to 37 percent in the first 17 hours after Monday evening's reset. At that pace it is full tomorrow, late in the afternoon. More machines fill it sooner.\n\n[Read the full plan](https://github.com/mehdigreefhorst/reck-connect/blob/docs/several-stations/docs/plans/several-stations.md), or [the board, parts and steps](https://github.com/mehdigreefhorst/reck-connect/blob/docs/several-stations/docs/plans/several-stations-hardware.md)",
  "asker": "the second-station chat",
  "chat_name": "second-station",
  "chat": "9ee14c43-b8d0-446a-9e1c-e9daa0d52fd2",
@@ -3845,8 +3845,69 @@ const SPEC=/*SPEC*/{
  "language": "en",
  "url": "https://claude.ai/artifact/FBm2ptcTvFo5CpdxeNG6o5",
  "slug": "72e083a9-4a3c-4d77-8cc1-aeb9233ca5ac",
- "status": "Round 1, 29 Dec 2026. Plan only: nothing is built, installed, connected or rented.",
+ "status": "Round 1, 29 Dec 2026. Plan only: nothing is built, bought, installed, connected or rented.",
  "questions": [
+  {
+   "id": "st367-model",
+   "group": "First: which board",
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "q": "Which Radxa board do you have, and how much memory is on it?",
+   "ctx": "Radxa sells no Q4. The nearest is the Dragon Q6A, a small board the size of the Pi. The Dragon Q8B is bigger, has two network ports, and is about three times as fast as the Pi. The CM-Q64 is a bare module with no ports, and it can't run without an extra board. Look on the box for a code that starts with RS. RS701 is the Q6A and RS782 is the Q8B. The number right after the letter D is the memory in gigabytes. If there is no such code, a photo of the box is fine too. Please check both boards, because they may differ.",
+   "sug": "Only you can see it. My guess is the Dragon Q6A. Put the code of both boards in the note, or a photo",
+   "opts": [
+    "Dragon Q6A",
+    "Dragon Q8B",
+    "CM-Q64, the bare module",
+    "Something else, photo added"
+   ],
+   "visual": [
+    {
+     "html": "\u003cstyle>body{margin:0}.r{display:flex;flex-wrap:wrap;gap:12px;font:15px/1.45 system-ui}.c{flex:1 1 200px;border:1px solid #8886;border-radius:10px;padding:12px 14px}.c b{display:block;font-size:17px;margin-bottom:4px}.k{font:600 15px ui-monospace,monospace}mark{background:#f5c518;color:#111;padding:0 3px;border-radius:3px}table{border-collapse:collapse;width:100%;font:15px/1.4 system-ui}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid #8885;vertical-align:top}\u003c/style>\u003cdiv class=r>\u003cdiv class=c>\u003cb>Dragon Q6A\u003c/b>\u003cspan class=k>\u003cmark>RS701\u003c/mark>-D\u003cmark>8\u003c/mark>J0R44…\u003c/span>\u003cbr>Pi size, one network port.\u003cbr>This example has 8 GB.\u003c/div>\u003cdiv class=c>\u003cb>Dragon Q8B\u003c/b>\u003cspan class=k>\u003cmark>RS782\u003c/mark>-D\u003cmark>16\u003c/mark>S32W0\u003c/span>\u003cbr>10 x 7.5 cm, two network ports.\u003cbr>This example has 16 GB.\u003c/div>\u003cdiv class=c>\u003cb>CM-Q64\u003c/b>Bare module, 5.5 x 4 cm.\u003cbr>No ports. Needs a carrier board.\u003c/div>\u003c/div>",
+     "alt": "The codes to look for on the box, per board"
+    }
+   ]
+  },
+  {
+   "id": "st367-small-memory",
+   "group": "First: which board",
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "q": "If the board turns out to have 8 gigabytes or less, do you still want it as the second station?",
+   "ctx": "The memory is fixed on the board and can't be added. With 8 gigabytes there is room for about 12 chats next to one heavy test, with 12 gigabytes about 28, and with 16 about 44. The Pi has 20 open now, but it also runs your live services and is over its memory. So a board with 8 helps a little, and one with 16 helps a lot.",
+   "sug": "Yes with 8, as a place for the wild chats. Not with less than 8",
+   "opts": [
+    "Yes with 8, not with less",
+    "Only with 12 or more",
+    "Yes, whatever it has"
+   ]
+  },
+  {
+   "id": "st367-parts",
+   "group": "First: which board",
+   "for": "Reck Connect",
+   "concerns": [
+    "Reck Connect"
+   ],
+   "q": "Will you order the parts yourself, once we know the board?",
+   "ctx": "It needs six things: a power adapter, a fast disk, a heatsink with a fan, a case, a memory card for the first start, and a network cable. Together that is roughly 170 to 230 euros, and the disk is most of it. Don't order before the board is known, because the adapter and the disk differ. The Q6A needs a 12 volt adapter and the short disk. The Q8B needs a 20 volt adapter and the normal disk. After your answer you get one list with links for your board.",
+   "sug": "Yes, after you have the list for your board",
+   "opts": [
+    "Yes, send me the list",
+    "I have some of these (note below)",
+    "Too much money, look for something else"
+   ],
+   "visual": [
+    {
+     "html": "\u003cstyle>body{margin:0}.r{display:flex;flex-wrap:wrap;gap:12px;font:15px/1.45 system-ui}.c{flex:1 1 200px;border:1px solid #8886;border-radius:10px;padding:12px 14px}.c b{display:block;font-size:17px;margin-bottom:4px}.k{font:600 15px ui-monospace,monospace}mark{background:#f5c518;color:#111;padding:0 3px;border-radius:3px}table{border-collapse:collapse;width:100%;font:15px/1.4 system-ui}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid #8885;vertical-align:top}\u003c/style>\u003ctable>\u003ctr>\u003cth>Part\u003cth>Q6A\u003cth>Q8B\u003cth>Price\u003ctr>\u003ctd>Power, USB-C\u003ctd>12 V, 2 A or more\u003ctd>20 V, 3 A\u003ctd>$8 / $14\u003ctr>\u003ctd>NVMe disk, 512 GB\u003ctd>size 2230, short\u003ctd>size 2280, normal\u003ctd>€120 to €165\u003ctr>\u003ctd>Heatsink and fan\u003ctd>yes\u003ctd>yes, code AE038\u003ctd>from $4\u003ctr>\u003ctd>Case\u003ctd>Armor Case 7056A\u003ctd>MagCase 1082\u003ctd>$5 / $10\u003ctr>\u003ctd>microSD card, 64 GB\u003ctd>yes\u003ctd>yes\u003ctd>€27\u003ctr>\u003ctd>Network cable\u003ctd>yes\u003ctd>yes\u003ctd>a few euros\u003c/table>",
+     "alt": "The shopping list for the two likely boards, prices seen on 29 December"
+    }
+   ]
+  },
   {
    "id": "st367-shape",
    "group": "The setup",
@@ -3989,23 +4050,6 @@ const SPEC=/*SPEC*/{
    ]
   },
   {
-   "id": "st367-model",
-   "group": "The Radxa itself",
-   "for": "Reck Connect",
-   "concerns": [
-    "Reck Connect"
-   ],
-   "q": "Which Radxa is it, and how much memory does it have?",
-   "ctx": "This decides how many chats fit: a chat takes about a quarter of a gigabyte, and tests take more. The name is printed on the board or the box. If it runs, type: cat /proc/device-tree/model, and then: free -h. The neural engine won't make chats faster, because Claude runs at Anthropic. It can only run small models made for it.",
-   "sug": "Only you know: put the name and the memory in the note, or a photo of the board",
-   "opts": [
-    "Rock 5 (any version)",
-    "Orion O6 or O6N",
-    "Dragon",
-    "Another one, or I don't know"
-   ]
-  },
-  {
    "id": "st367-tailnet",
    "group": "The Radxa itself",
    "for": "Reck Connect",
@@ -4019,7 +4063,8 @@ const SPEC=/*SPEC*/{
     "Running and on Tailscale",
     "Running, not on Tailscale",
     "Not set up yet"
-   ]
+   ],
+   "settled": "Not set up yet: both boards are still in the package (your answer of 29 December). The steps from the box to Tailscale are in the board, parts and steps file."
   },
   {
    "id": "st367-access",
@@ -4028,7 +4073,7 @@ const SPEC=/*SPEC*/{
    "concerns": [
     "Reck Connect"
    ],
-   "q": "Once the Radxa is reachable, may I log in to it from the Pi over ssh?",
+   "q": "Once you have the Radxa running and on Tailscale, may I log in to it from the Pi over ssh?",
    "ctx": "First I only read its model, memory, disk and system. Installing means Go, Node and Claude Code, a run of the Reck tests to see if everything works on it, and later the Reck station program. Nothing that is on it now gets deleted. The keys go on only after you made them.",
    "sug": "Yes, look and install",
    "opts": [

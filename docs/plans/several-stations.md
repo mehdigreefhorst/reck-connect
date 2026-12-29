@@ -11,6 +11,8 @@ Issue #367. Written 29 Dec 2026 against `origin/main` at 8d9ab8e. **Status: plan
 - **The next limit is the Claude plan, not the machine.** The weekly limit went from 0 to 37% in the 17 hours after its reset (28 Dec 19:00 to 29 Dec 12:02). At that pace it is full on 30 Dec, late afternoon. A faster machine makes it full sooner. The five weekly limits before this one peaked at 23, 98, 15, 63 and 44%, so in most weeks there is room. This decides whether renting is worth it.
 - **The neural engine does not make chats faster.** Claude runs at Anthropic. A board's neural engine only runs models converted for it. Browser tests and rendering gain from the board's processor and memory instead.
 
+- **The Radxa is not known yet.** He has two, both unopened, and remembers "Q4", which does not exist. The nearest is the Dragon Q6A. Its memory decides how much this helps: with 8 GB it has no more than the Pi. Board, shopping list and first steps: [several-stations-hardware.md](several-stations-hardware.md).
+
 ## What assumes one station today
 
 | Part | Today | Where | Change |
@@ -161,7 +163,7 @@ One issue and one pull request each. Tests first.
 
 | Phase | What | Needs his yes for |
 |---|---|---|
-| 0. Look and prepare | Read the Radxa's model, memory, disk, system. Install Go, Node and Claude; run the Go tests and a browser test; test the chosen login with the Reck plugin, artifacts and remote control off. **No Reck daemon yet.** Heavy tests can run there over ssh from the Pi | Access to the Radxa, installing, the keys |
+| 0. Look and prepare | After he has read the label, bought the parts and started it: read the Radxa's model, memory, disk, system. Install Go, Node and Claude; run the Go tests and a browser test; test the chosen login with the Reck plugin, artifacts and remote control off. **No Reck daemon yet.** Heavy tests can run there over ssh from the Pi | Access to the Radxa, installing, the keys |
 | 1. Names and app | Daemon: `RECK_MACHINE`, permissions by machine, start defaults, the attach route. Then the daemon goes on the Radxa. App: the station list, panes on either | Installing the app on his Mac |
 | 2. Files | Files over ssh first; the second mirror only if that is too slow in use | Installing on his Mac |
 | 3. Orchestrator | Direct backend, reports with the untrusted rules | **One restart of the Pi's daemon** (chats survive it, holders are live) |
