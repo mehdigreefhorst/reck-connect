@@ -1,6 +1,6 @@
 # Plan: an own name, an own repository, a sturdier database
 
-Issue #370. Written 29 Dec 2026 against `origin/main` at 8d9ab8e and the live station. **Status: analysis only. Nothing is renamed, deleted, made private, installed or restarted.** The choices are on a decision page (source: `docs/decision-pages/own-name-370.json`).
+Issue #370. Written 29 Dec 2026 against `origin/main` at 8d9ab8e and the live station. **Status: analysis only. Nothing is renamed, deleted, made private, installed or restarted.** The choices are on a [decision page](https://claude.ai/artifact/39s1ARK38itAgGvTddFyqu) (source: `docs/decision-pages/own-name-370.json`).
 
 `<name>` below stands for the new name.
 
