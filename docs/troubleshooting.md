@@ -28,6 +28,16 @@ Each entry: symptom, root cause, and where to look or what to do.
 
 ---
 
+## A chat's tab is missing from its project
+
+**Symptom:** A chat you had open is not in the tab bar.
+
+**Cause:** It is asleep and did nothing in the last 24 hours. Opening a project opens only the chats that run or were active since then ([why](LEARNINGS.md)).
+
+**Fix:** Click *N older* after the last tab and choose it; it opens where it was. When every chat is older, the list is in the pane area. Shells and Codex panes never fold.
+
+---
+
 ## Pane says "Sleeping to save memory"
 
 **Symptom:** A Claude pane's tab shows a moon icon and a greyed name, and the pane shows the conversation with a bar reading *Sleeping to save memory · click or type to continue this chat*. The chat is also missing from the Claude app.
