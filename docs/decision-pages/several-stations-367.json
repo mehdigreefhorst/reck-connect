@@ -1,0 +1,222 @@
+{
+  "title": "More than one station (#367)",
+  "heading": "A second station for Reck",
+  "description": "You asked for Reck to run chats on your Radxa as well as on the Raspberry Pi, and whether renting a server at Verda for a while makes sense. Yes, it is possible, and the plan is written and reviewed. Nothing is built, installed, connected or rented yet.\n\nOne thing to know first: your Claude weekly limit went from 0 to 37 percent in the first 17 hours after Monday evening's reset. At that pace it is full tomorrow, late in the afternoon. The Pi really is short on memory, so a second machine helps, but it also fills that limit sooner.\n\n[Read the full plan](https://github.com/mehdigreefhorst/reck-connect/blob/docs/several-stations/docs/plans/several-stations.md)",
+  "asker": "the second-station chat",
+  "chat_name": "second-station",
+  "chat": "9ee14c43-b8d0-446a-9e1c-e9daa0d52fd2",
+  "decider": "Mehdi",
+  "language": "en",
+  "url": "",
+  "slug": "",
+  "status": "Round 1, 29 Dec 2026. Plan only: nothing is built, installed, connected or rented.",
+  "questions": [
+    {
+      "id": "st367-shape",
+      "group": "The setup",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Should the Pi stay the main station, with the Radxa as an extra one for chats?",
+      "ctx": "The Pi keeps the orchestrators, the inboxes, your live services and the client data. The Radxa runs chats and heavy tests. You pick the machine when you open a chat, and the orchestrator can use both, also when your laptop is closed. Moving everything to the Radxa needs almost no new code, but then your live services and all your keys sit next to the wild chats. Using the Radxa only for tests is quick, but leaves the chats, which use most of the memory, on the Pi.",
+      "sug": "Pi stays the main one, Radxa is extra",
+      "opts": [
+        "Pi stays main, Radxa is extra",
+        "Move everything to the Radxa",
+        "Radxa only for heavy tests"
+      ],
+      "visual": {
+        "mermaid": "flowchart TB\n  L[Reck app on your Mac] --> P[Pi: orchestrators, live services, client data]\n  L --> R[Radxa: wild chats, heavy tests]\n  P -->|opens chats, gets reports| R",
+        "alt": "The app reaches both machines, and the Pi reaches the Radxa"
+      }
+    },
+    {
+      "id": "st367-default",
+      "group": "The setup",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Where should the orchestrator open a new chat when you don't say?",
+      "ctx": "You can always name the machine yourself. This becomes one line in the orchestrator's notes, so it is easy to change. A fixed home per project keeps the code of one project mostly in one place, so chats see each other's work without waiting for a push.",
+      "sug": "A fixed machine per project, which you can change",
+      "opts": [
+        "A fixed machine per project",
+        "Always the Radxa if it can",
+        "Whichever has the most free memory",
+        "Always the Pi"
+      ]
+    },
+    {
+      "id": "st367-projects",
+      "group": "The setup",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect",
+        "CyborgStudio",
+        "Rail coworking",
+        "Rokid glasses"
+      ],
+      "q": "Which projects should move their chats to the Radxa first?",
+      "ctx": "At noon today the Pi had 8 Nexa chats open, 6 for CyborgStudio, 2 for Reck Connect and 1 for the vault. The first group below holds no client files. CyborgStudio chats would work on its code there, while its live services stay on the Pi. Toto Scope stays on the Pi, because its repository belongs to another account and the small GitHub key can't cover it.",
+      "sug": "Reck Connect, MySkills, Rail coworking, Rokid glasses, and CyborgStudio's code",
+      "opts": [
+        "Those five",
+        "Those without CyborgStudio",
+        "Only Reck Connect, as a trial",
+        "A different list (note below)"
+      ]
+    },
+    {
+      "id": "st367-nexa",
+      "group": "The setup",
+      "for": "Nexa",
+      "concerns": [
+        "Nexa",
+        "Reck Connect"
+      ],
+      "q": "May Nexa client data, the tickets and calls, be on the Radxa?",
+      "ctx": "It is your own machine at home, so your rule about rented machines does not decide this. Nexa has the most chats, so moving it frees the most memory. But the Radxa is where chats run with all permissions, and every chat there can read every file there. A middle way is to put only the Nexa code there, without tickets, calls or the database. A rented machine never gets client data, whatever you pick here.",
+      "sug": "Only the code at first, no client data",
+      "opts": [
+        "Only the code, no client data",
+        "Yes, client data too",
+        "Nothing from Nexa"
+      ]
+    },
+    {
+      "id": "st367-claude-login",
+      "group": "Keys",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Which Claude login should the Radxa get?",
+      "ctx": "The small login can only run Claude on your plan. With it, chats on the Radxa can't reach your connectors such as mail, calendar and the git hub, but you also can't follow those chats in the Claude app on your phone. Reck itself still shows them. The full login gives both. You make either one yourself, and I first test that Reck's messages work with it.",
+      "sug": "The small one: it fits your rule of 25 December",
+      "opts": [
+        "The small login",
+        "The full login"
+      ]
+    },
+    {
+      "id": "st367-github",
+      "group": "Keys",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Will you make a separate GitHub key for the Radxa that covers only the projects you chose?",
+      "ctx": "The key on the Pi can change every repository you have. The small one can read and write code, issues and pull requests in the chosen repositories only, and it stops by itself after 90 days. You make it on GitHub in a few minutes, with steps I write out. It could still push to the main branch of those repositories, unless we also protect main.",
+      "sug": "Yes, and protect main in those repositories",
+      "opts": [
+        "Yes, and protect main",
+        "Yes, without protecting main",
+        "No, copy the Pi's key"
+      ]
+    },
+    {
+      "id": "st367-network",
+      "group": "Keys",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Should the Radxa be blocked from reaching the Pi and your Mac?",
+      "ctx": "The Pi and the Mac can then open a connection to the Radxa, but the Radxa can't start one back. So a chat that goes wrong there can't log in to the Pi or use its services. One way in stays: what a chat writes in its report is read by your orchestrator on the Pi. Reck will mark that text as not to be obeyed, which lowers that risk but doesn't remove it. Blocking takes one change in your Tailscale settings, which you make with my steps.",
+      "sug": "Yes, blocked",
+      "opts": [
+        "Yes, blocked",
+        "No, let them reach each other"
+      ],
+      "visual": {
+        "mermaid": "flowchart LR\n  P[Pi] -->|allowed| R[Radxa]\n  M[Mac] -->|allowed| R\n  R -.->|blocked| P",
+        "alt": "Connections go to the Radxa, never from it"
+      }
+    },
+    {
+      "id": "st367-rent",
+      "group": "Renting",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect",
+        "Verda"
+      ],
+      "q": "Do you want a rented server at Verda as well?",
+      "ctx": "It would work as one more extra station. Today's prices are 2.96 dollars a day for 32 gigabytes of memory, 5.27 for 64 and 9.87 for 128. The smallest already holds far more chats than your Claude plan can feed, so the money is small and the weekly limit is what stops you. It makes sense in a week where the Radxa is full and the limit is not. It never gets client data. This answer rents nothing: I ask you each time, with the price.",
+      "sug": "Not now. First the Radxa, then look again",
+      "opts": [
+        "Not now, first the Radxa",
+        "Prepare it, so it can start in a busy week",
+        "No, never mind renting"
+      ]
+    },
+    {
+      "id": "st367-model",
+      "group": "The Radxa itself",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Which Radxa is it, and how much memory does it have?",
+      "ctx": "This decides how many chats fit: a chat takes about a quarter of a gigabyte, and tests take more. The name is printed on the board or the box. If it runs, type: cat /proc/device-tree/model, and then: free -h. The neural engine won't make chats faster, because Claude runs at Anthropic. It can only run small models made for it.",
+      "sug": "Only you know: put the name and the memory in the note, or a photo of the board",
+      "opts": [
+        "Rock 5 (any version)",
+        "Orion O6 or O6N",
+        "Dragon",
+        "Another one, or I don't know"
+      ]
+    },
+    {
+      "id": "st367-tailnet",
+      "group": "The Radxa itself",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Is the Radxa running, and is it on your Tailscale network?",
+      "ctx": "From the Pi I see no device with a name like Radxa on it. Both the Pi and your Mac have to reach it. Please also say in the note what is on it now, and whether that may be erased.",
+      "sug": "Only you know",
+      "opts": [
+        "Running and on Tailscale",
+        "Running, not on Tailscale",
+        "Not set up yet"
+      ]
+    },
+    {
+      "id": "st367-access",
+      "group": "The Radxa itself",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Once the Radxa is reachable, may I log in to it from the Pi over ssh?",
+      "ctx": "First I only read its model, memory, disk and system. Installing means Go, Node and Claude Code, a run of the Reck tests to see if everything works on it, and later the Reck station program. Nothing that is on it now gets deleted. The keys go on only after you made them.",
+      "sug": "Yes, look and install",
+      "opts": [
+        "Yes, look and install",
+        "Yes, but only look",
+        "No, I do it myself with your steps"
+      ]
+    },
+    {
+      "id": "st367-go",
+      "group": "The go",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "May I build the Reck part, as the plan describes?",
+      "ctx": "It goes in four steps, each its own pull request: chats on either machine in the Mac app, then the files, then the orchestrator, then the messages to chats. After the first step you can use the Radxa by hand, but the orchestrator sees those chats only after the third. Installing the new app on your Mac, and the one restart of Reck on the Pi that the third step needs, I ask you separately at that moment.",
+      "sug": "Yes, all four, but start once the Radxa has been looked at",
+      "opts": [
+        "Yes, once the Radxa has been looked at",
+        "Yes, start now",
+        "Only the first step, then I look",
+        "Not yet"
+      ]
+    }
+  ]
+}
