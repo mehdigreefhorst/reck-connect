@@ -30,6 +30,15 @@ The full tree stays the one source of truth, because it is what gets saved and e
 - The set is computed when a project opens, and after the restore wait. A chat never folds while the user is looking.
 - Detached panes are not folded.
 
+Rules from the independent review:
+
+- `activeLeafId`, `focusLeaf` and view disposal go by the shown tree: a box with only folded tabs is never active and keeps no DOM.
+- Close pane-box counts, names and closes the shown tabs, one `closeTab` each. It never calls `closeLeaf`, which would drop the folded ones from the saved layout.
+- Next/previous picks from the shown tree but edits the full one. The shown tree is never passed to `setTree`.
+- Unfold only when the pane's sleep state is known and says it is awake. After a daemon restart the ids are unknown for a moment, which must not open everything.
+
+`last_sleep` can be too new, never too old: a sleep after a restart has no idle time, and a holder upgrade wakes the chat. So for a day after such an event some old chats still open. Accepted: it errs on showing.
+
 ## What it looks like
 
 - After the last tab and before `+`, in the first shown box: a small button `18 older ▾`. It opens the app's context menu: name and "9 d ago" per row, newest first. A click opens that chat in its own box and place, asleep, showing its conversation as today.
@@ -37,7 +46,7 @@ The full tree stays the one source of truth, because it is what gets saved and e
 
 ## The restore wait
 
-Run the retry loop only when a host that misses a saved tab reports `/health` `uptime_sec` under 120, or does not answer. Otherwise go straight to the existing `keepEnded: "all"` result: missing chats show as "Session ended, click to resume".
+Run the retry loop only when a host that misses a saved tab reports `/health` `uptime_sec` under 120 (a failed probe counts as that). Otherwise go straight to the existing `keepEnded: "all"` result: missing chats show as "Session ended, click to resume".
 
 ## Commits
 
