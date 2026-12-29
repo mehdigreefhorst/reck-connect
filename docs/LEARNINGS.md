@@ -4,6 +4,28 @@ Append per feature/phase: **What we learned**, **Surprises**, **Decisions**.
 
 ---
 
+## Opening a project opens only running and recent chats (#368, 2026-12-29)
+
+**What we learned**
+- A tab was never cheap. Shown or not, each one got an xterm, a WebSocket and a 64 KB replay, and
+  each sleeping one its last 1 MB of transcript plus a poll. A project with 30 tabs downloaded
+  25.6 MB on a click; with its 18 old chats folded, 4.2 MB.
+- The 12 s restore wait ran for any saved tab without a pane, not only after a daemon restart, and
+  its outcome is not saved, so one ended chat could cost 12 s on every click. The daemon's uptime
+  tells the two apart.
+
+**Surprises**
+- `last_sleep` already says when a sleeping chat was last active (`slept_at - idle_seconds`), so
+  this needed no new field and no daemon restart. It can only be too recent: a sleep after a
+  restart records no idle time.
+
+**Decisions**
+- Folded tabs stay in the layout tree; only what is drawn leaves them out. The tree is what gets
+  saved, so removing them would have lost the user's splits.
+- "What the user sees" is `PaneLayout.getShownTree()`, for reading. Edits go through `getTree()`.
+  Close pane-box and ⌘W go by the shown one, so they cannot end a chat that is folded away.
+- A chat is judged old when the project opens. It never folds while the user is looking.
+
 ## Confirmed submit: check, don't time (#220, 2026-12-03)
 
 **What we learned**
