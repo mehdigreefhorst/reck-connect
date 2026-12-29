@@ -6,10 +6,10 @@ Issue #370. Written 29 Dec 2026 against `origin/main` at 8d9ab8e and the live st
 
 ## The answer first
 
-- **The project is public today.** `mehdigreefhorst/reck-connect` is a public fork with everything in it: `main`, 110 branches, 197 issues, 173 pull requests. What has *not* happened is that the newest work went into the original project: 719 commits exist only in the fork.
+- **The project is public today.** `mehdigreefhorst/reck-connect` is a public fork with everything in it: `main` and 102 other branches, 197 issues, 173 pull requests. What has *not* happened is that the newest work went into the original project: 719 commits exist only in the fork.
 - **The name and logo can go completely. The licence can't.** The original author keeps the rights to the original code, and that code is licensed for noncommercial use only. Renaming changes nothing about that.
 - **Removing the fork does not remove everything.** The part that was merged into the original repository (up to its v0.2.0, July 2026) stays there, under its licence.
-- **The rename is safe if the installed names move behind a version that understands both.** Renaming everything at once would break running chats, hooks, the inbox senders and the Mac app's saved settings together.
+- **Rename what people see, and stop there.** App name, icon, texts, repository: low risk, and it is fully his own afterwards. The names underneath (programs, folders, variables on the Pi and the Mac) carry nearly all the risk of losing running chats, and nobody sees them. They are a separate, optional job.
 - **The database is healthy, but it has no backup.** That comes before any renaming.
 
 ## 1. Where the project stands
@@ -48,12 +48,13 @@ The code is under [PolyForm Noncommercial 1.0.0](https://polyformproject.org/lic
 | Logo, banner, pitch text, the "a Reckon project" footer | Anyone who gets a copy gets these terms, or their URL, too |
 | Bundle id, `eu.verwey.*` service ids, the author fields | The noncommercial limit, for the whole program as long as original code is in it |
 | The security contact (it is the original author's address and must be replaced) | Lines starting with `Required Notice:`. **There are none** |
-| The link to the original on GitHub | Honest authorship: don't claim the original parts as own work |
+| The link to the original on GitHub | |
 
-- The licence does not demand a credit line. We add a short `NOTICE.md` anyway ("based on Reck Connect by Rudie Verweij, PolyForm Noncommercial 1.0.0"): it costs nothing and shows where the terms come from. The git history stays too, as the record of who wrote what.
+- The licence does not demand a credit line. Claiming the original parts as own work would still be wrong, so we add a short `NOTICE.md` anyway ("based on Reck Connect by Rudie Verweij, PolyForm Noncommercial 1.0.0"): it costs nothing and shows where the terms come from. The git history stays too, as the record of who wrote what.
 - The licence gives **no right to the name**, so leaving it is the clean way.
 - Nobody signed anything over. Mehdi holds the rights to his own commits, Rudie to his, Hugo to his 11.
-- **Selling it, or other commercial use, needs written permission** from Rudie, and from Hugo for his part. The alternative is to replace the original fifth with newly written code, which is a large job and only clean if it is not a rewrite with the old file next to it.
+- Noncommercial covers personal use "without any anticipated commercial application". After a written notice of a violation there are 32 days to comply.
+- **Selling it, or other commercial use (use in paid work included, as we read it), needs written permission** from Rudie, and from Hugo for his part. The alternative is to replace the original fifth with newly written code, which is a large job and only clean if it is not a rewrite with the old file next to it.
 
 ### What removing the fork does
 
@@ -61,12 +62,12 @@ From GitHub's documentation ([detaching](https://docs.github.com/en/pull-request
 
 | Route | Issues and pull requests | Notes |
 |---|---|---|
-| **A. GitHub Support detaches the fork**, then rename it and make it private | **Kept** ("can retain issues and pull request history") | A support request from Mehdi's own account. How long it takes, and that they agree, is not certain |
+| A. GitHub Support detaches the fork, then rename it and make it private | Kept ("can retain issues and pull request history") | GitHub offers this for forks that are private or have forks of their own. **This one is neither**, so expect a no. Asking costs one message from Mehdi's own account |
 | B. The "Leave fork network" button | Lost | Permanent |
-| C. New private repository, push the full history, then delete the fork | Lost, unless copied first | Can start today; both can live side by side |
+| **C. New private repository**, push the full history, later remove the fork | **Copied by us, see below** | Can start today; both live side by side until the new one is proven |
 
 - **Code pushed to a fork can stay reachable through the original's network after the fork is deleted**, by commit id. Copies others made stay too. So removal stops new visitors; it does not undo publication.
-- The issue numbers matter: hundreds of comments in the code say `#290`. Route A keeps them right. With B or C the export below keeps them readable.
+- The issue numbers matter: hundreds of comments in the code say `#290`. GitHub numbers issues and pull requests in one row, starting at 1. So with route C a script makes them again in the same order in the empty new repository: each issue with its text, labels, state and comments, each pull request as a closed issue with its text and a link to its merge commit. Every number then stays right. Authors and dates go into the text, and `@names` are made harmless so nobody gets mail. Tried first on a throwaway private repository.
 - Whatever the route: first a full export (a bare clone with all branches, all issues, pull requests and comments as JSON), checked by restoring it.
 
 ## 2. Everything that carries the name
@@ -79,10 +80,10 @@ In the repository: 789 files, 6,231 lines. By what breaks:
 | **2. Names only the code sees** | Go module path (734 lines in 346 files), `window.reckAPI`, 29 `.reck-*` CSS classes, Go identifiers | Most of the lines | Easy, one scripted change | Nothing for the user. **Conflicts with every open branch**, so it needs a moment with none open |
 | **3. Environment** | `RECK_PANE_ID`, `RECK_DAEMON_URL`, `RECK_HOOK_SECRET`, `RECK_ORCH_TOKEN`, `RECK_STATION_ROOT`, … (about 80 names, most for tests and installers) | Medium | Medium | A running chat keeps the names it started with. A daemon or hook that only knows the new ones goes deaf to it: no status, no reports |
 | **4. Wire names** | `X-Reck-Hook-*`, `X-Reck-Transcript-*`, the `reck-bearer.` WebSocket name, `reck-img://` | Small | Medium | App and daemon must match. An old app with a new daemon can't connect |
-| **5. Station install** | `reck-stationd`, `reck-pane-holder`, `reck-pane-launcher`, `reck-stationd.service`, `reck-xvfb.service`, the `reck-pane-*.scope` and `reck-chats.slice` units, `~/.config/reck` (database, token), `~/.reck` (holders' sockets, scrollback) | Medium | **Hard** | Every open chat runs in a holder whose socket is in `~/.reck/holders`. A daemon that looks elsewhere loses them all |
-| **6. Claude Code hooks and plugin** | Hook scripts and 12 entries in `~/.claude/settings.json` marked `reck-hook-v1`, status line, the Codex hook, plugin `reck@reck`, tools `mcp__plugin_reck_reck__*`, `<channel source="reck">`, the root file `/etc/claude-code/managed-settings.d/reck-channels.json` | Medium | **Hard** | If the installer no longer recognises its old marker it adds a second set, and each event counts double. A new plugin name must be on the root list first (needs sudo), or inbox notices stop being events. Tool names are fixed when a chat starts |
-| **7. Mac app** | Bundle id, app name, `~/Library/Application Support/reck-connect-satellite`, the Keychain entry, `eu.verwey.reck-mount` LaunchAgent, ssh name `reck-station`, `~/reck/projects` | Medium | **Hard** | To macOS a new bundle id is a new app: microphone and other permissions are asked again. The saved token is encrypted under the old app name and can't be read under the new one. Layouts live in the old folder |
-| **8. Stored data** | `reck.db` (file name), sender id `reck` on 3,414 inbox messages, project id `reck-connect` inside 11 chats' ids and their message, summary and report rows, inbox keys starting `rk_` | Small | Hard for no gain | Chat ids contain the project id. Changing it cuts a chat from its history |
+| **5. Station install** | `reck-stationd`, `reck-pane-holder`, `reck-pane-launcher`, `reck-stationd.service`, `reck-xvfb.service`, the `reck-pane-*.scope` and `reck-chats.slice` units, `~/.config/reck` (database, token), `~/.reck` (holders' sockets, scrollback) | Medium | **Hard** | Every open chat runs in a holder whose socket is in `~/.reck/holders`. A daemon that looks elsewhere doesn't see them and starts the same conversations a second time. The folder itself may not be a link (`holder/sockdir.go` refuses one): then no chat starts at all. A new scope prefix makes the daemon stop units that don't exist |
+| **6. Claude Code hooks and plugin** | Hook scripts and 12 entries in `~/.claude/settings.json` marked `reck-hook-v1`, status line, the Codex hook, plugin `reck@reck`, tools `mcp__plugin_reck_reck__*`, `<channel source="reck">`, the root file `/etc/claude-code/managed-settings.d/reck-channels.json` | Medium | **Hard** | The installer knows its own hooks by exact command and by the list in `~/.claude/.reck-hooks.json`, not by the marker. If old and new version don't share that list, each event counts double. The status line would be wrapped twice. Codex has its own marker. A new plugin name must be on the root list first (needs sudo), or inbox notices stop being events. Tool names are fixed when a chat starts |
+| **7. Mac app** | Bundle id, app name, `~/Library/Application Support/reck-connect-satellite`, the Keychain entry, `eu.verwey.reck-mount` LaunchAgent, ssh name `reck-station`, `~/reck/projects` | Medium | **Hard** | To macOS a new bundle id is a new app: microphone and other permissions are asked again. **All** settings, layouts included, are encrypted under the internal app name (`app.setName`, `storage.ts`): under another name the app starts empty, even with the folder copied. The Mac's own daemon keeps its machine id in `~/.config/reck/machine-id`; without it every Mac chat is cut off |
+| **8. Stored data** | `reck.db` (file name), sender id `reck` on about 3,100 inbox messages, the orchestrators' project id `__reck_orchestrator__`, project id `reck-connect` inside 11 chats' ids and their message, summary and report rows, inbox keys starting `rk_` | Small | Hard for no gain | Chat ids contain the project id. Changing it cuts a chat from its history |
 | **9. Folders** | `~/projects/reck-connect`, `.reck-worktrees/`, `~/src/reck-connect` (the daemon's build copy, and where the plugin is loaded from) | Small | Medium | Claude Code files sessions and memory under the folder's path. Moving the folder hides them from chats in it |
 
 `.orchestrator` and `.orchestrator-state` don't carry the name and stay.
@@ -105,6 +106,8 @@ Dozens of worktrees of these projects repeat the same hits; they follow their ma
 
 ### What we should not rename
 
+- **`__reck_orchestrator__` and `mcp__reck__*`**, the orchestrators' stored project and their tool names. A blind search-and-replace would hit both and detach the orchestrators from their chats and history.
+- **The Mac app's internal name** `reck-connect-satellite`: it is the key to all its settings. The name on screen is a different field.
 - **Stored ids** (group 8): the project keeps the id `reck-connect` and gets a new *display name*, a field that exists. No user sees the id.
 - **History**: closed issues, old plans, commit messages, the vault.
 - **Port 7315**, the `rk_` key prefix, the inbox names.
@@ -175,7 +178,7 @@ One writer connection, so our own writers can't lock each other out. A read-only
 | 1 | **No backup.** The only copies are from migrations (last: 24 Dec), on the same disk. No timer or cron job on the station copies it | Disk failure loses all chats' names, history, inboxes and usage | new |
 | 2 | **Failure is quiet.** If the database can't be opened the daemon runs without it: no resume, inbox off, no history. Only the log says so; `/health` and the app don't | You find out when a chat doesn't come back | new |
 | 3 | No integrity check, ever | Damage is found when a query hits it, and by then copied into every backup | new |
-| 4 | Summaries written while running without the database are never imported | Lost to the app | #328 |
+| 4 | Summaries written while running without the database are not imported for a chat whose summary file was imported before | Lost to the app | #328 |
 | 5 | A restart leaves the turn of every working chat open for good. 19 turns older than a day are open now | Busy and waiting times are wrong | #329 |
 | 6 | A removed orchestrator can come back after a crash | | #330 |
 | 7 | The rollback script can restore the installer's one-project list | Wrong project list after a rollback, held chats stopped | #331 |
@@ -186,7 +189,7 @@ One writer connection, so our own writers can't lock each other out. A read-only
 | 12 | Reports from the Mac are kept in a list of 256 in memory | A Mac daemon restart, or a long time disconnected, loses some | plan #367 fixes this for stations |
 | 13 | A question an orchestrator could answer from its tools can't be answered after a restart | Must be answered in the chat itself | by design |
 | 14 | The file is readable by every user of the machine (0644), protected only by the folder above it | It holds all chat text; it should be 0600 | new |
-| 15 | 2,681 of 8,560 turns are marked "interrupted" | Looks too many. Not explained yet | new |
+| 15 | 2,681 of 8,560 turns are marked "interrupted", nearly all ended at the moment the next one started, without a reply | Most are probably not interruptions: the journal expects one stop per queued message, while Claude can take several in one turn. Suspected, not proven | new |
 
 **What a daemon restart loses:** open turns (5), a question waiting (13), stored history of the last reports (11), and which chat ignored its channel (relearned). Chats keep running, inbox messages are safe.
 
@@ -195,12 +198,11 @@ One writer connection, so our own writers can't lock each other out. A read-only
 1. **Backup every night and before every install**: `VACUUM INTO` a dated file, `quick_check` on the *copy*, keep 7 daily and 4 weekly, one copy off the station. A failed run sends an inbox message. The database holds all chat text, so the copy goes only where he chooses. A restore script, and one real restore as the test.
 2. **Say it loudly**: `database: ok | off` with the reason in `/health`, a red line in the app.
 3. Fix #327 to #331, and store waiting reports before closing (11).
-4. Inbox: read by query with the index that exists, and write only the row that changed.
-5. File mode 0600, at every open, for the backups too.
-6. Quota samples only when something changed (#99).
-7. Find out about (15) before anyone trusts those numbers.
+4. File mode 0600, at every open, for the backups too.
+5. Quota samples only when something changed (#99).
+6. Settle (15) before anyone trusts those numbers.
 
-Not proposed: deleting old records (his choice was "keep everything"; at today's pace this is one or two GB a year), encrypting the file (the key would sit next to it), and the Mac's queue (big, see part 5).
+Not proposed now: the inbox's reading and writing (9, 10): all messages together are 6 MB, so it waits until it is measurably slow. Also not: deleting old records (his choice was "keep everything"; at today's pace this is one or two GB a year), encrypting the file (the key would sit next to it), and the Mac's queue (big, see part 5).
 
 ## 5. What else makes it a proper system
 
@@ -208,7 +210,7 @@ Most valuable first. S: one small pull request. M: one pull request of several h
 
 | | What | Why | Size |
 |---|---|---|---|
-| 1 | Backup and restore (part 4, points 1 and 5) | The only thing that can lose everything | S |
+| 1 | Backup and restore (part 4, points 1 and 4) | The only thing that can lose everything | S |
 | 2 | Database state in `/health` and the app | A quiet failure is the worst kind | S |
 | 3 | The five filed database bugs | Known, described, tests named | M |
 | 4 | Checks on every pull request: Go and app tests, types, build | 562 test files, and nothing runs them by itself. Two tests are known to fail on `main` and stay that way | M |
@@ -223,53 +225,59 @@ The station's disk is 96% full (21 GB free). That is not this project's, but a f
 
 ## 6. Order of the move
 
-Rule: **after every step the orchestrator works, and the step before can be put back.** One step at a time, and never two of station, Mac and repository on the same day.
+Rule: **after every step the orchestrator works, and the step before can be put back.** One step at a time, and never station, Mac and repository on the same day.
 
 ```mermaid
 flowchart TD
   A[1 Backup and database bugs] --> B[2 Own repository]
-  B --> C[3 New name on the outside]
-  C --> D[4 A version that knows both names]
-  D --> E[5 Station switches]
-  E --> F[6 Mac app switches]
-  F --> G[7 Other projects follow]
-  G --> H[8 Old names go]
-  H --> I[9 Public project goes]
+  B --> C[3 New name on everything you see]
+  C --> D[4 Public project goes]
+  C -.-> E[Optional later: names underneath]
 ```
 
 | Step | What | Way back | Needs his yes for | Size |
 |---|---|---|---|---|
-| **1. Safety** | Backup, `/health`, #327 to #331, file mode. Useful without any rename | Old program, saved before | One restart | M |
-| **2. Own repository** | Full export, checked. Then the chosen route; set the remotes of both clones and the plugin's source. The public one stays as it is if route C | The public one is still there | The support request, or a new private repository | S |
-| **3. Outside** | Display name in one place, texts, icon, README, `NOTICE.md`, security address, display name of the project. Text and pictures only; the bundle id stays | Revert | Installing the app on the Mac | M |
-| **4. Both names** | Daemon, hooks and app *read* old and new: environment, headers, folders, hook markers, plugin. Panes get both sets of variables. Nothing installed changes its name yet | Old program | One restart | L |
-| **5. Station** | New service, programs and folders. The old paths stay as links, so holders and running chats keep working. The new plugin goes on the root list next to the old one *before* the restart | A script that puts service and links back, tested first on a copy | One restart, one sudo command | M |
-| **6. Mac** | New bundle id. The app copies the old settings folder on first start; the token is entered again or handed over through the existing one-time import file. The old app stays installed until the new one has worked for a week. `~/reck` stays | Open the old app | Installing on the Mac; he gives the microphone permission again | M |
-| **7. Others** | Forge and task manager settings (reading both), skills, `CLAUDE.md` texts | Revert per project | No, except where a live service restarts | S |
-| **8. Clean up** | The big scripted rename inside the code (group 2), on a day with no open branches. Two weeks later, when no chat started under the old names is left: remove the double reading | Revert | One restart | M |
-| **9. The public project** | Goes private or is deleted, as he chose | **None after a delete** | Its own plain yes | S |
+| **1. Safety** | Backup, `/health`, #327 to #331, file mode. Useful without any rename | The old program. **No database migration in this step**, see below | One restart | M |
+| **2. Own repository** | Full export, restored once as a test. New private repository, full history, issues with the same numbers. Then the remotes of both clones and the open branches move. The public one stays as it is | The public one is still there | Creating the private repository | M |
+| **3. The name** | Everything a person sees: app name, window titles, icon, texts, README, banners, `NOTICE.md`, security address, the project's display name. The daemon's own texts (what chats are told about where they run) come along with a restart that is needed anyway. The bundle id, which carries the other company's name, changes too. The internal app name stays, so settings, layouts and token stay | The old app, kept next to it but **not run at the same time** | Installing on the Mac; macOS will ask for the microphone and other permissions again | M |
+| **4. The public project** | Removed, as he chose, after the new one has worked for two weeks | **None after a delete** | Its own plain yes | S |
 
-- The four restarts can shrink to two: step 1 with a restart that is needed anyway, and 4 with phase 3 of #367. Chats survive a restart since 6 Dec.
-- Every step on the station is first rehearsed against a second daemon with its own home folder and port, with a copy of the database.
-- If route A is chosen, steps 2 and 9 are one: the project itself becomes private, and there is nothing to delete.
-- **It can stop after step 3** and still be his own name everywhere a person looks. Steps 4 to 8 are for the names underneath.
+**This is the recommended end.** Commands, folders and variables underneath still say `reck`, as many programs carry an old internal name.
+
+- **An old program can't open a newer database** (`db/migrate.go`): it would run without inbox, without resume and without the second and third orchestrator. So a step whose way back is "the old program" has no migration, or its way back also restores the database copy made just before, and says what is lost since then.
+- Every step on the station is first rehearsed against a second daemon with its own home folder and port, on a copy of the database.
+- Step 3 changes only what is shown. A test guards the list of names that must not change.
+
+### Optional: the names underneath
+
+One L, three M and one S more, for names nobody sees. If he wants it, it gets its own plan and review. What the review of this one found that such a plan must hold:
+
+1. **First a version that knows both names**: variables, headers, folders. The shared `mcp.json` of the orchestrators keeps `RECK_ORCH_TOKEN` until no old chat is left, or a running orchestrator loses its tools. A new token variable also goes on the list of values that are never written to holder metadata.
+2. **Folders by linking the parent** (`~/.reck`), never `holders` itself. The scope prefix `reck-pane-` stays.
+3. **One plugin per chat.** The root list may hold both, but with two enabled they compete for the same notices and some are lost.
+4. **Old and new version share `~/.claude/.reck-hooks.json`**, status line and Codex included, tested forwards *and* back.
+5. **The old service is disabled before the new one starts.** Two at once fight over the port, and the loser restarts every 2 seconds, rewriting hooks each time. The uninstall script is not the way: it stops every chat.
+6. **The Mac**: export the settings from the old app or keep its internal name; carry over `machine-id`, `satellite.env`, the mount key and the local orchestrator folder.
+7. **The scripted rename inside the code** on a day with no open branches, with the names of "What we should not rename" excluded.
 
 ### Fitting with the other two jobs
 
 | Job | Fit |
 |---|---|
-| #368, opening projects | App only, no daemon. Goes first or in between; must be merged before step 8 |
-| #367, several stations | It brings *new* names: `RECK_MACHINE`, `reck-station-<name>`, `~/reck/stations`, `stations.toml`. **Choose the name before its phase 1**, so these are born right, and install the second station after step 4: then only one machine has to switch. If the board can't wait, it gets the old names and switches in step 5 too |
+| #368, opening projects | App only. Can go before or between; it doesn't touch these steps |
+| #367, several stations | Not held up. Its new names (`RECK_MACHINE`, `reck-station-<name>`, `stations.toml`) follow the names underneath, which stay. If he does want those renamed, that comes first or takes in both stations. Its restart can carry step 1 and the texts of step 3 |
 | Both | A new GitHub home changes their remotes and links, so step 2 happens between their pull requests |
 
 ## Risks
 
 | Risk | What we do |
 |---|---|
-| The holders' folder moves and all chats are lost from view | Links, not moves; the rehearsal opens, restarts and reattaches a real chat |
-| Every hook fires twice | A test with an old settings file: after installing, exactly one entry per event |
-| Notices stop arriving | The root list holds both plugins before the restart; typing into the chat is the fallback that exists |
-| The Mac app opens empty | Copy, never move, the settings folder; the old app stays |
-| Halfway for months, with two names everywhere | Step 3 is a proper stopping point; steps 4 to 8 start only when they will be finished |
-| GitHub Support says no or is slow | Route C, with the exported issues in the new repository |
-| The name turns out to be taken | Trademark check before step 3; the display name is in one place |
+| The Mac app opens empty after the rename | The internal name stays; checked with a test that reads old settings with the new build, before installing |
+| A text change hits a stored name | The guard test of step 3 |
+| The copied issues are incomplete | Counts and a sample compared; the raw export is kept |
+| The name turns out to be taken | Trademark check before step 3; the shown name is in one place |
+| The backup is broken too | The check runs on the copy; one real restore |
+
+## Independent review (29 Dec 2026)
+
+A fresh reviewer read this plan against the code and the live station and came back with fifteen findings. They were taken over; the ones that decide something were checked again in the code. The biggest: the Mac app would have opened empty; a link in the wrong place would have stopped every chat; the way back fails after a migration; GitHub's support route doesn't fit this fork. They moved the recommended end from step 8 to the visible rename, and cut the inbox rewrite.
