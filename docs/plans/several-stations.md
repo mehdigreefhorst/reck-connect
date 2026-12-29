@@ -1,6 +1,6 @@
 # Plan: more than one station
 
-Issue #367. Written 29 Dec 2026 against `origin/main` at 8d9ab8e. **Status: plan only. Nothing is built, installed, connected or rented.** The choices are on a decision page (source: `docs/decision-pages/several-stations-367.json`).
+Issue #367. Written 29 Dec 2026 against `origin/main` at 8d9ab8e. **Status: plan only. Nothing is built, installed, connected or rented.** The choices are on a [decision page](https://claude.ai/artifact/FBm2ptcTvFo5CpdxeNG6o5) (source: `docs/decision-pages/several-stations-367.json`).
 
 **In one line:** the Pi stays the home station (orchestrators, inboxes, live services). An extra station, first the Radxa, runs the same `reck-stationd` with its own name, its own copy of the code and its own small keys. The Mac app opens chats on either, and the Pi's daemon talks to the extra station directly, so the orchestrator reaches it with the laptop closed.
 
