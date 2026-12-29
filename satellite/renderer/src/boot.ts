@@ -89,7 +89,6 @@ import {
   allLeaves,
   allPaneIds,
   allTabs,
-  closeLeaf,
   closeTab,
   isValidTreeNode,
   moveTab,
@@ -110,6 +109,8 @@ import {
   countSavedIdentityTabsInReachableHosts,
   reconcile,
 } from "./layout/reconcile";
+import { olderTabIds } from "./layout/older-chats";
+import { mayStillRestore } from "./daemon/restore-window";
 import { createPaneTitleRefresher } from "./layout/title-sync";
 import { PaneSleepStore } from "./layout/pane-sleep";
 import { PaneArtifactStore } from "./layout/pane-artifacts";
@@ -1867,6 +1868,9 @@ export async function boot(splash?: StartupSplashController) {
       // trailing refit is what sizes it. Forced: this is a correctness
       // refit, not the decorative project-switch nudge.
       if (switched) wiggleSeparator({ force: true });
+      // An older chat just opened from the list: show its conversation now,
+      // not at the next poll.
+      syncSleepingPanes();
     },
     onCloseTab: (leafId, tabId) => {
       if (isRetrying()) return;
@@ -2299,7 +2303,7 @@ export async function boot(splash?: StartupSplashController) {
       .catch((e) => console.error("wakePane failed", e));
   }
   function syncSleepingPanes(): void {
-    const tree = layout.getTree();
+    const tree = layout.getShownTree();
     if (!tree) return;
     syncSleepOverlays({
       panes: allLeaves(tree)
@@ -2642,11 +2646,12 @@ export async function boot(splash?: StartupSplashController) {
     );
     if (!pane_id) return;
     const tooltip = extras?.raw ? `claude ${extras.raw}` : undefined;
-    const newLeaf = leafWithTab(
-      tabForNewPane(pane_id, choice, tooltip),
-    );
-    layout.setTree(newLeaf);
-    layout.focusLeaf(newLeaf.id);
+    const newTab = tabForNewPane(pane_id, choice, tooltip);
+    // Nothing on screen can still mean older chats folded away: keep them.
+    const tree = layout.getTree();
+    const next = tree ? addTab(tree, allLeaves(tree)[0].id, newTab) : leafWithTab(newTab);
+    layout.setTree(next);
+    layout.focusLeaf(allLeaves(next)[0].id);
   }
 
   // Tabs with a resume request in flight, so a double-click on the
@@ -2762,7 +2767,8 @@ export async function boot(splash?: StartupSplashController) {
     if (!currentProjectId) return;
     const tree = layout.getTree();
     if (!tree) return;
-    const l = findLeaf(tree, leafId);
+    // Only what the user sees in the box; its older chats stay (#368).
+    const l = findLeaf(layout.getShownTree(), leafId);
     if (!l) return;
     const paneCount = l.tabs.length;
     const ok = await confirmDialog(document.body, {
@@ -2781,7 +2787,9 @@ export async function boot(splash?: StartupSplashController) {
       // Phase 10: each tab may live on a different host in hybrid mode.
       try { await apiForHost(t.host).deletePane(currentProjectId, t.paneId); } catch (e) { console.error(e); }
     }
-    layout.setTree(closeLeaf(tree, leafId));
+    layout.setTree(
+      l.tabs.reduce<TreeNode | null>((t, { id }) => t && closeTab(t, leafId, id), layout.getTree()),
+    );
   }
 
   async function closeActive() {
@@ -2797,7 +2805,7 @@ export async function boot(splash?: StartupSplashController) {
     const leafId = layout.getActiveLeafId();
     const tree = layout.getTree();
     if (!leafId || !tree) return;
-    const l = findLeaf(tree, leafId);
+    const l = findLeaf(layout.getShownTree(), leafId);
     if (!l || l.tabs.length < 2) return;
     const idx = l.tabs.findIndex((t) => t.id === l.activeTabId);
     const nextIdx =
@@ -3314,11 +3322,19 @@ export async function boot(splash?: StartupSplashController) {
     // reconciled tree is a presentation projection, not a canonical
     // user edit, so it must not auto-persist and collapse saved
     // splits on restart.
-    layout.setTree(reconciled, { persist: false });
+    //
+    // Only the running and recent chats open; the rest fold away (#368).
+    const folded = () =>
+      new Set(
+        [...olderTabIds(reconciled, livePanesByHost)].filter(
+          (id) => !layout.isDetached(findTab(reconciled, id)!.tab.paneId),
+        ),
+      );
+    layout.setTree(reconciled, { persist: false, folded: folded() });
     // From here the mounted tree is this project's own (issue #198).
     selectSeq.markPainted(mySeq);
     {
-      const firstLeaf = reconciled ? allLeaves(reconciled)[0] : null;
+      const firstLeaf = allLeaves(layout.getShownTree())[0];
       if (firstLeaf) layout.focusLeaf(firstLeaf.id);
     }
     renderStatus();
@@ -3349,8 +3365,23 @@ export async function boot(splash?: StartupSplashController) {
     // makes the regression surface explicit.
     const savedIdTabs = countSavedIdentityTabsInReachableHosts(saved, livePanesByHost);
     let matchedSaved = countMatchingIdentities(saved, livePanesByHost);
-    let didRetry = false;
-    if (saved && matchedSaved < savedIdTabs) {
+    let needsRepaint = false;
+    const missing = !!saved && matchedSaved < savedIdTabs;
+    const waitFor = missing
+      ? hosts.filter((h) => {
+          const own = { [h]: livePanesByHost[h] };
+          return livePanesByHost[h] && countMatchingIdentities(saved, own) < countSavedIdentityTabsInReachableHosts(saved, own);
+        })
+      : [];
+    // Gestures are off from here (see below): the repaint at the end starts
+    // from `saved` and would undo an edit made during the probe.
+    if (missing) activeRetrySeq = mySeq;
+    const restoring = await mayStillRestore(waitFor, (h) =>
+      apiForHost(h).health({ signal: AbortSignal.timeout(3000) }),
+    );
+    if (mySeq !== selectSeq.current()) return;
+    if (!restoring) activeRetrySeq = null;
+    else {
       // Gate persistence AND every layout-mutating gesture for the
       // duration of the retry budget (an earlier release). The tree painted
       // above is a partial projection while the daemon finishes
@@ -3389,12 +3420,13 @@ export async function boot(splash?: StartupSplashController) {
             if (mySeq !== selectSeq.current()) return;
             if (currentProjectId !== projectId) return;
             livePanesByHost = retried;
-            for (const panes of Object.values(livePanesByHost)) {
+            for (const [h, panes] of Object.entries(livePanesByHost)) {
               recordPaneCapabilitiesFromHost(panes);
               recordPaneUsageFromHost(panes);
+              paneSleep.update(h as HostRef, panes);
             }
             reconciled = reconcile(saved, livePanesByHost, { keepEnded: "known" });
-            didRetry = true;
+            needsRepaint = true;
             matchedSaved = countMatchingIdentities(saved, livePanesByHost);
             if (matchedSaved >= savedIdTabs) break;
           } catch (err) {
@@ -3413,14 +3445,14 @@ export async function boot(splash?: StartupSplashController) {
           unmountRestoringOverlay(layoutRoot);
         }
       }
-      // Budget spent and some saved Claude sessions still have no pane:
-      // they are not coming back on their own. Keep those tabs, in place,
-      // as "session ended" placeholders rather than dropping them without
-      // a trace (issue #176).
-      if (matchedSaved < savedIdTabs) {
-        reconciled = reconcile(saved, livePanesByHost, { keepEnded: "all" });
-        didRetry = true;
-      }
+    }
+    // Budget spent, or no daemon still restoring, and some saved Claude
+    // sessions have no pane: they are not coming back on their own. Keep
+    // those tabs, in place, as "session ended" placeholders rather than
+    // dropping them without a trace (issue #176).
+    if (missing && matchedSaved < savedIdTabs) {
+      reconciled = reconcile(saved, livePanesByHost, { keepEnded: "all" });
+      needsRepaint = true;
     }
 
     // Repaint with the stabilised reconcile if the retry loop produced
@@ -3435,11 +3467,11 @@ export async function boot(splash?: StartupSplashController) {
     // shifted. Because persistence is suppressed during retry ,
     // `saved` is still the source-of-truth for the reconcile; no need
     // to re-read savedLayouts here.
-    if (didRetry) {
+    if (needsRepaint) {
       const current = layout.getTree();
       if (JSON.stringify(current) !== JSON.stringify(reconciled)) {
-        layout.setTree(reconciled, { persist: false });
-        const firstLeaf = reconciled ? allLeaves(reconciled)[0] : null;
+        layout.setTree(reconciled, { persist: false, folded: folded() });
+        const firstLeaf = allLeaves(layout.getShownTree())[0];
         if (firstLeaf) layout.focusLeaf(firstLeaf.id);
         renderStatus();
         // The repaint remounted panes again — same not-laid-out hazard
