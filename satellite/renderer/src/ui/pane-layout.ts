@@ -1,6 +1,8 @@
 import type { MakeTerminalShare } from "../terminal-share";
 import type { TreeNode, SplitNode, LeafNode, NavDir, Tab } from "../layout/split-tree";
-import { allLeaves, findLeaf, focusNav, setRatio } from "../layout/split-tree";
+import { allLeaves, allTabs, findLeaf, findTab, focusNav, setRatio } from "../layout/split-tree";
+import { hideTabs, settleActiveTabs } from "../layout/older-chats";
+import { olderChatsButton, olderChatsList, type OlderChatsDeps } from "./older-chats-menu";
 import { TerminalPane } from "@client-core/terminal/terminal-pane";
 import type { PasteUploadResult } from "@client-core/terminal/terminal-pane";
 import type { PaneWSCloseInfo } from "@client-core/api/ws";
@@ -352,7 +354,12 @@ export class PaneLayout {
   static lastTitleDownTs = 0;
   private static draggedTab: { leafId: string; tabId: string } | null = null;
 
+  // The whole layout: what is edited and saved.
   private tree: TreeNode | null = null;
+  // Tabs of older chats, not opened until the user asks (#368), and the
+  // layout without them: what is drawn, focused and navigated.
+  private folded: ReadonlySet<string> = new Set();
+  private shown: TreeNode | null = null;
   private activeLeafId: string | null = null;
   private views = new Map<string, LeafView>();
   private resizeObserver?: ResizeObserver;
@@ -389,8 +396,13 @@ export class PaneLayout {
    * the canonical saved layout with whatever Pass 3 of reconcile
    * appended, and the user's splits would degrade irreversibly across
    * every daemon restart / app reload.
+   *
+   * `opts.folded` names the tabs not to open; omitted, it stays as it was.
    */
-  setTree(tree: TreeNode | null, opts: { persist?: boolean } = {}) {
+  setTree(
+    tree: TreeNode | null,
+    opts: { persist?: boolean; folded?: ReadonlySet<string> } = {},
+  ) {
     // Cancel any pending hover-focus dwell: the leaf it was targeting
     // may be removed by this setTree call, and firing focusLeaf on a
     // stale id would stamp activeLeafId onto a now-nonexistent leaf.
@@ -403,8 +415,11 @@ export class PaneLayout {
     // to `HoverFocusController`). Without the second `?.`, any such
     // stub would throw on the first setTree.
     this.cb.hoverFocus?.cancelPending?.();
+    if (opts.folded) this.folded = opts.folded;
+    this.tree = tree;
+    this.syncShown();
     // Dispose views whose leaves are gone
-    const keepLeafIds = new Set(allLeaves(tree).map((l) => l.id));
+    const keepLeafIds = new Set(allLeaves(this.shown).map((l) => l.id));
     for (const [leafId, view] of this.views) {
       if (!keepLeafIds.has(leafId)) {
         for (const record of view.terminals.values()) {
@@ -414,20 +429,51 @@ export class PaneLayout {
         this.views.delete(leafId);
       }
     }
-    this.tree = tree;
     if (this.activeLeafId && !keepLeafIds.has(this.activeLeafId)) {
       this.activeLeafId = keepLeafIds.size > 0 ? [...keepLeafIds][0] : null;
       this.cb.onActiveLeafChange(this.activeLeafId);
     }
     this.render();
-    if (opts.persist !== false) this.cb.onTreeChange(tree);
+    if (opts.persist !== false) this.cb.onTreeChange(this.tree);
   }
 
+  /** The whole layout, folded tabs included. Edit and save this one. */
   getTree(): TreeNode | null { return this.tree; }
+  /** What is on screen. For reading only: it lacks the folded tabs. */
+  getShownTree(): TreeNode | null { return this.shown; }
+
+  /** Work out what to draw: a folded chat that has woken up is shown. */
+  private syncShown(): void {
+    const awake = this.foldedTabs().filter((t) => this.cb.getPaneSleep?.(t.paneId)?.hibernated === false);
+    if (awake.length > 0) this.unfold(awake.map((t) => t.id));
+    if (this.tree) this.tree = settleActiveTabs(this.tree, this.folded);
+    this.shown = hideTabs(this.tree, this.folded);
+  }
+
+  private foldedTabs(): Tab[] {
+    return allTabs(this.tree).filter((t) => this.folded.has(t.id));
+  }
+
+  private unfold(tabIds: string[]): void {
+    this.folded = new Set([...this.folded].filter((id) => !tabIds.includes(id)));
+  }
+
+  private olderChats(): OlderChatsDeps {
+    return {
+      tabs: this.foldedTabs(),
+      sleepOf: (paneId) => this.cb.getPaneSleep?.(paneId),
+      onOpen: (tabId) => {
+        const found = findTab(this.tree, tabId);
+        if (!found || this.cb.isRestoring?.()) return;
+        this.unfold([tabId]);
+        this.cb.onSwitchTab(found.leaf.id, tabId);
+      },
+    };
+  }
   getActiveLeafId(): string | null { return this.activeLeafId; }
 
   getActiveTabForLeaf(leafId: string): Tab | null {
-    const l = findLeaf(this.tree, leafId);
+    const l = findLeaf(this.shown, leafId);
     if (!l) return null;
     return l.tabs.find((t) => t.id === l.activeTabId) ?? l.tabs[0] ?? null;
   }
@@ -470,7 +516,7 @@ export class PaneLayout {
     // stale id into the next onActiveLeafChange). Click paths always
     // hold a live leaf, so this adds one cheap lookup on the common
     // case. See an earlier release 3b.
-    if (!findLeaf(this.tree, leafId)) return;
+    if (!findLeaf(this.shown, leafId)) return;
     this.activeLeafId = leafId;
     this.cb.onActiveLeafChange(leafId);
     const active = this.getActiveTabForLeaf(leafId);
@@ -486,8 +532,8 @@ export class PaneLayout {
   }
 
   navigate(dir: NavDir) {
-    if (!this.tree || !this.activeLeafId) return;
-    const next = focusNav(this.tree, this.activeLeafId, dir);
+    if (!this.shown || !this.activeLeafId) return;
+    const next = focusNav(this.shown, this.activeLeafId, dir);
     if (next) this.focusLeaf(next);
   }
 
@@ -497,7 +543,10 @@ export class PaneLayout {
   }
 
   /** Re-render after external tree mutation (e.g., tab added / switched). */
-  refresh() { this.render(); }
+  refresh() {
+    this.syncShown();
+    this.render();
+  }
 
   setTheme(theme: "light" | "dark") {
     this.currentTheme = theme;
@@ -554,7 +603,7 @@ export class PaneLayout {
   }
 
   private render() {
-    if (!this.tree) {
+    if (!this.shown) {
       for (const [leafId, v] of this.views) {
         for (const record of v.terminals.values()) {
           if (record.kind === "terminal") record.term.dispose();
@@ -565,7 +614,10 @@ export class PaneLayout {
       this.cb.root.innerHTML = "";
       const empty = document.createElement("div");
       empty.className = "empty-state";
-      empty.innerHTML = `<span>No panes in this project.</span><span>Press <kbd>⌘T</kbd> or <kbd>⌘D</kbd> to create one.</span>`;
+      const older = this.olderChats();
+      const state = older.tabs.length > 0 ? "Nothing ran here in the last 24 hours." : "No panes in this project.";
+      empty.innerHTML = `<span>${state}</span><span>Press <kbd>⌘T</kbd> or <kbd>⌘D</kbd> to create one.</span>`;
+      if (older.tabs.length > 0) empty.appendChild(olderChatsList(older));
       this.cb.root.appendChild(empty);
       return;
     }
@@ -575,13 +627,13 @@ export class PaneLayout {
     // Clear split handles (re-added during layout); keep leaf elements.
     for (const h of [...this.cb.root.querySelectorAll(".split-handle")]) h.remove();
     // Build/update leaf views
-    for (const leaf of allLeaves(this.tree)) this.syncLeafView(leaf);
+    for (const leaf of allLeaves(this.shown)) this.syncLeafView(leaf);
     // Position everything
     this.layout();
   }
 
   private layout() {
-    if (!this.tree) return;
+    if (!this.shown) return;
     for (const h of [...this.cb.root.querySelectorAll(".split-handle")]) h.remove();
     const rect = this.cb.root.getBoundingClientRect();
     // pane-layout has padding (8px); measure inside it
@@ -589,7 +641,7 @@ export class PaneLayout {
     const pad = parseFloat(style.paddingLeft) || 0;
     const w = rect.width - pad * 2;
     const h = rect.height - pad * 2;
-    this.layoutNode(this.tree, pad, pad, w, h);
+    this.layoutNode(this.shown, pad, pad, w, h);
     this.updateActiveClasses();
   }
 
@@ -1302,10 +1354,12 @@ export class PaneLayout {
         if (draggedTab && this.isDetached(draggedTab.paneId)) return;
         const rect = tabEl.getBoundingClientRect();
         const before = e.clientX < rect.left + rect.width / 2;
+        // Positions count the folded tabs too: the edit is on the whole tree.
+        const tabs = findLeaf(this.tree, leaf.id)?.tabs ?? leaf.tabs;
         if (dragged.leafId === leaf.id) {
           // Same-leaf reorder: reuse the existing computeReorder path so
           // the index math matches what it was before Scope C.
-          const currentIds = leaf.tabs.map((x) => x.id);
+          const currentIds = tabs.map((x) => x.id);
           const newIds = computeReorder(currentIds, dragged.tabId, t.id, before ? "before" : "after");
           const newIndex = newIds.indexOf(dragged.tabId);
           this.cb.onReorderTab(leaf.id, dragged.tabId, newIndex);
@@ -1313,7 +1367,7 @@ export class PaneLayout {
           // Cross-leaf move: targetIndex is the position in target leaf's
           // tabs where the moved tab should land (the source tab isn't in
           // that list, so no subtraction needed).
-          const targetIdx = leaf.tabs.findIndex((x) => x.id === t.id);
+          const targetIdx = tabs.findIndex((x) => x.id === t.id);
           const insertIdx = before ? targetIdx : targetIdx + 1;
           this.cb.onMoveTab(dragged.leafId, dragged.tabId, leaf.id, insertIdx);
         }
@@ -1384,6 +1438,10 @@ export class PaneLayout {
     }
     // The Orchestrate view's chats are opened by the orchestrator, not here.
     if (!orch) {
+      const older = this.olderChats();
+      if (older.tabs.length > 0 && allLeaves(this.shown)[0]?.id === leaf.id) {
+        view.tabBarEl.appendChild(olderChatsButton(older));
+      }
       const plus = document.createElement("button");
       plus.className = "tab-new";
       plus.title = "New tab (⌘T)";
@@ -1591,9 +1649,9 @@ export class PaneLayout {
   }
 
   private refitAllActiveTerminals(pinToBottom: boolean): boolean {
-    if (!this.tree) return true;
+    if (!this.shown) return true;
     let allLaidOut = true;
-    for (const leaf of allLeaves(this.tree)) {
+    for (const leaf of allLeaves(this.shown)) {
       const view = this.views.get(leaf.id);
       const record = view?.terminals.get(leaf.activeTabId);
       if (!record || record.kind !== "terminal") continue;
