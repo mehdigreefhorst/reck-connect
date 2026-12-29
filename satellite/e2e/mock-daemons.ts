@@ -51,6 +51,10 @@ export interface MockDaemonOptions {
   extraOrchestrators?: { id: string; name: string; placed?: string[] }[];
   /** Raw bytes every pane is replayed on attach (scrollback, mode switches). */
   paneReplay?: string;
+  /** What /health says the daemon's age is; default an hour. */
+  uptimeSec?: number;
+  /** JSONL transcripts by session id; the transcript route pages them as the daemon does. */
+  transcripts?: Record<string, string>;
   /** What GET /inboxes lists; subscribe, unsubscribe and permission change it. */
   inboxes?: InboxInfo[];
   /** GET /inboxes/messages entries by inbox name, newest first. */
@@ -77,6 +81,8 @@ export interface MockDaemon {
   channelMessages: unknown[];
   /** Input the satellite wrote into a pane's PTY, decoded. */
   paneInputs: string[];
+  /** Panes the satellite opened a socket to, in order. */
+  paneSockets: string[];
   /** Sizes the satellite gave a pane, as "pane colsxrows", in order. */
   paneResizes: string[];
   pushView(v: Partial<OrchViewMessage>): void;
@@ -95,6 +101,9 @@ class Reply {
     readonly text: string,
   ) {}
 }
+
+/** The daemon's transcriptMaxChunk. */
+const TRANSCRIPT_WINDOW = 1 << 20;
 
 export const ORCH_PROJECT = "__reck_orchestrator__";
 
@@ -130,6 +139,7 @@ function panesOf(
       ...(artifacts[c.pane_id!]?.length ? { artifacts: artifacts[c.pane_id!] } : {}),
       ...(continueOffered.has(c.pane_id!) ? { continue_offered: true } : {}),
       ...(sessions ? { session_id: c.session_id } : {}),
+      ...(c.last_sleep ? { last_sleep: c.last_sleep } : {}),
     })) as Pane[];
 }
 
@@ -157,6 +167,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
   const channels = new Set<WebSocket>();
   const paneInputs: string[] = [];
   const paneResizes: string[] = [];
+  const paneSockets: string[] = [];
   let view: OrchViewMessage = {
     type: "view",
     machine: opts.machine,
@@ -219,7 +230,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     const url = new URL(path, "http://x");
     const p = url.pathname;
     if (method === "GET" && p === "/health") {
-      return { status: "ok", version: "e2e", uptime_sec: 1, machine: opts.machine };
+      return { status: "ok", version: "e2e", uptime_sec: opts.uptimeSec ?? 3600, machine: opts.machine };
     }
     if (method === "GET" && p === "/projects") return { projects: opts.projects };
     // The satellite pushes its saved local project list; the mock keeps its own.
@@ -367,12 +378,32 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
         }
         return method === "POST" ? { queued: false } : new Reply(204, "");
       }
+      if (method === "POST" && rest === "/panes") return { pane_id: "p_new" };
       if (method === "GET" && rest === "/layout") return { layout: null };
       if (method === "PUT" && rest === "/layout") return {};
       if (method === "GET" && rest === "/sessions") return { sessions: [] };
       if (method === "POST" && /\/seen$/.test(rest)) return {};
     }
     return undefined;
+  };
+
+  /** GET /projects/:id/sessions/:sid/transcript, for a session a test gave one. */
+  const serveTranscript = (rec: Recorded, res: http.ServerResponse): boolean => {
+    const url = new URL(rec.path, "http://x");
+    const sid = /^\/projects\/[^/]+\/sessions\/([^/]+)\/transcript$/.exec(url.pathname)?.[1];
+    const whole = sid === undefined ? undefined : opts.transcripts?.[decodeURIComponent(sid)];
+    if (whole === undefined) return false;
+    const q = url.searchParams;
+    const file = Buffer.from(whole);
+    const backward = q.has("tail") || q.has("before");
+    const end = q.has("before") ? Number(q.get("before")) : file.length;
+    let start = backward ? Math.max(0, end - TRANSCRIPT_WINDOW) : Math.min(Number(q.get("offset") ?? 0), file.length);
+    if (backward && start > 0) start = file.indexOf("\n", start) + 1;
+    res.setHeader("Access-Control-Expose-Headers", "*");
+    res.setHeader("X-Reck-Transcript-Offset", String(end));
+    if (backward) res.setHeader("X-Reck-Transcript-Start", String(start));
+    res.writeHead(200, { "Content-Type": "application/x-ndjson" }).end(file.subarray(start, end));
+    return true;
   };
 
   const server = http.createServer((req, res) => {
@@ -394,6 +425,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       }
       const rec = { method: req.method ?? "", path: req.url ?? "", body };
       requests.push(rec);
+      if (serveTranscript(rec, res)) return;
       const out = route(rec.method, rec.path, body);
       if (out === undefined) {
         unhandled.push(rec);
@@ -428,6 +460,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
       ws.send(JSON.stringify(withOrchestrators(view)));
       return;
     }
+    paneSockets.push(decodeURIComponent(/^\/ws\/[^/]+\/([^/?]+)/.exec(req.url ?? "")?.[1] ?? ""));
     ws.on("message", (d) => {
       try {
         const m = JSON.parse(String(d)) as { type?: string; data?: string; cols?: number; rows?: number };
@@ -464,6 +497,7 @@ export async function startMockDaemon(opts: MockDaemonOptions): Promise<MockDaem
     channelMessages,
     paneInputs,
     paneResizes,
+    paneSockets,
     pushView(v) {
       view = { ...view, ...v };
       for (const ws of channels) ws.send(JSON.stringify(withOrchestrators(view)));
