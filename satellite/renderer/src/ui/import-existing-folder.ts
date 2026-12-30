@@ -8,6 +8,7 @@
 // Everything station-derived (path, origin, ssh errors) is written with
 // `textContent` — an origin URL is whatever someone typed into `git remote`.
 
+import { brand } from "../brand";
 import type { Project } from "@proto/proto";
 
 export type FolderInspection =
@@ -184,7 +185,7 @@ export function promptImportExisting(opts: {
       const note = document.createElement("div");
       note.style.cssText = "margin-top:10px; font-size:11px; opacity:0.65; line-height:1.4;";
       note.textContent =
-        "Importing adds the folder to Reck Connect exactly as it is. Nothing in it is changed.";
+        `Importing adds the folder to ${brand.name} exactly as it is. Nothing in it is changed.`;
       body.append(note);
     }
 

@@ -1,6 +1,5 @@
-appId: com.reckonlabs.reckconnect.satellite
-productName: Reck Connect Satellite
-copyright: "© 2026 Reckon Labs"
+# Name, id, copyright, icon and the microphone text are the brand's:
+# electron-builder.config.cjs adds them (docs/white-label.md).
 # Bake RECK_STATION_ROOT into the .app's Info.plist so GUI launches
 # (Finder, Spotlight, Dock, `open -a`) inherit it WITHOUT depending on
 # `launchctl setenv` (which evaporates on logout/reboot). electron-builder's
@@ -15,7 +14,6 @@ files:
   - dist/**
   - package.json
 mac:
-  icon: build/icon.icns
   target:
     - target: dmg
       arch: [arm64, x64]
@@ -29,9 +27,5 @@ mac:
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  extendInfo:
-    NSMicrophoneUsageDescription: >-
-      Reck Connect Satellite needs microphone access so macOS Dictation
-      ("voice-to-text") can transcribe speech into terminal panes.
 extraMetadata:
   main: dist/main/main.js

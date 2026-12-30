@@ -1,13 +1,19 @@
 import { defineConfig } from "vite";
 import path from "node:path";
 import { stationRootEnv } from "./scripts/station-root-env.mjs";
+import { brandDefines, brandHtml, loadBrand } from "./scripts/brand.cjs";
 
 export default defineConfig(({ command }) => {
   // #300: the renderer needs VITE_RECK_STATION_ROOT compiled in. Copy it
   // from satellite.env's RECK_STATION_ROOT, or stop the build here: an
   // app built without it boots to an error and can't reach the station.
   if (command === "build") Object.assign(process.env, stationRootEnv(process.env));
+  const brand = loadBrand(); // RECK_BRAND (#373)
   return {
+    define: brandDefines(brand),
+    plugins: [
+      { name: "brand-html", transformIndexHtml: { order: "pre", handler: (html: string) => brandHtml(html, brand) } },
+    ],
     root: path.resolve(__dirname, "renderer"),
     base: "./",
     resolve: {

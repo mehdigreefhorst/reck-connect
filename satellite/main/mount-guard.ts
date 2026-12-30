@@ -7,6 +7,7 @@
 // either, so the answer is a time limit plus never adding a second call
 // while one is known to hang.
 
+import { brand } from "./brand";
 import { randomUUID } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -20,7 +21,7 @@ export const MOUNT_READ_TIMEOUT_MS = 20_000;
 
 export class MountUnavailableError extends Error {
   constructor() {
-    super("the station's files aren't reachable right now. Reck is reconnecting; try again in a moment.");
+    super(`the station's files aren't reachable right now. ${brand.shortName} is reconnecting; try again in a moment.`);
     this.name = "MountUnavailableError";
   }
 }

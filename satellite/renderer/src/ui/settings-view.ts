@@ -1,3 +1,4 @@
+import { brand } from "../brand";
 import {
   DEFAULT_RAIL_WIGGLE,
   DEFAULT_RECK_CONNECT_PROMPT,
@@ -168,8 +169,8 @@ export async function renderSettings(
     <div class="settings-shell">
       <div class="settings-card">
         <div class="settings-back-slot"></div>
-        <h2 class="brand-wordmark">Reck Connect <em>Satellite</em></h2>
-        <div class="subtitle">by Reckon Labs</div>
+        <h2 class="brand-wordmark">${brand.name}${brand.edition ? ` <em>${brand.edition}</em>` : ""}</h2>
+        ${brand.maker ? `<div class="subtitle">by ${brand.maker}</div>` : ""}
         <div class="divider"></div>
         <h3>Hosts</h3>
         <p style="margin-top:0.4rem;color:var(--text-secondary);font-size:0.9rem;">
@@ -299,9 +300,9 @@ export async function renderSettings(
           Ghost words crystallize (blur → sharp) as they firm up, instead of popping in. Off is snappier.
         </p>
         <div class="divider" style="margin-top:1.5rem;"></div>
-        <h3>Reck Connect prompt</h3>
+        <h3>${brand.name} prompt</h3>
         <p style="margin-top:0.4rem;color:var(--text-secondary);font-size:0.85rem;">
-          Auto-appended to every Claude Code session spawned by Reck, regardless of project. Use it for global hints — path conventions, rendering capabilities, anything you want Claude to know on Day 1 of any project. Clear the field to opt out entirely.
+          Auto-appended to every Claude Code session spawned by ${brand.shortName}, regardless of project. Use it for global hints — path conventions, rendering capabilities, anything you want Claude to know on Day 1 of any project. Clear the field to opt out entirely.
         </p>
         <textarea id="s-reck-prompt" class="form-input" rows="14" spellcheck="false" style="margin-top:0.5rem;resize:vertical;font-family:var(--font-mono);line-height:1.5;">${escapeAttr(savedReckPrompt)}</textarea>
         <div class="actions" style="margin-top:0.5rem;">

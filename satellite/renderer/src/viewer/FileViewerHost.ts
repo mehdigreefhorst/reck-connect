@@ -6,6 +6,7 @@
 // with a top-right spinner slot, body container). Code viewer (CodeMirror)
 // arrives in P3; editing + conflict UI arrives in P4.
 
+import { brand } from "../brand";
 import { createMarkdownRenderer } from "./MarkdownRenderer";
 import { attachToc, type TocController } from "./attachToc";
 import { createWindowHeader } from "../ui/window-header";
@@ -515,7 +516,7 @@ export async function mountFileViewer(
   // Control / zoom-out hover. Basename only — full paths are
   // unreadable at that size, and multiple popups must be tellable
   // apart at a glance.
-  document.title = `Reck — File [${basenameOf(path)}]`;
+  document.title = `${brand.shortName} — File [${basenameOf(path)}]`;
 
   // Round 6 Phase CC — streaming suffix-search picker. When main
   // opens the popup with a search in flight, the URL carries
