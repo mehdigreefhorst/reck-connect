@@ -93,7 +93,13 @@ function checkbox(name: string, value: string, label: string, checked: boolean):
 function renderProjects(el: HTMLElement, p: OrchestratorPermissions, groups: ProjectGroup[]): void {
   const allowed = new Set(p.projects.list.map(projectKey));
   const shown = new Set<string>();
-  for (const g of groups) {
+  // A station this app doesn't list still shows what is allowed there, so
+  // saving the form never drops it.
+  const listed = new Set(groups.map((g) => g.machine));
+  const unlisted = [...new Set(p.projects.list.map((r) => r.machine))]
+    .filter((m) => m.startsWith("station:") && !listed.has(m))
+    .map((machine): ProjectGroup => ({ machine, label: `Station ${machine.slice("station:".length)}`, projects: [] }));
+  for (const g of [...groups, ...unlisted]) {
     const box = document.createElement("div");
     box.className = "orch-dialog-machine";
     const title = document.createElement("div");
@@ -148,10 +154,15 @@ export function renderPermissionsForm(root: HTMLElement, p: OrchestratorPermissi
   syncProjects();
 }
 
+const isMachine = (m: string): m is OrchestratorMachine =>
+  m === "station" || m === "mac" || /^station:[a-z0-9][a-z0-9-]{0,31}$/.test(m);
+
 function parseProject(key: string): OrchestratorProject | null {
-  const [machine, ...rest] = key.split(":");
-  const project_id = rest.join(":");
-  if ((machine !== "station" && machine !== "mac") || !project_id) return null;
+  // The last colon: an extra station's name holds one, a project id never does.
+  const at = key.lastIndexOf(":");
+  const machine = key.slice(0, at);
+  const project_id = key.slice(at + 1);
+  if (at < 0 || !project_id || !isMachine(machine)) return null;
   return { machine, project_id };
 }
 

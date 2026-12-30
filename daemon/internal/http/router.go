@@ -91,7 +91,7 @@ type Server struct {
 	// through the orchestrator settings route; nil leaves them out.
 	SummarySettings *summaries.SettingsStore
 	Manager         *pty.Manager
-	// Machine names this daemon in chat ids: "station", or "local:<id>"
+	// Machine names this daemon in chat ids: "station", "station:<name>", or "local:<id>"
 	// for a satellite's local daemon. Empty means "station".
 	Machine string
 	// Reports is the log of chat reports for the orchestrator. Nil: none.

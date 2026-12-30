@@ -39,7 +39,9 @@ var (
 	ErrInvalidName = fmt.Errorf("an orchestrator's name is 1 to %d characters, without control or invisible characters", MaxNameChars)
 
 	extraIDRe = regexp.MustCompile(`^o-[0-9a-f]{8}$`)
-	machineRe = regexp.MustCompile(`^(station|local:[0-9a-f]{8})$`)
+	machineRe = regexp.MustCompile(`^(station(:[a-z0-9][a-z0-9-]{0,31})?|local:[0-9a-f]{8})$`)
+	// namedStationRe matches an extra station only.
+	namedStationRe = regexp.MustCompile(`^station:[a-z0-9][a-z0-9-]{0,31}$`)
 )
 
 // entry is one orchestrator as stored.

@@ -137,11 +137,12 @@ func (p *Permissions) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// machineKind is how permissions name a daemon's machine: the station,
-// or the satellite's own Mac (a "local:..." id).
+// machineKind is how permissions name a daemon's machine: "station" is
+// the home station only, an extra station keeps its full "station:<name>",
+// and a "local:..." id is the satellite's own Mac.
 func machineKind(machine string) string {
-	if machine == MachineStation {
-		return MachineStation
+	if machine == MachineStation || namedStationRe.MatchString(machine) {
+		return machine
 	}
 	return MachineMac
 }
@@ -209,8 +210,8 @@ func (p Permissions) Validate() error {
 		return fmt.Errorf("%w: at most %d projects", ErrInvalidPermissions, MaxPermissionProjects)
 	}
 	for _, ref := range p.Projects.List {
-		if ref.Machine != MachineStation && ref.Machine != MachineMac {
-			return fmt.Errorf("%w: a project's machine is station or mac", ErrInvalidPermissions)
+		if ref.Machine != MachineStation && ref.Machine != MachineMac && !namedStationRe.MatchString(ref.Machine) {
+			return fmt.Errorf("%w: a project's machine is station, station:<name> or mac", ErrInvalidPermissions)
 		}
 		if hidden(ref.ProjectID) || config.ValidateProjectID(ref.ProjectID) != nil {
 			return fmt.Errorf("%w: %q is not a project id", ErrInvalidPermissions, clip(ref.ProjectID, 40))

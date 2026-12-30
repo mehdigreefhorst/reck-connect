@@ -341,7 +341,7 @@ panes are not chats, and the hidden orchestrator project is never listed.
 | Field | Meaning |
 |---|---|
 | `id` | `<machine>|<project_id>|s:<session_id>` for Claude (stable across restarts), `…|p:<pane_id>` for Codex |
-| `machine` | `station`, or `local:<id>` for a satellite's local daemon |
+| `machine` | `station`, `station:<name>` for an extra station (`RECK_MACHINE`), or `local:<id>` for a satellite's local daemon |
 | `state` | `running`, `asleep`, `closed` |
 | `awake` | Shown in the Orchestrate view. With hibernation on: a Claude chat that is not asleep. Otherwise, and always for Codex: active within the hibernate threshold |
 | `last_active_at` | RFC3339; latest transcript write, user input, or start |
@@ -482,7 +482,7 @@ when the user switches orchestrator tabs. Kept in memory only, so it is
 
 `GET /orchestrator/{id}/permissions` → `OrchestratorPermissions`; `PUT`
 with one stores it and answers what was stored. Fields:
-`projects` (`mode` `all` or `list`; `list` of `{machine: "station"|"mac",
+`projects` (`mode` `all` or `list`; `list` of `{machine: "station"|"station:<name>"|"mac",
 project_id}`, at most 500), `actions` (`read`, `send`, `open`, `close`,
 `place`: booleans), `reports` (boolean), `launch` (`model`, `effort`
 empty or `low|medium|high|xhigh|max`, `remote_control`

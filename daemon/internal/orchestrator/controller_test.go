@@ -416,17 +416,17 @@ func TestHiddenProject_CannotBeRemovedOrArchived(t *testing.T) {
 
 func TestMachineID(t *testing.T) {
 	dir := t.TempDir()
-	if got, err := MachineID(true, dir); err != nil || got != "station" {
+	if got, err := MachineID(true, "", dir); err != nil || got != "station" {
 		t.Fatalf("station: %q %v", got, err)
 	}
-	a, err := MachineID(false, dir)
+	a, err := MachineID(false, "", dir)
 	if err != nil || !strings.HasPrefix(a, "local:") || len(a) != len("local:")+8 {
 		t.Fatalf("local id: %q %v", a, err)
 	}
-	if b, _ := MachineID(false, dir); b != a {
+	if b, _ := MachineID(false, "", dir); b != a {
 		t.Fatalf("local id must persist: %q then %q", a, b)
 	}
-	if c, _ := MachineID(false, t.TempDir()); c == a {
+	if c, _ := MachineID(false, "", t.TempDir()); c == a {
 		t.Fatal("two machines must get different ids")
 	}
 }

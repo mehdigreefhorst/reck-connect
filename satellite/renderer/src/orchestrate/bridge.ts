@@ -128,7 +128,7 @@ function projectList(a: Args): string[] | undefined {
 }
 
 /** A daemon's machine id: "station" or "local:" and 8 hex. */
-const MACHINE_ID = /^(station|local:[0-9a-f]{8})$/;
+const MACHINE_ID = /^(station(:[a-z0-9][a-z0-9-]{0,31})?|local:[0-9a-f]{8})$/;
 /** An orchestrator id as the daemon makes them ("main" or "o-" and 8 hex). */
 const ORCH_ID = /^(main|o-[0-9a-f]{8})$/;
 
