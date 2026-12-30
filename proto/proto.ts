@@ -1000,7 +1000,8 @@ export interface OrchestratorPermissions {
   panel?: "" | "all" | "own";
 }
 
-export type OrchestratorMachine = "station" | "mac";
+/** "station" is the home station only; an extra one is "station:<name>". */
+export type OrchestratorMachine = "station" | `station:${string}` | "mac";
 
 export interface OrchestratorProjectScope {
   mode: "all" | "list";

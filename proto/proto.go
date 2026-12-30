@@ -1068,8 +1068,9 @@ type OrchestratorProjectScope struct {
 	List []OrchestratorProject `json:"list"`
 }
 
-// OrchestratorProject is one allowed project: Machine "station" or "mac"
-// (the satellite's own machine) and the project's id there.
+// OrchestratorProject is one allowed project: Machine "station" (the home
+// station), "station:<name>" (an extra one) or "mac" (the satellite's own
+// machine) and the project's id there.
 type OrchestratorProject struct {
 	Machine   string `json:"machine"`
 	ProjectID string `json:"project_id"`

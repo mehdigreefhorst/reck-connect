@@ -30,3 +30,23 @@ describe("side panel setting", () => {
     expect(readPermissionsForm(root, base).panel).toBe("");
   });
 });
+
+describe("allowed projects on several stations", () => {
+  const withList = (list: OrchestratorPermissions["projects"]["list"]): OrchestratorPermissions => ({ ...base, projects: { mode: "list", list } });
+  const home = { machine: "station" as const, label: "Station", projects: [{ id: "web", label: "Web" }] };
+
+  it("reads an extra station's project back as that station's, not the home station's", () => {
+    const root = document.createElement("div");
+    const p = withList([{ machine: "station:radxa", project_id: "web" }]);
+    renderPermissionsForm(root, p, [home, { machine: "station:radxa", label: "radxa", projects: [{ id: "web", label: "Web" }] }]);
+    expect(readPermissionsForm(root, p).projects.list).toEqual([{ machine: "station:radxa", project_id: "web" }]);
+  });
+
+  it("keeps an allowed project of a station the app does not list", () => {
+    const root = document.createElement("div");
+    const p = withList([{ machine: "station:radxa", project_id: "wild" }]);
+    renderPermissionsForm(root, p, [home]);
+    expect(root.textContent).toContain("Station radxa");
+    expect(readPermissionsForm(root, p).projects.list).toEqual(p.projects.list);
+  });
+});

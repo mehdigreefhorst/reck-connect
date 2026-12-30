@@ -169,8 +169,10 @@ func (t *Tools) where(machine string) string {
 	switch {
 	case machine == t.Local.Machine():
 		return ""
-	case machine == "station":
+	case machine == MachineStation:
 		return " · on the station"
+	case namedStationRe.MatchString(machine):
+		return " · on station " + strings.TrimPrefix(machine, MachineStation+":")
 	}
 	return " · on the Mac"
 }

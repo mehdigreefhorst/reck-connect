@@ -404,7 +404,12 @@ func main() {
 
 	// The machine id names this daemon in chat ids, and is the key of its
 	// rows in reck.db, so it is known before storage opens.
-	machine, err := orchestrator.MachineID(mode == agent.ModeStation, filepath.Dir(*configPath))
+	machine, err := orchestrator.MachineID(mode == agent.ModeStation, os.Getenv(orchestrator.StationNameEnv), filepath.Dir(*configPath))
+	if err != nil && mode == agent.ModeStation {
+		// Never fall back: chats would be stored under the wrong machine.
+		fmt.Fprintf(os.Stderr, "reck-stationd: %v\n", err)
+		os.Exit(2)
+	}
 	if err != nil {
 		logger.Warn("machine id unavailable; using a fixed name", "err", err)
 		machine = "local:00000000"

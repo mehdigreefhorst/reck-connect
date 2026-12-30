@@ -62,7 +62,7 @@ type readArgs struct {
 type openArgs struct {
 	Project       string `json:"project" jsonschema:"the project id or name to open the chat in"`
 	Name          string `json:"name" jsonschema:"the chat's title, as /rename sets it: 1 to 3 words in kebab-case saying what the chat is for, such as login-timeout"`
-	Machine       string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both: 'station' or the 'local:...' id; usually left out"`
+	Machine       string `json:"machine,omitempty" jsonschema:"which machine, when the project exists on both: 'station', 'station:<name>' or the 'local:...' id; usually left out"`
 	FirstMessage  string `json:"first_message,omitempty" jsonschema:"a message to send to the new chat once it is up"`
 	Model         string `json:"model,omitempty" jsonschema:"the model to start on, such as opus or sonnet; left out, the user's start configuration decides (Opus unless they changed it)"`
 	Effort        string `json:"effort,omitempty" jsonschema:"low, medium, high, xhigh or max; usually left out"`

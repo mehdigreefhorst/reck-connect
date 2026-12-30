@@ -98,11 +98,26 @@ func loadOrCreateToken(folder, name string) (string, error) {
 	return tok, writeFileAtomic(path, []byte(tok+"\n"), 0o600)
 }
 
-// MachineID names a daemon in chat ids: "station", or "local:<8 hex>" for
-// a satellite's local daemon, persisted in stateDir so it never changes.
-func MachineID(station bool, stateDir string) (string, error) {
+// StationNameEnv names an extra station (see MachineID). Unset on the
+// home station.
+const StationNameEnv = "RECK_MACHINE"
+
+// MachineID names a daemon in chat ids: "station" for the home station,
+// "station:<name>" for an extra one, or "local:<8 hex>" for a satellite's
+// local daemon, persisted in stateDir so it never changes. Chats and
+// projects are stored under it, so a station gets its name before its
+// first start. name is ignored for a local daemon.
+func MachineID(station bool, name, stateDir string) (string, error) {
 	if station {
-		return "station", nil
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return MachineStation, nil
+		}
+		id := MachineStation + ":" + name
+		if !namedStationRe.MatchString(id) {
+			return "", fmt.Errorf("%s=%q is not a station name: use 1 to 32 lowercase letters, digits and hyphens, not starting with a hyphen", StationNameEnv, name)
+		}
+		return id, nil
 	}
 	path := filepath.Join(stateDir, "machine-id")
 	if raw, err := os.ReadFile(path); err == nil {
