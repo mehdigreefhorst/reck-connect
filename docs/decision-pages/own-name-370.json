@@ -1,0 +1,203 @@
+{
+  "title": "An own name (#370)",
+  "heading": "Away from Reck Connect",
+  "description": "You want to leave Reck Connect behind: an own name, an own logo, the public project gone, and a sturdier database. The analysis is written and independently reviewed. Nothing has been renamed, deleted, made private or installed.\n\nTwo things differ from what you said. Your project is public right now, with everything in it, main included. And the name can go completely, but the licence of the original author cannot: about a fifth of the code is still theirs, and it may only be used noncommercially.\n\nWhatever you answer here, your orchestrator keeps working after every step, and I ask again before each restart and each install on your Mac.\n\n[Read the full analysis](https://github.com/mehdigreefhorst/reck-connect/blob/docs/own-name/docs/plans/own-name.md)",
+  "asker": "the own-name chat",
+  "chat_name": "own-name-move",
+  "chat": "048fff55-514a-4c62-8bb5-25eb3fd30b02",
+  "decider": "Mehdi",
+  "language": "en",
+  "url": "https://claude.ai/artifact/39s1ARK38itAgGvTddFyqu",
+  "slug": "116f0af4-f6d7-4dee-9fa6-82be8377d9e4",
+  "status": "Round 1, 29 Dec 2026. Analysis only: nothing is renamed, deleted, made private or installed.",
+  "questions": [
+    {
+      "id": "on370-name",
+      "group": "Name and logo",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "What should it be called?",
+      "ctx": "Your dictation already turns Reck Connect into Reconnect, so say each favourite into your Mac once and see what it writes. I could not test that. I checked code registries, GitHub and domains. I did not check trademarks, so that has to happen before anything is sold or published.",
+      "sug": "Lineside. It is an ordinary English word, so it has the best chance with dictation, and it fits the stoplights and the station you already have. Your own idea is just as welcome in the note.",
+      "opts": [
+        "Lineside",
+        "Footplate",
+        "Seinpost",
+        "Pendel",
+        "Strook",
+        "None of these, my idea is in the note"
+      ],
+      "visual": [
+        {
+          "html": "<style>body{margin:0;font:15px/1.45 system-ui}.r{display:flex;flex-wrap:wrap;gap:14px}.c{flex:1 1 210px;border:1px solid #8886;border-radius:12px;padding:14px}.c b{font-size:18px}.s{display:flex;align-items:flex-end;gap:14px;margin:4px 0 10px}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;border-bottom:1px solid #8885;vertical-align:top}</style><table><tr><th>Name</th><th>Idea</th><th>Free</th><th>In the way</th></tr>\n<tr><td><b>Lineside</b></td><td>Beside the railway, where the signals stand</td><td>npm, PyPI, Homebrew, lineside.dev</td><td>.com, .app, GitHub name. A logistics word</td></tr>\n<tr><td><b>Footplate</b></td><td>Where the driver of a steam engine stands</td><td>npm, PyPI, Homebrew, footplate.dev</td><td>.com, GitHub name. A wheelchair part</td></tr>\n<tr><td><b>Seinpost</b></td><td>Dutch: signal post</td><td>npm, PyPI, Homebrew, GitHub name, .dev, .app, .io</td><td>.com, .nl. Dictation may write signpost</td></tr>\n<tr><td><b>Pendel</b></td><td>Dutch: going back and forth</td><td>PyPI, Homebrew, .dev, .io</td><td>npm, GitHub name, .com, .app, .nl. A small Dutch company</td></tr>\n<tr><td><b>Strook</b></td><td>Dutch: strip, panes side by side</td><td>npm, PyPI, Homebrew, .dev, .app, .io</td><td>.com, .nl, GitHub name. Hard in English</td></tr></table>",
+          "alt": "The five names, what they mean, what is free and what is taken"
+        }
+      ]
+    },
+    {
+      "id": "on370-connect",
+      "group": "Name and logo",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Should the word Connect stay behind the name?",
+      "ctx": "You said Connect may stay part of it. With it the full name gets two syllables longer, and it keeps an echo of Reck Connect. The short name is what appears in commands and folders either way.",
+      "sug": "Leave Connect out. One word is easier to say and to find.",
+      "opts": [
+        "Only the new name",
+        "New name plus Connect"
+      ]
+    },
+    {
+      "id": "on370-logo",
+      "group": "Name and logo",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Which logo direction do you like?",
+      "ctx": "These are first sketches, each shown large, small and very small. The first is a signal post with one light on. The second is two rails that become one. The third is a big and a small dot on a line. The fourth is the first letter as a piece of track. The colours inside the app stay as they are.",
+      "sug": "The first one, the signal. It is the only one that says what the app does, and it matches the stoplights in your list of chats.",
+      "opts": [
+        "1. Signal",
+        "2. Points",
+        "3. Line and dot",
+        "4. Letter",
+        "None of these, see my note"
+      ],
+      "visual": [
+        {
+          "html": "<style>body{margin:0;font:15px/1.45 system-ui}.r{display:flex;flex-wrap:wrap;gap:14px}.c{flex:1 1 210px;border:1px solid #8886;border-radius:12px;padding:14px}.c b{font-size:18px}.s{display:flex;align-items:flex-end;gap:14px;margin:4px 0 10px}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;border-bottom:1px solid #8885;vertical-align:top}</style><div class=\"r\"><div class=\"c\"><div class=\"s\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"104\" height=\"104\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M28 14V88\" stroke=\"#f4f1ea\" stroke-width=\"9\" stroke-linecap=\"round\"/><path d=\"M28 40H46\" stroke=\"#f4f1ea\" stroke-width=\"8\"/><rect x=\"42\" y=\"13\" width=\"40\" height=\"58\" rx=\"9\" fill=\"#f4f1ea\"/><circle cx=\"62\" cy=\"29\" r=\"9.5\" fill=\"#16202b\" opacity=\".35\"/><circle cx=\"62\" cy=\"54\" r=\"11\" fill=\"#1f9d61\"/></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"44\" height=\"44\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M28 14V88\" stroke=\"#f4f1ea\" stroke-width=\"9\" stroke-linecap=\"round\"/><path d=\"M28 40H46\" stroke=\"#f4f1ea\" stroke-width=\"8\"/><rect x=\"42\" y=\"13\" width=\"40\" height=\"58\" rx=\"9\" fill=\"#f4f1ea\"/><circle cx=\"62\" cy=\"29\" r=\"9.5\" fill=\"#16202b\" opacity=\".35\"/><circle cx=\"62\" cy=\"54\" r=\"11\" fill=\"#1f9d61\"/></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M28 14V88\" stroke=\"#f4f1ea\" stroke-width=\"9\" stroke-linecap=\"round\"/><path d=\"M28 40H46\" stroke=\"#f4f1ea\" stroke-width=\"8\"/><rect x=\"42\" y=\"13\" width=\"40\" height=\"58\" rx=\"9\" fill=\"#f4f1ea\"/><circle cx=\"62\" cy=\"29\" r=\"9.5\" fill=\"#16202b\" opacity=\".35\"/><circle cx=\"62\" cy=\"54\" r=\"11\" fill=\"#1f9d61\"/></svg></div><b>1. Signal</b><br>A railway signal beside its post, one light on. Says what the app does: show which agent needs you.</div><div class=\"c\"><div class=\"s\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"104\" height=\"104\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M30 86V14\" stroke=\"#f4f1ea\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M70 14V28C70 50 30 46 30 70\" stroke=\"#4aa3c7\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"/></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"44\" height=\"44\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M30 86V14\" stroke=\"#f4f1ea\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M70 14V28C70 50 30 46 30 70\" stroke=\"#4aa3c7\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"/></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M30 86V14\" stroke=\"#f4f1ea\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M70 14V28C70 50 30 46 30 70\" stroke=\"#4aa3c7\" stroke-width=\"9\" stroke-linecap=\"round\" fill=\"none\"/></svg></div><b>2. Points</b><br>Two rails that become one. Two machines that work as one.</div><div class=\"c\"><div class=\"s\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"104\" height=\"104\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M34 64L74 28\" stroke=\"#f4f1ea\" stroke-width=\"7\" stroke-linecap=\"round\"/><circle cx=\"34\" cy=\"64\" r=\"20\" fill=\"#f4f1ea\"/><circle cx=\"34\" cy=\"64\" r=\"8\" fill=\"#16202b\"/><circle cx=\"74\" cy=\"28\" r=\"10\" fill=\"#4aa3c7\"/></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"44\" height=\"44\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M34 64L74 28\" stroke=\"#f4f1ea\" stroke-width=\"7\" stroke-linecap=\"round\"/><circle cx=\"34\" cy=\"64\" r=\"20\" fill=\"#f4f1ea\"/><circle cx=\"34\" cy=\"64\" r=\"8\" fill=\"#16202b\"/><circle cx=\"74\" cy=\"28\" r=\"10\" fill=\"#4aa3c7\"/></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M34 64L74 28\" stroke=\"#f4f1ea\" stroke-width=\"7\" stroke-linecap=\"round\"/><circle cx=\"34\" cy=\"64\" r=\"20\" fill=\"#f4f1ea\"/><circle cx=\"34\" cy=\"64\" r=\"8\" fill=\"#16202b\"/><circle cx=\"74\" cy=\"28\" r=\"10\" fill=\"#4aa3c7\"/></svg></div><b>3. Line and dot</b><br>A big dot for the station, a small one for the laptop, on one line.</div><div class=\"c\"><div class=\"s\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"104\" height=\"104\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M32 16V66C32 76 38 82 48 82H62\" stroke=\"#f4f1ea\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/><circle cx=\"78\" cy=\"82\" r=\"8\" fill=\"#4cc38a\"/></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"44\" height=\"44\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M32 16V66C32 76 38 82 48 82H62\" stroke=\"#f4f1ea\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/><circle cx=\"78\" cy=\"82\" r=\"8\" fill=\"#4cc38a\"/></svg><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"24\" viewBox=\"0 0 100 100\"><rect width=\"100\" height=\"100\" rx=\"20\" fill=\"#16202b\"/><path d=\"M32 16V66C32 76 38 82 48 82H62\" stroke=\"#f4f1ea\" stroke-width=\"11\" stroke-linecap=\"round\" fill=\"none\"/><circle cx=\"78\" cy=\"82\" r=\"8\" fill=\"#4cc38a\"/></svg></div><b>4. Letter</b><br>The first letter as a piece of track, with a light. Drawn here as an L; it changes with the name.</div></div>",
+          "alt": "Four logo directions, each at three sizes"
+        }
+      ]
+    },
+    {
+      "id": "on370-repo",
+      "group": "The public project",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "May I make a new private project on GitHub and move everything there?",
+      "ctx": "GitHub does not let a copy of someone else's project simply become private. So the way is a new private project with all code and history. I put the issues and pull requests back in the same order, so every number stays right. The public project stays untouched until the new one has proven itself. Asking GitHub Support to cut the old one loose is possible too, but their page describes that for other cases than yours, so I expect a no.",
+      "sug": "Yes. It can start as soon as the name is known, because the project gets that name.",
+      "opts": [
+        "Yes, make the new private project",
+        "Try GitHub Support first",
+        "Leave it on GitHub as it is for now"
+      ],
+      "visual": [
+        {
+          "mermaid": "flowchart TB\n A[Full copy saved and tested] --> B[New private project]\n B --> C[Issues with the same numbers]\n C --> D[Two weeks side by side]\n D --> E[Your decision about the public one]",
+          "alt": "First a tested copy, then the new private project next to the public one, then your decision"
+        }
+      ]
+    },
+    {
+      "id": "on370-delete",
+      "group": "The public project",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "May I permanently delete the public project mehdigreefhorst/reck-connect from GitHub, once the new one has worked for two weeks?",
+      "ctx": "This is a real delete. It removes your public code, all branches, 197 issues and 173 pull requests, and after a while GitHub can't bring it back. I would first restore the saved copy once as a test. It does not erase everything. What was merged into the original project stays there, and code that was public can stay reachable for people who made a copy or know the exact address.",
+      "sug": "Ask you again after those two weeks. Nothing is lost by waiting, except that it stays public for that time.",
+      "opts": [
+        "Not yet, ask me again after two weeks",
+        "Yes, delete it after two weeks and a tested copy",
+        "No, never delete it"
+      ]
+    },
+    {
+      "id": "on370-licence",
+      "group": "The licence",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "What do you want to do about the noncommercial licence?",
+      "ctx": "The original code may only be used for noncommercial purposes, and a new name does not change that. As I read it, that limit holds for your whole version as long as original code is in it. Selling it, or using it for paid work, needs written permission from Rudie Verweij, and from Hugo for his small part. The other way out is writing the original parts new, which is a large job. I am not a lawyer.",
+      "sug": "Ask Rudie for written permission. You know each other from the project, it costs one message, and I can draft it. Do it before the public project disappears.",
+      "opts": [
+        "Draft a message to Rudie, I send it",
+        "Noncommercial is fine, leave it",
+        "Look into rewriting the original parts",
+        "I want to think about it"
+      ]
+    },
+    {
+      "id": "on370-depth",
+      "group": "The rename",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "How far should the new name go?",
+      "ctx": "What you see is the app name, the windows, the icon, the texts, the documents and the project on GitHub. That is a small risk. Underneath are the names of programs, folders and settings on the Pi and the Mac. You never see those, but every running chat depends on them, and a mistake there can stop all your chats at once. It is also by far the most work.",
+      "sug": "Everything you see, and stop there. The names underneath can always follow later as a job of their own.",
+      "opts": [
+        "Everything I see, then stop",
+        "Also the names underneath, as a separate job later",
+        "Also the names underneath, right after"
+      ]
+    },
+    {
+      "id": "on370-order",
+      "group": "The rename",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "In what order shall we work?",
+      "ctx": "Every step leaves you with a working orchestrator. The second station and the faster opening of projects are not held up by this, because the names underneath stay. The app with the new name has to be installed on your Mac, and macOS will then ask again for the microphone.",
+      "sug": "First the backup and the database repairs, then the private project, then the new name.",
+      "opts": [
+        "Database, then project, then name",
+        "Name and project first, database after",
+        "Finish the second station first"
+      ],
+      "visual": [
+        {
+          "mermaid": "flowchart TB\n A[Backup and repairs] --> B[Private project]\n B --> C[New name and logo]\n C --> D[Public project goes, if you say so]",
+          "alt": "The suggested order in four steps"
+        }
+      ]
+    },
+    {
+      "id": "on370-backup",
+      "group": "The database",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "Where may a copy of the database go?",
+      "ctx": "The database is healthy, but nothing makes a regular backup, and the only copies are on the same disk. It holds the text of all your chats, client work included, so you decide where a second copy goes. The nightly copy on the Pi itself I would make in any case. It protects against mistakes, not against a broken disk.",
+      "sug": "Nightly on the Pi, plus a copy to your Mac whenever it is connected. Nothing leaves your own machines.",
+      "opts": [
+        "On the Pi, and a copy to my Mac",
+        "On the Pi, and an encrypted copy online",
+        "Only on the Pi"
+      ]
+    },
+    {
+      "id": "on370-start",
+      "group": "The database",
+      "for": "Reck Connect",
+      "concerns": [
+        "Reck Connect"
+      ],
+      "q": "May I start on the backup and the database repairs now?",
+      "ctx": "This is useful whatever name you choose. It covers the nightly backup, a clear warning when the database is off, and the five known faults in issues 327 to 331. I would build and test it on its own branch. Putting it live needs one restart of the Reck daemon, and I ask you separately for that moment.",
+      "sug": "Yes. It is the most valuable part of this whole list.",
+      "opts": [
+        "Yes, start building",
+        "Wait until the name is settled"
+      ]
+    }
+  ]
+}
