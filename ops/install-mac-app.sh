@@ -24,7 +24,7 @@
 #
 # Overrides (mostly for tests): RECK_INSTALL_APPS_DIR (/Applications),
 # RECK_INSTALL_DAEMON (~/.local/bin/reck-stationd), RECK_INSTALL_LOG,
-# RECK_INSTALL_BACKUP_DIR, RECK_INSTALL_NO_WAIT=1, RECK_INSTALL_NO_OPEN=1,
+# RECK_INSTALL_BACKUP_DIR, RECK_INSTALL_WAIT_SECS (1800), RECK_INSTALL_NO_WAIT=1, RECK_INSTALL_NO_OPEN=1,
 # RECK_INSTALL_SKIP_BOOT_CHECK=1 (tests only: no Electron in a fixture).
 
 set -uo pipefail
@@ -71,7 +71,25 @@ if [[ "${RECK_INSTALL_SKIP_BOOT_CHECK:-}" != "1" ]]; then
 fi
 
 app_pid() { pgrep -a -f "$APPS_DIR/$APP_BUNDLE/Contents/MacOS/$APP\$" | head -1; }
+# The same app under another brand (docs/white-label.md) has another name but
+# shares the settings folder and the local daemon, so it must be quit too.
+# Found by the internal name in its app.asar, which no brand changes.
+other_brand_pids() {
+  local pid bin app
+  ps -axo pid=,comm= | while read -r pid bin; do
+    [[ "$bin" == "$APPS_DIR"/*.app/Contents/MacOS/* ]] || continue
+    app="${bin%%.app/Contents/MacOS/*}.app"
+    [[ "$app" != "$APPS_DIR/$APP_BUNDLE" ]] || continue
+    grep -aqE '"name": ?"reck-connect-satellite"' "$app/Contents/Resources/app.asar" 2>/dev/null && echo "$pid"
+  done
+}
 if [[ "${RECK_INSTALL_NO_WAIT:-}" != "1" ]]; then
+  WAIT_SECS="${RECK_INSTALL_WAIT_SECS:-1800}"
+  for pid in $(other_brand_pids); do
+    log "waiting for the app under its other name to be quit (pid $pid)"
+    for _ in $(seq 1 "$WAIT_SECS"); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill -0 "$pid" 2>/dev/null && refuse "the app under its other name (pid $pid) is still running; quit it first"
+  done
   log "waiting for the app to be quit (pid $(app_pid)); up to 30 min"
   for _ in $(seq 1 1800); do [[ -z "$(app_pid)" ]] && break; sleep 1; done
   [[ -z "$(app_pid)" ]] || refuse "the app was still running after 30 min"

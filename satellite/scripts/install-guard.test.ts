@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { stationRootEnv } from "./station-root-env.mjs";
 import { readAsar, checkRendererBundle, checkBuiltApp, expectedRoot } from "./built-app-check.mjs";
 import { supportsBootCheck, parseBootLine, bootCheck, launchEnv } from "./boot-check.mjs";
@@ -257,6 +257,28 @@ describe("ops/install-mac-app.sh", () => {
       expect(fs.readdirSync(daemonDir)).toEqual(["reck-stationd"]);
     } finally {
       fs.chmodSync(dest, 0o755);
+    }
+  });
+
+  it.skipIf(process.platform !== "darwin")("won't install next to the app running under another brand", async () => {
+    const other = path.join(fs.realpathSync(dir), "Applications", "Other Brand.app", "Contents");
+    fs.mkdirSync(path.join(other, "MacOS"), { recursive: true });
+    fs.mkdirSync(path.join(other, "Resources"));
+    fs.writeFileSync(path.join(other, "Resources", "app.asar"), '{"name": "reck-connect-satellite"}');
+    const bin = path.join(other, "MacOS", "Other Brand");
+    fs.copyFileSync(process.execPath, bin);
+    fs.chmodSync(bin, 0o755);
+    const child = spawn(bin, ["-e", "setTimeout(() => {}, 30000)"], { stdio: "ignore" });
+    try {
+      await new Promise((ok, fail) => child.once("spawn", ok).once("error", fail));
+      const extra = { RECK_INSTALL_NO_WAIT: "", RECK_INSTALL_WAIT_SECS: "1", RECK_INSTALL_NO_OPEN: "1", RECK_INSTALL_APPS_DIR: path.join(fs.realpathSync(dir), "Applications") };
+      const { r, dest, daemon } = run(fakeApp(path.join(dir, "g"), GOOD), extra);
+      expect(r.stderr).toMatch(/other name/);
+      expect(r.status).not.toBe(0);
+      expect(fs.readdirSync(dest).sort()).toEqual(["Other Brand.app", "marker"]);
+      expect(fs.readFileSync(daemon, "utf8")).toBe("old daemon");
+    } finally {
+      child.kill("SIGKILL");
     }
   });
 

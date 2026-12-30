@@ -100,11 +100,11 @@ interface PaintedMatch {
 // included; navigation (next/prev) + the scrollbar ticks cover the rest.
 const MAX_MATCH_RECTS = 1000;
 
-// Reck orange, translucent so the cell text reads through the tint. The
+// The accent, translucent so the cell text reads through the tint. The
 // active match is the brighter "glow" tone — these are the colour parameters
 // (overridable via options, mirroring the TTS highlight colour setup).
-const DEFAULT_MATCH_COLOR = "rgba(212, 104, 58, 0.30)"; // --claude-orange
-const DEFAULT_ACTIVE_COLOR = "rgba(232, 135, 92, 0.65)"; // --claude-orange-glow
+const DEFAULT_MATCH_COLOR = "rgba(var(--claude-orange-rgb), 0.30)";
+const DEFAULT_ACTIVE_COLOR = "rgba(var(--claude-orange-glow-rgb), 0.65)";
 
 const OVERLAY_CLASS = "reck-search-overlay";
 const RECT_CLASS = "reck-search-match-rect";

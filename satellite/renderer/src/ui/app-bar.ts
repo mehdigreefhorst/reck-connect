@@ -1,4 +1,4 @@
-import { brand } from "../brand";
+import { brand, brandMark } from "../brand";
 import { iconChart, iconInbox, iconLightbulb, iconMoon, iconRail } from "./icons";
 import { WINDOW_HEADER_CLASS } from "./window-header";
 
@@ -22,7 +22,7 @@ export class AppBar {
            no-zoom rule come from WINDOW_HEADER_CLASS. The nav class adds only
            this window's own height, colours and spacing. -->
       <div class="${WINDOW_HEADER_CLASS} nav">
-        <div class="nav-brand">${brand.shortName}<span class="dot"></span></div>
+        <div class="nav-brand">${brand.shortName}${brandMark}</div>
         <div class="nav-subtitle">${brand.edition}</div>
         <div class="nav-spacer"></div>
         <div class="nav-actions">

@@ -19,18 +19,18 @@
         position: fixed;
         inset: 0;
         z-index: 9999;
-        background: #f7f4ed;
+        background: var(--claude-cream);
         display: flex;
         align-items: center;
         justify-content: center;
         font-family: Georgia, serif;
-        color: #2a2927;
+        color: var(--text-primary);
       }
       @media (prefers-color-scheme: dark) {
-        #boot-splash { background: #141413; color: #f5f2ea; }
+        #boot-splash { background: var(--claude-dark); color: var(--dark-title); }
       }
-      html[data-theme="dark"] #boot-splash { background: #141413; color: #f5f2ea; }
-      html[data-theme="light"] #boot-splash { background: #f7f4ed; color: #2a2927; }
+      html[data-theme="dark"] #boot-splash { background: var(--claude-dark); color: var(--dark-title); }
+      html[data-theme="light"] #boot-splash { background: var(--claude-cream); color: var(--text-primary); }
     </style>
   </head>
   <body>

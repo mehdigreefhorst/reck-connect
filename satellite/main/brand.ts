@@ -10,6 +10,7 @@ export interface MainBrand {
   name: string;
   shortName: string;
   edition: string;
+  colors: { background: string; darkBackground: string };
 }
 
 export function readBrand(dir: string): MainBrand {

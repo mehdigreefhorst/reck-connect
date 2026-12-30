@@ -317,7 +317,7 @@ function createWindow(content?: WindowContent, saved?: SavedWindow): string {
   // splash doesn't flash cream-on-dark for dark-theme users. Falls back to
   // cream when nothing is stored yet (first launch).
   const savedTheme = readConfig("theme");
-  const bgColor = savedTheme === "dark" ? "#141413" : "#f7f4ed";
+  const bgColor = savedTheme === "dark" ? brand.colors.darkBackground : brand.colors.background;
 
   const id = `w${nextWindowNumber++}`;
   const win = new BrowserWindow({
@@ -472,7 +472,7 @@ function createPaneWindow(
   // Match the main window's theme decision so the popout's first paint
   // doesn't flash cream-on-dark for dark-theme users.
   const savedTheme = readConfig("theme");
-  const bgColor = savedTheme === "dark" ? "#141413" : "#f7f4ed";
+  const bgColor = savedTheme === "dark" ? brand.colors.darkBackground : brand.colors.background;
 
   const win = new BrowserWindow({
     width: bounds?.width ?? 800,
@@ -1505,7 +1505,7 @@ registerFileViewerIpc({
   mountGuard,
   buildCreateOptions(resolvedPath): Omit<CreateViewerOptions, "title"> {
     const savedTheme = readConfig("theme");
-    const bgColor = savedTheme === "dark" ? "#141413" : "#f7f4ed";
+    const bgColor = savedTheme === "dark" ? brand.colors.darkBackground : brand.colors.background;
     return {
       resolvedPath,
       bgColor,

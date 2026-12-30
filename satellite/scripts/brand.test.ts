@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { brandHtml, loadBrand, shownBrand, splashHead } from "./brand.cjs";
+import { COLOR_VARS, brandHtml, brandStyle, loadBrand, shownBrand, splashHead } from "./brand.cjs";
 import { readBrand } from "../main/brand";
 
 const SATELLITE = path.resolve(__dirname, "..");
@@ -18,6 +18,8 @@ const OTHER = {
   copyright: "© 2026 Acme",
   appId: "com.acme.deck",
   icon: "acme.icns",
+  logo: "",
+  colors: Object.fromEntries(Object.keys(COLOR_VARS).map((k) => [k, "#0a0b0c"])),
 };
 
 describe("brand", () => {
@@ -53,15 +55,22 @@ describe("brand", () => {
   it("refuses an unknown brand and one it can't use", () => {
     expect(() => loadBrand({ RECK_BRAND: "nope" })).toThrow(/can't be read/);
     expect(() => loadBrand({ RECK_BRAND: "../x" })).toThrow(/RECK_BRAND/);
+    expect(() => loadBrand({ RECK_BRAND: "brands/reck.json" })).toThrow(/full path/);
     for (const bad of [
       { name: "" },
       { name: "<b>x</b>" },
       { productName: "../../evil" },
       { productName: undefined },
+      { productName: "Acme (Pro)" },
       { appId: "acme" },
       { wordmark: [] },
       { wordmark: ["a", "b", "c"] },
       { icon: "missing.icns" },
+      { logo: "missing.svg" },
+      { logo: "logo.png" },
+      { colors: undefined },
+      { colors: { ...OTHER.colors, accent: "red;}" } },
+      { colors: { ...OTHER.colors, acent: "#000000" } },
     ]) {
       expect(() => loadBrand({ RECK_BRAND: write({ ...OTHER, ...bad }) }), JSON.stringify(bad)).toThrow(/brand/);
     }
@@ -74,6 +83,31 @@ describe("brand", () => {
     const reck = splashHead(loadBrand({}));
     expect(reck).toContain("by Reckon Labs");
     expect(reck).toMatch(/<span>Reck<\/span>.*boot-splash-dot.*<span>Connect<\/span>/);
+  });
+
+  it("shows the brand's logo instead of the dot", () => {
+    fs.writeFileSync(path.join(dir, "acme.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>");
+    const b = loadBrand({ RECK_BRAND: write({ ...OTHER, logo: "acme.svg" }) });
+    expect(splashHead(b)).toContain('<img class="brand-logo" src="data:image/svg+xml;base64,');
+    expect(splashHead(b)).not.toContain("boot-splash-dot");
+  });
+
+  it("sets every colour, also in the form rgba() needs", () => {
+    const css = brandStyle({ ...OTHER, colors: { ...OTHER.colors, accent: "#0010ff" } });
+    for (const v of Object.values(COLOR_VARS)) expect(css).toContain(`${v}:#`);
+    expect(css).toContain("--claude-orange:#0010ff");
+    expect(css).toContain("--claude-orange-rgb:0, 16, 255");
+  });
+
+  it("has the default brand's colours in the style sheet, and only there", () => {
+    const css = fs.readFileSync(path.join(SATELLITE, "renderer/src/styles.css"), "utf8");
+    const b = loadBrand({});
+    const [, vars] = brandStyle(b).match(/\{(.*)\}/)!;
+    const root = css.slice(css.indexOf(":root {"), css.indexOf("}", css.indexOf(":root {")));
+    for (const v of vars.split(";")) expect(root).toContain(`${v.replace(":", ": ")};`);
+    const rest = css.replace(root, "");
+    for (const hex of [b.colors.accent, b.colors.accentGlow, b.colors.background, b.colors.darkBackground]) expect(rest).not.toContain(hex);
+    expect(rest).not.toMatch(/rgba\((212, ?104, ?58|232, ?135, ?92)/);
   });
 
   it("fills every mark in the html files", () => {
