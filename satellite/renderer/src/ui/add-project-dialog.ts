@@ -1,3 +1,4 @@
+import { brand } from "../brand";
 import { ApiClient } from "@client-core/api/client";
 import type { Project } from "@proto/proto";
 import { defaultNameFromRemote, parseGitRemote, redactGitUrl } from "./git-remote-url";
@@ -94,7 +95,7 @@ async function refuseIfRegistered(client: ApiClient, slug: string): Promise<bool
   const existing = findRegisteredProject(projects, slug, cwd);
   if (!existing) return false;
   await alertError(
-    `This project is already in Reck Connect as "${existing.name}".\n\n${existing.cwd}`,
+    `This project is already in ${brand.name} as "${existing.name}".\n\n${existing.cwd}`,
   );
   return true;
 }

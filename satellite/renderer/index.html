@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Reck Connect Satellite</title>
+    <title>%BRAND_PRODUCT%</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -19,29 +19,24 @@
         position: fixed;
         inset: 0;
         z-index: 9999;
-        background: #f7f4ed;
+        background: var(--claude-cream);
         display: flex;
         align-items: center;
         justify-content: center;
         font-family: Georgia, serif;
-        color: #2a2927;
+        color: var(--text-primary);
       }
       @media (prefers-color-scheme: dark) {
-        #boot-splash { background: #141413; color: #f5f2ea; }
+        #boot-splash { background: var(--claude-dark); color: var(--dark-title); }
       }
-      html[data-theme="dark"] #boot-splash { background: #141413; color: #f5f2ea; }
-      html[data-theme="light"] #boot-splash { background: #f7f4ed; color: #2a2927; }
+      html[data-theme="dark"] #boot-splash { background: var(--claude-dark); color: var(--dark-title); }
+      html[data-theme="light"] #boot-splash { background: var(--claude-cream); color: var(--text-primary); }
     </style>
   </head>
   <body>
     <div id="boot-splash" aria-hidden="true">
       <div class="boot-splash-card">
-        <div class="boot-splash-eyebrow">by Reckon Labs</div>
-        <h1 class="boot-splash-wordmark">
-          <span>Reck</span>
-          <span class="boot-splash-dot" aria-hidden="true"></span>
-          <span>Connect</span>
-        </h1>
+        %BRAND_SPLASH%
         <div class="boot-splash-divider"></div>
         <div class="boot-splash-step">
           <span class="boot-splash-step-label">Preparing workspace</span><span class="boot-splash-step-ellipsis" aria-hidden="true"><i></i><i></i><i></i></span>

@@ -1,3 +1,4 @@
+import { brand, brandSplashHead } from "./brand";
 import { HttpError } from "@client-core/api/client";
 import { registerDictationSelfTest } from "./transcription/selfTest";
 import { describeError } from "./daemon/connection";
@@ -215,12 +216,7 @@ function mountRestoringOverlay(root: HTMLElement): HTMLElement {
   el.setAttribute("aria-hidden", "true");
   el.innerHTML = `
     <div class="boot-splash-card">
-      <div class="boot-splash-eyebrow">by Reckon Labs</div>
-      <h1 class="boot-splash-wordmark">
-        <span>Reck</span>
-        <span class="boot-splash-dot" aria-hidden="true"></span>
-        <span>Connect</span>
-      </h1>
+      ${brandSplashHead}
       <div class="boot-splash-divider"></div>
       <div class="boot-splash-step">
         <span class="boot-splash-step-label">Restoring layout</span><span class="boot-splash-step-ellipsis" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -3621,7 +3617,7 @@ export async function boot(splash?: StartupSplashController) {
   /** The window names itself after what it shows (Dock, Window menu). */
   function syncTitle(): void {
     const project = applyProjectOverrides(currentProjects).find((p) => p.id === currentProjectId);
-    document.title = (orchOpen() ? orch?.shownName() : project?.name) ?? "Reck Connect";
+    document.title = (orchOpen() ? orch?.shownName() : project?.name) ?? brand.name;
   }
 
   function renderStatus() {

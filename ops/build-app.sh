@@ -22,7 +22,6 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SATELLITE_DIR="$REPO_ROOT/satellite"
 ENV_FILE="$HOME/.config/reck/satellite.env"
-APP_NAME="Reck Connect Satellite"
 INSTALL_TO_APPLICATIONS=0
 
 while (( $# > 0 )); do
@@ -59,6 +58,9 @@ set -a
 set +a
 
 : "${RECK_STATION_ROOT:?RECK_STATION_ROOT not set in $ENV_FILE}"
+
+# The brand (RECK_BRAND, from the environment or satellite.env) names the app.
+APP_NAME="$(node "$SATELLITE_DIR/scripts/brand.cjs" get productName)"
 
 # Vite picks up env vars prefixed with VITE_ at build time and emits
 # them as static literals in the renderer bundle. Mirror the canonical

@@ -13,6 +13,15 @@
 }
 
 :root {
+  /* The brand's colours. The brand file (satellite/brands/) overrides them
+     at build time; these are the default brand's. The -rgb forms are for
+     rgba(). Use these, not literals: brand.test.ts checks. */
+  --claude-orange-rgb: 212, 104, 58;
+  --claude-orange-glow-rgb: 232, 135, 92;
+  --claude-dark-rgb: 20, 20, 19;
+  --claude-cream-rgb: 247, 244, 237;
+  --dark-raised: #1c1b19;
+  --dark-border: #2a2927;
   --claude-orange: #d4683a;
   --claude-orange-glow: #e8875c;
   --claude-dark: #141413;
@@ -69,22 +78,22 @@
   --app-text-muted: var(--claude-mid);
   --app-border: var(--claude-light-gray);
   --app-border-strong: #c8c4b6;
-  --app-hover: rgba(212, 104, 58, 0.06);
-  --app-active-bg: rgba(212, 104, 58, 0.12);
+  --app-hover: rgba(var(--claude-orange-rgb), 0.06);
+  --app-active-bg: rgba(var(--claude-orange-rgb), 0.12);
   --app-input-bg: var(--claude-cream-raised);
 }
 
 /* Dark theme */
 :root[data-theme="dark"] {
-  --app-bg: #141413;
-  --app-bg-raised: #1c1b19;
+  --app-bg: var(--claude-dark);
+  --app-bg-raised: var(--dark-raised);
   --app-text: var(--dark-title);
   --app-text-dim: var(--dark-body);
   --app-text-muted: var(--claude-mid);
-  --app-border: #2a2927;
+  --app-border: var(--dark-border);
   --app-border-strong: #3a3937;
-  --app-hover: rgba(212, 104, 58, 0.08);
-  --app-active-bg: rgba(212, 104, 58, 0.14);
+  --app-hover: rgba(var(--claude-orange-rgb), 0.08);
+  --app-active-bg: rgba(var(--claude-orange-rgb), 0.14);
   --app-input-bg: #201f1d;
 }
 
@@ -206,6 +215,10 @@ html, body, #app {
 }
 
 /* Hover pauses & snaps to diamond (interactive accent) */
+/* A brand's own logo, in place of the dot. */
+.nav-brand .brand-logo { height: 1.1rem; width: auto; margin: 0 0.2rem; }
+.boot-splash-wordmark .brand-logo { height: 44px; width: auto; }
+
 .nav-brand:hover .dot {
   animation-play-state: paused;
   transform: rotate(45deg);
@@ -216,17 +229,17 @@ html, body, #app {
   0%, 100% {
     transform: rotate(0deg);
     border-radius: 50%;
-    box-shadow: 0 0 0 0 rgba(212, 104, 58, 0);
+    box-shadow: 0 0 0 0 rgba(var(--claude-orange-rgb), 0);
   }
   48% {
     transform: rotate(38deg);
     border-radius: 22%;
-    box-shadow: 0 0 8px 0 rgba(212, 104, 58, 0.3);
+    box-shadow: 0 0 8px 0 rgba(var(--claude-orange-rgb), 0.3);
   }
   52% {
     transform: rotate(45deg);
     border-radius: 1px;
-    box-shadow: 0 0 10px 0 rgba(212, 104, 58, 0.35);
+    box-shadow: 0 0 10px 0 rgba(var(--claude-orange-rgb), 0.35);
   }
 }
 
@@ -293,7 +306,7 @@ html, body, #app {
 
 .icon-btn.active {
   color: var(--claude-orange);
-  background: rgba(212, 104, 58, 0.12);
+  background: rgba(var(--claude-orange-rgb), 0.12);
 }
 
 .icon-btn svg { width: 16px; height: 16px; display: block; }
@@ -315,7 +328,7 @@ html, body, #app {
 
 .pane-leaf .tab-actions .icon-btn:hover {
   color: var(--claude-orange);
-  background: rgba(212, 104, 58, 0.12);
+  background: rgba(var(--claude-orange-rgb), 0.12);
 }
 
 /* === Rail (cream) === */
@@ -906,7 +919,7 @@ html, body, #app {
 .rail.rail-mini .rail-item.selected .rail-avatar {
   border-color: var(--claude-orange);
   color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 10px 2px rgba(232, 135, 92, 0.35);
+  box-shadow: 0 0 0 1px rgba(var(--claude-orange-rgb), 0.7), 0 0 10px 2px rgba(var(--claude-orange-glow-rgb), 0.35);
 }
 
 /* Hover on a non-selected avatar: subtle border lift only. Scoped with
@@ -918,7 +931,7 @@ html, body, #app {
 /* Hovering the SELECTED avatar strengthens the orange — mirror of the
    History button's hover bloom (ring holds, halo grows). */
 .rail.rail-mini .rail-item.selected:hover .rail-avatar {
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 14px 3px rgba(232, 135, 92, 0.5);
+  box-shadow: 0 0 0 1px rgba(var(--claude-orange-rgb), 0.7), 0 0 14px 3px rgba(var(--claude-orange-glow-rgb), 0.5);
 }
 
 /* Mini footer goes full-bleed so its border-top spans the 48px rail;
@@ -1191,7 +1204,7 @@ html, body, #app {
    under a drag in flight. */
 .pane-leaf .tab-actions .icon-btn.split-button-drop-target {
   color: var(--claude-cream);
-  background: rgba(212, 104, 58, 0.28);
+  background: rgba(var(--claude-orange-rgb), 0.28);
   border-color: var(--claude-orange);
 }
 /* SVG inside the split icon-btn must not absorb pointer events:
@@ -1244,7 +1257,7 @@ html, body, #app {
   flex-shrink: 0;
 }
 
-.tab-new:hover { color: var(--claude-orange); background: rgba(212, 104, 58, 0.08); }
+.tab-new:hover { color: var(--claude-orange); background: rgba(var(--claude-orange-rgb), 0.08); }
 
 /* The chats a project did not open (#368): one quiet button after the tabs,
    and the same rows in the pane area when nothing else is there. */
@@ -1259,7 +1272,7 @@ html, body, #app {
   white-space: nowrap;
   cursor: pointer;
 }
-.tab-older:hover { color: var(--claude-orange); background: rgba(212, 104, 58, 0.08); }
+.tab-older:hover { color: var(--claude-orange); background: rgba(var(--claude-orange-rgb), 0.08); }
 
 .older-chats {
   display: flex;
@@ -1278,7 +1291,7 @@ html, body, #app {
   text-align: left;
   cursor: pointer;
 }
-.older-chats button:hover { color: var(--claude-orange); background: rgba(212, 104, 58, 0.08); }
+.older-chats button:hover { color: var(--claude-orange); background: rgba(var(--claude-orange-rgb), 0.08); }
 
 /* While the current project is inside selectProject's retry budget
    (#105 / #112), every layout-mutating control is greyed out. The
@@ -1596,7 +1609,7 @@ html, body, #app {
 .popout-header .popout-actions button:hover {
   color: var(--claude-orange);
   border-color: var(--claude-orange);
-  background: rgba(212, 104, 58, 0.08);
+  background: rgba(var(--claude-orange-rgb), 0.08);
 }
 .popout-body {
   position: relative;
@@ -1739,7 +1752,7 @@ html, body, #app {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(20, 20, 19, 0.35);
+  background: rgba(var(--claude-dark-rgb), 0.35);
   z-index: 200;
   backdrop-filter: blur(3px);
 }
@@ -1750,7 +1763,7 @@ html, body, #app {
   border-radius: var(--radius-lg);
   padding: 1.5rem;
   min-width: 340px;
-  box-shadow: 0 12px 40px rgba(20, 20, 19, 0.25);
+  box-shadow: 0 12px 40px rgba(var(--claude-dark-rgb), 0.25);
   color: var(--app-text);
 }
 
@@ -1774,7 +1787,7 @@ html, body, #app {
 
 .tab-title[contenteditable="true"] {
   outline: none;
-  background: rgba(212, 104, 58, 0.12);
+  background: rgba(var(--claude-orange-rgb), 0.12);
   padding: 0 3px;
   border-radius: 2px;
   min-width: 40px;
@@ -2177,7 +2190,7 @@ html, body, #app {
   border-radius: var(--radius-lg);
   padding: 2.25rem;
   width: 460px;
-  box-shadow: 0 2px 12px rgba(20, 20, 19, 0.06);
+  box-shadow: 0 2px 12px rgba(var(--claude-dark-rgb), 0.06);
 }
 
 .settings-card .brand-wordmark {
@@ -2308,7 +2321,7 @@ html, body, #app {
   padding: 2.25rem;
   max-width: 640px;
   width: 100%;
-  box-shadow: 0 2px 12px rgba(20, 20, 19, 0.06);
+  box-shadow: 0 2px 12px rgba(var(--claude-dark-rgb), 0.06);
 }
 
 .mode-title {
@@ -3003,8 +3016,8 @@ html, body, #app {
 }
 
 @keyframes boot-splash-dot-glow {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(212, 104, 58, 0.0); }
-  50%      { box-shadow: 0 0 18px 4px rgba(212, 104, 58, 0.28); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(var(--claude-orange-rgb), 0.0); }
+  50%      { box-shadow: 0 0 18px 4px rgba(var(--claude-orange-rgb), 0.28); }
 }
 
 .boot-splash-divider {
@@ -3423,7 +3436,7 @@ html, body, #app {
 /* Path links inside the viewer. Solid underline for P1; P2 will add the
    dashed style for intended (not-yet-existing) paths via a modifier class. */
 .file-viewer-body a {
-  color: var(--claude-orange, #d4683a);
+  color: var(--claude-orange);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -3478,7 +3491,7 @@ html, body, #app {
   font-size: 0.72rem;
   line-height: 1.3;
   white-space: nowrap;
-  color: #f7f4ed;
+  color: var(--claude-cream);
   background: rgba(28, 27, 25, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
@@ -3736,7 +3749,7 @@ html, body, #app {
 .file-viewer-create-actions .file-viewer-create-action:hover {
   color: var(--claude-orange);
   border-color: var(--claude-orange);
-  background: rgba(212, 104, 58, 0.08);
+  background: rgba(var(--claude-orange-rgb), 0.08);
 }
 
 /* Phase 8 of linkifier-followups — banner for station files opened via
@@ -3794,7 +3807,7 @@ html, body, #app {
   justify-content: space-between;
   gap: 10px;
   background: var(--app-bg-raised);
-  border: 1px solid rgba(212, 104, 58, 0.6);
+  border: 1px solid rgba(var(--claude-orange-rgb), 0.6);
   color: var(--claude-orange);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -3861,7 +3874,7 @@ html, body, #app {
 }
 .file-viewer-lock-banner[data-locked="true"] {
   background: var(--app-bg-raised);
-  border-color: rgba(212, 104, 58, 0.6);
+  border-color: rgba(var(--claude-orange-rgb), 0.6);
   color: var(--claude-orange);
 }
 .file-viewer-lock-banner[data-locked="false"] {
@@ -3947,7 +3960,7 @@ html, body, #app {
 .file-viewer-suffix-picker-item:hover {
   color: var(--claude-orange);
   border-color: var(--claude-orange);
-  background: rgba(212, 104, 58, 0.08);
+  background: rgba(var(--claude-orange-rgb), 0.08);
 }
 .file-viewer-suffix-picker-cancel {
   align-self: flex-start;
@@ -4009,7 +4022,7 @@ html, body, #app {
   font-weight: 600;
 }
 .file-viewer-suffix-streaming-stop:hover {
-  background: rgba(212, 104, 58, 0.12);
+  background: rgba(var(--claude-orange-rgb), 0.12);
 }
 .file-viewer-suffix-streaming-list {
   display: flex;
@@ -4386,7 +4399,7 @@ html, body, #app {
 .file-viewer-conflict-action:hover {
   color: var(--claude-orange);
   border-color: var(--claude-orange);
-  background: rgba(212, 104, 58, 0.12);
+  background: rgba(var(--claude-orange-rgb), 0.12);
 }
 
 /* P4: inline manual-merge overlay — placeholder side-by-side view.
@@ -4797,7 +4810,7 @@ textarea.file-viewer-merge-pane {
   transition: opacity 0.24s ease-out, transform 0.24s ease-out;
   animation: file-viewer-toast-fadein 0.2s var(--ease-smooth);
   box-shadow:
-    0 6px 18px rgba(212, 104, 58, 0.30),
+    0 6px 18px rgba(var(--claude-orange-rgb), 0.30),
     0 2px 4px rgba(0, 0, 0, 0.10);
   pointer-events: none;
 }
@@ -4968,11 +4981,11 @@ textarea.file-viewer-merge-pane {
    faint wash; the active match gets a stronger fill + orange ring, à la
    VSCode. */
 .cm-reck-search-match {
-  background: rgba(212, 104, 58, 0.22);
+  background: rgba(var(--claude-orange-rgb), 0.22);
   border-radius: 2px;
 }
 .cm-reck-search-match-active {
-  background: rgba(212, 104, 58, 0.5);
+  background: rgba(var(--claude-orange-rgb), 0.5);
   border-radius: 2px;
   box-shadow: 0 0 0 1px var(--claude-orange);
 }
@@ -4981,11 +4994,11 @@ textarea.file-viewer-merge-pane {
    mutation). The active match wins because its rule comes last and uses
    a stronger fill. */
 ::highlight(reck-search) {
-  background-color: rgba(212, 104, 58, 0.28);
+  background-color: rgba(var(--claude-orange-rgb), 0.28);
   border-radius: 2px;
 }
 ::highlight(reck-search-active) {
-  background-color: rgba(212, 104, 58, 0.6);
+  background-color: rgba(var(--claude-orange-rgb), 0.6);
   color: inherit;
 }
 
@@ -5018,7 +5031,7 @@ textarea.file-viewer-merge-pane {
   width: 8px;
   min-height: 24px;
   border-radius: 6px;
-  background: var(--claude-orange-glow, #e8875c);
+  background: var(--claude-orange-glow);
   opacity: 0.6;
   cursor: grab;
   transition: opacity 0.15s ease;
@@ -5040,7 +5053,7 @@ textarea.file-viewer-merge-pane {
   width: 8px;
   height: 2px;
   border-radius: 1px;
-  background: var(--claude-orange, #d4683a);
+  background: var(--claude-orange);
   transform: translateY(-1px);
 }
 
@@ -5462,16 +5475,16 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   background: transparent;
   color: var(--claude-mid);
   border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.55), 0 0 14px 3px rgba(232, 135, 92, 0.5);
+  box-shadow: 0 0 0 1px rgba(var(--claude-orange-rgb), 0.55), 0 0 14px 3px rgba(var(--claude-orange-glow-rgb), 0.5);
 }
 .pane-control-btn[aria-pressed="true"] {
   color: var(--claude-orange);
   border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 10px 2px rgba(232, 135, 92, 0.35);
+  box-shadow: 0 0 0 1px rgba(var(--claude-orange-rgb), 0.7), 0 0 10px 2px rgba(var(--claude-orange-glow-rgb), 0.35);
 }
 .pane-control-btn[aria-pressed="true"]:hover {
   color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 14px 3px rgba(232, 135, 92, 0.5);
+  box-shadow: 0 0 0 1px rgba(var(--claude-orange-rgb), 0.7), 0 0 14px 3px rgba(var(--claude-orange-glow-rgb), 0.5);
 }
 /* Voice-dictation mic button (#67). Idle it is a plain corner button; while
    recording it goes solid Reck-red with a soft pulse, and amber while the
@@ -5509,8 +5522,8 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   padding: 6px 14px;
   border-radius: 999px;
   /* Default (dark) pill. Theme is data-pill: dark | light | auto. */
-  background: rgba(20, 20, 19, 0.92);
-  color: #f5f2ea;
+  background: rgba(var(--claude-dark-rgb), 0.92);
+  color: var(--dark-title);
   border: 1px solid rgba(255, 255, 255, 0.08);
   --dict-outline: rgba(0, 0, 0, 0.75);
   font-size: 12px;
@@ -5520,8 +5533,8 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 /* Explicit light pill, and auto-follow-app-theme when the app is in light. */
 .dictation-bar[data-pill="light"],
 :root[data-theme="light"] .dictation-bar[data-pill="auto"] {
-  background: rgba(247, 244, 237, 0.96);
-  color: #2a2927;
+  background: rgba(var(--claude-cream-rgb), 0.96);
+  color: var(--text-primary);
   border-color: rgba(0, 0, 0, 0.1);
   --dict-outline: rgba(255, 255, 255, 0.85);
 }
@@ -5550,7 +5563,7 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   width: 3px;
   height: 18px;
   border-radius: 2px;
-  background: var(--claude-orange-glow, #e8875c);
+  background: var(--claude-orange-glow);
   transform: scaleY(0.08);
   transform-origin: 50% 50%;
   transition: transform 0.08s linear;
@@ -5572,7 +5585,7 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 }
 .dictation-ring-progress {
   fill: none;
-  stroke: var(--claude-orange-glow, #e8875c);
+  stroke: var(--claude-orange-glow);
   stroke-width: 3;
   stroke-linecap: round;
   transform: rotate(-90deg);
@@ -5605,8 +5618,8 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   transition: stroke-dashoffset 0.35s var(--ease-smooth) 0.05s, opacity 0.2s;
 }
 @keyframes dictation-glow {
-  0%, 100% { filter: drop-shadow(0 0 1px rgba(232, 135, 92, 0.4)); }
-  50% { filter: drop-shadow(0 0 5px rgba(232, 135, 92, 0.95)); }
+  0%, 100% { filter: drop-shadow(0 0 1px rgba(var(--claude-orange-glow-rgb), 0.4)); }
+  50% { filter: drop-shadow(0 0 5px rgba(var(--claude-orange-glow-rgb), 0.95)); }
 }
 @keyframes dictation-spin {
   from { transform: rotate(-90deg); }
@@ -5664,12 +5677,12 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   background: var(--app-bg-raised);
   color: var(--claude-mid);
   border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.55), 0 0 14px 3px rgba(232, 135, 92, 0.5);
+  box-shadow: 0 0 0 1px rgba(var(--claude-orange-rgb), 0.55), 0 0 14px 3px rgba(var(--claude-orange-glow-rgb), 0.5);
 }
 .dictation-fab.dragging .dictation-fab-btn {
   cursor: grabbing;
   border-color: var(--claude-orange);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(212, 104, 58, 0.45);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(var(--claude-orange-rgb), 0.45);
 }
 .dictation-fab-btn[data-state="listening"] {
   color: #fff;
@@ -5867,7 +5880,7 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(20, 20, 19, 0.35);
+  background: rgba(var(--claude-dark-rgb), 0.35);
   z-index: 200;
   backdrop-filter: blur(3px);
 }
@@ -5878,7 +5891,7 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   border-radius: var(--radius-lg);
   padding: 1.25rem 1.5rem 1rem;
   width: min(880px, 92vw);
-  box-shadow: 0 12px 40px rgba(20, 20, 19, 0.25);
+  box-shadow: 0 12px 40px rgba(var(--claude-dark-rgb), 0.25);
   color: var(--app-text);
   outline: none;
   animation: usage-card-in 0.25s var(--ease-smooth);
@@ -6290,7 +6303,7 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
 
 /* Drag-to-zoom selection region. */
 .usage-chart .u-select {
-  background: rgba(212, 104, 58, 0.14);
+  background: rgba(var(--claude-orange-rgb), 0.14);
   border-left: 1px solid var(--claude-orange);
   border-right: 1px solid var(--claude-orange);
 }
@@ -6338,7 +6351,7 @@ details.transcript-plan-detail > .transcript-md { margin-top: 6px; }
   background: transparent;
   color: var(--claude-mid);
   border-color: var(--claude-orange);
-  box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.55), 0 0 14px 3px rgba(232, 135, 92, 0.5);
+  box-shadow: 0 0 0 1px rgba(var(--claude-orange-rgb), 0.55), 0 0 14px 3px rgba(var(--claude-orange-glow-rgb), 0.5);
 }
 
 /* === Shared sliding switch (.slide-switch-*) ===
@@ -6899,10 +6912,10 @@ a.inbox-msg-url:focus-visible, .inbox-msg-body a:focus-visible { outline: 2px so
 @keyframes artifact-chip-arrive {
   0% {
     border-color: var(--claude-orange);
-    box-shadow: 0 0 0 1px rgba(212, 104, 58, 0.7), 0 0 12px 2px rgba(232, 135, 92, 0.5);
+    box-shadow: 0 0 0 1px rgba(var(--claude-orange-rgb), 0.7), 0 0 12px 2px rgba(var(--claude-orange-glow-rgb), 0.5);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(232, 135, 92, 0);
+    box-shadow: 0 0 0 0 rgba(var(--claude-orange-glow-rgb), 0);
   }
 }
 @media (prefers-reduced-motion: reduce) {

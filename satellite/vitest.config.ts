@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import path from "node:path";
+import { brandDefines, loadBrand } from "./scripts/brand.cjs";
 
 // Seed env vars at config-load time so Vite's `import.meta.env`
 // resolution (which runs before any setup file) sees them. The
@@ -10,6 +11,8 @@ process.env.RECK_STATION_ROOT ??= "/Users/reck-connect/projects";
 process.env.VITE_RECK_STATION_ROOT ??= "/Users/reck-connect/projects";
 
 export default defineConfig({
+  // The default brand, whatever RECK_BRAND says: tests check its texts.
+  define: brandDefines(loadBrand({})),
   test: {
     environment: "jsdom",
     globals: false,

@@ -12,6 +12,7 @@
 // that take a `FileViewerDeps` for live state. `registerFileViewerIpc()`
 // is the thin shim that connects those handlers to `ipcMain.handle`.
 
+import { brand } from "./brand";
 import crypto from "node:crypto";
 import { POPUP_HEADER_HEIGHT, trafficLightPositionFor } from "./window-chrome";
 import fs from "node:fs";
@@ -1612,7 +1613,7 @@ export function createFileViewerWindow(
     // mount, so there's no title flash between window creation and
     // page load. The static file-viewer.html <title> only shows if
     // the renderer never mounts (hard crash).
-    title: `Reck — File [${opts.title}]`,
+    title: `${brand.shortName} — File [${opts.title}]`,
     webPreferences: {
       preload: opts.preloadPath,
       contextIsolation: true,

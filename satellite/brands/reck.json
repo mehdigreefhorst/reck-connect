@@ -1,0 +1,27 @@
+{
+  "productName": "Reck Connect Satellite",
+  "name": "Reck Connect",
+  "shortName": "Reck",
+  "wordmark": ["Reck", "Connect"],
+  "edition": "Satellite",
+  "maker": "Reckon Labs",
+  "copyright": "© 2026 Reckon Labs",
+  "appId": "com.reckonlabs.reckconnect.satellite",
+  "icon": "../build/icon.icns",
+  "logo": "",
+  "colors": {
+    "accent": "#d4683a",
+    "accentGlow": "#e8875c",
+    "background": "#f7f4ed",
+    "backgroundRaised": "#fffdf9",
+    "border": "#e0ddd3",
+    "text": "#2a2927",
+    "textDim": "#5a5850",
+    "muted": "#8a877d",
+    "darkBackground": "#141413",
+    "darkBackgroundRaised": "#1c1b19",
+    "darkBorder": "#2a2927",
+    "darkText": "#f5f2ea",
+    "darkTextDim": "#b5b3a9"
+  }
+}

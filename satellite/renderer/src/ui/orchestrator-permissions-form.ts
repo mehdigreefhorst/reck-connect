@@ -2,6 +2,7 @@
 // orchestrator's permissions as a form, and read the form back. Project
 // names come from the daemons, so they are set as text, never as markup.
 
+import { brand } from "../brand";
 import type {
   OrchestratorActions,
   OrchestratorMachine,
@@ -54,8 +55,8 @@ const TEMPLATE = `
   <fieldset class="orch-dialog-group">
     <legend>Reports</legend>
     <label><input type="checkbox" name="reports" /> Receive the reports of the chats it started</label>
-    <label class="orch-dialog-reserved"><input type="checkbox" name="inbox" disabled /> Reck inbox
-      <span class="orch-settings-hint">available once the Reck inbox exists</span></label>
+    <label class="orch-dialog-reserved"><input type="checkbox" name="inbox" disabled /> ${brand.shortName} inbox
+      <span class="orch-settings-hint">available once the ${brand.shortName} inbox exists</span></label>
   </fieldset>
   <fieldset class="orch-dialog-group">
     <legend>Launch</legend>
@@ -73,7 +74,7 @@ const TEMPLATE = `
     <p class="orch-settings-hint">Added to the shared orchestrator prompt for this orchestrator only, from its next start.</p>
     <textarea name="extra_instructions" class="form-input" rows="4" maxlength="4000"></textarea>
   </fieldset>
-  <p class="orch-settings-hint">These rules bind the Reck tools only. The orchestrator's own shell is not sandboxed.</p>
+  <p class="orch-settings-hint">These rules bind the ${brand.shortName} tools only. The orchestrator's own shell is not sandboxed.</p>
 `;
 
 const projectKey = (p: OrchestratorProject): string => `${p.machine}:${p.project_id}`;

@@ -1,4 +1,5 @@
 // #300: first, so a boot check reports a main-process error instead of a modal box.
+import { brand } from "./brand";
 import "./boot-check-guard";
 import { app, BrowserWindow, ipcMain, Menu, dialog, shell, clipboard, protocol, screen, type WebContents } from "electron";
 import path from "node:path";
@@ -250,12 +251,12 @@ async function confirmQuitWithLocalDaemon(
   try {
     const opts = {
       type: "warning" as const,
-      buttons: ["Cancel", "Quit Reck Connect"],
+      buttons: ["Cancel", `Quit ${brand.name}`],
       defaultId: 0,
       cancelId: 0,
-      message: "Quit Reck Connect?",
+      message: `Quit ${brand.name}?`,
       detail:
-        "Closing Reck Connect will stop the local daemon and terminate all running Claude and shell sessions on it. The station daemon (if connected) is unaffected.",
+        `Closing ${brand.name} will stop the local daemon and terminate all running Claude and shell sessions on it. The station daemon (if connected) is unaffected.`,
     };
     const target = parent && !parent.isDestroyed() ? parent : null;
     const res = await (target
@@ -316,14 +317,14 @@ function createWindow(content?: WindowContent, saved?: SavedWindow): string {
   // splash doesn't flash cream-on-dark for dark-theme users. Falls back to
   // cream when nothing is stored yet (first launch).
   const savedTheme = readConfig("theme");
-  const bgColor = savedTheme === "dark" ? "#141413" : "#f7f4ed";
+  const bgColor = savedTheme === "dark" ? brand.colors.darkBackground : brand.colors.background;
 
   const id = `w${nextWindowNumber++}`;
   const win = new BrowserWindow({
     ...(saved ? { ...saved.bounds, fullscreen: saved.fullScreen } : newWindowBounds()),
     minWidth: 450,
     minHeight: 600,
-    title: "Reck Connect Satellite",
+    title: brand.productName,
     webPreferences: {
       preload: path.join(__dirname, "../preload/preload.js"),
       contextIsolation: true,
@@ -471,7 +472,7 @@ function createPaneWindow(
   // Match the main window's theme decision so the popout's first paint
   // doesn't flash cream-on-dark for dark-theme users.
   const savedTheme = readConfig("theme");
-  const bgColor = savedTheme === "dark" ? "#141413" : "#f7f4ed";
+  const bgColor = savedTheme === "dark" ? brand.colors.darkBackground : brand.colors.background;
 
   const win = new BrowserWindow({
     width: bounds?.width ?? 800,
@@ -480,7 +481,7 @@ function createPaneWindow(
     y: bounds?.y,
     minWidth: 320,
     minHeight: 200,
-    title: meta.title ? `Reck — ${meta.title}` : "Reck — Detached Pane",
+    title: `${brand.shortName} — ${meta.title || "Detached Pane"}`,
     webPreferences: {
       preload: path.join(__dirname, "../preload/preload.js"),
       contextIsolation: true,
@@ -570,7 +571,7 @@ function closeAllPopouts(): void {
 function buildMenu() {
   const template: Electron.MenuItemConstructorOptions[] = [
     {
-      label: "Reck Satellite",
+      label: `${brand.shortName} ${brand.edition}`.trim(),
       submenu: [
         { role: "about" },
         { type: "separator" },
@@ -1504,7 +1505,7 @@ registerFileViewerIpc({
   mountGuard,
   buildCreateOptions(resolvedPath): Omit<CreateViewerOptions, "title"> {
     const savedTheme = readConfig("theme");
-    const bgColor = savedTheme === "dark" ? "#141413" : "#f7f4ed";
+    const bgColor = savedTheme === "dark" ? brand.colors.darkBackground : brand.colors.background;
     return {
       resolvedPath,
       bgColor,

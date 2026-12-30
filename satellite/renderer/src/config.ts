@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import type { TreeNode } from "./layout/split-tree";
 
 declare global {
@@ -749,14 +750,14 @@ const RECK_CONNECT_PROMPT_KEY = "reckConnectPrompt";
 export const DEFAULT_RECK_CONNECT_PROMPT = `PATH CONVENTIONS:
 When you print file paths, prefer absolute paths or paths relative to
 the project root over paths relative to your current shell cwd. The
-user's Reck pane resolves Cmd+click against the project root, so a
+user's ${brand.shortName} pane resolves Cmd+click against the project root, so a
 cwd-relative path printed from inside a subdirectory becomes ambiguous
 (and may open the wrong file or trigger a slow suffix-search fallback).
 Good: \`services/foo/main.py\`, \`<project-root>/services/foo/main.py\`.
 Ambiguous: \`main.py\` (relative to which subdir?).
 
 RENDERING — FILE CONTENT ONLY:
-A \`.md\` file opened in the Reck viewer popup renders Mermaid diagrams
+A \`.md\` file opened in the ${brand.shortName} viewer popup renders Mermaid diagrams
 (\`\`\`mermaid blocks), KaTeX math (inline \`$..$\`, display \`$$..$$\`),
 images (click one to enlarge it), tables, task lists and syntax-
 highlighted code. Its headings become a collapsible table of contents.
